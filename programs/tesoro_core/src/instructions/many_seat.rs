@@ -227,8 +227,8 @@ fn is_empty(info: &AccountInfo) -> bool {
 pub struct OpenManySeatMatch<'info> {
     #[account(mut)]
     pub payer: Signer<'info>,
-    /// CHECK: the opener's wallet: the seed of `opener_account`. Signs, unless `opener_ticket` and
-    /// its `seat_signer` stand in for it (see above).
+    /// The opener's wallet. It signs, unless `opener_ticket` and its `seat_signer` stand in for it.
+    /// CHECK: the seed of `opener_account`; who signs is checked by `require_entry_authority`.
     pub opener_authority: UncheckedAccount<'info>,
     /// The Game's settle authority (a server key, or the Game's PDA by CPI).
     pub game_authority: Signer<'info>,
@@ -264,8 +264,8 @@ pub struct OpenManySeatMatch<'info> {
     )]
     pub match_state: AccountLoader<'info, ManySeatMatch>,
     pub system_program: Program<'info, System>,
-    /// CHECK: the opener's Entry Ticket for this car, read by `require_entry_authority`; only
-    /// when the wallet does not sign.
+    /// The Entry Ticket the opener boards this car with, when the wallet does not sign.
+    /// CHECK: read by `require_entry_authority` (owner, address, kind, Account, seat key, tag).
     pub opener_ticket: Option<UncheckedAccount<'info>>,
     /// The seat key that Ticket names, when the wallet does not sign.
     pub seat_signer: Option<Signer<'info>>,
@@ -383,9 +383,9 @@ pub(crate) fn open_many_seat_match(
 pub struct JoinManySeatMatch<'info> {
     #[account(mut)]
     pub payer: Signer<'info>,
-    /// CHECK: the Player's wallet: the seed of `player_account`. It signs the boarding, unless the
-    /// Pot is a complete Entry Ticket bound to this car whose seat key signs
-    /// (`require_entry_authority`).
+    /// The Player's wallet. It signs the boarding, unless the Pot is a complete Entry Ticket bound
+    /// to this car whose seat key signs.
+    /// CHECK: the seed of `player_account`; who signs is checked by `require_entry_authority`.
     pub player_authority: UncheckedAccount<'info>,
     #[account(
         seeds = [ACCOUNT_SEED, player_authority.key().as_ref()],

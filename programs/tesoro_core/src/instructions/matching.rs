@@ -385,8 +385,9 @@ pub(crate) fn add_hold(
 pub struct OpenMatch<'info> {
     #[account(mut)]
     pub payer: Signer<'info>,
-    /// CHECK: the Player's wallet: the seed of `player_account`. It signs the entry, unless the Pot
-    /// is a complete Entry Ticket bound to this Match whose seat key signs (`require_entry_authority`).
+    /// The Player's wallet. It signs the entry, unless the Pot is a complete Entry Ticket bound to
+    /// this Match whose seat key signs.
+    /// CHECK: the seed of `player_account`; who signs is checked by `require_entry_authority`.
     pub player_authority: UncheckedAccount<'info>,
     /// The seat key that plays this side of the Match, recorded as the side's `signer`. A wallet
     /// that wants no seat key passes itself (the same account twice).
@@ -768,8 +769,9 @@ pub(crate) fn open_match<'info>(
 pub struct JoinMatch<'info> {
     #[account(mut)]
     pub payer: Signer<'info>,
-    /// CHECK: the Player's wallet: the seed of `player_account`. It signs the entry, unless the Pot
-    /// is a complete Entry Ticket bound to this Match whose seat key signs (`require_entry_authority`).
+    /// The Player's wallet. It signs the entry, unless the Pot is a complete Entry Ticket bound to
+    /// this Match whose seat key signs.
+    /// CHECK: the seed of `player_account`; who signs is checked by `require_entry_authority`.
     pub player_authority: UncheckedAccount<'info>,
     /// The seat key that plays this side of the Match (see `OpenMatch`).
     pub seat_signer: Signer<'info>,

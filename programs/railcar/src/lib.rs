@@ -1543,8 +1543,8 @@ pub struct DelegateFuel<'info> {
 pub struct OpenCar<'info> {
     #[account(mut)]
     pub payer: Signer<'info>,
-    /// CHECK: the opener's wallet (the seed of `opener_account`); tesoro_core requires its
-    /// signature, or `opener_ticket` with its `seat_signer`.
+    /// The opener's wallet. It signs, unless `opener_ticket` and its `seat_signer` stand in for it.
+    /// CHECK: the seed of `opener_account`; tesoro_core checks who signs.
     pub opener: UncheckedAccount<'info>,
     #[account(mut, seeds = [CONFIG_SEED], bump = config.bump)]
     pub config: Box<Account<'info, RailcarConfig>>,
@@ -1594,8 +1594,8 @@ pub struct OpenCar<'info> {
     pub authority: UncheckedAccount<'info>,
     pub tesoro_program: Program<'info, tesoro_core::program::TesoroCore>,
     pub system_program: Program<'info, System>,
-    /// CHECK: the Entry Ticket the opener boards this car with, when the wallet does not sign;
-    /// checked by tesoro_core.
+    /// The Entry Ticket the opener boards this car with, when the wallet does not sign.
+    /// CHECK: checked by tesoro_core.
     pub opener_ticket: Option<UncheckedAccount<'info>>,
     /// The seat key `opener_ticket` names, when the wallet does not sign.
     pub seat_signer: Option<Signer<'info>>,

@@ -3321,7 +3321,13 @@ fn a_relayer_paid_open_carries_the_openers_wallet_signature_and_refuses_without_
     // without the wallet's signature
     open.accounts[1].is_signer = false;
     let err = env.send(&[open.clone()], &relayer, &[]).unwrap_err();
-    assert_eq!(code(&err), WALLET_MUST_SIGN);
+    // today's core (before ticket 14) refuses it as Anchor's AccountNotSigner: the deploy-order run
+    const ACCOUNT_NOT_SIGNER: u32 = 3010;
+    assert!(
+        [WALLET_MUST_SIGN, ACCOUNT_NOT_SIGNER].contains(&code(&err)),
+        "{}",
+        code(&err)
+    );
     // with it
     open.accounts[1].is_signer = true;
     let kp = ana.kp.insecure_clone();
