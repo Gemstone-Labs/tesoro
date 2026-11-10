@@ -129,7 +129,8 @@ pub struct SeatEntryHead {
     pub tag: u64,
 }
 
-/// The head of the core-owned Ticket at `info`, or `None` when it is not one.
+/// The head of the core-owned Ticket at `info` (owner, discriminator, version and its own
+/// address checked), or `None` when it is not one.
 pub fn seat_entry_head(info: &AccountInfo) -> Option<SeatEntryHead> {
     use anchor_lang::Discriminator;
     if info.owner != &crate::ID {
@@ -143,11 +144,22 @@ pub fn seat_entry_head(info: &AccountInfo) -> Option<SeatEntryHead> {
     if h[H_VERSION] != TICKET_VERSION {
         return None;
     }
+    // the Ticket's own address (`["ticket", account, nonce]`), as `load_ticket` checks it
+    let account: [u8; 32] = arr(&h[H_ACCOUNT..H_ACCOUNT + 32]);
+    let nonce: [u8; 8] = arr(&h[H_NONCE..H_NONCE + 8]);
+    let at = Pubkey::create_program_address(
+        &[crate::state::TICKET_SEED, &account, &nonce, &[h[H_BUMP]]],
+        &crate::ID,
+    )
+    .ok()?;
+    if at != *info.key {
+        return None;
+    }
     let expires = i64::from_le_bytes(arr(&h[H_EXPIRES..H_EXPIRES + 8]));
     Some(SeatEntryHead {
         entry_kind: h[H_KIND] == kind_byte(TicketKind::Entry),
         open: h[H_STATE] == state_byte(TicketState::Open),
-        account: Pubkey::new_from_array(arr(&h[H_ACCOUNT..H_ACCOUNT + 32])),
+        account: Pubkey::new_from_array(account),
         signer: Pubkey::new_from_array(arr(&h[H_SIGNER..H_SIGNER + 32])),
         opened_at: expires.saturating_sub(crate::ledger::draw::TICKET_WINDOW_SECS),
         tag: target_tag(h),
