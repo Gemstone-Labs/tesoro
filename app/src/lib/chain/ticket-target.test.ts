@@ -1,6 +1,6 @@
 import { PublicKey } from "@solana/web3.js";
 import { describe, expect, it } from "vitest";
-import { inSeatWindow, joinTargetTag, openTargetTag } from "./ticket-target";
+import { inSeatWindow, joinTargetTag, openTargetTag, seatSpends } from "./ticket-target";
 
 describe("Entry Ticket target tags", () => {
   // the same vectors as the Rust test `target_tags_match_the_app` (computed independently with Python's hashlib)
@@ -19,5 +19,14 @@ describe("Entry Ticket target tags", () => {
     expect(inSeatWindow(expires, opened + 60)).toBe(true);
     expect(inSeatWindow(expires, opened + 900 - 61)).toBe(true);
     expect(inSeatWindow(expires, opened + 900 - 60)).toBe(false);
+  });
+  it("leave the wallet signing for a Ticket bound to nothing (one opened before the upgrade reads 0), another Match, or a Backing Ticket", async () => {
+    const tag = await joinTargetTag(key);
+    const now = 1_000_000;
+    const t = { kind: "entry" as const, targetTag: tag, expiresAt: now + 3600 - 60 };
+    expect(seatSpends(t, tag, now)).toBe(true);
+    expect(seatSpends({ ...t, targetTag: 0n }, 0n, now)).toBe(false);
+    expect(seatSpends(t, tag + 1n, now)).toBe(false);
+    expect(seatSpends({ ...t, kind: "backing" }, tag, now)).toBe(false);
   });
 });
