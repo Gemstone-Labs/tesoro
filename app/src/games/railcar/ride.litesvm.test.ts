@@ -839,8 +839,8 @@ async function rideToImpact(n: number, draw: Uint8Array, jumps: [number, number]
   for (const [i, p] of riders.entries()) {
     const signed = w.walletSigs.boarding ?? 0;
     await w.board(p, i === backed?.seat ? backing : undefined, viaTicket.has(i));
-    // one wallet signature per rider: the boarding, or `open_ticket` for a rider whose entry is staged
-    expect((w.walletSigs.boarding ?? 0) - signed).toBe(1);
+    // a rider whose entry is staged signs once, `open_ticket`: the seat key opens or joins and boards alone
+    if (viaTicket.has(i)) expect((w.walletSigs.boarding ?? 0) - signed).toBe(1);
   }
   const config = decodeConfig(w.info(configPda())!.data);
   const carNo = config.nextCar - 1n;

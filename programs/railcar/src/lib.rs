@@ -650,41 +650,54 @@ pub mod railcar {
         );
         let bump = [ctx.bumps.authority];
         let signer: &[&[&[u8]]] = &[&[AUTHORITY_SEED, &bump]];
-        tesoro_core::cpi::open_many_seat_match(
-            CpiContext::new_with_signer(
-                ctx.accounts.tesoro_program.to_account_info(),
-                tesoro_core::cpi::accounts::OpenManySeatMatch {
-                    payer: ctx.accounts.payer.to_account_info(),
-                    opener_authority: ctx.accounts.opener.to_account_info(),
-                    game_authority: ctx.accounts.authority.to_account_info(),
-                    config: ctx.accounts.core_config.to_account_info(),
-                    economy: ctx.accounts.economy.to_account_info(),
-                    game_record: ctx.accounts.game_record.to_account_info(),
-                    game_program: ctx.accounts.game_program.to_account_info(),
-                    program_data: ctx.accounts.program_data.to_account_info(),
-                    opener_account: ctx.accounts.opener_account.to_account_info(),
-                    counters: ctx.accounts.counters.to_account_info(),
-                    match_state: ctx.accounts.match_state.to_account_info(),
-                    system_program: ctx.accounts.system_program.to_account_info(),
-                    opener_ticket: ctx
-                        .accounts
-                        .opener_ticket
-                        .as_ref()
-                        .map(|t| t.to_account_info()),
-                    seat_signer: ctx
-                        .accounts
-                        .seat_signer
-                        .as_ref()
-                        .map(|k| k.to_account_info()),
+        let accounts = tesoro_core::cpi::accounts::OpenManySeatMatch {
+            payer: ctx.accounts.payer.to_account_info(),
+            opener_authority: ctx.accounts.opener.to_account_info(),
+            game_authority: ctx.accounts.authority.to_account_info(),
+            config: ctx.accounts.core_config.to_account_info(),
+            economy: ctx.accounts.economy.to_account_info(),
+            game_record: ctx.accounts.game_record.to_account_info(),
+            game_program: ctx.accounts.game_program.to_account_info(),
+            program_data: ctx.accounts.program_data.to_account_info(),
+            opener_account: ctx.accounts.opener_account.to_account_info(),
+            counters: ctx.accounts.counters.to_account_info(),
+            match_state: ctx.accounts.match_state.to_account_info(),
+            system_program: ctx.accounts.system_program.to_account_info(),
+            opener_ticket: ctx
+                .accounts
+                .opener_ticket
+                .as_ref()
+                .map(|t| t.to_account_info()),
+            seat_signer: ctx
+                .accounts
+                .seat_signer
+                .as_ref()
+                .map(|k| k.to_account_info()),
+        };
+        // core's `opener_authority` is unchecked (the seat key of the opener's Ticket may stand in
+        // for it), so the generated CPI would always pass it unsigned: the wallet's signature, when
+        // it signed, travels on as it is
+        let opener = ctx.accounts.opener.key();
+        let mut metas = accounts.to_account_metas(None);
+        for m in metas.iter_mut().filter(|m| m.pubkey == opener) {
+            m.is_signer |= ctx.accounts.opener.is_signer;
+        }
+        let open = anchor_lang::solana_program::instruction::Instruction {
+            program_id: tesoro_core::ID,
+            accounts: metas,
+            data: anchor_lang::InstructionData::data(
+                &tesoro_core::instruction::OpenManySeatMatch {
+                    entry: ENTRY_GEMAS,
+                    n,
+                    min_seats: MIN_SEATS,
+                    max_seats: MAX_SEATS,
+                    asset: 0,
                 },
-                signer,
             ),
-            ENTRY_GEMAS,
-            n,
-            MIN_SEATS,
-            MAX_SEATS,
-            0,
-        )?;
+        };
+        let mut infos = accounts.to_account_infos();
+        infos.push(ctx.accounts.tesoro_program.to_account_info());
+        anchor_lang::solana_program::program::invoke_signed(&open, &infos, signer)?;
         let config = &mut ctx.accounts.config;
         let car_no = config.next_car;
         let table = u16::try_from(car_no % u64::from(config.tables))

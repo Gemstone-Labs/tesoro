@@ -160,7 +160,7 @@ fn a_ticket_bound_to_another_match_or_other_terms_needs_the_wallet() {
 
     // a join bound to Ben's Match cannot join Carol's (the stolen-key case: Carol is the thief)
     let ben = clone(&d.bob);
-    let carol = many_lines(&mut d.env, 150);
+    let (carol, _) = person_with_lines(&mut d.env, 2, 150, 1_000);
     d.env.no_seat();
     let bens = d.env.open_match(&ben, 500).expect("ben opens");
     let carols = d.env.open_match(&carol, 500).expect("carol opens");
@@ -291,6 +291,10 @@ fn a_backed_entry_and_a_backing_ticket_always_need_the_wallet() {
         .open_backing_ticket(&carol, &dave, offer, 9, 500, 4)
         .expect("backing ticket");
     let books = b.d.env.books_of(carol.account);
+    let anyone = b.d.env.fresh_key();
+    b.d.env
+        .stage_with(&anyone, &carol, 9, 20, books.clone())
+        .expect("staged");
     // the backed open signed by the Requester's seat key alone: refused
     b.d.env.without_wallet();
     let n = b.d.env.counters_next(dave.account);

@@ -1472,8 +1472,10 @@ describe("an entry the seat key sends alone (seat-keys 14)", () => {
     const seat = key();
     const ticket = key();
     const nowSecs = s.deps.now() / 1000;
+    const joined = key();
+    if (join) s.accounts.set(joined.toBase58(), { owner: CORE_ID, data: new Uint8Array(10) });
     const ix = join
-      ? await joinMatchIx(s.relayer.publicKey, s.player.publicKey, s.game, { pot: ticket, seatSigner: seat }, { walletSigns: false })
+      ? await joinMatchIx(s.relayer.publicKey, s.player.publicKey, s.game, { pot: ticket, seatSigner: seat, matchState: joined }, { walletSigns: false })
       : await openMatchIx(s.relayer.publicKey, s.player.publicKey, s.game, { pot: ticket, seatSigner: seat }, { walletSigns: false });
     const match = join ? ix.keys[coreIdl.instructions.find((i) => i.name === "join_match")!.accounts.findIndex((a) => a.name === "match_state")].pubkey : matchOf(ix);
     const tag = join ? await joinTargetTag(match) : await openTargetTag(match, false, 0);
