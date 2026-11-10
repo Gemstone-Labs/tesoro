@@ -373,3 +373,11 @@ fn a_wallet_that_signs_but_does_not_pay_still_enters() {
         )
         .expect("the wallet signs as the Player, the relayer pays");
 }
+
+#[test]
+fn target_tags_match_the_app() {
+    // the same vectors as app/src/lib/chain/ticket-target.test.ts
+    let key = APk::new_from_array([7; 32]);
+    assert_eq!(open_target_tag(&key, true, 2), 9_885_216_746_269_472_129);
+    assert_eq!(join_target_tag(&key), 14_060_664_597_131_761_704);
+}
