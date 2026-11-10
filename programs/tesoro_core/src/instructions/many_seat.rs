@@ -24,7 +24,7 @@ use crate::error::{core_err, seat_err, ManySeatError, MatchError, TesoroError};
 use crate::instructions::basket::move_lamports;
 use crate::instructions::matching::{
     add_hold, check_store, counters_pda, judged_slot_at, lc_err, listing, protections_pda,
-    require_tickets_offer, take_entry, terms_of,
+    require_entry_authority, require_tickets_offer, take_entry, terms_of,
 };
 use crate::instructions::overflow::cover_room;
 use crate::instructions::settlement::ChainSettlement;
@@ -354,7 +354,10 @@ pub(crate) fn open_many_seat_match(
 pub struct JoinManySeatMatch<'info> {
     #[account(mut)]
     pub payer: Signer<'info>,
-    pub player_authority: Signer<'info>,
+    /// CHECK: the Player's wallet: the seed of `player_account`. It signs the boarding, unless the
+    /// Pot is a complete Entry Ticket bound to this car whose seat key signs
+    /// (`require_entry_authority`).
+    pub player_authority: UncheckedAccount<'info>,
     #[account(
         seeds = [ACCOUNT_SEED, player_authority.key().as_ref()],
         bump = player_account.bump
@@ -562,6 +565,15 @@ pub(crate) fn join_many_seat_match<'info>(
     let mark_info = ctx.accounts.seat_mark.to_account_info();
     require_no_mark(&mark_info)?;
     let backed = ctx.accounts.offer.is_some();
+    require_entry_authority(
+        &ctx.accounts.player_authority,
+        &ctx.accounts.seat_signer.key(),
+        &ctx.accounts.player_account.key(),
+        &ctx.accounts.pot,
+        backed,
+        join_target_tag(&ctx.accounts.match_state.key()),
+        ts,
+    )?;
     if backed {
         // a Backer's Gemas follow only a Game listed now, listed when the car opened, same build
         let (listed, slot) = listing(

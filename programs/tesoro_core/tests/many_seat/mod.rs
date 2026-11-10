@@ -151,7 +151,10 @@ impl Env {
             remaining,
             (None, named),
         );
-        let kp = p.kp.insecure_clone();
+        let mut join = join;
+        let kp = self.entry_payer(p);
+        // the payer is the first account: a walletless boarding is paid by the relayer
+        join.accounts[0].pubkey = kp.pubkey();
         match seat_key {
             Some(k) => self.send(&[join], &kp, &[k])?,
             None => self.send(&[join], &kp, &[])?,
@@ -992,4 +995,51 @@ fn another_riders_key_a_stranger_and_an_old_key_cannot_step_a_rider_off() {
     let err = env.step_off(&old, car, &riders[0]).unwrap_err();
     assert_eq!(custom_code(&err), seat_err(ManySeatError::NotYourSeat));
     assert_eq!(env.total_gemas(&riders[0]), 1_500);
+}
+
+/// Seat-keys ticket 14: a rider whose entry is staged in an Entry Ticket bound to the car boards
+/// with the seat key alone (one wallet signature, `open_ticket`); bound to another car, the wallet
+/// signs.
+#[test]
+fn a_ticket_bound_to_the_car_boards_with_the_seat_key_alone() {
+    const WALLET_MUST_SIGN: u32 = 6400 + tesoro_core::error::MatchError::WalletMustSign as u32;
+    let mut env = Env::new();
+    let opener = env.rider(2_000);
+    let other_opener = env.rider(2_000);
+    let ana = env.person();
+    env.grow_basket_to(&ana, 40);
+    let sources: Vec<APk> = (0..25).map(|i| env.forge_source(60 + i as u8, 0)).collect();
+    env.give_lines(&ana, &sources, 20, |i| i as i64);
+    let car = env.open_car(&opener, (2, 10));
+    let other = env.open_car(&other_opener, (2, 10));
+    let key = env.fresh_key();
+    let stage = |env: &mut Env, nonce: u64, tag: u64| {
+        env.seat_key = Some(key.insecure_clone());
+        env.ticket_tag = tag;
+        env.open_ticket(&ana, nonce, CAR_ENTRY, 26).expect("ticket");
+        env.ticket_tag = 0;
+        while env.load_ticket_staged(&ana, nonce) < CAR_ENTRY {
+            env.stage_with(&key, &ana, nonce, 255, vec![])
+                .expect("stage");
+        }
+    };
+    let relayer = env.fresh_key();
+
+    // bound to the other car: the seat key alone cannot board this one
+    stage(&mut env, 5, tesoro_core::pots::join_target_tag(&other.key));
+    env.walletless = Some(relayer.insecure_clone());
+    let pot = (5, 1, ticket_pda(ana.account, 5));
+    let err = env
+        .board_keyed(&ana, car, 0, pot, vec![], Some(&key))
+        .unwrap_err();
+    assert_eq!(custom_code(&err), WALLET_MUST_SIGN);
+    // the car it is bound to
+    let seat = env
+        .board_keyed(&ana, other, 0, pot, vec![], Some(&key))
+        .expect("the seat key alone boards");
+    assert_eq!(env.total_gemas(&ana), 0);
+    assert_eq!(
+        env.page(other, 0).seats[seat as usize].pot(),
+        ticket_pda(ana.account, 5).to_bytes()
+    );
 }
