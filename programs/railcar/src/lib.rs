@@ -639,7 +639,9 @@ pub mod railcar {
 
     /// Base, the opening Player. Opens the next car (core's many-seat open for 500 Gemas, 5 to
     /// 100 seats, signed by Railcar's authority) when no car can still take seats. The opener
-    /// boards with core's join like everyone else, in the same transaction.
+    /// boards with core's join like everyone else, in the same transaction. The opener's wallet
+    /// signs, or the seat key of the Entry Ticket the opener boards with, bound to this car (core
+    /// checks it: `opener_ticket`, `seat_signer`).
     pub fn open_car(ctx: Context<OpenCar>, n: u64) -> Result<()> {
         let now = Clock::get()?.unix_timestamp;
         require!(
@@ -664,6 +666,16 @@ pub mod railcar {
                     counters: ctx.accounts.counters.to_account_info(),
                     match_state: ctx.accounts.match_state.to_account_info(),
                     system_program: ctx.accounts.system_program.to_account_info(),
+                    opener_ticket: ctx
+                        .accounts
+                        .opener_ticket
+                        .as_ref()
+                        .map(|t| t.to_account_info()),
+                    seat_signer: ctx
+                        .accounts
+                        .seat_signer
+                        .as_ref()
+                        .map(|k| k.to_account_info()),
                 },
                 signer,
             ),
@@ -1518,7 +1530,9 @@ pub struct DelegateFuel<'info> {
 pub struct OpenCar<'info> {
     #[account(mut)]
     pub payer: Signer<'info>,
-    pub opener: Signer<'info>,
+    /// CHECK: the opener's wallet (the seed of `opener_account`); tesoro_core requires its
+    /// signature, or `opener_ticket` with its `seat_signer`.
+    pub opener: UncheckedAccount<'info>,
     #[account(mut, seeds = [CONFIG_SEED], bump = config.bump)]
     pub config: Box<Account<'info, RailcarConfig>>,
     #[account(
@@ -1567,6 +1581,11 @@ pub struct OpenCar<'info> {
     pub authority: UncheckedAccount<'info>,
     pub tesoro_program: Program<'info, tesoro_core::program::TesoroCore>,
     pub system_program: Program<'info, System>,
+    /// CHECK: the Entry Ticket the opener boards this car with, when the wallet does not sign;
+    /// checked by tesoro_core.
+    pub opener_ticket: Option<UncheckedAccount<'info>>,
+    /// The seat key `opener_ticket` names, when the wallet does not sign.
+    pub seat_signer: Option<Signer<'info>>,
 }
 
 #[derive(Accounts)]

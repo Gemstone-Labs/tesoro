@@ -930,6 +930,8 @@ impl Env {
                 authority: authority(),
                 tesoro_program: tesoro_core::ID,
                 system_program: anchor_lang::system_program::ID,
+                opener_ticket: None,
+                seat_signer: None,
             },
             railcar::instruction::OpenCar { n },
             vec![],

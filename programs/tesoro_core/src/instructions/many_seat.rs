@@ -217,12 +217,19 @@ fn is_empty(info: &AccountInfo) -> bool {
 
 /// The Game opens an empty car for `entry` with its seat bounds. The opener's Account names it
 /// (`n` is its `next_match`); the opener boards with `join_many_seat_match` like anyone else.
+///
+/// The opener's wallet signs, or (seat-keys ticket 14) the seat key of the Entry Ticket the opener
+/// boards this car with signs instead: `opener_ticket` bound to this car (`join_target_tag`) and
+/// in its window (`require_entry_authority`). Nothing moves here; the wallet's say is over the
+/// Account's Match number this car takes.
 #[derive(Accounts)]
 #[instruction(entry: u64, n: u64)]
 pub struct OpenManySeatMatch<'info> {
     #[account(mut)]
     pub payer: Signer<'info>,
-    pub opener_authority: Signer<'info>,
+    /// CHECK: the opener's wallet: the seed of `opener_account`. Signs, unless `opener_ticket` and
+    /// its `seat_signer` stand in for it (see above).
+    pub opener_authority: UncheckedAccount<'info>,
     /// The Game's settle authority (a server key, or the Game's PDA by CPI).
     pub game_authority: Signer<'info>,
     #[account(seeds = [CONFIG_SEED], bump = config.bump)]
@@ -257,6 +264,11 @@ pub struct OpenManySeatMatch<'info> {
     )]
     pub match_state: AccountLoader<'info, ManySeatMatch>,
     pub system_program: Program<'info, System>,
+    /// CHECK: the opener's Entry Ticket for this car, read by `require_entry_authority`; only
+    /// when the wallet does not sign.
+    pub opener_ticket: Option<UncheckedAccount<'info>>,
+    /// The seat key that Ticket names, when the wallet does not sign.
+    pub seat_signer: Option<Signer<'info>>,
 }
 
 pub(crate) fn open_many_seat_match(
@@ -268,6 +280,23 @@ pub(crate) fn open_many_seat_match(
     asset: u8,
 ) -> Result<()> {
     let ts = now()?;
+    if !ctx.accounts.opener_authority.is_signer {
+        let (ticket, seat) = ctx
+            .accounts
+            .opener_ticket
+            .as_ref()
+            .zip(ctx.accounts.seat_signer.as_ref())
+            .ok_or(MatchError::WalletMustSign)?;
+        require_entry_authority(
+            &ctx.accounts.opener_authority,
+            &seat.key(),
+            &ctx.accounts.opener_account.key(),
+            ticket,
+            false,
+            join_target_tag(&ctx.accounts.match_state.key()),
+            ts,
+        )?;
+    }
     let record = &ctx.accounts.game_record;
     require_keys_eq!(
         ctx.accounts.game_authority.key(),
