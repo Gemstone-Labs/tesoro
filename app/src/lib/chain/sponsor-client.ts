@@ -2,6 +2,7 @@ import { VersionedMessage, VersionedTransaction, type PublicKey, type Transactio
 import { walletOf, type ChainSigner } from "@/games/block-puzzle/chain";
 import { assertSeatMay } from "@/lib/seat/seat-scope";
 import type { GetToken } from "./demo-client";
+import { sessionIdentity } from "./sponsor-identity";
 import { newNonce, signedMessage } from "./signed-request";
 
 /**
@@ -29,7 +30,8 @@ const b64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
 /** Reads the Privy identity token (set by the sign-in provider). The token-only entry step sends it to show the wallet is the user's. */
 let identityTokenGetter: (() => Promise<string | null>) | null = null;
 export const setIdentityTokenGetter = (get: (() => Promise<string | null>) | null) => {
-  identityTokenGetter = get;
+  identityTokenGetter = get ? sessionIdentity(get) : null;
+  resetEntryTokenState();
 };
 
 async function post<T>(path: string, body: unknown, token: string | null, identity: string | null = null): Promise<T> {

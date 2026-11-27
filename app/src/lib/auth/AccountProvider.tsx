@@ -209,7 +209,7 @@ function PrivyBridge({ children }: { children: ReactNode }) {
   useEffect(() => {
     setIdentityTokenGetter(authenticated ? () => getIdentityToken() : null);
     return () => setIdentityTokenGetter(null);
-  }, [authenticated]);
+  }, [authenticated, user?.id, solana]);
 
   // The embedded EVM wallet signs on Hoodi; a linked external EVM wallet stands in when there is none.
   const evmSigner = useMemo<EvmSigner | null>(() => {
