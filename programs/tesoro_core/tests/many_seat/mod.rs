@@ -117,7 +117,7 @@ impl Env {
                 seat_signer: Some(a(seat.pubkey())),
             },
             instruction::OpenManySeatMatch {
-                entry: CAR_ENTRY,
+                entry: car_entry(),
                 n,
                 min_seats: 2,
                 max_seats: 10,
@@ -1071,9 +1071,10 @@ fn a_ticket_bound_to_the_car_boards_with_the_seat_key_alone() {
     let stage = |env: &mut Env, nonce: u64, tag: u64| {
         env.seat_key = Some(key.insecure_clone());
         env.ticket_tag = tag;
-        env.open_ticket(&ana, nonce, CAR_ENTRY, 26).expect("ticket");
+        env.open_ticket(&ana, nonce, car_entry(), 26)
+            .expect("ticket");
         env.ticket_tag = 0;
-        while env.load_ticket_staged(&ana, nonce) < CAR_ENTRY {
+        while env.load_ticket_staged(&ana, nonce) < car_entry() {
             env.stage_with(&key, &ana, nonce, 255, vec![])
                 .expect("stage");
         }
@@ -1117,9 +1118,10 @@ fn a_ticket_bound_to_the_next_car_opens_it_and_boards_with_the_seat_key_alone() 
     let stage = |env: &mut Env, nonce: u64, tag: u64| {
         env.seat_key = Some(key.insecure_clone());
         env.ticket_tag = tag;
-        env.open_ticket(&ana, nonce, CAR_ENTRY, 26).expect("ticket");
+        env.open_ticket(&ana, nonce, car_entry(), 26)
+            .expect("ticket");
         env.ticket_tag = 0;
-        while env.load_ticket_staged(&ana, nonce) < CAR_ENTRY {
+        while env.load_ticket_staged(&ana, nonce) < car_entry() {
             env.stage_with(&key, &ana, nonce, 255, vec![])
                 .expect("stage");
         }
