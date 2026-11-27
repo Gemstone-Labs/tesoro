@@ -482,7 +482,7 @@ class World {
   }
 
   /**
-   * A Player whose Gemas sit in `count` small Sources (about 26 Gemas each): a 500 entry draws more lines than one
+   * A Player whose Gemas sit in `count` small Sources (about 5 Gemas each): the 100 entry draws more lines than one
    * transaction moves, so it is staged in an Entry Ticket first (seat-keys ticket 14).
    */
   ticketRider(count = 22): Person {
@@ -495,7 +495,7 @@ class World {
       id[31] = 0xee;
       const position = corePda("position", Buffer.from([0]), id);
       const asset = Keypair.generate().publicKey;
-      this.send([coreIx("open_position", { oracle: this.oracle.publicKey, config: corePda("config"), owner_account: p.account, position }, { source_chain: { Solana: {} }, position_id: Array.from(id), source_asset: asset, decimals: 9, principal: 35_000_000n, rate_bps: 1_000 })], this.oracle);
+      this.send([coreIx("open_position", { oracle: this.oracle.publicKey, config: corePda("config"), owner_account: p.account, position }, { source_chain: { Solana: {} }, position_id: Array.from(id), source_asset: asset, decimals: 9, principal: 7_000_000n, rate_bps: 1_000 })], this.oracle);
       const source = corePda("source", position.toBuffer(), u32(0));
       this.send(
         [
@@ -523,7 +523,7 @@ class World {
     const { preview } = await boardingEntry(conn, p.account);
     expect(preview.needsTicket).toBe(true);
     const nonce = await readNextTicket(p.account, conn);
-    const open = openTicketIx({ payer: this.relayer.publicKey, authority: p.key, seatSigner: p.seat.publicKey, owner: p.account, nonce, kind: "entry", game: RAILCAR_PROGRAM_ID, target: 500n, lines: preview.ticketLines, targetTag: await joinTargetTag(car), sponsored: true });
+    const open = openTicketIx({ payer: this.relayer.publicKey, authority: p.key, seatSigner: p.seat.publicKey, owner: p.account, nonce, kind: "entry", game: RAILCAR_PROGRAM_ID, target: 100n, lines: preview.ticketLines, targetTag: await joinTargetTag(car), sponsored: true });
     this.send(sponsoredInstructions({ cu: 400_000, grows: [], ixs: [open], assignment: null }), this.relayer, [p.kp, p.seat]);
     const address = ticketPda(p.account, nonce);
     for (let i = 0; i < 20; i++) {
@@ -1124,16 +1124,17 @@ describe.skipIf(!BUILT)("a Railcar ride in LiteSVM, sent with the app's builders
   it("riders whose entries need an Entry Ticket, the car's opener among them, sign once each: open_ticket", { timeout: 180_000 }, async () => {
     const r = await rideCar(
       5,
-      drawWhere((x) => x.crashMs >= 101_000),
+      drawWhere((x) => x.crashMs >= 30_000),
       [
-        [ANA, 25],
-        [CY, 95],
-        [BEN, 97],
-        [DEE, 99],
+        [ANA, 8],
+        [CY, 27],
+        [BEN, 28],
+        [DEE, 29],
       ],
       { ticketRiders: [0, 2] },
     );
-    expect(r.deltas).toEqual([350n, 630n, 578n, 813n, 0n]);
+    // the worked example's payouts: an Entry Ticket changes how a rider stages the entry, not what the ride pays
+    expect(r.deltas).toEqual([0n, 142n, 125n, 203n, 0n]);
     expect(r.walletSigs).toEqual({ boarding: 5 });
     expect(r.history.replay.differences).toEqual([]);
   });
