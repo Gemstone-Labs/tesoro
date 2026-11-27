@@ -26,6 +26,27 @@ Regression commands: `cargo test -p tesoro_core --lib predeploy_layouts -- --noc
 
 A Railcar upgrade is not done until `pnpm --filter @tesoro/keeper exec tsx scripts/railcar-setup.ts --check` passes (exit 0, every setup step done). tesoro_core lists a Game by the deploy slot and hash of the build it approved, so every upgrade leaves `list-game` to do until the admin re-lists the new build (`railcar-setup.ts --send`, the founder's word on devnet); the upgrades of 2026-11-11 and 2026-11-24 skipped it and Railcar earned no Points, sponsored nothing and took no Backing for 13 days (ticket 38). The check sends nothing; a nonzero exit names the steps left.
 
+## Seat keys 14: the seat key alone spends a bound Entry Ticket (2026-11-27)
+
+The founder approved the window on 2026-11-27 (seat-keys ticket 14). Railcar and tesoro_core. A Ticket names its target Match (`target_tag`), and the seat key alone opens, joins, boards and opens a car with a complete Ticket bound to that Match; a Ticket with tag 0 still needs the wallet. No account size changes.
+
+| Step | Value |
+|---|---|
+| Build | `sk/14-on-int-27-11-2026` 52ca8d5d (int 2aaa0c8b + ticket 14; full VPS check, `--throwaway-keys` build); `railcar.so` 927,424 B, sha256 7f448664…; `tesoro_core.so` 3,519,024 B, sha256 61ce05d9… |
+| App first | main 6b0037ec: `open_ticket` sends a zero `target_tag` (production deploy and CI green before any upgrade) |
+| Precheck | `next_car` 20, boarding Match `GQthziyY…` gone, both Tables over with next cars 20 and 21 not opened; setup check passed |
+| Deployer | 17.2318 SOL, plus 1.5 SOL borrowed from `bridge-demo-owner` (`CyxB2TNx…`); the core buffer costs 17.88 SOL; 18.7098 SOL after both upgrades |
+| Keeper | stopped before the Railcar upgrade, about three minutes |
+| Railcar upgrade | slot 526991022, `64qo5HET…DyLceyZkR`; no extend; dump == build; rollback `~/.cache/tesoro-tmp/deploy-sk14-2026-11-27/rollback-railcar-before-sk14.so` (sha256 d7fddffd…) |
+| Listing | `railcar-setup.ts --check` failed with list-game left, then `list_game` `3DgfT2Aj…yG2tPA`; `--check` passed (14 of 14) |
+| Core upgrade | slot 526991346, `2mhmMNEa…PyX1at9V`; no extend; dump == build; rollback `rollback-tesoro_core-before-sk14.so` in the same folder (sha256 4c7965c2…, the 2026-11-08 program) |
+| Keeper | VPS checkout d6f58651 to main 6b0037ec, 600 tests, restarted, healthz ok, no instruction error in the first six passes; `railcar-history-sidecar` active |
+| Staging | origin/staging 1976b174 (tree == 52ca8d5d), alias tesoro-staging.vercel.app; `/play/railcar`, `/matches`, `/backing`, `/play` 200 |
+
+Not verified at the time of writing: the five devnet checks on the ticket (an entry of more than 16 lines costs one wallet signature; a Railcar opener and a rider with a Ticket; the refusals and the tag-0 fallback). They need a wallet. The loan is repaid after they pass, because a core rollback needs the same buffer.
+
+Rollback: core first from its rollback file, then Railcar from its own, `list_game` again, restart the keeper, put staging back on a tree equal to 2aaa0c8b. A Ticket opened with a tag under the new core is safe under the old one.
+
 ## Railcar upgrade: Table reuse after receipt cleanup (2026-11-24, second)
 
 The founder approved it on 2026-11-24 (ticket 39). Railcar only. A Table whose last ride is over takes its next car once core has that car's receipt, or once the next car departed (base time) at or after the last car's absolute deadline, recorded in `Table.deadline_abs` (from the reserved bytes; nothing else moves). Tables that predate the field fall back to `over_at` + 13 d 23 h. Before this, a Table idle 14 days after its last car was stuck, because core closes receipts after 14 days (devnet Table 1, car 15).
