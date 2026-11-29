@@ -53,7 +53,7 @@ dialog.htp-sheet { max-width: 520px; }
 .htp-tab {
   --slant: 16px; --line: 1.5px; --corner: 0px;
   position: absolute; z-index: 3; top: 0; right: 0; isolation: isolate;
-  display: inline-flex; align-items: center; gap: 8px; min-height: 38px; padding: 0 14px 0 calc(var(--slant) + 12px);
+  display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 14px 0 calc(var(--slant) + 12px);
   background: rgba(236, 240, 242, 0.5); border: 0; color: var(--fg); font-size: var(--fs-14); font-weight: 700; cursor: pointer;
   clip-path: polygon(0 0, calc(100% - var(--corner)) 0, 100% var(--corner), 100% 100%, var(--slant) 100%);
 }
