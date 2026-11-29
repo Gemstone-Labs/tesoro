@@ -76,6 +76,9 @@ dialog.sheet.lb-info-sheet { width: min(840px, calc(100vw - 32px)); max-width: 8
 .lb-band-chest { position: relative; width: 64px; height: 64px; object-fit: contain; filter: drop-shadow(0 4px 14px rgba(214, 140, 28, 0.35)); }
 .lb-band-pool { display: grid; gap: 2px; min-width: 0; }
 .lb-band-fig { font-size: clamp(40px, 12vw, 64px); font-weight: 800; line-height: 0.9; letter-spacing: -0.03em; }
+/* on a phone the Pool shows in the top bar's short form (12.7K), so it never reaches the Season block */
+.lb-fig-short { display: none; }
+@media (max-width: 639px) { .lb-fig-full { display: none; } .lb-fig-short { display: inline; } }
 .lb-band-pool .gema-usd { font-size: var(--fs-14); }
 .lb-band-season { margin-left: auto; display: grid; gap: 3px; justify-items: end; padding-left: 12px; border-left: 1px solid var(--line-2); }
 .lb-band-season b { font-family: var(--f-display); font-size: var(--fs-18); font-weight: 800; text-transform: uppercase; line-height: 1; }

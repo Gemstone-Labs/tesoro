@@ -10,13 +10,11 @@ import { accountKeyOf } from "@/lib/chain/account-key";
 import { ordinal, pts, seasonStanding } from "@/lib/chain/leaderboard-view";
 import { useLeaderboard } from "@/lib/chain/useLeaderboard";
 import { usePool } from "@/lib/chain/usePool";
-import { fmtGemas } from "@/lib/format";
+import { compact, fmtGemas } from "@/lib/format";
 import "./season-plate.css";
 
 const POP_MS = 1600;
 const PRIZE = "Season prize: the top 10 Players share it every Monday";
-const compact = (n: number) => (n < 10_000 ? fmtGemas(n) : SHORT.format(n));
-const SHORT = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
 const SHARD = "-2.5,-4 2.5,-4 4,-2.5 4,2.5 2.5,4 -2.5,4 -4,2.5 -4,-2.5";
 
 // Drawn front-on like the Gema mark: an outer cut, a lighter table inset, cut lines joining their corners.

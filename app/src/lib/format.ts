@@ -6,6 +6,10 @@ export function fmtGemas(n: number): string {
   return Math.round(n).toLocaleString("en-US");
 }
 
+const SHORT = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
+/** The Pool in a narrow space: full below 10,000, then 12.7K, 1.3M. */
+export const compact = (n: number) => (n < 10_000 ? fmtGemas(n) : SHORT.format(n));
+
 /** "100, 500 or 1,000": entry sizes as prose. */
 export function fmtEntryList(sizes: readonly number[]): string {
   return orList(sizes.map((n) => fmtGemas(n)));
