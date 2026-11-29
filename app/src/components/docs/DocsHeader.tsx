@@ -74,7 +74,7 @@ export function DocsHeader() {
         <Link href="/docs" className="docs-badge mono">
           Docs
         </Link>
-        <div className="docs-search">
+        <label className="docs-search">
           <Search aria-hidden />
           <input
             ref={input}
@@ -113,7 +113,7 @@ export function DocsHeader() {
               )}
             </ul>
           )}
-        </div>
+        </label>
         <button type="button" className="icon-btn cut" onClick={toggleTheme} aria-pressed={theme === "light"} aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}>
           {theme === "dark" ? <Sun aria-hidden /> : <Moon aria-hidden />}
         </button>
