@@ -32,5 +32,25 @@
       "screens-wallet--with-positions"
     ]
   },
-  "clock": "2026-11-27T12:00:00Z"
+  "clock": "2026-11-27T12:00:00Z",
+  "allow": [
+    {
+      "rule": "tap-target",
+      "screen": "^(screens-match-vanguard-clock-and-endings|screens-vanguard-resilience)--",
+      "match": "button\\.vg-piece",
+      "why": "Vanguard squares are 35 px, so neighbouring pieces are closer than 44 px and cannot each take a 44 px tap."
+    },
+    {
+      "rule": "tap-target",
+      "screen": "^screens-review--flags-",
+      "match": "^a \"#\\d+\"",
+      "why": "The Match ids are a run-in list wrapped on 18 px lines, so a 44 px tap area would overlap its neighbours."
+    },
+    {
+      "rule": "tap-target",
+      "screen": "^screens-help--",
+      "match": "^a\\.help-chip",
+      "why": "Ailton chose to keep the topic chips 24 px tall; rows are 8 px apart, so each takes a 32 px tap (29-11-2026)."
+    }
+  ]
 }
