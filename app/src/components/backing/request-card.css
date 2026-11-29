@@ -19,6 +19,9 @@
 .rq-body { display: flex; flex-direction: column; gap: 14px; padding: 2px 20px 20px; }
 .rq-body > strong { overflow: hidden; font-size: var(--fs-20); text-align: center; white-space: nowrap; text-overflow: ellipsis; }
 .rq-body > strong a { color: var(--fg); }
+/* the name is cut off with an ellipsis, which would clip a pseudo-element: the tap area is padding that an equal negative margin cancels */
+.rq-body > strong { position: relative; z-index: 3; padding-block: 9px; margin-block: -9px; }
+.rq-body > strong a { padding-block: 9px; }
 .rq-stats { display: grid; grid-template-columns: 1.3fr 1fr 1fr; margin: 0; text-align: center; }
 .rq-stats div { display: grid; gap: 2px; }
 .rq-stats div + div { border-left: 1px solid var(--line); }
