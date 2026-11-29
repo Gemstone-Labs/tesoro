@@ -74,7 +74,9 @@
 @media (prefers-reduced-motion: reduce) { .lb-hero-rays, .lb-hero-chest { animation: none; } }
 dialog.sheet.lb-info-sheet { width: min(840px, calc(100vw - 32px)); max-width: 840px; }
 .lb-band-chest { position: relative; width: 64px; height: 64px; object-fit: contain; filter: drop-shadow(0 4px 14px rgba(214, 140, 28, 0.35)); }
-.lb-band-pool { display: grid; gap: 2px; min-width: 0; }
+/* the figure keeps its full width; when the Season block does not fit beside it, it drops below */
+.lb-band-main { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.lb-band-pool { flex: none; display: grid; gap: 2px; min-width: 0; }
 .lb-band-fig { font-size: clamp(40px, 12vw, 64px); font-weight: 800; line-height: 0.9; letter-spacing: -0.03em; }
 .lb-band-pool .gema-usd { font-size: var(--fs-14); }
 .lb-band-season { margin-left: auto; display: grid; gap: 3px; justify-items: end; padding-left: 12px; border-left: 1px solid var(--line-2); }
@@ -84,6 +86,7 @@ dialog.sheet.lb-info-sheet { width: min(840px, calc(100vw - 32px)); max-width: 8
 .lb-info-btn svg { width: 20px; height: 20px; }
 .lb-info-btn:hover { color: var(--fg); }
 @media (max-width: 359px) {
+  .lb-band-main { display: contents; }
   .lb-band { display: grid; grid-template-columns: 48px minmax(0, 1fr) 44px; gap: 6px 8px; }
   .lb-band-art, .lb-band-chest { width: 48px; height: 48px; }
   .lb-band-art { grid-row: span 2; }
@@ -178,6 +181,7 @@ dialog.sheet.lb-info-sheet { width: min(840px, calc(100vw - 32px)); max-width: 8
 @media (min-width: 1024px) {
   .lb { gap: 20px; }
   .lb-band { min-height: 108px; padding: 14px 12px 14px 20px; gap: 20px; }
+  .lb-band-main { gap: 6px 20px; }
   .lb-band-art, .lb-band-chest { width: 84px; height: 84px; }
   .lb-band-fig { font-size: 76px; }
   .lb-place-avatar { width: 64px; height: 64px; }
