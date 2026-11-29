@@ -7,8 +7,18 @@ export function fmtGemas(n: number): string {
 }
 
 const SHORT = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
-/** The Pool in a narrow space: full below 10,000, then 12.7K, 1.3M. */
-export const compact = (n: number) => (n < 10_000 ? fmtGemas(n) : SHORT.format(n));
+/**
+ * The Pool in a narrow space: full below 10,000, then 12.7K, 1.3M.
+ * `wholeThousands` rounds thousands to a whole number (13K, 127K) so it is at most four characters; millions keep one decimal.
+ */
+export const compact = (n: number, wholeThousands = false) => {
+  if (n < 10_000) return fmtGemas(n);
+  if (wholeThousands && n < 1_000_000) {
+    const k = Math.round(n / 1000);
+    return k < 1000 ? `${k}K` : SHORT.format(1_000_000);
+  }
+  return SHORT.format(n);
+};
 
 /** "100, 500 or 1,000": entry sizes as prose. */
 export function fmtEntryList(sizes: readonly number[]): string {

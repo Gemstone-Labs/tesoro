@@ -24,6 +24,7 @@ import "./leaderboard.css";
 const prize = (pool: number, i: number) => Math.floor((pool * PRIZE_BPS[i]) / 10_000);
 
 const ENTRIES = ENTRY_SIZES;
+const compactWhole = (n: number) => compact(n, true);
 const SHORT = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
 const ord = (n: number) => {
   const t = n % 100;
@@ -194,7 +195,7 @@ function PoolBand({ data, pool, remaining }: { data: LeaderboardView; pool: numb
               <CountUp value={pool} duration={1200} />
             </span>
             <span className="lb-fig-short">
-              <CountUp value={pool} duration={1200} format={compact} />
+              <CountUp value={pool} duration={1200} format={compactWhole} />
             </span>
           </b>
           {pool > 0 && <GemaUsd value={pool} />}
