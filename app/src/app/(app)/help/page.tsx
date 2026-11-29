@@ -38,8 +38,8 @@ export default function HelpPage() {
 
         <nav aria-label="Help topics" className="help-topics">
           {TOPICS.map((t) => (
-            <a key={t.id} href={`#${t.id}`} className="cut chip">
-              {t.title}
+            <a key={t.id} href={`#${t.id}`} className="help-chip">
+              <span className="cut chip">{t.title}</span>
             </a>
           ))}
         </nav>

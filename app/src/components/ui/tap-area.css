@@ -3,14 +3,14 @@
    It cannot go on a `.cut` (its clip-path also clips taps and its ::after is the edge), on an
    `overflow: hidden` box (it clips the area: see `.lb-name`) or on an input (no pseudo-elements). */
 :is(
-  button.tip-btn, button.docs-copy, button.sel-bare,
+  button.tip-btn, button.docs-copy, button.sel-bare, button.vs-switch, button.pa-key,
   a.acc-link:not(.cut, .lb-name), a.pa-all, a.gp-all, a.dx-start-more, a.help-step-link, a.docs-logo, a.lp-logo,
   .lp-footer-links a
 ) {
   position: relative;
 }
 :is(
-  button.tip-btn, button.docs-copy, button.sel-bare,
+  button.tip-btn, button.docs-copy, button.sel-bare, button.vs-switch, button.pa-key,
   a.acc-link:not(.cut, .lb-name), a.pa-all, a.gp-all, a.dx-start-more, a.help-step-link, a.docs-logo, a.lp-logo,
   .lp-footer-links a
 )::after {

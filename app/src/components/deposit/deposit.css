@@ -15,19 +15,22 @@ dialog.sheet.dep-sheet.packs .sheet-head h2 { font-family: var(--f-display); fon
 /* the ⓘ sits small at the label's top right, like a footnote mark */
 .pv-label .tip-btn { width: 14px; height: 14px; margin: -5px -4px 0 1px; }
 .pv-label .tip-btn svg { width: 12px; height: 12px; }
-/* the switch is cut like everything else: an octagon track with an octagon knob */
-.vs-switch {
-  --c: 9px; --edge: var(--edge-2); appearance: none; border: 0; margin: 0; cursor: pointer; flex: none; position: relative; width: 56px; height: 30px; padding: 0;
+/* the switch is cut like everything else: an octagon track with an octagon knob. The button itself is not cut (a clip-path
+   would clip its taps): it carries a 44px tap area (components/ui/tap-area.css) and the track inside it draws the switch. */
+.vs-switch { appearance: none; border: 0; margin: 0; padding: 0; background: none; cursor: pointer; flex: none; display: block; position: relative; width: 56px; height: 30px; }
+.vs-track {
+  --c: 9px; --edge: var(--edge-2); position: relative; display: block; width: 100%; height: 100%;
   background: var(--surface-2); transition: background 0.2s ease;
 }
-.vs-switch > span {
+.vs-track > span {
   position: absolute; top: 4px; left: 4px; width: 22px; height: 22px; background: var(--fg-2);
   clip-path: polygon(30% 0, 70% 0, 100% 30%, 100% 70%, 70% 100%, 30% 100%, 0 70%, 0 30%);
 }
-.vs-switch[aria-checked="true"] { background: var(--em); --edge: transparent; }
-.vs-switch[aria-checked="true"] > span { transform: translateX(26px); background: #fff; }
+.vs-switch[aria-checked="true"] > .vs-track { background: var(--em); --edge: transparent; }
+.vs-switch[aria-checked="true"] > .vs-track > span { transform: translateX(26px); background: #fff; }
 .vs-switch:focus-visible { outline: 0; }
-@media (prefers-reduced-motion: reduce) { .vs-switch, .vs-switch > span { transition: none; } }
+.vs-switch:focus-visible > .vs-track::after { --t: 2px; background: var(--fg); }
+@media (prefers-reduced-motion: reduce) { .vs-track, .vs-track > span { transition: none; } }
 
 /* ack and done draw their own big title: the sheet's one stays for screen readers, the close button floats */
 .dep-sheet.ack .sheet-in, .dep-sheet.done .sheet-in, .dep-sheet.working .sheet-in { position: relative; }

@@ -70,12 +70,14 @@ export function AccountHero({ address, own, visitor, s, games, now, otherNames, 
                   <VerifiedMark suffix={n.suffix} />
                 </span>
               ))}
-              <button type="button" className="cut cut-chip pa-key" title={address} onClick={copyKey}>
-                <span className="mono">
-                  {address.slice(0, 6)}…{address.slice(-4)}
+              <button type="button" className="pa-key" title={address} onClick={copyKey}>
+                <span className="cut cut-chip pa-key-face">
+                  <span className="mono">
+                    {address.slice(0, 6)}…{address.slice(-4)}
+                  </span>
+                  {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
+                  <span className="sr-only">Copy Account key {address}</span>
                 </span>
-                {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
-                <span className="sr-only">Copy Account key {address}</span>
               </button>
               <span className="sr-only" role="status">
                 {copied ? "Account key copied" : ""}
