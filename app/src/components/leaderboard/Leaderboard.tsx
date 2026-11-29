@@ -95,7 +95,6 @@ export function LoadingSkeleton() {
           <span className="lb-band-art">
             <span className="lb-skel-chest" />
           </span>
-          <span className="lb-band-main">
           <span className="lb-band-pool">
             <b className="pool-fig lb-band-fig">
               <SkelText>000</SkelText>
@@ -109,7 +108,6 @@ export function LoadingSkeleton() {
               <SkelText>Season 0</SkelText>
             </b>
             <SkelText className="lb-skel-clock">00d 00h 00m</SkelText>
-          </span>
           </span>
           <span className="lb-info-btn" />
         </div>
@@ -190,7 +188,6 @@ function PoolBand({ data, pool, remaining }: { data: LeaderboardView; pool: numb
           <span className="lb-hero-rays" />
           <Image className="lb-band-chest lb-hero-chest" src={art.poolChestCut} alt="" width={160} height={160} priority />
         </span>
-        <span className="lb-band-main">
         <span className="lb-band-pool">
           <b className="pool-fig lb-band-fig">
             <CountUp value={pool} duration={1200} />
@@ -202,7 +199,6 @@ function PoolBand({ data, pool, remaining }: { data: LeaderboardView; pool: numb
           <span className="mono" aria-live="off" aria-label="Ends in">
             {remaining === null ? "—" : left(remaining)}
           </span>
-        </span>
         </span>
         <button type="button" className="lb-info-btn" aria-haspopup="dialog" aria-label="How the Pool works" onClick={() => setInfo(true)}>
           <Info aria-hidden="true" />
