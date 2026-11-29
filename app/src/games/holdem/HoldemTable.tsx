@@ -365,7 +365,7 @@ export function HoldemTable({ table: t, seat, hole, busy, ended, onAct, onClaim,
                 </div>
                 )}
               </div>
-              <div className="hdx-board" aria-label="Board">
+              <div className="hdx-board" role="group" aria-label="Board">
                 {[0, 1, 2, 3, 4].map((i) => {
                   const f = boardFly(i);
                   const known = board[i] !== undefined && board[i] < 52;

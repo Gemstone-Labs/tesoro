@@ -833,7 +833,7 @@ export function GridScreen(p: GridScreenProps) {
       <div className="tg-bar-l">
         <h1 className="sr-only">{p.title ?? "Trading Duel"}</h1>
         <span className="cut cut-chip tg-asset">{asset} / USD</span>
-        <span className={`tg-feed${p.stale ? " stale" : ""}`} aria-label={p.stale ? "Price delayed" : "Live price"} title={p.stale ? "Price delayed" : "Live price"} />
+        <span className={`tg-feed${p.stale ? " stale" : ""}`} role="img" aria-label={p.stale ? "Price delayed" : "Live price"} title={p.stale ? "Price delayed" : "Live price"} />
         {p.practice && <span className="cut cut-chip game-tag">Practice</span>}
       </div>
       <div className="tg-bar-r">
