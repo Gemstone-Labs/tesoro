@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { Keypair, PublicKey, Transaction, type TransactionInstruction } from "@solana/web3.js";
+import { ComputeBudgetInstruction, ComputeBudgetProgram, Keypair, PublicKey, Transaction, type TransactionInstruction } from "@solana/web3.js";
 import coreIdl from "./idl/tesoro_core.json";
 import holdemIdl from "./idl/holdem.json";
 import duelIdl from "./idl/trading_duel.json";
@@ -57,7 +57,7 @@ function sizeOf(ixs: TransactionInstruction[], payer: PublicKey): number {
 
 describe("begin_match fits one transaction", () => {
   for (const g of games()) {
-    it(`${g.name}: the worst case (every receipt, the ending group) is under ${PACKET} bytes, and the cap is what fits`, async () => {
+    it(`${g.name}: the worst case (every receipt, the ending group, the compute budget) is under ${PACKET} bytes, and the cap is what fits`, async () => {
       const { chain, sent } = g.make();
       const player = holdemSigner(Keypair.generate());
       const begin = (chain as { beginMatch: Begin }).beginMatch.bind(chain) as unknown as (p: unknown, a: unknown, t?: unknown) => Promise<unknown>;
@@ -71,10 +71,15 @@ describe("begin_match fits one transaction", () => {
       await begin(player, assignment(), table);
       const worst = sizeOf(sent[1], player.publicKey);
 
-      expect(worst).toBe(bare + PER_RECEIPT * MAX_BEGIN_RECEIPTS);
+      // The nine-receipt start carries its compute-budget instruction, and that is the transaction measured.
+      const [budget] = sent[1];
+      expect(budget.programId.equals(ComputeBudgetProgram.programId)).toBe(true);
+      expect(ComputeBudgetInstruction.decodeSetComputeUnitLimit(budget).units).toBe(1_400_000);
+      const overhead = sizeOf([budget, ...sent[0]], player.publicKey) - bare;
+      expect(worst).toBe(bare + overhead + PER_RECEIPT * MAX_BEGIN_RECEIPTS);
       expect(worst).toBeLessThanOrEqual(PACKET);
       // How many receipts would fit, derived from this Game's own transaction: the cap must not exceed it.
-      const fits = Math.floor((PACKET - bare) / PER_RECEIPT);
+      const fits = Math.floor((PACKET - bare - overhead) / PER_RECEIPT);
       expect(MAX_BEGIN_RECEIPTS).toBeLessThanOrEqual(fits);
       console.log(`${g.name}: begin ${bare} B bare, ${worst} B with ${MAX_BEGIN_RECEIPTS} receipts, room for ${fits} receipts`);
     });

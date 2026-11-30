@@ -36,7 +36,7 @@ import {
 } from "../holdem/chain";
 import { decodeArmy, decodeBattle, type ArmyAccount, type Battle } from "./decode";
 import { gameAccounts } from "../../lib/chain/game-record";
-import { beginSettled, receiptMetas } from "../../lib/chain/table-clean";
+import { beginInstructions, beginSettled } from "../../lib/chain/table-clean";
 
 export { keypairSigner, tesoroAccountPda, type PlayerSigner };
 
@@ -627,9 +627,8 @@ export class VanguardChain {
     const ix = await this.program.methods
       .beginMatch()
       .accountsPartial({ assignment: a.address, tesoroMatch: a.tesoroMatch, ending: await this.concludingAccounts(payer.publicKey, a) } as any)
-      .remainingAccounts(table ? receiptMetas(beginSettled(table)) : [])
       .instruction();
-    return this.sendTee("begin_match", [ix], payer);
+    return this.sendTee("begin_match", beginInstructions(ix, table ? beginSettled(table) : []), payer);
   }
 
   /** Rollup, permissionless. Hands each seat to its Player (the seat becomes readable by that Player only). */

@@ -84,8 +84,8 @@ const JOIN_SEAT_AT = (coreIdl as unknown as { instructions: { name: string; acco
 
 /** One rent top-up build per Account in this window: longer than a built message lives, so two cannot both land. */
 const TOPUP_WINDOW_MS = 15 * 60_000;
-/** Compute budget `assign_match` adds to a join (measured 28k to 36k CU). */
-const ASSIGN_CU = 40_000;
+/** Compute budget of `assign_match`, alone or added to a join. Its cost varies with the Match's address (one measured 48,916 CU). */
+const ASSIGN_CU = 80_000;
 
 export interface ChainReads extends CompletionChain, Partial<ClosureReads> {
   balance(key: PublicKey): Promise<bigint>;
@@ -956,7 +956,11 @@ export class Sponsor {
       // Setup transactions hand back a quota or a grant on failure, so they wait for the failure to be final.
       signature = await this.d.chain.send(tx.serialize(), { failFast: !meta.onboard && !meta.ataGrant });
     } catch (e) {
-      if (meta.assign && e instanceof ChainTransactionFailed && e.beforeBroadcast) await this.d.assigner?.release(meta.assign).catch(() => undefined);
+      if (meta.assign && e instanceof ChainTransactionFailed && e.beforeBroadcast) {
+        // Nothing was broadcast, so there is no signature to look the failure up by.
+        console.error("[sponsor] assignment simulation rejected", { matchId: meta.assign.claim?.matchKey, operation: meta.admission ? "join_match+assign_match" : "assign_match", error: e.message });
+        await this.d.assigner?.release(meta.assign).catch(() => undefined);
+      }
       await recordFailure(this.d.store, meta.player, now);
       if (e instanceof ChainTransactionFailed && e.beforeBroadcast && fresh) {
         if (input) await this.d.store.finishCompletion(input.signature, false, true);
