@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { Keypair, TransactionInstruction } from "@solana/web3.js";
+import coreIdl from "./idl/tesoro_core.json";
 import { CHUNK_CU_TARGET, COMPUTE_EXHAUSTED, sizeByCompute, unitsOf } from "./settle-plan";
 
+const CORE = coreIdl.address;
 const ix = new TransactionInstruction({ programId: Keypair.generate().publicKey, keys: [], data: Buffer.alloc(0) });
 
 /** A chunk whose compute is `base` to load plus `perStep` a step (the shape the LiteSVM measurements show). */
@@ -62,8 +64,19 @@ describe("a simulation that runs out of compute", () => {
 
   it("is recognised when the meter runs out inside the program, which fails as ProgramFailedToComplete", () => {
     // As a Railcar chunk on tesoro_core reports it with too small a limit (LiteSVM, deployed program).
-    const logs = ["Program log: Instruction: ManySeatChunk", "Program X consumed 59850 of 59850 compute units", "Program X failed: exceeded CUs meter at BPF instruction"];
+    const logs = ["Program log: Instruction: ManySeatChunk", `Program ${CORE} consumed 59850 of 59850 compute units`, `Program ${CORE} failed: exceeded CUs meter at BPF instruction`];
     expect(unitsOf({ err: { InstructionError: [1, "ProgramFailedToComplete"] }, logs })).toBe(COMPUTE_EXHAUSTED);
+  });
+
+  it("is not assumed when a program's own log merely says the phrase", () => {
+    for (const line of ["Program log: exceeded CUs meter", `Program log: Program ${CORE} failed: exceeded CUs meter at BPF instruction`, `Program ${CORE} failed: custom program error: exceeded CUs meter`])
+      expect(unitsOf({ err: { InstructionError: [1, "ProgramFailedToComplete"] }, logs: [line, `Program ${CORE} failed: SBF program panicked`] }), line).toBeNull();
+  });
+
+  it("recognises the runtime's compute-budget failure from an inner program", () => {
+    const logs = [`Program ${CORE} failed: Computational budget exceeded`];
+    expect(unitsOf({ err: { InstructionError: [0, "ProgramFailedToComplete"] }, logs })).toBe(COMPUTE_EXHAUSTED);
+    expect(unitsOf({ err: { InstructionError: [0, "ProgramFailedToComplete"] }, logs: [`Program log: ${logs[0]}`] })).toBeNull();
   });
 
   it("is not assumed for any other failure", () => {

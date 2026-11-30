@@ -607,10 +607,13 @@ export async function sizeByCompute<P extends { ix: TransactionInstruction; step
 export type ComputeMeasure = number | typeof COMPUTE_EXHAUSTED | null;
 export const COMPUTE_EXHAUSTED = "compute-exhausted";
 
+/** The runtime's own failure line. A program's log lines start "Program log:" or "Program data:", so they never match. */
+const METER_EXHAUSTED = /^Program [1-9A-HJ-NP-Za-km-z]{32,44} failed: (?:exceeded CUs meter at BPF instruction|Computational budget exceeded)$/;
+
 /** The runtime names it, or (the meter ran out inside the program) fails it as ProgramFailedToComplete and says so in the logs. */
 function ranOutOfCompute(res: { err: unknown; logs?: string[] | null }): boolean {
   const why = (res.err as { InstructionError?: [number, unknown] } | null)?.InstructionError?.[1];
-  return why === "ComputationalBudgetExceeded" || (why === "ProgramFailedToComplete" && !!res.logs?.some((l) => l.includes("exceeded CUs meter")));
+  return why === "ComputationalBudgetExceeded" || (why === "ProgramFailedToComplete" && !!res.logs?.some((l) => METER_EXHAUSTED.test(l)));
 }
 
 /** Reads a simulation. Any other failure is unknown: a chunk that fails early uses little and must not look small. */

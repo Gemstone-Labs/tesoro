@@ -43,7 +43,7 @@ import nacl from "tweetnacl";
 import { gameAccounts } from "../../lib/chain/game-record";
 import { MAGICBLOCK } from "../../lib/cluster-settings";
 import { baseRpc } from "../../lib/chain/rpc-config";
-import { beginInstructions, beginSettled } from "../../lib/chain/table-clean";
+import { beginInstructions } from "../../lib/chain/table-clean";
 
 export const HOLDEM_PROGRAM_ID = new PublicKey("CjhY1WkwetHYx56uvqRGGA3XuyShXrALSZkB3GjVusbE");
 export const TESORO_CORE_PROGRAM_ID = TESORO_CORE;
@@ -657,7 +657,7 @@ export class HoldemChain {
       .beginMatch()
       .accountsPartial({ assignment: a.address, tesoroMatch: a.tesoroMatch, ending: this.concludingAccounts(payer.publicKey, a) } as any)
       .instruction();
-    return this.sendTee("begin_match", beginInstructions(ix, table ? beginSettled(table) : []), payer);
+    return this.sendTee("begin_match", beginInstructions(ix, table), payer);
   }
 
   /** Rollup, permissionless. Hands each seat to its Player (the seat becomes readable by that Player only). */

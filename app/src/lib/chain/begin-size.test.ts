@@ -85,6 +85,29 @@ describe("begin_match fits one transaction", () => {
     });
   }
 
+  for (const g of games()) {
+    it(`${g.name}: the ring's fullness picks the compute limit, not how many receipts it names`, async () => {
+      const { chain, sent } = g.make();
+      const player = holdemSigner(Keypair.generate());
+      const begin = (chain as { beginMatch: Begin }).beginMatch.bind(chain) as unknown as (p: unknown, a: unknown, t: unknown) => Promise<unknown>;
+      const budgeted = (ixs: TransactionInstruction[]) => ixs.filter((ix) => ix.programId.equals(ComputeBudgetProgram.programId)).map((ix) => ComputeBudgetInstruction.decodeSetComputeUnitLimit(ix).units);
+
+      // Full, but every slot and the table name one Match: one receipt, and the program still scans every slot.
+      const full = worstTable();
+      full.ring = full.ring.map((s) => ({ ...s, tesoroMatch: full.tesoroMatch }));
+      expect(beginSettled(full)).toHaveLength(1);
+      await begin(player, assignment(), full);
+      expect(budgeted(sent[0])).toEqual([1_400_000]);
+
+      // One free slot: no scan, so the default limit.
+      const sparse = worstTable();
+      sparse.ring[7] = { state: 0, tesoroMatch: PublicKey.default };
+      await begin(player, assignment(), sparse);
+      expect(budgeted(sent[1])).toEqual([]);
+      expect(sent[1]).toHaveLength(1);
+    });
+  }
+
   it("the cap is a table's own Match plus one per ring slot", () => {
     expect(MAX_BEGIN_RECEIPTS).toBe(1 + worstTable().ring.length);
   });

@@ -293,7 +293,7 @@ async function sevenLines() {
     }
     throw new Error("not a match_chunk");
   };
-  const refusal = { err: { InstructionError: [1, "ProgramFailedToComplete"] }, logs: ["Program X failed: exceeded CUs meter at BPF instruction"], unitsConsumed: 399_850 };
+  const refusal = { err: { InstructionError: [1, "ProgramFailedToComplete"] }, logs: [`Program ${PublicKey.default.toBase58()} failed: exceeded CUs meter at BPF instruction`], unitsConsumed: 399_850 };
   const conn = {
     getMultipleAccountsInfo: (keys: PublicKey[]) => reader(accounts).many(keys),
     getLatestBlockhash: async () => ({ blockhash: "11111111111111111111111111111111", lastValidBlockHeight: 10 }),
