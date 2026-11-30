@@ -1,4 +1,5 @@
 @import "./motion.css";
+@import "./tap-area.css";
 
 /* ——— The cut: octagonal clip-path + a 1px edge that follows the chamfer ———
    One corner size per component class. `--edge` colours the outline (default --line). */

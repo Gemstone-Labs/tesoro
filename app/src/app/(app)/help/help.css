@@ -14,8 +14,13 @@
 
 /* ——— Topic jump links ——— */
 .help-topics { display: flex; flex-wrap: wrap; gap: 8px; }
-.help-topics .chip { color: var(--fg); }
-.help-topics .chip:hover { background: var(--raised-2); }
+/* the link is not cut (a clip-path would clip its taps): it takes the row's 8px gap as tap area, 4px each side, and the chip inside draws the look */
+.help-chip { position: relative; display: inline-flex; }
+.help-chip::after { content: ""; position: absolute; inset: -4px 0; }
+.help-chip .chip { color: var(--fg); }
+.help-chip:hover .chip { background: var(--raised-2); }
+.help-chip:focus-visible { outline: 0; }
+.help-chip:focus-visible .chip::after { --t: 2px; background: var(--fg); }
 
 /* ——— Questions: native <details>, one per question ——— */
 .help-qs { display: grid; gap: 8px; }

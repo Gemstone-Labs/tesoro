@@ -491,9 +491,10 @@ export function BlockPuzzleGame({ run, matchPanel, overNote }: { run?: MatchRun;
       aria-label="Block Burst board, 8 by 8"
       onPointerLeave={() => !dragMeta.current && setPreview(null)}
     >
-      {Array.from({ length: 64 }, (_, i) => {
-        const cx = i % SIZE;
-        const cy = Math.floor(i / SIZE);
+      {Array.from({ length: SIZE }, (_, cy) => (
+        <div key={cy} role="row" className="bp-row">
+      {Array.from({ length: SIZE }, (_, cx) => {
+        const i = cy * SIZE + cx;
         const filled = (st.occ >> BigInt(i)) & 1n;
         const isGem = (st.gems >> BigInt(i)) & 1n;
         const color = game.colors[i];
@@ -521,6 +522,8 @@ export function BlockPuzzleGame({ run, matchPanel, overNote }: { run?: MatchRun;
           />
         );
       })}
+        </div>
+      ))}
     </div>
   );
 

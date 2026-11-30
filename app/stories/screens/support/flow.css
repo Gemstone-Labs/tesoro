@@ -57,6 +57,10 @@
   cursor: pointer;
 }
 
+/* a 44px tap area on a phone that does not change how the button looks */
+.sbf-btn { position: relative; }
+.sbf-btn::after { content: ""; position: absolute; left: 50%; top: 50%; width: max(100%, 44px); height: max(100%, 44px); transform: translate(-50%, -50%); }
+
 .sbf-btn:hover:not(:disabled) {
   background: rgb(255 255 255 / 0.16);
 }

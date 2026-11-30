@@ -1,0 +1,20 @@
+/* Small controls and links that must take taps on at least 44x44 px on a phone without looking bigger.
+   A pseudo-element centred on the control is the tap area: it paints nothing and moves nothing.
+   It cannot go on a `.cut` (its clip-path also clips taps and its ::after is the edge), on an
+   `overflow: hidden` box (it clips the area: see `.lb-name`) or on an input (no pseudo-elements). */
+:is(
+  button.tip-btn, button.docs-copy, button.sel-bare, button.vs-switch, button.pa-key,
+  a.acc-link:not(.cut, .lb-name), a.pa-all, a.gp-all, a.dx-start-more, a.help-step-link, a.docs-logo, a.lp-logo,
+  .lp-footer-links a
+) {
+  position: relative;
+}
+:is(
+  button.tip-btn, button.docs-copy, button.sel-bare, button.vs-switch, button.pa-key,
+  a.acc-link:not(.cut, .lb-name), a.pa-all, a.gp-all, a.dx-start-more, a.help-step-link, a.docs-logo, a.lp-logo,
+  .lp-footer-links a
+)::after {
+  content: ""; position: absolute; left: 50%; top: 50%; width: max(100%, 44px); height: max(100%, 44px); transform: translate(-50%, -50%);
+}
+/* a Player name is cut off with an ellipsis, so its tap area is padding that an equal negative margin cancels */
+a.acc-link.lb-name { padding-block: 13px; margin-block: -13px; }

@@ -75,28 +75,30 @@ export function DocsHeader() {
           Docs
         </Link>
         <div className="docs-search">
-          <Search aria-hidden />
-          <input
-            ref={input}
-            type="search"
-            value={q}
-            placeholder="Search docs"
-            aria-label="Search the docs"
-            onChange={(e) => {
-              setQ(e.target.value);
-              setOpen(true);
-            }}
-            onFocus={() => setOpen(true)}
-            onBlur={() => setTimeout(() => setOpen(false), 120)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && results[0]) go(results[0].href);
-              if (e.key === "Escape") {
-                setQ("");
-                e.currentTarget.blur();
-              }
-            }}
-          />
-          <kbd aria-hidden>/</kbd>
+          <label className="docs-search-field">
+            <Search aria-hidden />
+            <input
+              ref={input}
+              type="search"
+              value={q}
+              placeholder="Search docs"
+              aria-label="Search the docs"
+              onChange={(e) => {
+                setQ(e.target.value);
+                setOpen(true);
+              }}
+              onFocus={() => setOpen(true)}
+              onBlur={() => setTimeout(() => setOpen(false), 120)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && results[0]) go(results[0].href);
+                if (e.key === "Escape") {
+                  setQ("");
+                  e.currentTarget.blur();
+                }
+              }}
+            />
+            <kbd aria-hidden>/</kbd>
+          </label>
           {open && q.trim() && (
             <ul className="docs-results cut cut-card" role="listbox">
               {results.length ? (

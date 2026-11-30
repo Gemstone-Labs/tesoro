@@ -25,9 +25,13 @@
 .pa-who { display: grid; gap: 8px; min-width: 0; }
 .pa-who .page-title { font-size: clamp(34px, 8vw, 44px); line-height: 0.95; white-space: nowrap; text-transform: none; overflow: hidden; text-overflow: ellipsis; }
 .pa-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; font-size: var(--fs-15); color: var(--fg-2); }
-.pa-key { display: inline-flex; align-items: center; gap: 8px; padding: 5px 10px; border: 0; background: rgba(9, 13, 15, 0.7); --edge: var(--edge-2); color: var(--fg-2); font-size: var(--fs-13); cursor: pointer; }
-.pa-key:hover { color: var(--fg); background: var(--raised-2); }
-.pa-key svg { width: 14px; height: 14px; }
+/* the button is not cut (a clip-path would clip its taps): it carries a 44px tap area (components/ui/tap-area.css), the face inside draws the chip */
+.pa-key { appearance: none; border: 0; margin: 0; padding: 0; background: none; font: inherit; color: inherit; cursor: pointer; display: inline-flex; position: relative; }
+.pa-key-face { display: inline-flex; align-items: center; gap: 8px; padding: 5px 10px; border: 0; background: rgba(9, 13, 15, 0.7); --edge: var(--edge-2); color: var(--fg-2); font-size: var(--fs-13); }
+.pa-key:hover .pa-key-face { color: var(--fg); background: var(--raised-2); }
+.pa-key:focus-visible { outline: 0; }
+.pa-key:focus-visible .pa-key-face::after { --t: 2px; background: var(--fg); }
+.pa-key-face svg { width: 14px; height: 14px; }
 
 .pa-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 0 16px; }
 .pa-actions > .btn, .pa-actions .af > .btn { min-height: 48px; width: 100%; justify-content: center; }
@@ -80,7 +84,7 @@
 .pa-gm { position: relative; }
 .pa-gm-btn {
   --c: var(--cut-chip); --edge: var(--edge-2);
-  appearance: none; border: 0; margin: 0; cursor: pointer; display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 10px 0 12px;
+  appearance: none; border: 0; margin: 0; cursor: pointer; display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 10px 0 12px;
   background: var(--surface-2); font: inherit; font-size: var(--fs-14); font-weight: 700; color: var(--fg);
 }
 .pa-gm-btn svg { color: var(--fg-2); transition: transform 0.2s ease; }

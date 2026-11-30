@@ -83,7 +83,7 @@ html.lenis, html.lenis body { height: auto; }
 .lp-strip { position: absolute; z-index: 40; inset: 76px 0 auto 0; pointer-events: none; }
 .lp-strip > * { pointer-events: auto; }
 @media (max-width: 767px) { .lp-strip { top: 68px; } }
-.lp-launch { min-height: 40px; padding: 8px 16px; }
+.lp-launch { min-height: 44px; padding: 8px 16px; }
 :root:not([data-theme="light"]) .lp-nav[data-scrolled="false"] {
   --fg: #eaefec; --fg-2: rgba(234, 239, 236, 0.78); --line-2: rgba(234, 239, 236, 0.22);
   --facet: linear-gradient(160deg, #63f7d3 0%, #33e3b4 46%, #1fd3a2 46.5%, #0cbc8c 100%); --em-ink: #03201a;

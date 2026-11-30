@@ -63,9 +63,9 @@ a.game-tile:not([aria-disabled="true"]):active {
   100% { transform: scale(1); }
 }
 
-.vs-switch > span { transition: transform 240ms cubic-bezier(0.2, 1.35, 0.4, 1); }
-.vs-switch:not(:disabled, [aria-disabled="true"]):active > span { transform: scaleX(1.12) scaleY(0.88); }
-.vs-switch[aria-checked="true"]:not(:disabled, [aria-disabled="true"]):active > span { transform: translateX(26px) scaleX(1.12) scaleY(0.88); }
+.vs-track > span { transition: transform 240ms cubic-bezier(0.2, 1.35, 0.4, 1); }
+.vs-switch:not(:disabled, [aria-disabled="true"]):active > .vs-track > span { transform: scaleX(1.12) scaleY(0.88); }
+.vs-switch[aria-checked="true"]:not(:disabled, [aria-disabled="true"]):active > .vs-track > span { transform: translateX(26px) scaleX(1.12) scaleY(0.88); }
 
 .gmenu-list { animation: micro-menu-in 180ms cubic-bezier(0.2, 0.8, 0.2, 1); }
 @keyframes micro-menu-in { from { opacity: 0; transform: translateY(6px) scale(0.98); } to { opacity: 1; transform: none; } }
@@ -79,8 +79,8 @@ a.game-tile:not([aria-disabled="true"]):active {
   .bottom-nav .nav-icon, .bottom-nav .nav-icon > svg, .bottom-nav a::before, .bottom-nav .nav-badge,
   .gmenu-list, dialog.sheet, dialog.bk-drawer { transform: none !important; }
   /* Keep the knob's checked position, but never squash it. */
-  .vs-switch[aria-checked="false"] > span { transform: none !important; }
-  .vs-switch[aria-checked="true"] > span { transform: translateX(26px) !important; }
+  .vs-switch[aria-checked="false"] > .vs-track > span { transform: none !important; }
+  .vs-switch[aria-checked="true"] > .vs-track > span { transform: translateX(26px) !important; }
   .bottom-nav .nav-icon, .bottom-nav .nav-icon > svg, .bottom-nav a::before, .bottom-nav .nav-badge,
   .gmenu-list, dialog.sheet::backdrop, dialog.bk-drawer::backdrop { animation: none !important; transition: none !important; }
 }

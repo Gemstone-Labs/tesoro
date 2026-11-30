@@ -17,13 +17,14 @@ import { useLeaderboard } from "@/lib/chain/useLeaderboard";
 import { usePool } from "@/lib/chain/usePool";
 import { POINTS_DIVISOR, PRIZE_BPS, PRIZE_PLACES } from "@/lib/chain/season";
 import { PAGE_SIZE, PODIUM, pageCount, pageFromParam, pageItems, pageOfRank, pageRows, paramForPage, rankRange } from "@/lib/chain/leaderboard-paging";
-import { fmtGemas } from "@/lib/format";
+import { compact, fmtGemas } from "@/lib/format";
 import "./leaderboard.css";
 
 /** Prize of rank `i` from a pool, floored as in the program. */
 const prize = (pool: number, i: number) => Math.floor((pool * PRIZE_BPS[i]) / 10_000);
 
 const ENTRIES = ENTRY_SIZES;
+const compactWhole = (n: number) => compact(n, true);
 const SHORT = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
 const ord = (n: number) => {
   const t = n % 100;
@@ -189,8 +190,13 @@ function PoolBand({ data, pool, remaining }: { data: LeaderboardView; pool: numb
           <Image className="lb-band-chest lb-hero-chest" src={art.poolChestCut} alt="" width={160} height={160} priority />
         </span>
         <span className="lb-band-pool">
-          <b className="pool-fig lb-band-fig">
-            <CountUp value={pool} duration={1200} />
+          <b className="pool-fig lb-band-fig" role="img" aria-label={`${fmtGemas(pool)} Gemas`}>
+            <span className="lb-fig-full">
+              <CountUp value={pool} duration={1200} />
+            </span>
+            <span className="lb-fig-short">
+              <CountUp value={pool} duration={1200} format={compactWhole} />
+            </span>
           </b>
           {pool > 0 && <GemaUsd value={pool} />}
         </span>
