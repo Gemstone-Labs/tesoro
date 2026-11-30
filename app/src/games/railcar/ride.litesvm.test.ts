@@ -1360,37 +1360,77 @@ describe.skipIf(!BUILT)("a Railcar ride in LiteSVM, sent with the app's builders
     expect(r.history.deltas).toEqual(r.deltas.map((d) => Number(d) - 100));
   });
 
-  it("one step runs out of compute: the sweep throws and sends no chunk, the car keeps its confirmed steps, and a later run pays the rest once", { timeout: 180_000 }, async () => {
-    const c = await rideToImpact(5, drawWhere((x) => x.crashMs >= 30_000), WORKED, { noImpact: true });
+  it.each(["page", "keeper"] as const)("%s: a multi-step chunk that runs out of compute shrinks, one step that runs out throws and sends no chunk, and a later run pays the rest once", { timeout: 180_000 }, async (who) => {
+    // The page finishes a car whose Impact was signalled; the keeper's sweep signals it itself.
+    const c = await rideToImpact(5, drawWhere((x) => x.crashMs >= 30_000), WORKED, { noImpact: who === "keeper" });
     const keeper = Keypair.generate();
     c.w.svm.airdrop(keeper.publicKey, 100n * SOL);
-    c.w.setTime(c.w.now + 15 * 60);
+    if (who === "keeper") c.w.setTime(c.w.now + 15 * 60);
     const run = () => decodeCar(c.match, c.w.get(c.match)!.data).run.steps;
     // The first chunk lands (limited so it cannot take the whole run), then one step no longer fits the limit.
     let limit = 90_000;
-    const env = sweepOn(c.w, c.match, c.carAcct.table, keeper, () => limit);
-    const chunks: number[] = [];
-    const send = env.send;
-    env.send = async (x) => {
-      await send(x);
-      if (x.what === "chunk") {
-        chunks.push(run());
-        limit = 20_000;
-      }
+    let exhausted = 0;
+    const counted = (used: ComputeMeasure) => {
+      if (used === COMPUTE_EXHAUSTED) exhausted++;
+      return used;
     };
+    const chunks: { asked: number; credited: number; exhaustedBefore: number }[] = [];
+    const sentChunk = (ixs: TransactionInstruction[]) => {
+      chunks.push({ asked: ixs.at(-1)!.data[8], credited: run(), exhaustedBefore: exhausted });
+      limit = 20_000;
+    };
+    const sweep = () => {
+      const env = sweepOn(c.w, c.match, c.carAcct.table, keeper, () => limit);
+      return {
+        ...env,
+        simulate: async (ix: TransactionInstruction) => counted(await env.simulate!(ix)),
+        send: async (x: Parameters<SweepEnv["send"]>[0]) => {
+          await env.send(x);
+          if (x.what === "chunk") sentChunk(x.ixs);
+        },
+      };
+    };
+    const page = () =>
+      finishRide({
+        read: c.w.reader(),
+        core: new Program(coreIdl as Idl, { connection: {} } as unknown as AnchorProvider),
+        caller: c.w.relayer.publicKey,
+        carNo: c.carNo,
+        match: c.match,
+        committed: async () => true,
+        fits: (ix) => fits(c.w.relayer.publicKey, [cu(1_400_000), ix]),
+        simulate: async (ix) => counted(c.w.simulate([cu(limit), ix], c.w.relayer.publicKey)),
+        send: async (ixs, step) => {
+          const go = () => c.w.send([cu(step === "chunk" ? limit : 1_400_000), ...ixs], c.w.relayer);
+          if (step === "reveal" || step === "finalize") c.w.onBase(c.carAcct.table, go);
+          else go();
+          if (step === "chunk") sentChunk(ixs);
+        },
+      });
+
     await expect(
       (async () => {
+        if (who === "page") return page();
+        const env = sweep();
         for (let i = 0; i < 6; i++) await rideSweepStep(env);
       })(),
     ).rejects.toThrow(/compute exhausted/);
     expect(chunks).toHaveLength(1);
-    expect(chunks[0]).toBeGreaterThan(0);
-    expect(run()).toBe(chunks[0]);
+    // The planner starts at 7 steps: simulations ran out before a smaller chunk, still of several steps, was sent.
+    expect(chunks[0].exhaustedBefore).toBeGreaterThan(0);
+    expect(chunks[0].asked).toBeGreaterThan(1);
+    expect(chunks[0].asked).toBeLessThan(7);
+    expect(chunks[0].credited).toBeGreaterThan(1);
+    expect(run()).toBe(chunks[0].credited);
     expect(decodeCar(c.match, c.w.get(c.match)!.data).stage).toBe("settling");
-    // As the keeper resumes a car core is settling (`finishCarOf`).
-    await finishCar(sweepOn(c.w, c.match, c.carAcct.table, keeper), null);
+
+    limit = 1_400_000;
+    // The keeper resumes a car core is settling with `finishCar` (`finishCarOf`).
+    if (who === "page") expect((await page()).done).toBe(true);
+    else await finishCar(sweepOn(c.w, c.match, c.carAcct.table, keeper), null);
     expect(c.w.info(c.match)).toBeNull();
     expect(c.riders.map((p, i) => c.w.gemas(p, c.id) - c.before[i])).toEqual([0n, 142n, 125n, 203n, 0n]);
+    expect(c.w.studioFee() - c.studioBefore).toBe(15n);
   });
 
   // ---- the finish as it is really sent: a page through the sponsor, and the keeper's sweep ------------------------------

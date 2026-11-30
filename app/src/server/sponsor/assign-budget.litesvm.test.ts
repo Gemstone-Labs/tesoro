@@ -5,6 +5,7 @@
  *
  * Needs `tesoro_core.so` and the four head-to-head Games in `target/deploy`, or the directory in TESORO_SO_DIR. Skipped
  * when they are missing. The Match, Accounts and table settings are written directly, with only what `assign_match` reads.
+ * The two Vanguard Challenges of 2026-11-30 run again under their devnet public keys.
  */
 import { BN, BorshAccountsCoder, type Idl } from "@coral-xyz/anchor";
 import { ComputeBudgetProgram, Keypair, PublicKey, TransactionMessage, VersionedMessage, VersionedTransaction } from "@solana/web3.js";
@@ -49,7 +50,17 @@ interface Result {
   postAccounts?(): { address: Uint8Array; account(): { data(): Uint8Array } }[];
 }
 
-async function rig({ game, so, idl }: (typeof GAMES)[number]) {
+/** Public keys of devnet Matches that really happened, for `rig` to use in place of its fixed ones. */
+interface History {
+  relayer: string;
+  operator: string;
+  generation: number;
+  epoch: bigint;
+  /** The Match's opener, then its joiner. */
+  wallets: [string, string];
+}
+
+async function rig({ game, so, idl }: (typeof GAMES)[number], history?: History) {
   const lib = await import("litesvm");
   const svm = (new lib.LiteSVM().withSigverify(false) as unknown as { inner: any }).inner;
   const program = GAME_IDS[game];
@@ -59,14 +70,17 @@ async function rig({ game, so, idl }: (typeof GAMES)[number]) {
   const put = (key: PublicKey, owner: PublicKey, data: Uint8Array) =>
     svm.setAccount(key.toBytes(), new lib.Account(100_000_000n, data, owner.toBytes(), false, 0n));
 
-  const relayer = fixed("relayer");
-  const operator = fixed("operator");
+  // Nothing is signed (sigverify is off, and `buildTable` only builds), so a historical public key stands alone.
+  const known = (key: string) => ({ publicKey: new PublicKey(key) }) as Keypair;
+  const relayer = history ? known(history.relayer) : fixed("relayer");
+  const operator = history ? known(history.operator) : fixed("operator");
+  const generation = history?.generation ?? 1;
   for (const k of [relayer, operator]) svm.airdrop(k.publicKey.toBytes(), 100_000_000_000n);
   const config = tableConfigAddress(game);
   const configBump = find(program, Buffer.from(game === "vanguard" ? "tables" : "config"))[1];
-  put(config, program, await new BorshAccountsCoder(idl as Idl).encode("TableConfig", { bump: configBump, operator: operator.publicKey, generation: 1, max_tables: 4 }));
+  put(config, program, await new BorshAccountsCoder(idl as Idl).encode("TableConfig", { bump: configBump, operator: operator.publicKey, generation, max_tables: 4 }));
 
-  const wallets = [fixed("ana"), fixed("ben")];
+  const wallets = history ? history.wallets.map(known) : [fixed("ana"), fixed("ben")];
   const players = wallets.map((w) => accountPda(w.publicKey));
   for (const [i, w] of wallets.entries()) {
     const bump = find(CORE_ID, Buffer.from("account"), w.publicKey.toBuffer())[1];
@@ -75,7 +89,7 @@ async function rig({ game, so, idl }: (typeof GAMES)[number]) {
   const authority = find(program, Buffer.from("authority"))[0];
   const blank = coreCoder.decode("MatchState", MATCH_STATE_FIXTURE) as any;
 
-  /** Writes Match number `n` that Ana opened and Ben joined, and returns its address. */
+  /** Writes Match number `n` that the first wallet opened and the second joined, and returns its address. */
   const joinedMatch = async (n: number) => {
     const nonce = Buffer.alloc(8);
     nonce.writeBigUInt64LE(BigInt(n));
@@ -119,7 +133,7 @@ async function rig({ game, so, idl }: (typeof GAMES)[number]) {
       paused: async () => false,
       alertLowBalance: async () => undefined,
       lowBalance: 0n,
-      assigner: new Assigner({ operator, leases: new MemoryLeaseStore(), tables: async () => [{ generation: 1, index: 0, epoch: 3n }], now: () => NOW }),
+      assigner: new Assigner({ operator, leases: new MemoryLeaseStore(), tables: async () => [{ generation, index: 0, epoch: history?.epoch ?? 3n }], now: () => NOW }),
       now: () => NOW * 1000,
     };
     const built = await new Sponsor(deps).buildTable(wallets[1].publicKey, match);
@@ -134,7 +148,7 @@ async function rig({ game, so, idl }: (typeof GAMES)[number]) {
     return { stored: after ? new PublicKey(after.account().data().slice(9, 41)).toBase58() : null, logs: "" };
   };
 
-  return { buildTable, run };
+  return { players, buildTable, run };
 }
 
 /** The same transaction asking for `units` instead. */
@@ -144,7 +158,37 @@ function withComputeLimit(message: VersionedMessage, units: number) {
   return tx.compileToV0Message();
 }
 
+// Devnet public keys only. Ana and Ben stand for the two Players; Ben opened the second Challenge.
+const ANA = { wallet: "U8uVN7Ci5vsYXQVk24k3AooqdVrx6cciqBmH37WRpKm", account: "CxrTwpBBTzyhAoqDPJo2GkyVLbqCZN7AA1C7z7A1hpUU" };
+const BEN = { wallet: "51Q4WDiFmykT1bfpkemjztvdFwJvopvMgyRbojmc2xyZ", account: "BMqhxpk3Lv7cVf2NxPjjnJCfHRHRd3HjAkvKN65gHtgB" };
+const PLAYTEST = [
+  { entry: 500, opener: ANA, joiner: BEN, n: 1, match: "7RwGMAA2wRcCXRCSvv3SDFf4yJ4MeyYNq1V3xo6QgfqD", assignment: "GQMC6fHCiNoWACRouSpoEdkuPtbEoorX9MxLSF7EyzeW", bump: 251, fitsOld: false },
+  { entry: 1000, opener: BEN, joiner: ANA, n: 1, match: "Fuzj4ZVfqwCV9yTmAs8bPpQPnwCqtqtawyYTJUHKBMvU", assignment: "8qzP9NnMXAsLh7dHhfHtLpD6vSpLPLdDMxExAXFNYkgp", bump: 254, fitsOld: true },
+];
+
 describe.skipIf(!BUILT)("the sponsor's standalone table assignment", () => {
+  it.each(PLAYTEST)("the Vanguard $entry Gema Challenge of 2026-11-30 gets its table (fits 40,000 CU: $fitsOld)", async (m) => {
+    const svm = await rig(GAMES.find((g) => g.game === "vanguard")!, {
+      relayer: "G7zDD6KfwBJfahDxMM94gMcb9eE8ifZCYkMfHhs7cTYP",
+      operator: "CHbSyR6HQ3XYyqNBFBqANmBGsRcB9kVjGWiX92WQK2ms",
+      generation: 2,
+      epoch: 0n,
+      wallets: [m.opener.wallet, m.joiner.wallet],
+    });
+    expect(svm.players.map(String)).toEqual([m.opener.account, m.joiner.account]);
+    const { match, assignment, message } = await svm.buildTable(m.n);
+    expect([match.toBase58(), assignment.toBase58()]).toEqual([m.match, m.assignment]);
+    expect(find(GAME_IDS.vanguard, Buffer.from("assign"), match.toBuffer())[1]).toBe(m.bump);
+    const assign = TransactionMessage.decompile(message).instructions.at(-1)!;
+    expect(assign.keys.slice(2, 5).map((k) => k.pubkey.toBase58())).toEqual([m.match, m.opener.account, m.joiner.account]);
+
+    const got = svm.run(message, assignment);
+    expect(got.stored, got.logs).toBe(m.match);
+    const old = svm.run(withComputeLimit(message, 40_000), assignment);
+    expect(old.stored, old.logs).toBe(m.fitsOld ? m.match : null);
+    if (!m.fitsOld) expect(old.logs).toMatch(/exceeded CUs meter|Computational budget exceeded/i);
+  });
+
   describe.each(GAMES)("$game", (spec) => {
     let svm: Awaited<ReturnType<typeof rig>>;
     beforeAll(async () => {
