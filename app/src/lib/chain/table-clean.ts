@@ -1,4 +1,4 @@
-import { PublicKey } from "@solana/web3.js";
+import { ComputeBudgetProgram, PublicKey, TransactionInstruction } from "@solana/web3.js";
 import { settledPda } from "./basket";
 
 /** `begin_match` cleans the table it starts (keeper diet 09): the receipts it needs are passed as remaining accounts. */
@@ -52,5 +52,19 @@ export function beginSettled(table: { tesoroMatch: PublicKey; ring: readonly Rin
  */
 export const startNote = (tableFinished: boolean): string => (tableFinished ? "Clearing the table, then starting your Match" : "Starting the Match");
 
-/** The remaining accounts of a `begin_match` call. */
-export const receiptMetas = (receipts: readonly PublicKey[]) => receipts.map((pubkey) => ({ pubkey, isSigner: false, isWritable: false }));
+/** The transaction maximum. */
+const BEGIN_SCAN_UNITS = 1_400_000;
+
+/**
+ * What a page sends to start a Match, for every table Game: the `begin_match` instruction with the table's receipts as
+ * its remaining accounts. With more than one, the ring is full: the program derives receipt addresses again for each
+ * slot it checks, which can pass the default 200,000 compute units, so those starts ask for the maximum.
+ */
+export function beginInstructions(begin: TransactionInstruction, receipts: readonly PublicKey[]): TransactionInstruction[] {
+  const withReceipts = new TransactionInstruction({
+    programId: begin.programId,
+    data: begin.data,
+    keys: [...begin.keys, ...receipts.map((pubkey) => ({ pubkey, isSigner: false, isWritable: false }))],
+  });
+  return receipts.length > 1 ? [ComputeBudgetProgram.setComputeUnitLimit({ units: BEGIN_SCAN_UNITS }), withReceipts] : [withReceipts];
+}

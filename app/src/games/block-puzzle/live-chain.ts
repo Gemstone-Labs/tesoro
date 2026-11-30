@@ -34,7 +34,7 @@ import { type PlayerSigner, keypairSigner } from "../holdem/chain";
 import type { BlockPuzzle } from "../../lib/chain/idl/block_puzzle.types";
 import * as engine from "./engine";
 import { watchAccount } from "./table-feed";
-import { beginSettled, receiptMetas } from "../../lib/chain/table-clean";
+import { beginInstructions, beginSettled } from "../../lib/chain/table-clean";
 
 export { keypairSigner, type PlayerSigner };
 
@@ -814,9 +814,8 @@ export class BlockBurstChain {
     const ix = await this.program.methods
       .beginMatch()
       .accountsPartial({ assignment: a.address, tesoroMatch: a.tesoroMatch, ending: this.closeAccounts(payer.publicKey, a) } as any)
-      .remainingAccounts(table ? receiptMetas(beginSettled(table)) : [])
       .instruction();
-    return this.sendTee("begin_match", [ix], payer);
+    return this.sendTee("begin_match", beginInstructions(ix, table ? beginSettled(table) : []), payer);
   }
 
   /** Rollup, permissionless. Hands each Board to its Player (the seat becomes readable by that Player only). */
