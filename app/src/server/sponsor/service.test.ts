@@ -22,13 +22,13 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { unlockStakeIx } from "@/lib/chain/stake";
 import coreIdl from "@/lib/chain/idl/tesoro_core.json";
-import { ChainTransactionFailed } from "./chain-send";
+import { ChainTransactionFailed, sendConfirmed } from "./chain-send";
 import { recoverCompletions } from "./completion";
 import { Assigner, MemoryLeaseStore } from "./assign";
 import { MATCH_STATE_FIXTURE } from "./assign-fixture";
 import { assignMatchIx } from "./assign-ix";
 import { joinMatchIx as joinMatchIxOf } from "@/lib/chain/entry";
-import { ComputeBudgetProgram, TransactionMessage } from "@solana/web3.js";
+import { ComputeBudgetProgram, SendTransactionError, TransactionMessage } from "@solana/web3.js";
 import { GAME_IDS } from "@/lib/chain/games";
 import { POT_AT, STORE_HEADER, TICKET_HEAD, TICKET_VERSION } from "@/lib/chain/pot-store";
 import { stageEntryIx } from "@/lib/chain/ticket";
@@ -875,6 +875,20 @@ describe("the rest of sign-up on the sponsor (ticket 18c)", () => {
   });
 });
 
+/** The chain adapter's own send, on an RPC whose preflight simulation rejects the transaction: nothing is broadcast, so there is no signature. */
+const rejectedByPreflight = (error: string): ChainReads["send"] => (raw) =>
+  sendConfirmed(
+    {
+      sendRawTransaction: async () => {
+        throw new SendTransactionError({ action: "simulate", signature: "", transactionMessage: error, logs: [] });
+      },
+      getSignatureStatuses: async () => {
+        throw new Error("nothing was sent");
+      },
+    },
+    raw,
+  );
+
 describe("join and assign in one transaction", () => {
   const withAssigner = (tables: { generation: number; index: number; epoch: bigint }[] = [{ generation: 1, index: 0, epoch: 3n }]) => {
     const s = setup();
@@ -966,6 +980,38 @@ describe("join and assign in one transaction", () => {
     expect(claims[0][2]).toMatch(/^[1-9A-HJ-NP-Za-km-z]{32,44}-\d+$/);
   });
 
+  /** The compute limit a message asks for. */
+  const requestedUnits = (msg: VersionedMessage) =>
+    msg.compiledInstructions
+      .filter((i) => msg.staticAccountKeys[i.programIdIndex].equals(ComputeBudgetProgram.programId) && i.data[0] === 2)
+      .map((i) => Buffer.from(i.data).readUInt32LE(1))[0];
+
+  it("asks for 80,000 CU more than the join alone, and counts the fee on the budget it asks for", async () => {
+    const lone = withAssigner();
+    lone.s.deps.assigner = undefined;
+    const alone = await lone.s.sponsor.build(lone.s.player.publicKey, wire([await join(lone.s, lone.match)]));
+    const { s, match } = withAssigner();
+    const built = await s.sponsor.build(s.player.publicKey, wire([await join(s, match)]));
+    const msg = VersionedMessage.deserialize(Buffer.from(built.message, "base64"));
+    const units = requestedUnits(msg);
+    expect(units - requestedUnits(VersionedMessage.deserialize(Buffer.from(alone.message, "base64")))).toBe(80_000);
+    // 5,000 lamports a signature, and 1,000 micro-lamports a CU
+    expect(BigInt(JSON.parse(built.meta).fee)).toBe(BigInt(msg.header.numRequiredSignatures * 5_000 + units / 1_000));
+  });
+
+  it("records the Match ID, the operation and the error when the join with its assignment fails the pre-broadcast simulation", async () => {
+    const { s, match } = withAssigner();
+    const error = "Transaction simulation failed: Error processing Instruction 3: Computational budget exceeded";
+    s.deps.chain.send = rejectedByPreflight(error);
+    const built = await s.sponsor.build(s.player.publicKey, wire([await join(s, match)]));
+    const matchId = JSON.parse(built.meta).assign.claim.matchKey;
+    expect(matchId).toMatch(/^[1-9A-HJ-NP-Za-km-z]{32,44}-\d+$/);
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await expect(s.sponsor.submit(playerSigns(built, s.player), built.meta, built.mac)).rejects.toMatchObject({ code: "chain" });
+    expect(logged).toHaveBeenCalledWith("[sponsor] assignment simulation rejected", { matchId, operation: "join_match+assign_match", error });
+    logged.mockRestore();
+  });
+
   describe("Trading Duel", () => {
     const coder = new BorshAccountsCoder(coreIdl as unknown as Idl);
     const duelJoin = async (asset: number) => {
@@ -1010,6 +1056,13 @@ describe("join and assign in one transaction", () => {
       ix.keys[0] = { ...ix.keys[0], pubkey: s.player.publicKey };
       return wire([ix]);
     };
+
+    it("asks for the join's 400,000 CU and the assignment's 80,000", async () => {
+      const { s, match } = withAssigner();
+      poolWith(s, []);
+      const built = await s.sponsor.buildSelfPaid(s.player.publicKey, await selfJoin(s, match));
+      expect(requestedUnits(VersionedTransaction.deserialize(Buffer.from(built.tx, "base64")).message as VersionedMessage)).toBe(480_000);
+    });
 
     it("claims nothing in the pool when it builds the join: the page may never send it", async () => {
       const { s, match } = withAssigner();
@@ -1291,6 +1344,26 @@ describe("seat keys on the sponsor (ticket 10)", () => {
       await s.sponsor.submit(playerSigns(built, s.player), built.meta, built.mac);
       expect(s.sent).toHaveLength(1);
       expect(claims[0]).toMatch(/^block-puzzle\/0\/[1-9A-HJ-NP-Za-km-z]{32,44}-5$/);
+    });
+    it("asks for 80,000 CU and counts the fee on it", async () => {
+      const { s, match } = await joined();
+      const built = await s.sponsor.buildTable(s.player.publicKey, match);
+      const msg = VersionedMessage.deserialize(Buffer.from(built.message, "base64"));
+      expect(Buffer.from(msg.compiledInstructions[0].data)).toEqual(ComputeBudgetProgram.setComputeUnitLimit({ units: 80_000 }).data);
+      // two signatures (relayer and Table operator) and 80 lamports of priority fee, which the relayer pays
+      expect(JSON.parse(built.meta)).toMatchObject({ fee: "10080", cost: "10080" });
+    });
+    it("records the Match ID, the operation and the error when the assignment fails the pre-broadcast simulation", async () => {
+      const { s, match } = await joined();
+      const error = "Transaction simulation failed: Error processing Instruction 2: Computational budget exceeded";
+      s.deps.chain.send = rejectedByPreflight(error);
+      const built = await s.sponsor.buildTable(s.player.publicKey, match);
+      const matchId = JSON.parse(built.meta).assign.claim.matchKey;
+      expect(matchId).toMatch(/^[1-9A-HJ-NP-Za-km-z]{32,44}-5$/);
+      const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      await expect(s.sponsor.submit(playerSigns(built, s.player), built.meta, built.mac)).rejects.toMatchObject({ code: "chain" });
+      expect(logged).toHaveBeenCalledWith("[sponsor] assignment simulation rejected", { matchId, operation: "assign_match", error });
+      logged.mockRestore();
     });
     it("is also open to the wallet, and refuses the other side's key, a stranger and a Match that already has its table", async () => {
       const { s, ana, ben, match } = await joined();
