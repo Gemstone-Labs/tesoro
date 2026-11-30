@@ -9,9 +9,11 @@ import type { PublicKey, TransactionInstruction } from "@solana/web3.js";
 /** Where a Match stands, as far as finishing it cares. */
 export interface Progress {
   stage: "open" | "active" | "settling" | "refunding" | "closed";
-  /** The run's cursor: a chunk that landed moves it, so a step that changed nothing is seen. */
+  /** The run's cursor and step count: a chunk that landed moves them, so a step that changed nothing is seen. */
   phase: number;
   line: number;
+  /** A step that takes only part of a fee cut moves the count and not the cursor. */
+  steps: number;
 }
 
 export type Planned = { kind: "chunk" | "close"; ix: TransactionInstruction } | { kind: "pages"; ixs: TransactionInstruction[] } | { kind: "stalled"; reason: string };
@@ -39,7 +41,7 @@ export interface FinishResult {
   signatures: string[];
 }
 
-const same = (a: Progress, b: Progress | null) => !!b && a.stage === b.stage && a.phase === b.phase && a.line === b.line;
+const same = (a: Progress, b: Progress | null) => !!b && a.stage === b.stage && a.phase === b.phase && a.line === b.line && a.steps === b.steps;
 
 /**
  * Sends the steps that finish `address`, as far as they go. A step that fails because another actor got there first (the

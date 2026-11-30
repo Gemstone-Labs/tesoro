@@ -25,7 +25,7 @@ describe("phases of a run", () => {
 });
 
 describe("sources ahead", () => {
-  const run = (over: Partial<RunFacts>): RunFacts => ({ phases: [], phaseI: 0, lineI: 0, cutLeft: [[0n, 0n, 0n], [0n, 0n, 0n]], ...over });
+  const run = (over: Partial<RunFacts>): RunFacts => ({ phases: [], phaseI: 0, lineI: 0, steps: 0, cutLeft: [[0n, 0n, 0n], [0n, 0n, 0n]], ...over });
 
   it("walks the fee cuts across the lines of the loser's Pot, a partly cut line first", () => {
     // The loser (side 1) owes 12 + 3 of fees; line 0 has 10, so the first cut spans two lines and the second stays on line 1.

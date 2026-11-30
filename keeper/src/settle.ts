@@ -1,7 +1,7 @@
 import type { PublicKey } from "@solana/web3.js";
 import { noteError } from "./errors.ts";
 import { decodeMatchRecords, innerInstructionsOf, type MatchChunkRecord } from "../../app/src/server/history/events.ts";
-import { CHUNK_STEPS, CHUNK_UNITS, closeIx, fullAccounts, loadMatch, viewOf, planChunk as planChunkShared, planSizedChunk as planSizedChunkShared, simulatedUnits, type ChunkPlan, type Core, type Loaded, type MatchView } from "../../app/src/lib/chain/settle-plan.ts";
+import { CHUNK_STEPS, CHUNK_UNITS, closeIx, fullAccounts, loadMatch, viewOf, planChunk as planChunkShared, planSizedChunk as planSizedChunkShared, simulatedUnits, type ChunkPlan, type ComputeMeasure, type Core, type Loaded, type MatchView } from "../../app/src/lib/chain/settle-plan.ts";
 import { act, log, type Ctx } from "./act.ts";
 import { runOf, sourcesAhead } from "./chunks.ts";
 import { growStoreIx, initCkptPageIx } from "./core-ix.ts";
@@ -38,8 +38,8 @@ export interface Deps {
   /** The chunk record a sent chunk emitted. */
   report(signature: string, ref: MatchRef): Promise<MatchChunkRecord | null>;
   tables(): Promise<SendOpts["tables"]>;
-  /** Compute units a dry run of `ixs` uses; null when it cannot be measured (the chunk is then sent as planned). */
-  simulate?(ixs: Parameters<typeof sendIxs>[2], opts: SendOpts): Promise<number | null>;
+  /** A dry run of `ixs`; null when it cannot be measured (the chunk is then sent as planned). */
+  simulate?(ixs: Parameters<typeof sendIxs>[2], opts: SendOpts): Promise<ComputeMeasure>;
 }
 
 export const realDeps = (ctx: Ctx): Deps => ({
@@ -51,7 +51,7 @@ export const realDeps = (ctx: Ctx): Deps => ({
   },
   report: (signature, ref) => chunkReport(ctx, signature, ref),
   tables: () => lookupTables(ctx.conn),
-  // A failed simulation is unknown, never a fit (the shared rule, `unitsOf`).
+  // A failed simulation is never a fit: out of compute, or unknown (the shared rule, `unitsOf`).
   simulate: (ixs, opts) => simulatedUnits(ctx.conn, ctx.payer.publicKey, ixs, opts),
 });
 

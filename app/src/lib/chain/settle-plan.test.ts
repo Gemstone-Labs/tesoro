@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { Keypair, TransactionInstruction } from "@solana/web3.js";
-import { CHUNK_CU_TARGET, sizeByCompute, unitsOf } from "./settle-plan";
+import { CHUNK_CU_TARGET, COMPUTE_EXHAUSTED, sizeByCompute, unitsOf } from "./settle-plan";
 
 const ix = new TransactionInstruction({ programId: Keypair.generate().publicKey, keys: [], data: Buffer.alloc(0) });
 
@@ -47,6 +47,34 @@ describe("sizing a chunk to the compute target", () => {
 
   it("nothing left to plan: no chunk", async () => {
     expect(await sizeByCompute(7, async () => null, async () => 1)).toBeNull();
+  });
+});
+
+describe("a simulation that runs out of compute", () => {
+  /** As web3.js reports it for a chunk behind its compute budget instruction. */
+  const exhausted = { err: { InstructionError: [1, "ComputationalBudgetExceeded"] }, unitsConsumed: 400_000 };
+
+  it("a multi-step chunk takes fewer steps before it is sent", async () => {
+    const c = chunks(40_000, 10_000, 7);
+    const sized = await sizeByCompute(7, c.plan, async () => unitsOf(c.tried.at(-1)! > 2 ? exhausted : { err: null, unitsConsumed: 60_000 }));
+    expect([c.tried, sized!.steps]).toEqual([[7, 3, 1], 1]);
+  });
+
+  it("is recognised when the meter runs out inside the program, which fails as ProgramFailedToComplete", () => {
+    // As a Railcar chunk on tesoro_core reports it with too small a limit (LiteSVM, deployed program).
+    const logs = ["Program log: Instruction: ManySeatChunk", "Program X consumed 59850 of 59850 compute units", "Program X failed: exceeded CUs meter at BPF instruction"];
+    expect(unitsOf({ err: { InstructionError: [1, "ProgramFailedToComplete"] }, logs })).toBe(COMPUTE_EXHAUSTED);
+  });
+
+  it("is not assumed for any other failure", () => {
+    for (const err of [{ InstructionError: [1, { Custom: 6402 }] }, { InstructionError: [1, "ProgramFailedToComplete"] }, "BlockhashNotFound"])
+      expect(unitsOf({ err, unitsConsumed: 3_100, logs: ["Program X failed: SBF program panicked"] })).toBeNull();
+  });
+
+  it("with one step left, sends nothing: the planner throws after trying every smaller chunk", async () => {
+    const c = chunks(40_000, 10_000, 7);
+    await expect(sizeByCompute(7, c.plan, async () => unitsOf(exhausted))).rejects.toThrow(/compute exhausted/);
+    expect(c.tried).toEqual([7, 3, 1]);
   });
 });
 

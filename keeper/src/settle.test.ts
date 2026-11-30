@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import anchor from "@coral-xyz/anchor";
-import { Connection, Keypair, PublicKey } from "@solana/web3.js";
+import { Connection, Keypair, PublicKey, VersionedTransaction } from "@solana/web3.js";
+import { finishDeps } from "./safety-sweep-chain.ts";
+import { finishMatch } from "../../app/src/lib/chain/finish-match.ts";
 import { Budget, type Ctx } from "./act.ts";
 import { accountBytes, bookBytes, ixNameOf, potBytes, storeBytes, ticketBytes, zeroOf } from "./fixtures.ts";
 import { OVERFLOW_MATCH, POT_AT, basketOf, bookOf, ckptOf, countersOf, decodeStore, matchOverflowId, overflowAddress, spillOf } from "./kit.ts";
@@ -266,4 +268,110 @@ describe("sizing a chunk by simulation", () => {
     result = { err: null, unitsConsumed: 98_000 };
     assert.equal(await deps.simulate!([ix], { units: 300_000 }), 98_000);
   });
+});
+
+// ---- a chunk that runs out of compute (match-compute ticket 03) -----------------------------------------------------
+
+/**
+ * A Settling Match whose Pot A has seven lines to send back, one per Source, behind a fake RPC: it dry-runs and lands
+ * `match_chunk` from its own cursor, credits each line it passes, and answers a dry run of more than `room` steps as the
+ * runtime does when the chunk runs out of compute. A chunk that would run out is refused if sent.
+ */
+async function sevenLines() {
+  const sources = Array.from({ length: 7 }, k);
+  const accounts = world(sources);
+  const start = await matchView();
+  // `cuts`: steps that take part of a fee cut first. Each counts in the run's `steps` and leaves its phase and line where they were.
+  const state = { room: 2, line: 0, cuts: 0, steps: 0, credited: [] as string[], simulated: [] as number[], sent: [] as number[] };
+  const run = () => ({ ...start.inner.run, lineI: state.line, steps: state.steps });
+  const account = () => (state.line < sources.length ? { inner: { ...start.inner, run: run() }, payer, pots: [potA, potB], room: [] } : null);
+  const chunkOf = (tx: VersionedTransaction) => {
+    const keys = tx.message.getAccountKeys().staticAccountKeys;
+    for (const ix of tx.message.compiledInstructions) {
+      const named = { data: Buffer.from(ix.data), accounts: ix.accountKeyIndexes.map((i) => keys[i].toBase58()) };
+      if (ixNameOf(core, named) === "matchChunk") return { steps: named.data[8], accounts: named.accounts };
+    }
+    throw new Error("not a match_chunk");
+  };
+  const refusal = { err: { InstructionError: [1, "ProgramFailedToComplete"] }, logs: ["Program X failed: exceeded CUs meter at BPF instruction"], unitsConsumed: 399_850 };
+  const conn = {
+    getMultipleAccountsInfo: (keys: PublicKey[]) => reader(accounts).many(keys),
+    getLatestBlockhash: async () => ({ blockhash: "11111111111111111111111111111111", lastValidBlockHeight: 10 }),
+    simulateTransaction: async (tx: VersionedTransaction) => {
+      const { steps } = chunkOf(tx);
+      state.simulated.push(steps);
+      return { context: { slot: 0 }, value: steps > state.room ? refusal : { err: null, unitsConsumed: 40_000 + 10_000 * steps } };
+    },
+    sendRawTransaction: async (raw: Uint8Array) => {
+      const { steps, accounts: passed } = chunkOf(VersionedTransaction.deserialize(raw));
+      assert.ok(steps <= state.room, `a chunk of ${steps} steps was sent and runs out of compute`);
+      const cut = Math.min(state.cuts, steps);
+      state.cuts -= cut;
+      const moved = Math.min(sources.length - state.line, steps - cut);
+      state.steps += cut + moved;
+      for (const source of sources.slice(state.line, state.line + moved)) {
+        assert.ok(passed.includes(bookOf(source).toBase58()), "the chunk must resume at the Match's cursor");
+        state.credited.push(source.toBase58());
+      }
+      state.line += moved;
+      state.sent.push(steps);
+      return `sig${state.sent.length}`;
+    },
+    getSignatureStatuses: async () => ({ context: { slot: 0 }, value: [{ err: null, confirmationStatus: "confirmed" }] }),
+    getBalance: async () => 1e9,
+  } as unknown as Connection;
+  const fetch = async () => (account() ? viewOf(matchAddr, account()) : null);
+  const ctx = { ...ctxOf(), conn, payer: Keypair.generate(), core: { methods: core.methods, coder: core.coder, programId: core.programId, account: { matchState: { fetchNullable: async () => account() } } } } as unknown as Ctx;
+  return { state, expected: sources.map((s) => s.toBase58()), accounts, ctx, fetch };
+}
+
+describe("a chunk that runs out of compute", () => {
+  /** The keeper's two finishers of a head-to-head Match, each run once over what is left of it. */
+  const finishers: Record<string, (m: Awaited<ReturnType<typeof sevenLines>>) => Promise<unknown>> = {
+    "the settle job (driveMatch)": async (m) => {
+      const deps: Deps = { ...realDeps(m.ctx), read: reader(m.accounts), refetch: m.fetch, report: async () => null, tables: async () => [] };
+      return driveMatch(m.ctx, (await m.fetch())!, deps);
+    },
+    "the safety sweep (finishDeps)": (m) => finishMatch(finishDeps(m.ctx, () => "match"), matchAddr),
+  };
+
+  it("the safety sweep goes on after a one-step chunk that took only part of a fee cut", async () => {
+    const m = await sevenLines();
+    m.state.room = 1;
+    m.state.cuts = 2;
+    const result = await finishMatch(finishDeps(m.ctx, () => "match"), matchAddr);
+    assert.deepEqual([result.done, result.stalled], [true, undefined]);
+    assert.deepEqual(m.state.credited, m.expected);
+  });
+
+  for (const [name, finish] of Object.entries(finishers)) {
+    it(`${name} sends only smaller chunks that fit, and pays each line once`, async () => {
+      const m = await sevenLines();
+      await finish(m);
+      assert.ok(m.state.simulated[0] > 2, "the first proposal is a multi-step chunk that runs out");
+      assert.ok(m.state.sent.every((s) => s <= 2));
+      assert.deepEqual(m.state.credited, m.expected);
+    });
+
+    it(`${name} fails when one step runs out, keeps what landed, and a later run pays the rest once`, async () => {
+      const m = await sevenLines();
+      const send = m.ctx.conn.sendRawTransaction.bind(m.ctx.conn);
+      let first = true;
+      m.ctx.conn.sendRawTransaction = async (raw, opts) => {
+        const sig = await send(raw, opts);
+        if (first) m.state.room = 0;
+        first = false;
+        return sig;
+      };
+      await assert.rejects(finish(m), /compute exhausted/);
+      assert.equal(m.state.sent.length, 1);
+      const landed = m.state.line;
+      assert.ok(landed > 0 && landed < 7);
+      assert.equal(m.state.simulated.at(-1), 1, "one step was tried before giving up");
+      assert.deepEqual(m.state.credited, m.expected.slice(0, landed));
+      m.state.room = 2;
+      await finish(m);
+      assert.deepEqual(m.state.credited, m.expected);
+    });
+  }
 });

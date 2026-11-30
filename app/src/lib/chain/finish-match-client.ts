@@ -23,7 +23,7 @@ import { SponsorError, sponsorStatus, sponsoredSend } from "./sponsor-client";
 
 const progressOf = (v: MatchView): Progress => {
   const run = runOf(v.inner.run);
-  return { stage: v.stage, phase: run?.phaseI ?? 0, line: run?.lineI ?? 0 };
+  return { stage: v.stage, phase: run?.phaseI ?? 0, line: run?.lineI ?? 0, steps: run?.steps ?? 0 };
 };
 
 /**

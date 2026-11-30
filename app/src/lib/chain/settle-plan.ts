@@ -41,6 +41,8 @@ export interface RunFacts {
   phases: Phase[];
   phaseI: number;
   lineI: number;
+  /** Steps the run has done. */
+  steps: number;
   /** Per side, the Gemas still to cut for Platform, Studio and Leaderboard. */
   cutLeft: bigint[][];
 }
@@ -70,6 +72,7 @@ export function runOf(run: any | null | undefined): RunFacts | null {
     phases,
     phaseI: num(run.phaseI ?? run.phase_i),
     lineI: num(run.lineI ?? run.line_i),
+    steps: num(run.steps ?? 0),
     cutLeft: (run.cutLeft ?? run.cut_left).map((side: unknown[]) => side.map((v) => BigInt((v as { toString(): string }).toString()))),
   };
 }
@@ -552,8 +555,8 @@ export interface SizeEnv {
   caller: PublicKey;
   /** Whether the instruction fits one transaction (bytes and accounts) as the sender will compile it. */
   fitsOne(ix: TransactionInstruction): boolean;
-  /** Compute units a dry run of the instruction uses; absent or null when it cannot be measured (the chunk is then sent as planned). */
-  simulate?(ix: TransactionInstruction): Promise<number | null>;
+  /** A dry run of the instruction; absent or null when it cannot be measured (the chunk is then sent as planned). */
+  simulate?(ix: TransactionInstruction): Promise<ComputeMeasure>;
   log?(message: string): void;
 }
 
@@ -569,13 +572,14 @@ export function planSizedChunk(env: SizeEnv, l: Loaded): Promise<ChunkPlan | nul
 /**
  * The sizing loop both chunk planners share (head-to-head `match_chunk`, many-seat `many_seat_chunk`): plans `start` steps,
  * simulates, and while the chunk uses more than CHUNK_CU_TARGET plans again with the steps the measured cost allows (at
- * least one fewer). Without `simulate`, or when it cannot measure (null), the chunk goes as planned; one step goes even
- * when over the target, since nothing smaller exists.
+ * least one fewer). A dry run that runs out of compute halves the steps; when one step runs out too this throws, so the
+ * caller sends nothing and a later try resumes from the Match's progress. Without `simulate`, or when it cannot measure
+ * (null), the chunk goes as planned; one step that succeeds goes even when over the target, since nothing smaller exists.
  */
 export async function sizeByCompute<P extends { ix: TransactionInstruction; steps: number }>(
   start: number,
   plan: (steps: number) => Promise<P | null>,
-  simulate?: (ix: TransactionInstruction) => Promise<number | null>,
+  simulate?: (ix: TransactionInstruction) => Promise<ComputeMeasure>,
   log?: (message: string) => void,
 ): Promise<P | null> {
   let steps = start;
@@ -583,6 +587,12 @@ export async function sizeByCompute<P extends { ix: TransactionInstruction; step
     const p = await plan(steps);
     if (!p || !simulate) return p;
     const used = await simulate(p.ix);
+    if (used === COMPUTE_EXHAUSTED) {
+      if (p.steps <= 1) throw new Error("compute exhausted: a one-step settlement chunk runs out of compute in simulation");
+      steps = Math.floor(p.steps / 2);
+      log?.(`chunk of ${p.steps} steps runs out of compute in simulation: trying ${steps}`);
+      continue;
+    }
     if (used === null || used <= CHUNK_CU_TARGET) return p;
     if (p.steps <= 1) {
       log?.(`WARN a one-step chunk simulates at ${used} CU, over the ${CHUNK_CU_TARGET} target`);
@@ -593,11 +603,24 @@ export async function sizeByCompute<P extends { ix: TransactionInstruction; step
   }
 }
 
-/** Compute units of a simulation, or null when it failed: a chunk that fails early uses little and must not look small. */
-export const unitsOf = (res: { err: unknown; unitsConsumed?: number }): number | null => (res.err ? null : (res.unitsConsumed ?? null));
+/** The compute units a dry run used, that it ran out of compute, or null when unknown. */
+export type ComputeMeasure = number | typeof COMPUTE_EXHAUSTED | null;
+export const COMPUTE_EXHAUSTED = "compute-exhausted";
 
-/** Compute units `ixs` use when simulated with `payer` as fee payer (no signature checked), or null when unknown. */
-export async function simulatedUnits(conn: Pick<Connection, "getLatestBlockhash" | "simulateTransaction">, payer: PublicKey, ixs: TransactionInstruction[], opts: FitOpts = {}): Promise<number | null> {
+/** The runtime names it, or (the meter ran out inside the program) fails it as ProgramFailedToComplete and says so in the logs. */
+function ranOutOfCompute(res: { err: unknown; logs?: string[] | null }): boolean {
+  const why = (res.err as { InstructionError?: [number, unknown] } | null)?.InstructionError?.[1];
+  return why === "ComputationalBudgetExceeded" || (why === "ProgramFailedToComplete" && !!res.logs?.some((l) => l.includes("exceeded CUs meter")));
+}
+
+/** Reads a simulation. Any other failure is unknown: a chunk that fails early uses little and must not look small. */
+export const unitsOf = (res: { err: unknown; unitsConsumed?: number; logs?: string[] | null }): ComputeMeasure => {
+  if (res.err) return ranOutOfCompute(res) ? COMPUTE_EXHAUSTED : null;
+  return res.unitsConsumed ?? null;
+};
+
+/** `unitsOf` a simulation of `ixs` with `payer` as fee payer (no signature checked); unknown when the request fails. */
+export async function simulatedUnits(conn: Pick<Connection, "getLatestBlockhash" | "simulateTransaction">, payer: PublicKey, ixs: TransactionInstruction[], opts: FitOpts = {}): Promise<ComputeMeasure> {
   try {
     const { blockhash } = await conn.getLatestBlockhash();
     return unitsOf((await conn.simulateTransaction(compileTx(payer, blockhash, ixs, opts), { sigVerify: false })).value);
