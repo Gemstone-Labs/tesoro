@@ -13,7 +13,7 @@ import { isAwayAt } from "../../lib/chain/away-plan";
 import { boardingEnds, closeCarIx, decodeCar, type CarView, type SeatView } from "../../lib/chain/many-seat";
 import { loadCar, type LoadedCar } from "../../lib/chain/many-seat-plan";
 import { protectionsPda } from "../../lib/chain/native";
-import type { Core, Reader } from "../../lib/chain/settle-plan";
+import type { ComputeMeasure, Core, Reader } from "../../lib/chain/settle-plan";
 import { returnLinesFor, stepOffFor } from "./step-off";
 import { carPda, checkDepartureIx, closeRailcarCarIx, commitTableIx, configPda, decodeCarAccount, decodeConfig, decodeTable, signalIx, skipCarIx, startRideIx, tablePda, type CarAccountView, type TableView } from "./chain";
 import { finishRide } from "./finish";
@@ -243,7 +243,7 @@ export interface SweepEnv {
   now: number;
   /** Whether one chunk instruction fits a transaction as `send` compiles it. */
   fits(ix: TransactionInstruction): boolean;
-  simulate?(ix: TransactionInstruction): Promise<number | null>;
+  simulate?(ix: TransactionInstruction): Promise<ComputeMeasure>;
   /** Sends and waits for confirmation; throws when it fails. */
   send(s: SweepSend): Promise<void>;
 }

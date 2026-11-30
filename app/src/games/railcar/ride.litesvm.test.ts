@@ -44,7 +44,7 @@ import { decodeCar, joinSeatIx, seatMarkPda } from "../../lib/chain/many-seat";
 import { loadCar } from "../../lib/chain/many-seat-plan";
 import { decodeStore } from "../../lib/chain/pot-store";
 import { OVERFLOW_STORE_AT, matchOverflowPda } from "../../lib/chain/overflow";
-import { CHUNK_CU_TARGET, fits, initCkptPageIx, type Reader } from "../../lib/chain/settle-plan";
+import { CHUNK_CU_TARGET, COMPUTE_EXHAUSTED, fits, initCkptPageIx, unitsOf, type ComputeMeasure, type Reader } from "../../lib/chain/settle-plan";
 import { checkedV0, instructionName, messageSize, type TxSize } from "../../lib/chain/tx-size";
 import { backingTicketOf, decodeTicket, nextStageIx, openBackingTicketIxs, openTicketIx, type TicketView } from "../../lib/chain/ticket";
 import { joinTargetTag, seatSpends } from "../../lib/chain/ticket-target";
@@ -52,7 +52,7 @@ import { Sponsor, sponsoredInstructions, type ChainReads } from "../../server/sp
 import { DEFAULT_LIMITS } from "../../server/sponsor/policy";
 import { MemoryUsageStore } from "../../server/sponsor/store";
 import { assertSeatMay } from "../../lib/seat/seat-scope";
-import { reconcileTables, rideSweepStep, type SweepEnv } from "./sweep";
+import { finishCar, reconcileTables, rideSweepStep, type SweepEnv } from "./sweep";
 import bs58 from "bs58";
 import {
   RAILCAR_PROGRAM_ID,
@@ -151,6 +151,9 @@ interface Inner {
   sendVersionedTransaction(bytes: Uint8Array): { logs?(): string[]; meta?(): { logs(): string[] }; err?(): unknown; innerInstructions?(): { instruction(): { programIdIndex(): number; accounts(): Uint8Array; data(): Uint8Array } }[][]; computeUnitsConsumed?(): bigint };
 }
 
+/** The compute failures among litesvm's `InstructionErrorFieldless` (a const enum: no object at run time). */
+const RUNTIME_ERRORS: Record<number, string> = { 36: "ComputationalBudgetExceeded", 39: "ProgramFailedToComplete" };
+
 /**
  * LiteSVM driven through its native object with web3.js bytes (litesvm 1.x speaks @solana/kit; the app's builders make
  * web3.js instructions). Every account read is copied while the native object is held.
@@ -190,10 +193,15 @@ class Svm {
   set(k: PublicKey, a: Acct) {
     this.inner.setAccount(k.toBytes(), new this.lib.Account(BigInt(a.lamports), a.data, a.owner.toBytes(), a.executable, 0n));
   }
-  /** Compute units of a dry run, or null when it fails (as the app's `unitsOf` reads a simulation). */
-  simulate(tx: VersionedTransaction): number | null {
+  /** A dry run as the app reads it (`unitsOf`): LiteSVM's error in the shape web3.js reports it, with its logs. */
+  simulate(tx: VersionedTransaction): ComputeMeasure {
     const r = this.inner.simulateVersionedTransaction(tx.serialize());
-    return r.err ? null : Number(r.meta().computeUnitsConsumed());
+    const meta = r.meta() as { computeUnitsConsumed(): bigint; logs(): string[] };
+    if (!r.err) return unitsOf({ err: null, unitsConsumed: Number(meta.computeUnitsConsumed()) });
+    const failed = r.err() as { index?: number; err?(): unknown };
+    const why = failed.err?.();
+    const named = typeof why === "number" ? (RUNTIME_ERRORS[why] ?? why) : why;
+    return unitsOf({ err: { InstructionError: [failed.index, named] }, logs: meta.logs() });
   }
   /** A dry run as the sponsor's chain reports it: whether it failed, and what `watch` holds after it. */
   simulateWatch(tx: VersionedTransaction, watch: PublicKey): { err: unknown; lamports: bigint | null } {
@@ -292,7 +300,7 @@ class World {
   }
 
   /** The compute `ixs` would use, simulated with `payer` as fee payer and no signature (as the page simulates a chunk). */
-  simulate(ixs: TransactionInstruction[], payer: PublicKey): number | null {
+  simulate(ixs: TransactionInstruction[], payer: PublicKey): ComputeMeasure {
     this.svm.expireBlockhash();
     return this.svm.simulate(new VersionedTransaction(checkedV0(payer, this.svm.latestBlockhash(), ixs)));
   }
@@ -785,6 +793,8 @@ interface RideRun {
   history: { deltas: number[]; replay: RideReplay };
   finalizeUnits: number;
   revealUnits: number;
+  /** Chunk simulations that ran out of compute. */
+  exhausted: number;
   setupRun: World["setupRun"];
 }
 
@@ -797,6 +807,8 @@ interface RideRun {
 let rooms = 0;
 
 interface RideOpts {
+  /** The compute limit chunks are simulated and sent with (1,400,000 when absent). */
+  chunkLimit?: number;
   /** Riders (by index) whose entry is staged in an Entry Ticket bound to the car: they board with the seat key alone. */
   ticketRiders?: number[];
   /** Railcar set up by the devnet setup script's plan (`World.setUpByScript`). */
@@ -943,6 +955,8 @@ async function rideCar(n: number, draw: Uint8Array, jumps: [number, number][], o
   let finalizeUnits = 0;
   let revealUnits = 0;
   let credits = 0;
+  const chunkLimit = o.chunkLimit ?? 1_400_000;
+  let exhausted = 0;
   const sent = await finishRide({
     read: w.reader(),
     core,
@@ -956,7 +970,11 @@ async function rideCar(n: number, draw: Uint8Array, jumps: [number, number][], o
     fits: (ix) => fits(w.relayer.publicKey, [cu(1_400_000), ix]),
     fitsTx: (ixs) => fits(w.relayer.publicKey, [cu(1_400_000), ...ixs]),
     mine: finisher?.account,
-    simulate: async (ix) => w.simulate([cu(1_400_000), ix], w.relayer.publicKey),
+    simulate: async (ix) => {
+      const used = w.simulate([cu(chunkLimit), ix], w.relayer.publicKey);
+      if (used === COMPUTE_EXHAUSTED) exhausted++;
+      return used;
+    },
     send: async (ixs, step) => {
       const onBase = step === "finalize" || step === "reveal";
       if (sponsor && finisher) {
@@ -964,7 +982,7 @@ async function rideCar(n: number, draw: Uint8Array, jumps: [number, number][], o
         // As the page sends it: the seat key's scope, then the sponsor's rules against the chain as it is, then its send.
         await (onBase ? w.onBaseAsync(carAcct.table, () => pageSend(w, sponsor, finisher, match, ixs)) : pageSend(w, sponsor, finisher, match, ixs));
       } else {
-        const all = [cu(1_400_000), ...ixs];
+        const all = [cu(step === "chunk" ? chunkLimit : 1_400_000), ...ixs];
         const go = () => w.send(all, w.relayer);
         if (onBase) w.onBase(carAcct.table, go);
         else go();
@@ -1012,6 +1030,7 @@ async function rideCar(n: number, draw: Uint8Array, jumps: [number, number][], o
     revealUnits,
     finishSteps: sent.sent,
     credits,
+    exhausted,
     setupRun: w.setupRun,
     world: w,
   };
@@ -1067,7 +1086,7 @@ async function seatSignedSend(sponsor: Sponsor, p: Person, match: PublicKey, ixs
 }
 
 /** The keeper's sweep on this LiteSVM (one machine is base and rollup): its key calls and pays every step. */
-function sweepOn(w: World, match: PublicKey, tableIndex: number, keeper: Keypair): SweepEnv {
+function sweepOn(w: World, match: PublicKey, tableIndex: number, keeper: Keypair, chunkLimit: () => number = () => 1_400_000): SweepEnv {
   const core = new Program(coreIdl as Idl, { connection: {} } as unknown as AnchorProvider);
   return {
     base: w.reader(),
@@ -1077,9 +1096,9 @@ function sweepOn(w: World, match: PublicKey, tableIndex: number, keeper: Keypair
     match,
     now: w.now,
     fits: (ix) => fits(keeper.publicKey, [cu(1_400_000), ix]),
-    simulate: async (ix) => w.simulate([cu(1_400_000), ix], keeper.publicKey),
+    simulate: async (ix) => w.simulate([cu(chunkLimit()), ix], keeper.publicKey),
     send: async (x) => {
-      const ixs = [cu(x.units), ...x.ixs];
+      const ixs = [cu(x.what === "chunk" ? chunkLimit() : x.units), ...x.ixs];
       if (x.layer === "rollup") w.rollup(ixs, keeper, tableIndex);
       else if (x.what === "reveal" || x.what === "finalize") w.onBase(tableIndex, () => w.send(ixs, keeper));
       else w.send(ixs, keeper);
@@ -1324,6 +1343,54 @@ describe.skipIf(!BUILT)("a Railcar ride in LiteSVM, sent with the app's builders
     expect(r.history.replay.seats.map((s) => s.gets)).toEqual(r.deltas);
     console.log(`reveal_ride, 100 seats: ${r.revealUnits} CU; finalize: ${r.finalizeUnits} CU`);
     expect(r.revealUnits).toBeLessThan(140_000);
+  });
+
+  // ---- a chunk that runs out of compute (match-compute ticket 03) --------------------------------------------------------
+
+  it("100 Players with chunks limited to 80,000 CU: the deployed program runs out of compute in simulation, smaller chunks go, and every seat is paid once", { timeout: 600_000 }, async () => {
+    const jumps: [number, number][] = Array.from({ length: 90 }, (_, i) => [i, 10 + 0.4 * i]);
+    // `rideCar` throws if a sent chunk fails, so every chunk sent here finished inside the 80,000.
+    const r = await rideCar(100, drawWhere((x) => x.crashMs >= 50_000), jumps, { chunkLimit: 80_000 });
+    console.log(`80,000 CU: ${r.exhausted} exhausted simulations, ${r.chunkUnits.length} chunks, worst ${Math.max(...r.chunkUnits)} CU, ${r.credits} run steps`);
+    expect(r.exhausted).toBeGreaterThan(0);
+    // The screen's amounts and the history's replay of every credit agree with the balances: none was paid twice.
+    expect(r.shown).toEqual(r.deltas);
+    expect(r.history.replay.differences).toEqual([]);
+    expect(r.history.replay.seats.map((s) => s.gets)).toEqual(r.deltas);
+    expect(r.history.deltas).toEqual(r.deltas.map((d) => Number(d) - 100));
+  });
+
+  it("one step runs out of compute: the sweep throws and sends no chunk, the car keeps its confirmed steps, and a later run pays the rest once", { timeout: 180_000 }, async () => {
+    const c = await rideToImpact(5, drawWhere((x) => x.crashMs >= 30_000), WORKED, { noImpact: true });
+    const keeper = Keypair.generate();
+    c.w.svm.airdrop(keeper.publicKey, 100n * SOL);
+    c.w.setTime(c.w.now + 15 * 60);
+    const run = () => decodeCar(c.match, c.w.get(c.match)!.data).run.steps;
+    // The first chunk lands (limited so it cannot take the whole run), then one step no longer fits the limit.
+    let limit = 90_000;
+    const env = sweepOn(c.w, c.match, c.carAcct.table, keeper, () => limit);
+    const chunks: number[] = [];
+    const send = env.send;
+    env.send = async (x) => {
+      await send(x);
+      if (x.what === "chunk") {
+        chunks.push(run());
+        limit = 20_000;
+      }
+    };
+    await expect(
+      (async () => {
+        for (let i = 0; i < 6; i++) await rideSweepStep(env);
+      })(),
+    ).rejects.toThrow(/compute exhausted/);
+    expect(chunks).toHaveLength(1);
+    expect(chunks[0]).toBeGreaterThan(0);
+    expect(run()).toBe(chunks[0]);
+    expect(decodeCar(c.match, c.w.get(c.match)!.data).stage).toBe("settling");
+    // As the keeper resumes a car core is settling (`finishCarOf`).
+    await finishCar(sweepOn(c.w, c.match, c.carAcct.table, keeper), null);
+    expect(c.w.info(c.match)).toBeNull();
+    expect(c.riders.map((p, i) => c.w.gemas(p, c.id) - c.before[i])).toEqual([0n, 142n, 125n, 203n, 0n]);
   });
 
   // ---- the finish as it is really sent: a page through the sponsor, and the keeper's sweep ------------------------------

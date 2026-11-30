@@ -19,7 +19,7 @@ import {
 } from "./many-seat";
 import { matchOverflowPda } from "./overflow";
 import { POT_AT, decodeStore, decodeTicketHead, slack } from "./pot-store";
-import { dedupe, meta, sizeByCompute, supplySources, type Ahead, type Core, type Reader } from "./settle-plan";
+import { dedupe, meta, sizeByCompute, supplySources, type Ahead, type ComputeMeasure, type Core, type Reader } from "./settle-plan";
 
 /**
  * The one planner of a Settling or Refunding many-seat car (Railcar), shared by the Player's page and the keeper's sweep.
@@ -282,10 +282,10 @@ export interface SeatChunkPlan {
 }
 
 export interface SeatChunkSizing {
-  /** Compute units a dry run of the chunk uses (null when it cannot be measured): the chunk then takes fewer steps until
-   * it is under CHUNK_CU_TARGET, as head-to-head chunks do. A fee cut that syncs an open Advance costs about 8.6k, and 15k
+  /** A dry run of the chunk (null when it cannot be measured): the chunk takes fewer steps while it runs out of compute or
+   * is over CHUNK_CU_TARGET, as head-to-head chunks do. A fee cut that syncs an open Advance costs about 8.6k, and 15k
    * on a staking token's Position, so 7 steps can use 250k (Railcar ticket 19). */
-  simulate?(ix: TransactionInstruction): Promise<number | null>;
+  simulate?(ix: TransactionInstruction): Promise<ComputeMeasure>;
   log?(message: string): void;
 }
 

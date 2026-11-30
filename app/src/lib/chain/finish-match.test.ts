@@ -29,8 +29,8 @@ function chain(start: Snap, o: { steps?: Record<string, Snap>; failOn?: string; 
   return { deps, sent, get world() { return world; } };
 }
 
-const settling = (line: number): Progress => ({ stage: "settling", phase: 0, line });
-const closed: Snap = { stage: "closed", phase: 2, line: 0 };
+const settling = (line: number): Progress => ({ stage: "settling", phase: 0, line, steps: line });
+const closed: Snap = { stage: "closed", phase: 2, line: 0, steps: 0 };
 
 describe("finishMatch", () => {
   it("runs chunks until the run is done, then closes the Match", async () => {
@@ -47,7 +47,7 @@ describe("finishMatch", () => {
   });
 
   it("leaves an Open or Active Match alone: no result is committed yet", async () => {
-    const c = chain({ stage: "active", phase: 0, line: 0 });
+    const c = chain({ stage: "active", phase: 0, line: 0, steps: 0 });
     expect(await finishMatch(c.deps, address)).toEqual({ done: false, stage: "active", signatures: [] });
     expect(c.sent).toEqual([]);
   });
@@ -130,7 +130,7 @@ describe("finalizeAndFinish", () => {
   });
 
   it("throws a finalize failure when the Match did not move on", async () => {
-    const c = chain({ stage: "active", phase: 0, line: 0 });
+    const c = chain({ stage: "active", phase: 0, line: 0, steps: 0 });
     await expect(finalizeAndFinish(c.deps, address, async () => { throw new Error("rpc down"); })).rejects.toThrow("rpc down");
   });
 });

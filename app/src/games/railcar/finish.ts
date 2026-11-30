@@ -11,7 +11,7 @@
 import type { PublicKey, TransactionInstruction } from "@solana/web3.js";
 import { MAX_SEAT_CHUNK_STEPS, refundCarIx, seatMarkPda } from "../../lib/chain/many-seat";
 import { aheadOf, closeIxs, loadCar, planSeatChunk, roomIxs, sourcesOf } from "../../lib/chain/many-seat-plan";
-import { cutPageIxs, type Core, type Reader } from "../../lib/chain/settle-plan";
+import { cutPageIxs, type ComputeMeasure, type Core, type Reader } from "../../lib/chain/settle-plan";
 import { carPda, closeRailcarCarIx, decodeCarAccount, finalizeIx, revealRideIx, type TableView } from "./chain";
 import { assertStepIxs, type FinishStep } from "./finish-steps";
 
@@ -34,8 +34,8 @@ export interface RideFinishDeps {
   /** The page's own Account: its seat closes last, with the car (after it closes, the seat key names no seat in the car). */
   mine?: PublicKey;
   send(ixs: TransactionInstruction[], step: FinishStep): Promise<unknown>;
-  /** Compute units a dry run of a chunk uses (null when unknown): chunks then take fewer steps until under the target. */
-  simulate?(ix: TransactionInstruction): Promise<number | null>;
+  /** A dry run of a chunk (null when unknown): chunks take fewer steps while it runs out of compute or is over the target. */
+  simulate?(ix: TransactionInstruction): Promise<ComputeMeasure>;
   /** Stops after this many sends (a page does a share and leaves the rest to the next poll). */
   maxSends?: number;
   /** Unix seconds now: from the car's refund time on, a car with no result is refunded through core. */

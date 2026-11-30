@@ -37,7 +37,7 @@ function gameOf(ctx: Ctx, game: PublicKey) {
 /** Where a Match is: its stage and the cursor of its run (a chunk that landed moves it). */
 const progressOf = (v: MatchView): Progress => {
   const run = runOf(v.inner.run);
-  return { stage: v.stage, phase: run?.phaseI ?? 0, line: run?.lineI ?? 0 };
+  return { stage: v.stage, phase: run?.phaseI ?? 0, line: run?.lineI ?? 0, steps: run?.steps ?? 0 };
 };
 
 const fetchView = async (ctx: Ctx, address: PublicKey): Promise<MatchView | null> => {
@@ -210,7 +210,7 @@ export function realSweepDeps(ctx: Ctx, env: NodeJS.ProcessEnv = process.env): S
       const view = await fetchView(ctx, address);
       if (!view) return null;
       const p = progressOf(view);
-      return `${p.stage}:${p.phase}:${p.line}`;
+      return `${p.stage}:${p.phase}:${p.line}:${p.steps}`;
     },
     finalize: async (head) => {
       await observeBalance();
