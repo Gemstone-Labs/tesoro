@@ -24,7 +24,7 @@ import { describeEntry } from "./use-entry";
 import { SponsorError } from "./sponsor-client";
 import { planTransaction } from "@/server/sponsor/rules";
 import { cancelTicketIx, closeTicketIx, openTicketIx, stageEntryIx, decodeTicket, stagedEntryState } from "./ticket";
-import { TICKET_HEAD, TICKET_VERSION } from "./pot-store";
+import { TICKET_HEAD, TICKET_VERSION, ticketStaged } from "./pot-store";
 
 const { sendBase, sponsoredSend, readAccounts, readSlice } = vi.hoisted(() => ({ sendBase: vi.fn(), sponsoredSend: vi.fn(), readSlice: vi.fn(), readAccounts: vi.fn(async (keys: unknown[]): Promise<({ data: Uint8Array } | null)[]> => keys.map(() => null)) }));
 
@@ -265,6 +265,8 @@ describe("Tickets", () => {
     const data = Buffer.concat([Buffer.alloc(8), head, store.subarray(8)]);
     const t = decodeTicket(k(), data);
     expect(t).toMatchObject({ kind: "entry", state: "open", target: 500n, staged: 200n, lines: 2, lineCap: 8, expiresAt: 2000 });
+    // the sponsor's Gemas check reads the same staged amount from the raw bytes
+    expect(ticketStaged(data)).toBe(200n);
     // an older head is refused rather than misread
     expect(() => decodeTicket(k(), Buffer.concat([Buffer.alloc(8), Buffer.from([1]), head.subarray(1), store.subarray(8)]))).toThrow(/version 1/);
     expect(t.account.toBase58()).toBe(account.toBase58());

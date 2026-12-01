@@ -11,7 +11,7 @@ import { MemoryUsageStore } from "./store";
 import { encodeBook, encodeStore, freshClass, lineOf } from "@/lib/chain/basket-fixture";
 import { initCkptPageIx } from "@/lib/chain/settle-plan";
 import { fp } from "@/lib/chain/book";
-import { bookPda, ckptPda, countersPda } from "@/lib/chain/basket";
+import { bookPda, ckptPda, countersPda, spillPda } from "@/lib/chain/basket";
 import { SIM_SOL_MINT, nativeCustodyPda, protectionsPda, sourcePda } from "@/lib/chain/native";
 import { redeemLineIxs, unlockIxs } from "@/lib/chain/redeem";
 import { planExit } from "@/lib/chain/exit-route";
@@ -354,6 +354,12 @@ describe("an admission", () => {
     expect(tx.message.staticAccountKeys[0].equals(s.relayer.publicKey)).toBe(true);
     expect(nacl.sign.detached.verify(bytes, tx.signatures[0], s.relayer.publicKey.toBytes())).toBe(true);
     expect(nacl.sign.detached.verify(bytes, tx.signatures[1], s.player.publicKey.toBytes())).toBe(true);
+  });
+  it("counts the Gemas in the spill: a basket emptied by earlier draws is not an Account without Gemas", async () => {
+    const s = setup({ gemas: 0n });
+    s.accounts.set(spillPda(accountPda(s.player.publicKey)).toBase58(), { owner: CORE_ID, data: basketData(92n) });
+    const open = await openMatchIx(s.relayer.publicKey, s.player.publicKey, s.game);
+    await expect(s.sponsor.build(s.player.publicKey, wire([open]))).resolves.toMatchObject({ class: "admission" });
   });
   it("is refused for an Account without Gemas", async () => {
     const s = setup({ gemas: 0n });
@@ -1579,21 +1585,25 @@ describe("a Backing Ticket staged by the Requester's seat key", () => {
 describe("an entry the seat key sends alone (seat-keys 14)", () => {
   // Ana's Entry Ticket as pots.rs lays it out: open (state 0), entry (kind 0), her Account at 8, opened a minute ago (expires at
   // 120), her seat key at 152, the target tag at 184
-  const headOf = (o: { account: PublicKey; seat: PublicKey; tag: bigint; kind?: number; state?: number; openedSecs: number }) => {
+  const headOf = (o: { account: PublicKey; seat: PublicKey; tag: bigint; kind?: number; state?: number; openedSecs: number; target?: bigint; staged?: bigint }) => {
     const head = Buffer.alloc(TICKET_HEAD);
     head[0] = TICKET_VERSION;
     head[2] = o.kind ?? 0;
     head[3] = o.state ?? 0;
     head.set(o.account.toBytes(), 8);
+    head.writeBigUInt64LE(o.target ?? 0n, 112);
     head.writeBigInt64LE(BigInt(o.openedSecs + 3600), 120);
     head.set(o.seat.toBytes(), 152);
     head.writeBigUInt64LE(o.tag, 184);
-    return new Uint8Array(Buffer.concat([Buffer.alloc(8), head, Buffer.alloc(STORE_HEADER)]));
+    // the Ticket's line store header: own Gemas staged at 40
+    const store = Buffer.alloc(STORE_HEADER);
+    store.writeBigUInt64LE(o.staged ?? 0n, 40);
+    return new Uint8Array(Buffer.concat([Buffer.alloc(8), head, store]));
   };
   const matchOf = (ix: Ix) => ix.keys[coreIdl.instructions.find((i) => i.name === "open_match")!.accounts.findIndex((a) => a.name === "match_state")].pubkey;
 
-  async function world(join = false) {
-    const s = setup();
+  async function world(join = false, gemas?: bigint) {
+    const s = setup({ gemas });
     const seat = key();
     const ticket = key();
     const nowSecs = s.deps.now() / 1000;
@@ -1634,6 +1644,27 @@ describe("an entry the seat key sends alone (seat-keys 14)", () => {
       const w = await world();
       spoil(w);
       await expect(w.build(), what).rejects.toMatchObject({ code: "wallet-signs" });
+    }
+  });
+
+  it("builds it when the draw emptied Ana's basket: her Gemas are staged in the Ticket (staging, 2026-12-01)", async () => {
+    for (const join of [false, true]) {
+      const w = await world(join, 0n);
+      w.put({ target: 1_000n, staged: 1_000n });
+      await expect(w.build()).resolves.toMatchObject({ class: "admission" });
+    }
+  });
+
+  it("still refuses an empty basket when the Ticket is not fully staged, not Ana's, or not an Entry Ticket", async () => {
+    const w = await world(false, 0n);
+    // wallet-signed, so the seat-key-alone checks pass by and only the Gemas check judges the Ticket
+    const ix = await openMatchIx(w.s.relayer.publicKey, w.s.player.publicKey, w.s.game, { pot: w.ix.keys.find((k, i) => coreIdl.instructions.find((x) => x.name === "open_match")!.accounts[i]?.name === "pot")!.pubkey });
+    const build = () => w.s.sponsor.build(w.s.player.publicKey, wire([ix]));
+    w.put({ target: 1_000n, staged: 1_000n });
+    await expect(build()).resolves.toMatchObject({ class: "admission" });
+    for (const spoil of [{ staged: 995n }, { target: 0n, staged: 0n }, { account: accountPda(key()) }, { kind: 1 }, { state: 2 }]) {
+      w.put({ target: 1_000n, staged: 1_000n, ...spoil });
+      await expect(build(), JSON.stringify(spoil, (_, v) => (typeof v === "bigint" ? String(v) : v))).rejects.toMatchObject({ code: "no-gemas" });
     }
   });
 

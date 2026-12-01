@@ -9,7 +9,7 @@
  * Backing Tickets are single-signer (ticket 18b): the Requester opens it and stages the Backer's lines in the same
  * transaction; the accepted Offer is the Backer's consent.
  */
-import { PublicKey, SystemProgram, type AccountMeta, type Connection, type TransactionInstruction } from "@solana/web3.js";
+import { PublicKey, SystemProgram, type AccountInfo, type AccountMeta, type Connection, type TransactionInstruction } from "@solana/web3.js";
 import { BN, BorshAccountsCoder, type Idl } from "@coral-xyz/anchor";
 import coreIdl from "./idl/tesoro_core.json";
 import { accountOfSigner, BlockPuzzleChain, type ChainSigner } from "@/games/block-puzzle/chain";
@@ -19,7 +19,7 @@ import type { GameId } from "@/lib/mock/types";
 import { FLAG_BACKING_OPEN, FLAG_TICKET_OPEN, MAX_GROW_LINES, basketPda, countersPda, decodeStore, playableTotal, sponsorPda, spillPda, ticketPda, type Line, type Store } from "./basket";
 import { coreIx as rawCoreIx, metaOf, type AccountsByName } from "./core-ix";
 import type { GetToken } from "./demo-client";
-import { DISC, POT_AT, TICKET_HEAD, TICKET_VERSION, decodeTicketHead } from "./pot-store";
+import { CANCEL_TICKET_BOOKS, DISC, POT_AT, TICKET_HEAD, TICKET_VERSION, decodeTicketHead } from "./pot-store";
 import { booksFor, drawRemaining, MAX_INITIAL_TICKET_LINES, readEntryStores, readNextTicket, relayerKey, sendEntryTx, STAGE_OPS, type EntryStores } from "./entry";
 import { getChain } from "./client";
 import { planDraw } from "./draw";
@@ -385,14 +385,41 @@ export async function backingTicketOf(conn: Pick<Connection, "getMultipleAccount
   }
 }
 
+const sourcesOf = (lines: Line[]) => [...new Map(lines.map((l) => [l.source.toBase58(), l.source])).values()];
+
+/**
+ * The next `cancel_ticket` batch. Core returns a Ticket's lines last first, so the batch is the longest run from the end
+ * (at most 32 lines) whose books fit in `CANCEL_TICKET_BOOKS`; one line goes alone whatever its books.
+ */
+export async function nextCancelBatch(lines: Line[], books: (sources: PublicKey[], lines: Line[]) => Promise<AccountMeta[]>): Promise<{ maxLines: number; remaining: AccountMeta[] }> {
+  for (let n = Math.min(lines.length, 32); n > 0; n--) {
+    const batch = lines.slice(lines.length - n);
+    const remaining = await books(sourcesOf(batch), batch);
+    if (remaining.length <= CANCEL_TICKET_BOOKS || n === 1) return { maxLines: n, remaining };
+  }
+  return { maxLines: 1, remaining: [] };
+}
+
+/** Reads each account once across the batch search. */
+function readOnce(conn: Pick<Connection, "getMultipleAccountsInfo">): Pick<Connection, "getMultipleAccountsInfo"> {
+  const seen = new Map<string, AccountInfo<Buffer> | null>();
+  return {
+    getMultipleAccountsInfo: async (keys, config) => {
+      const missing = keys.filter((k) => !seen.has(k.toBase58()));
+      if (missing.length) (await conn.getMultipleAccountsInfo(missing, config)).forEach((info, i) => seen.set(missing[i].toBase58(), info));
+      return keys.map((k) => seen.get(k.toBase58()) ?? null);
+    },
+  };
+}
+
 /** Cancels a Ticket: returns the staged lines in batches until it is Cancelled, then closes it (rent back to whoever paid). */
 export async function cancelTicket(signer: ChainSigner, getToken: GetToken, t: TicketView, opts: { offer?: PublicKey; onProgress?: (s: StagedEntry) => void } = {}): Promise<void> {
   let view: TicketView | null = t;
   for (let i = 0; i < 40 && view && view.state !== "cancelled"; i++) {
     const current: TicketView = view;
-    const sources = [...new Map(current.stagedLines.map((l) => [l.source.toBase58(), l.source])).values()];
-    const remaining = await booksFor(sources, current.stagedLines);
-    await sendEntryTx(signer, getToken, async () => [cancelTicketIx(signer.publicKey, current.account, current.address, 32, opts.offer, remaining)], { entry: false });
+    const conn = readOnce(getChain().base);
+    const { maxLines, remaining } = await nextCancelBatch(current.stagedLines, (sources, lines) => booksFor(sources, lines, conn));
+    await sendEntryTx(signer, getToken, async () => [cancelTicketIx(signer.publicKey, current.account, current.address, maxLines, opts.offer, remaining)], { entry: false });
     view = await readTicket(t.address);
     if (view) opts.onProgress?.(stagedEntryState(view));
   }
