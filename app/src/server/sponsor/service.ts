@@ -40,7 +40,7 @@ import { releaseClosedHolds, type ClosureReads } from "./closure";
 import { assetOfIndex } from "@/games/trading-duel/chain";
 import { RIDE_STEP_NAMES } from "@/games/railcar/finish-steps";
 import { countersPda, spillPda } from "@/lib/chain/basket";
-import { decodeTicketHead, ticketStaged, type TicketFacts } from "@/lib/chain/pot-store";
+import { DISC, TICKET_VERSION, decodeTicketHead, ticketStaged, type TicketFacts } from "@/lib/chain/pot-store";
 import { inSeatWindow, joinTargetTag, openTargetTag } from "@/lib/chain/ticket-target";
 import { offerPda } from "@/lib/chain/backing-ix";
 import { GROW_COUNTERS_CU, GROW_COUNTERS_RENT, growIxsFor } from "@/lib/chain/grow-counters";
@@ -472,9 +472,10 @@ export class Sponsor {
 
   /**
    * The Account holds Gemas: in its basket, in its spill, or staged in full in an open Ticket of its own that this entry
-   * spends as its Pot. A Ticket draw can empty both stores, so the Ticket counts (staging, 2026-12-01).
+   * spends as its Pot (an Entry Ticket for the Player, a Backing Ticket for a Backer). A Ticket draw can empty both
+   * stores, so the Ticket counts (staging, 2026-12-01).
    */
-  private async holdsGemas(account: PublicKey, pots: PublicKey[]): Promise<boolean> {
+  private async holdsGemas(account: PublicKey, pots: PublicKey[], kind: TicketFacts["kind"]): Promise<boolean> {
     for (const store of [basketPda(account), spillPda(account)]) {
       const a = await this.d.chain.account(store);
       if (a && a.owner.equals(CORE_ID) && basketGemas(a.data) > 0n) return true;
@@ -488,7 +489,7 @@ export class Sponsor {
       } catch {
         continue;
       }
-      if (head.state === "open" && head.account.equals(account) && head.target > 0n && ticketStaged(a.data) >= head.target) return true;
+      if (a.data[DISC] === TICKET_VERSION && head.kind === kind && head.state === "open" && head.account.equals(account) && head.target > 0n && ticketStaged(a.data) >= head.target) return true;
     }
     return false;
   }
@@ -709,7 +710,7 @@ export class Sponsor {
       if (await this.d.paused()) throw new DemoHttpError(503, "sponsor-paused", "Free transactions are paused. You can still play: pay the network fee from your own SOL.");
       // The Gemas that fund it must exist: the Player's own, or the Backer's when a Backer's lines are drawn.
       for (const funder of plan.onboarding || plan.noGemas ? [] : plan.funders.length ? plan.funders : [accountPda(player)]) {
-        if (!(await this.holdsGemas(funder, plan.entryPots ?? []))) throw new DemoHttpError(403, "no-gemas", "Free transactions are for Accounts that hold Gemas.");
+        if (!(await this.holdsGemas(funder, plan.entryPots ?? [], plan.funders.length ? "backing" : "entry"))) throw new DemoHttpError(403, "no-gemas", "Free transactions are for Accounts that hold Gemas.");
       }
       if (plan.funders.length || plan.noGemas) await this.requireAccount(player);
       await this.requireOtherSigners(plan, player, auth, hint);

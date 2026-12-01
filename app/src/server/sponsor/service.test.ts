@@ -1655,12 +1655,17 @@ describe("an entry the seat key sends alone (seat-keys 14)", () => {
     }
   });
 
-  it("still refuses an empty basket when the Ticket is not fully staged, or is not Ana's", async () => {
+  it("still refuses an empty basket when the Ticket is not fully staged, not Ana's, or not an Entry Ticket", async () => {
     const w = await world(false, 0n);
-    w.put({ target: 1_000n, staged: 995n });
-    await expect(w.build()).rejects.toMatchObject({ code: "no-gemas" });
-    w.put({ target: 0n, staged: 0n });
-    await expect(w.build()).rejects.toMatchObject({ code: "no-gemas" });
+    // wallet-signed, so the seat-key-alone checks pass by and only the Gemas check judges the Ticket
+    const ix = await openMatchIx(w.s.relayer.publicKey, w.s.player.publicKey, w.s.game, { pot: w.ix.keys.find((k, i) => coreIdl.instructions.find((x) => x.name === "open_match")!.accounts[i]?.name === "pot")!.pubkey });
+    const build = () => w.s.sponsor.build(w.s.player.publicKey, wire([ix]));
+    w.put({ target: 1_000n, staged: 1_000n });
+    await expect(build()).resolves.toMatchObject({ class: "admission" });
+    for (const spoil of [{ staged: 995n }, { target: 0n, staged: 0n }, { account: accountPda(key()) }, { kind: 1 }, { state: 2 }]) {
+      w.put({ target: 1_000n, staged: 1_000n, ...spoil });
+      await expect(build(), JSON.stringify(spoil, (_, v) => (typeof v === "bigint" ? String(v) : v))).rejects.toMatchObject({ code: "no-gemas" });
+    }
   });
 
   it("still takes the same entry signed by the wallet", async () => {
