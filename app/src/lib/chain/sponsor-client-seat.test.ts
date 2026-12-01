@@ -19,7 +19,8 @@ const ixOf = (data: Buffer) => new TransactionInstruction({ programId: Keypair.g
 const wallet = (): ChainSigner => ({ publicKey: walletKp.publicKey, signTransaction: async (t) => t, signMessage: async (m) => nacl.sign.detached(m, walletKp.secretKey) });
 
 const calls: { url: string; headers: Record<string, string>; body: Record<string, unknown> }[] = [];
-let reply: (body: Record<string, unknown>) => { status: number; json: unknown };
+type Reply = { status: number; json: unknown };
+let reply: (body: Record<string, unknown>) => Reply | Promise<Reply>;
 beforeEach(() => {
   calls.length = 0;
   resetEntryTokenState();
@@ -28,7 +29,7 @@ beforeEach(() => {
   vi.stubGlobal("fetch", async (url: string, init: { headers: Record<string, string>; body: string }) => {
     const body = JSON.parse(init.body);
     calls.push({ url, headers: init.headers, body });
-    const r = reply(body);
+    const r = await reply(body);
     return { ok: r.status < 400, status: r.status, json: async () => r.json };
   });
 });
@@ -99,6 +100,34 @@ describe("the entry request", () => {
     expect(calls[0].headers.authorization).toBe("Bearer jwt");
     expect(signMessage).not.toHaveBeenCalled();
     void seat;
+  });
+
+  const refused = { status: 403, json: { error: "no", code: "wallet-not-yours" } };
+
+  it("forgets a refusal when another login signs in", async () => {
+    setIdentityTokenGetter(async () => "ana-id");
+    reply = (body) => (body.step === "entry" ? refused : { status: 200, json: { message: "m", meta: "x", mac: "y" } });
+    await sponsorBuildEntry(wallet(), async () => "jwt", ixs());
+    setIdentityTokenGetter(async () => "ben-id");
+    reply = () => ({ status: 200, json: { message: "m", meta: "x", mac: "y" } });
+    calls.length = 0;
+    await sponsorBuildEntry(wallet(), async () => "jwt", ixs());
+    expect(calls.map((c) => [c.body.step, c.headers["privy-id-token"]])).toEqual([["entry", "ben-id"]]);
+  });
+
+  it("does not send the next login to the wallet when the previous login's request is refused after the switch", async () => {
+    setIdentityTokenGetter(async () => "ana-id");
+    let refuseAna!: () => void;
+    reply = (body) =>
+      body.step === "entry" && !refuseAna ? new Promise((done) => (refuseAna = () => done(refused))) : { status: 200, json: { message: "m", meta: "x", mac: "y" } };
+    const anas = sponsorBuildEntry(wallet(), async () => "jwt", ixs());
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    setIdentityTokenGetter(async () => "ben-id");
+    refuseAna();
+    await anas;
+    calls.length = 0;
+    await sponsorBuildEntry(wallet(), async () => "jwt", ixs());
+    expect(calls.map((c) => [c.body.step, c.headers["privy-id-token"]])).toEqual([["entry", "ben-id"]]);
   });
 
   it("falls back to the wallet-signed build when the server refuses it, and does not ask twice for a while", async () => {
