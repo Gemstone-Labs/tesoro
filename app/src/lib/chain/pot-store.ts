@@ -99,6 +99,16 @@ export interface TicketFacts {
   targetTag: bigint;
 }
 
+/** Books (and pages) one sponsored `cancel_ticket` may carry: the sponsor's `extra` for it, and the page's batch size. */
+export const CANCEL_TICKET_BOOKS = 8;
+
+/** Gemas staged in a Ticket so far: own plus won of its line store header, which starts at `POT_AT`. */
+export function ticketStaged(data: Uint8Array): bigint {
+  if (data.length < POT_AT + 56) return 0n;
+  const dv = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  return dv.getBigUint64(POT_AT + 40, true) + dv.getBigUint64(POT_AT + 48, true);
+}
+
 /** The head of a Ticket account (offsets in programs/tesoro_core/src/pots.rs). */
 export function decodeTicketHead(data: Uint8Array): TicketFacts {
   const buf = Buffer.from(data.buffer, data.byteOffset, data.byteLength);

@@ -39,8 +39,8 @@ import { completionEffects, completionInput, holdSeeds, recoverCompletions, type
 import { releaseClosedHolds, type ClosureReads } from "./closure";
 import { assetOfIndex } from "@/games/trading-duel/chain";
 import { RIDE_STEP_NAMES } from "@/games/railcar/finish-steps";
-import { countersPda } from "@/lib/chain/basket";
-import { decodeTicketHead, type TicketFacts } from "@/lib/chain/pot-store";
+import { countersPda, spillPda } from "@/lib/chain/basket";
+import { decodeTicketHead, ticketStaged, type TicketFacts } from "@/lib/chain/pot-store";
 import { inSeatWindow, joinTargetTag, openTargetTag } from "@/lib/chain/ticket-target";
 import { offerPda } from "@/lib/chain/backing-ix";
 import { GROW_COUNTERS_CU, GROW_COUNTERS_RENT, growIxsFor } from "@/lib/chain/grow-counters";
@@ -189,7 +189,7 @@ export const basketPda = (account: PublicKey) => pda([Buffer.from("basket"), acc
 const BASKET_OWN_AT = 8 + 40;
 const BASKET_WON_AT = 8 + 48;
 
-/** Own plus won Gemas of a basket account's data (the LineStore header, after the 8-byte discriminator). */
+/** Own plus won Gemas of a basket or spill account's data (the LineStore header, after the 8-byte discriminator). */
 export function basketGemas(data: Uint8Array): bigint {
   if (data.length < BASKET_WON_AT + 8) return 0n;
   const dv = new DataView(data.buffer, data.byteOffset, data.byteLength);
@@ -471,6 +471,29 @@ export class Sponsor {
   }
 
   /**
+   * The Account holds Gemas: in its basket, in its spill, or staged in full in an open Ticket of its own that this entry
+   * spends as its Pot. A Ticket draw can empty both stores, so the Ticket counts (staging, 2026-12-01).
+   */
+  private async holdsGemas(account: PublicKey, pots: PublicKey[]): Promise<boolean> {
+    for (const store of [basketPda(account), spillPda(account)]) {
+      const a = await this.d.chain.account(store);
+      if (a && a.owner.equals(CORE_ID) && basketGemas(a.data) > 0n) return true;
+    }
+    for (const pot of pots) {
+      const a = await this.d.chain.account(pot);
+      if (!a || !a.owner.equals(CORE_ID)) continue;
+      let head: TicketFacts;
+      try {
+        head = decodeTicketHead(a.data);
+      } catch {
+        continue;
+      }
+      if (head.state === "open" && head.account.equals(account) && head.target > 0n && ticketStaged(a.data) >= head.target) return true;
+    }
+    return false;
+  }
+
+  /**
    * Entries the seat key sends without the wallet (seat-keys ticket 14). Each must spend this Player's open Entry Ticket that
    * names that seat key, is bound to the Match it enters and is inside its window: core's `require_entry_authority`, read
    * here so the relayer does not pay for an entry core refuses. Refused with `wallet-signs`: the page then asks the wallet.
@@ -686,8 +709,7 @@ export class Sponsor {
       if (await this.d.paused()) throw new DemoHttpError(503, "sponsor-paused", "Free transactions are paused. You can still play: pay the network fee from your own SOL.");
       // The Gemas that fund it must exist: the Player's own, or the Backer's when a Backer's lines are drawn.
       for (const funder of plan.onboarding || plan.noGemas ? [] : plan.funders.length ? plan.funders : [accountPda(player)]) {
-        const basket = await this.d.chain.account(basketPda(funder));
-        if (!basket || !basket.owner.equals(CORE_ID) || basketGemas(basket.data) === 0n) throw new DemoHttpError(403, "no-gemas", "Free transactions are for Accounts that hold Gemas.");
+        if (!(await this.holdsGemas(funder, plan.entryPots ?? []))) throw new DemoHttpError(403, "no-gemas", "Free transactions are for Accounts that hold Gemas.");
       }
       if (plan.funders.length || plan.noGemas) await this.requireAccount(player);
       await this.requireOtherSigners(plan, player, auth, hint);

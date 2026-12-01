@@ -11,6 +11,7 @@ import { PublicKey, SystemProgram } from "@solana/web3.js";
 import coreIdl from "@/lib/chain/idl/tesoro_core.json";
 import { BRIDGE_ID, DISC, evmLinkPda } from "@/lib/chain/eth";
 import { bookPda, ckptPda } from "@/lib/chain/basket";
+import { CANCEL_TICKET_BOOKS } from "@/lib/chain/pot-store";
 import { ASSOCIATED_TOKEN_PROGRAM_ID, SIM_SOL_MINT, TOKEN_PROGRAM_ID, accountPda, protectionsPda } from "@/lib/chain/native";
 import { STAKE_TOKENS } from "@/lib/chain/stake";
 import { poolWithdrawAuthority, tokenAta } from "@/lib/chain/stake-pool";
@@ -128,7 +129,7 @@ export const ROWS: Readonly<Record<string, Row>> = {
   // `extra`: the spills and counters, plus both funders' Protections when a refund gives their Entry Limit counts back.
   close_match: { class: "exit", relayer: ["caller", "match_payer", "pot_a_payer", "pot_b_payer"], cu: 300_000, extra: 6 },
   refund_match: { class: "exit", relayer: ["caller", "payer"], cu: 300_000, spend: () => ({ refundable: RECEIPT_RENT, sunk: 0n }) },
-  cancel_ticket: { class: "exit", relayer: ["signer"], cu: 600_000, extra: 8 },
+  cancel_ticket: { class: "exit", relayer: ["signer"], cu: 600_000, extra: CANCEL_TICKET_BOOKS },
   close_ticket: { class: "exit", relayer: ["caller", "payer"], cu: 200_000 },
   close_receipt: { class: "exit", relayer: ["caller", "payer"], cu: 100_000 },
   shrink_store: { class: "exit", relayer: [], cu: 200_000 },
@@ -320,6 +321,8 @@ export interface Plan {
   playerSigns: boolean;
   /** Accounts whose Gemas fund the admission when they are not the Player's own (the Backer of a Backing Ticket). */
   funders: PublicKey[];
+  /** The `pot` of each entry (`open_match`, `join_match`, `join_many_seat_match`): a fresh Pot, or a Ticket whose staged Gemas fund it. */
+  entryPots?: PublicKey[];
   /** The transaction is a lone sponsored `create_account`: the Player has no Account (and so no Gemas) yet. */
   onboarding: boolean;
   /** The rent top-up in this transaction and the Protections account it pays for: the service proves the amount is the rent and the account is not there yet. */
@@ -491,6 +494,7 @@ export function planCore(ixs: Ix[], relayer: PublicKey, inviteKey?: PublicKey, p
   let pair: PublicKey | null = null;
   const signers = new Map<string, PublicKey>();
   const funders = new Map<string, PublicKey>();
+  const entryPots: PublicKey[] = [];
   const named: Map<string, PublicKey>[] = [];
   let playerSigns = false;
   let stagedBacking = false;
@@ -562,6 +566,10 @@ export function planCore(ixs: Ix[], relayer: PublicKey, inviteKey?: PublicKey, p
       const k = byName.get(n);
       if (k) obligations.push(k);
     }
+    if (SEAT_ALONE_ENTRIES.has(name)) {
+      const pot = byName.get("pot");
+      if (pot) entryPots.push(pot);
+    }
     const funder = name === "open_ticket" ? byName.get("owner") : name === "open_match" || name === "join_match" ? byName.get("backer_account") : undefined;
     if (funder && !funder.equals(CORE_ID)) funders.set(funder.toBase58(), funder);
     // A backed seat boards from its complete Backing Ticket: the Backer's Gemas were checked when it was staged
@@ -617,6 +625,7 @@ export function planCore(ixs: Ix[], relayer: PublicKey, inviteKey?: PublicKey, p
     seatAlone,
     playerSigns,
     funders: [...funders.values()],
+    entryPots,
     onboarding: names.length === 1 && names[0] === "create_account",
     invite,
     noGemas: stagedBacking,
