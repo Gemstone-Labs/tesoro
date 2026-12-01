@@ -2,7 +2,6 @@ import { VersionedMessage, VersionedTransaction, type PublicKey, type Transactio
 import { walletOf, type ChainSigner } from "@/games/block-puzzle/chain";
 import { assertSeatMay } from "@/lib/seat/seat-scope";
 import type { GetToken } from "./demo-client";
-import { sessionIdentity } from "./sponsor-identity";
 import { newNonce, signedMessage } from "./signed-request";
 
 /**
@@ -29,8 +28,12 @@ const b64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
 
 /** Reads the Privy identity token (set by the sign-in provider). The token-only entry step sends it to show the wallet is the user's. */
 let identityTokenGetter: (() => Promise<string | null>) | null = null;
+/** Counts sign-ins, so a refusal that arrives after the login changed is not held against the new one. */
+let login = 0;
+/** A new login (or sign-out) also forgets the last login's refusal of the login-only entry. */
 export const setIdentityTokenGetter = (get: (() => Promise<string | null>) | null) => {
-  identityTokenGetter = get ? sessionIdentity(get) : null;
+  identityTokenGetter = get;
+  login += 1;
   resetEntryTokenState();
 };
 
@@ -124,9 +127,12 @@ export async function sponsorBuild(signer: ChainSigner, getToken: GetToken, ixs:
 const entryRefused = (e: unknown): boolean => e instanceof SponsorError && (e.code === "wallet-not-yours" || e.code === "signed-out" || e.code === "bad-request");
 let entryTokenOff = 0;
 const ENTRY_TOKEN_RETRY_MS = 5 * 60_000;
-/** Test hook: forget that the login-only entry was refused. */
+/** Forget that the login-only entry was refused. */
 export const resetEntryTokenState = () => {
   entryTokenOff = 0;
+};
+const refuseEntryToken = (since: number, now: number) => {
+  if (since === login) entryTokenOff = now;
 };
 
 /**
@@ -136,6 +142,7 @@ export const resetEntryTokenState = () => {
  */
 export async function sponsorBuildEntry(signer: ChainSigner, getToken: GetToken, ixs: TransactionInstruction[], now = Date.now(), hint: SponsorHint = {}): Promise<SponsorBuild> {
   if (now - entryTokenOff > ENTRY_TOKEN_RETRY_MS) {
+    const since = login;
     const [token, identity] = await Promise.all([getToken().catch(() => null), identityTokenGetter ? identityTokenGetter().catch(() => null) : null]);
     // with no sign-in provider (the local dev wallet) there is neither token: the dev server accepts that, production refuses and the wallet vouches
     if (!identityTokenGetter || (token && identity)) {
@@ -143,7 +150,7 @@ export async function sponsorBuildEntry(signer: ChainSigner, getToken: GetToken,
         return await post<SponsorBuild>("/api/sponsor/build", entryIntent(signer, ixs, hint), token, identity);
       } catch (e) {
         if (!entryRefused(e)) throw e;
-        entryTokenOff = now;
+        refuseEntryToken(since, now);
       }
     }
   }
@@ -183,6 +190,7 @@ export async function sponsoredSendBuilt(signer: ChainSigner, getToken: GetToken
  */
 export async function assignedSend(signer: ChainSigner, getToken: GetToken, ixs: TransactionInstruction[], send: (signed: Uint8Array) => Promise<string>, now = Date.now()): Promise<string> {
   if (!signer.signSerialized) throw new SponsorError("This wallet cannot take part in table assignment.", "unsupported-wallet", 400);
+  const since = login;
   const token = await getToken().catch(() => null);
   const identity = identityTokenGetter ? await identityTokenGetter().catch(() => null) : null;
   let built: { tx: string; meta: string; mac: string } | null = null;
@@ -191,7 +199,7 @@ export async function assignedSend(signer: ChainSigner, getToken: GetToken, ixs:
       built = await post("/api/sponsor/assign", entryIntent(signer, ixs), token, identity);
     } catch (e) {
       if (!entryRefused(e)) throw e;
-      entryTokenOff = now;
+      refuseEntryToken(since, now);
     }
   }
   const { tx, meta, mac } = built ?? (await post<{ tx: string; meta: string; mac: string }>("/api/sponsor/assign", await signedIntent(signer, "assign", ixs), token));

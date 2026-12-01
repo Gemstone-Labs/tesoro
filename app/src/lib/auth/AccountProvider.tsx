@@ -2,7 +2,7 @@
 
 import { clearTeeTokens } from "@/lib/chain/tee-auth";
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { PrivyProvider, getIdentityToken, useCreateWallet, useLogin, usePrivy, useWallets, type ConnectedWallet, type PrivyClientConfig } from "@privy-io/react-auth";
+import { PrivyProvider, getIdentityToken, useCreateWallet, useIdentityToken, useLogin, usePrivy, useWallets, type ConnectedWallet, type PrivyClientConfig } from "@privy-io/react-auth";
 import { createWalletClient, custom, type Address } from "viem";
 import {
   toSolanaWalletConnectors,
@@ -18,6 +18,7 @@ import { SignInSheet } from "@/components/shell/SignInSheet";
 import type { ChainSigner } from "@/games/block-puzzle/chain";
 import { DEV_WALLET } from "@/lib/chain/config";
 import { setIdentityTokenGetter } from "@/lib/chain/sponsor-client";
+import { freshIdentity } from "@/lib/chain/sponsor-identity";
 import { counted } from "@/lib/seat/signature-counter";
 import { EVM_CHAINS, hoodi } from "@/lib/chains";
 import { CLUSTER } from "@/lib/cluster-settings";
@@ -206,8 +207,14 @@ function PrivyBridge({ children }: { children: ReactNode }) {
   }, [solana, solanaWallets, signTransaction, signMessage]);
 
   // The sponsor's login-only entry step shows the Privy identity token, so the entry needs no wallet signature for its request.
+  const { identityToken } = useIdentityToken();
+  const heldIdentity = useRef(identityToken);
   useEffect(() => {
-    setIdentityTokenGetter(authenticated ? () => getIdentityToken() : null);
+    heldIdentity.current = identityToken;
+  }, [identityToken]);
+  // A new user or wallet is a new login: it starts without the previous login's refusal of the login-only entry.
+  useEffect(() => {
+    setIdentityTokenGetter(authenticated ? freshIdentity(() => heldIdentity.current, () => getIdentityToken()) : null);
     return () => setIdentityTokenGetter(null);
   }, [authenticated, user?.id, solana]);
 

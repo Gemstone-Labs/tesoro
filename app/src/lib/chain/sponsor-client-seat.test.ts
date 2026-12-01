@@ -19,7 +19,8 @@ const ixOf = (data: Buffer) => new TransactionInstruction({ programId: Keypair.g
 const wallet = (): ChainSigner => ({ publicKey: walletKp.publicKey, signTransaction: async (t) => t, signMessage: async (m) => nacl.sign.detached(m, walletKp.secretKey) });
 
 const calls: { url: string; headers: Record<string, string>; body: Record<string, unknown> }[] = [];
-let reply: (body: Record<string, unknown>) => { status: number; json: unknown };
+type Reply = { status: number; json: unknown };
+let reply: (body: Record<string, unknown>) => Reply | Promise<Reply>;
 beforeEach(() => {
   calls.length = 0;
   resetEntryTokenState();
@@ -28,7 +29,7 @@ beforeEach(() => {
   vi.stubGlobal("fetch", async (url: string, init: { headers: Record<string, string>; body: string }) => {
     const body = JSON.parse(init.body);
     calls.push({ url, headers: init.headers, body });
-    const r = reply(body);
+    const r = await reply(body);
     return { ok: r.status < 400, status: r.status, json: async () => r.json };
   });
 });
@@ -101,49 +102,32 @@ describe("the entry request", () => {
     void seat;
   });
 
-  const identityUntil = (ms: number) =>
-    [Buffer.from('{"alg":"RS256"}').toString("base64url"), Buffer.from(JSON.stringify({ exp: Math.floor(ms / 1000) })).toString("base64url"), "sig"].join(".");
+  const refused = { status: 403, json: { error: "no", code: "wallet-not-yours" } };
 
-  it("opens, stages and boards with the same fresh identity when a repeated Privy lookup would fail", async () => {
-    const identity = identityUntil(Date.now() + 300_000);
-    const read = vi.fn(async (): Promise<string | null> => null).mockResolvedValueOnce(identity).mockResolvedValueOnce(identity);
-    setIdentityTokenGetter(read);
-    const player = { ...wallet(), signMessage: vi.fn(wallet().signMessage) };
-    for (let step = 0; step < 3; step++) await sponsorBuildEntry(player, async () => "jwt", ixs());
-    expect(calls.map((c) => c.body.step)).toEqual(["entry", "entry", "entry"]);
-    expect(calls.map((c) => c.headers["privy-id-token"])).toEqual([identity, identity, identity]);
-    expect(player.signMessage).not.toHaveBeenCalled();
-    expect(read).toHaveBeenCalledTimes(1);
+  it("forgets a refusal when another login signs in", async () => {
+    setIdentityTokenGetter(async () => "ana-id");
+    reply = (body) => (body.step === "entry" ? refused : { status: 200, json: { message: "m", meta: "x", mac: "y" } });
+    await sponsorBuildEntry(wallet(), async () => "jwt", ixs());
+    setIdentityTokenGetter(async () => "ben-id");
+    reply = () => ({ status: 200, json: { message: "m", meta: "x", mac: "y" } });
+    calls.length = 0;
+    await sponsorBuildEntry(wallet(), async () => "jwt", ixs());
+    expect(calls.map((c) => [c.body.step, c.headers["privy-id-token"]])).toEqual([["entry", "ben-id"]]);
   });
 
-  it("shares an in-flight lookup and refreshes after a minute even if the token lives longer", async () => {
-    const now = Date.now();
-    const identity = identityUntil(now + 300_000);
-    const read = vi.fn(async () => identity);
-    setIdentityTokenGetter(read);
-    const build = () => sponsorBuildEntry(wallet(), async () => "jwt", ixs());
-    await Promise.all([build(), build()]);
-    expect(read).toHaveBeenCalledTimes(1);
-    const clock = vi.spyOn(Date, "now").mockReturnValue(now + 61_000);
-    try {
-      await build();
-      expect(read).toHaveBeenCalledTimes(2);
-    } finally {
-      clock.mockRestore();
-    }
-  });
-
-  it("reads a new identity near expiry and forgets it when the signed-in account changes", async () => {
-    const nearExpiry = identityUntil(Date.now() + 3_000);
-    const fresh = identityUntil(Date.now() + 300_000);
-    setIdentityTokenGetter(vi.fn(async () => fresh).mockResolvedValueOnce(nearExpiry));
-    const build = () => sponsorBuildEntry(wallet(), async () => "jwt", ixs());
-    await build();
-    await build();
-    setIdentityTokenGetter(async () => null);
-    await build();
-    expect(calls.map((c) => c.headers["privy-id-token"])).toEqual([nearExpiry, fresh, undefined]);
-    expect(calls.map((c) => c.body.step)).toEqual(["entry", "entry", "build"]);
+  it("does not send the next login to the wallet when the previous login's request is refused after the switch", async () => {
+    setIdentityTokenGetter(async () => "ana-id");
+    let refuseAna!: () => void;
+    reply = (body) =>
+      body.step === "entry" && !refuseAna ? new Promise((done) => (refuseAna = () => done(refused))) : { status: 200, json: { message: "m", meta: "x", mac: "y" } };
+    const anas = sponsorBuildEntry(wallet(), async () => "jwt", ixs());
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    setIdentityTokenGetter(async () => "ben-id");
+    refuseAna();
+    await anas;
+    calls.length = 0;
+    await sponsorBuildEntry(wallet(), async () => "jwt", ixs());
+    expect(calls.map((c) => [c.body.step, c.headers["privy-id-token"]])).toEqual([["entry", "ben-id"]]);
   });
 
   it("falls back to the wallet-signed build when the server refuses it, and does not ask twice for a while", async () => {
