@@ -23,15 +23,19 @@ One numbered prize period. Purchases fill its Pool and public wins add TXP. When
 _Avoid_: Season, round, lottery
 
 **Pool**:
-The USDO a Tournament's prizes are paid from. It grows with every purchase (the amount after the Purchase Fee) and takes in the whole Rollover at the draw.
+The USDO a Tournament's prizes are paid from. It grows with every purchase (the amount after the Purchase Fee) and takes in the Rollover at the draw, up to the Payout cap.
 _Avoid_: Leaderboard Pool (retired), Pot (one Match's entries), jackpot
 
 **Rollover**:
-The one account that collects money no current prize took: rounding remainders, unclaimed or voided prizes, a second big prize won by the same person, a Tournament with no TXP. The next draw takes all of it.
+The one account that collects money no current prize took: whatever is over the Payout cap, rounding remainders, unclaimed or voided prizes, a second big prize drawn to the same Account or won by the same person, a Tournament with no TXP. Draws take from it in Tournament order, each up to its Payout cap.
 _Avoid_: carry-over Pool, next Pool
 
+**Payout cap**:
+The most one Tournament pays out: a fixed amount per TXP, fixed when the Tournament opens (proposed 0.019 USDO per TXP, which is 95 cents per Gema played). Money over it stays in the Rollover for later Tournaments, so a week where people buy far more than they play doesn't pay out more than was played. Screens show "Prizes this Tournament" (what the plan pays) next to the whole Pool.
+_Avoid_: limit, ceiling
+
 **Grand prize, big prizes, small prizes**:
-A Tournament's prizes: one grand prize, up to ten big prizes and as many small prizes ($100 each to start) as half the Pool allows, up to a set cap (at most 4,096). Big prizes need an ID check. One Account and one person win at most one big prize; a duplicate Account is skipped by the draw. Small prizes are paid straight to the winner's wallet, with no limit per Player.
+A Tournament's prizes: one grand prize, up to ten big prizes and as many small prizes ($100 each to start) as half the Pool allows, up to a set cap (at most 4,096). Big prizes need an ID check. One Account and one person win at most one big prize; a big prize drawn to an Account that already holds one rolls over, with no redraw. Small prizes are paid straight to the winner's wallet, with no limit per Player.
 _Avoid_: jackpot, reward
 
 **Sealing**:
