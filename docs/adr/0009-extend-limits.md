@@ -1,5 +1,7 @@
 # Extend is limited per Player: once a day, and a monthly cap the Player sets
 
+> To be superseded by ADR 0017 (paid entry, proposed 2026-12-10).
+
 Proposed (agent, Oct 14, 2026; the founder can change the numbers before the program is deployed). Extend (ADR 0008) lets a Player who lost the Gemas of an Advance commit more of the Position's future yield at once. Nothing slowed that down: a Player on a losing streak could Extend again minutes later, up to 12 months. The guardrails are enforced by `tesoro_core`, so a direct transaction cannot skip them.
 
 ## How it is built

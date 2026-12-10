@@ -1,0 +1,79 @@
+import { createHash } from "node:crypto";
+import { describe, expect, it } from "vitest";
+import vectors from "../../../../crates/tournament_rules/tests/vectors.json";
+import { drawnPoint, drawnPointPreimage, prizeNumber, prizePlan, publicWinTxp, railcarTxp, USDO, type Prize, type PrizeRules } from "./rules";
+
+const bytes = (hex: string) => Uint8Array.from(Buffer.from(hex, "hex"));
+const sha256 = (data: Uint8Array) => Uint8Array.from(createHash("sha256").update(data).digest());
+
+describe("worked example (spec)", () => {
+  it("a public win earns 100 / 500 / 1,000 TXP on the 1 / 5 / 10 Gema ladder", () => {
+    expect([1n, 5n, 10n].map(publicWinTxp)).toEqual([100n, 500n, 1_000n]);
+  });
+
+  it("Railcar shares 50 TXP per Gema aboard: 10 seats 300 / 125 / 75, 5 seats 151 / 62 / 37", () => {
+    expect(railcarTxp(10, 1n, 3)).toEqual([300n, 125n, 75n]);
+    expect(railcarTxp(5, 1n, 3)).toEqual([151n, 62n, 37n]);
+  });
+
+  it("a Pool of 170,000 USDO pays 42,500, ten of 4,250 and 850 of 100", () => {
+    const rules: PrizeRules = { grandBps: 2_500, bigCount: 10, bigBps: 250, smallBps: 5_000, smallPrize: 100n * USDO, maxSmall: 4_096 };
+    const plan = prizePlan(170_000n * USDO, 10_000_000n, rules);
+    expect(plan).toEqual({ grand: 42_500n * USDO, bigEach: 4_250n * USDO, bigCount: 10, smallPrize: 100n * USDO, smallCount: 850, remainder: 0n });
+    expect(prizeNumber(plan, { kind: "small", index: 311 })).toBe(322);
+  });
+
+  it("rules a u16 / u8 / u32 field could not hold are refused", () => {
+    const rules: PrizeRules = { grandBps: 2_500, bigCount: 10, bigBps: 250, smallBps: 5_000, smallPrize: 100n * USDO, maxSmall: 4_096 };
+    expect(() => prizePlan(1n, 1n, { ...rules, grandBps: 2_500.5, smallBps: 4_999.5 })).toThrow("Overflow");
+    expect(() => prizePlan(1n, 1n, { ...rules, grandBps: -500, smallBps: 8_000 })).toThrow("Overflow");
+  });
+
+  it("TXP beyond a u64 is refused, as on chain", () => {
+    expect(publicWinTxp(2n ** 64n / 99n)).toBeNull();
+    expect(railcarTxp(100, 2n ** 64n / 100n, 3)).toBeNull();
+  });
+});
+
+describe("Rust parity vectors (crates/tournament_rules)", () => {
+  it("has vectors", () => {
+    expect(vectors.railcar.length).toBe(500);
+    expect(vectors.plans.length).toBe(112);
+    expect(new Set(vectors.plans.map((v) => ("error" in v.plan ? v.plan.error : "ok")))).toEqual(
+      new Set(["ok", "SharesNot100Percent", "TooManyBigPrizes", "SmallPrizeTooSmall", "TooManySmallPrizes"]),
+    );
+    expect(vectors.drawnPoints.length).toBe(40);
+  });
+
+  it.each(vectors.wins.map((v) => [v.entryGemas, v] as const))("public win at %i Gemas", (_e, v) => {
+    expect(publicWinTxp(BigInt(v.entryGemas))).toBe(BigInt(v.txp!));
+  });
+
+  it("every Railcar car size and placing matches", () => {
+    for (const v of vectors.railcar) {
+      expect(railcarTxp(v.seats, BigInt(v.entryGemas), v.placed), `${v.seats} seats, ${v.placed} placed`).toEqual(v.txp.map(BigInt));
+    }
+  });
+
+  it.each(vectors.plans.map((v, i) => [i, v] as const))("plan %i", (_i, v) => {
+    const rules: PrizeRules = { ...v.rules, smallPrize: BigInt(v.rules.smallPrize) };
+    const [frozen, totalTxp] = [BigInt(v.frozen), BigInt(v.totalTxp)];
+    if ("error" in v.plan) {
+      expect(() => prizePlan(frozen, totalTxp, rules)).toThrow(v.plan.error);
+      return;
+    }
+    const plan = prizePlan(frozen, totalTxp, rules);
+    expect(plan).toEqual({
+      grand: BigInt(v.plan.grand), bigEach: BigInt(v.plan.bigEach), bigCount: v.plan.bigCount,
+      smallPrize: BigInt(v.plan.smallPrize), smallCount: v.plan.smallCount, remainder: BigInt(v.plan.remainder),
+    });
+    for (const probe of v.plan.numbers) expect(prizeNumber(plan, probe as Prize), JSON.stringify(probe)).toBe(probe.number);
+  });
+
+  it.each(vectors.drawnPoints.map((v, i) => [i, v] as const))("drawn point %i", (_i, v) => {
+    const pre = drawnPointPreimage(bytes(v.programId), BigInt(v.tournament), bytes(v.randomness), v.prize, v.attempt);
+    expect(Buffer.from(pre).toString("hex")).toBe(v.preimage);
+    const point = drawnPoint(sha256(pre), BigInt(v.totalTxp));
+    expect(point === null ? null : point.toString()).toBe(v.point);
+  });
+});

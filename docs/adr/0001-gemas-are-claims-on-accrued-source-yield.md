@@ -1,5 +1,7 @@
 # A Gema is a claim on its Source's accrued yield, fixed in the Source asset
 
+> To be superseded by ADR 0017 (paid entry, proposed 2026-12-10).
+
 Gemas from three chains share one table, so we had to decide what a won unit is worth and who guarantees it. Decided (2026-09-29): a Gema is valued in dollars only at issuance, then fixed as an amount of its Source Position's asset; it redeems only as that Position's yield actually accrues; all accrued yield on a Position with Debt repays that Debt automatically, and no new Advance opens until Debt is zero. Principal never pays Debt — not by top-up, not by re-sourcing — so a loser's only exits are waiting for yield or returning their own unspent Gemas.
 
 ## Considered Options

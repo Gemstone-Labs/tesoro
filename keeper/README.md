@@ -1,6 +1,6 @@
 # Keeper
 
-Off-chain service for what no Player transaction can carry (ADR 0015). Every step is idempotent, permissionless on chain (the keeper is just a fee payer) and logs one line per action.
+Off-chain service for what no Player transaction can carry (ADR 0016). Every step is idempotent, permissionless on chain (the keeper is just a fee payer) and logs one line per action.
 
 ## What runs
 
