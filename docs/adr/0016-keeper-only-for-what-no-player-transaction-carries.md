@@ -1,4 +1,6 @@
-# 0015: The keeper does only what no Player transaction can carry
+# 0016: The keeper does only what no Player transaction can carry
+
+Renumbered from 0015 on 2026-12-10: two ADRs had that number; ADR 0015 is the many-seat Match path.
 
 Status: accepted (founder, 2026-11-02), keeper-diet ticket 20. Narrows ADR 0003's line that the keeper cranks Tables and Matches.
 

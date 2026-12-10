@@ -6,6 +6,68 @@ Player words and code words: on 2026-10-19 the founder renamed the money terms P
 
 ## Language
 
+### Paid entry (ADR 0017, proposed 2026-12-10)
+
+These terms replace the yield economy when ADR 0017 ships. Until then the sections below still describe the running code.
+
+**Gema** (paid entry):
+The play unit, bought with dollars: 1 Gema = $1, paid in USDC or USDO. It is a whole-number balance on the Player's Account (10^6 base units per Gema), not a token: it cannot be sent, sold or cashed out. A public Match burns it; a Private Match moves it to the winner.
+_Avoid_: credit, token, coin, chip, ticket
+
+**TXP** (Tesoro XP):
+What a public Match win earns: 100 TXP per Gema of the winner's entry (a $1 / $5 / $10 win earns 100 / 500 / 1,000 TXP). A Railcar car hands out 50 TXP per Gema aboard to its last three off. Always a whole number. TXP counts only in the Tournament where it was earned, and each TXP is one chance at every prize drawn.
+_Avoid_: tickets, entries, points, XP alone
+
+**Tournament**:
+One numbered prize period. Purchases fill its Pool and public wins add TXP. When it ends, Sealing and the draw pay its prizes. Each Tournament's rules (prize shares, small-prize size, windows) are fixed when it opens.
+_Avoid_: Season, round, lottery
+
+**Pool**:
+The USDO a Tournament's prizes are paid from. It grows with every purchase (the amount after the Purchase Fee) and takes in the whole Rollover at the draw.
+_Avoid_: Leaderboard Pool (retired), Pot (one Match's entries), jackpot
+
+**Rollover**:
+The one account that collects money no current prize took: rounding remainders, unclaimed or voided prizes, a second big prize won by the same person, a Tournament with no TXP. The next draw takes all of it.
+_Avoid_: carry-over Pool, next Pool
+
+**Grand prize, big prizes, $100 prizes**:
+A Tournament's prizes: one grand prize, up to ten big prizes and as many small prizes ($100 each to start) as half the Pool allows, up to a set cap (at most 4,096). Big prizes need an ID check. One Account and one person win at most one big prize; a duplicate Account is skipped by the draw. Small prizes are paid straight to the winner's wallet, with no limit per Player.
+_Avoid_: jackpot, reward
+
+**Sealing**:
+Laying every TXP record of an ended Tournament end to end, as one line from 0 to the total TXP, so that each Account owns one stretch. It runs in batches that anyone can send.
+_Avoid_: snapshot, Merkle root
+
+**Drawn point**:
+Where one prize lands on the sealed line: `sha256("tesoro-draw-v1" ‖ program id ‖ Tournament ‖ randomness ‖ prize ‖ attempt)`, first 16 bytes little-endian, mod total TXP. The record whose stretch holds it wins. Anyone can recompute it from chain data.
+_Avoid_: ticket number, winning number
+
+**USDO**:
+Tesoro's dollar token, minted only against USDC the program holds in the Reserve and burned on cash-out. Prizes are paid in USDO. A Player can spend it on Gemas or cash it out to USDC.
+_Avoid_: stablecoin (in Player copy), credit, dollars (alone)
+
+**Reserve**:
+The program's USDC account backing USDO. It always holds at least as much USDC as there is USDO.
+_Avoid_: Treasury (retired), vault
+
+**Public Match**:
+A Match in the Queue or Railcar. Every entry is burned and the winner earns TXP.
+_Avoid_: ranked, paid Match
+
+**Private Match**:
+A Match against one chosen opponent: every Challenge, including a Friend's. The winner takes both entries as Gemas. No TXP and no fee.
+_Avoid_: wager, side bet, friendly
+
+**Purchase Fee**:
+Tesoro's share of every Gema purchase (proposed 15%), shown before the Player signs. The rest goes into the current Pool.
+_Avoid_: rake, Platform Fee (retired)
+
+**Cash out**:
+Turning USDO into USDC (at least 1 USDO), less the **Cash-out Fee** (Tesoro's share, proposed 5%).
+_Avoid_: Redeem, withdraw (in Player copy)
+
+**Retired by ADR 0017** (when it ships): Lock, Deposit, Pack, Locked amount, Advance, Extend, Extend Limit, Length, Unlock Estimate, Earned, Staking Rate, Source, Left to pay back, Pro view, Redeem, Redeem now, Payout order, Entry draw, Instant Redeem, Treasury, Yield Report, Yield Fee, Platform Fee, Studio Fee, Leaderboard Fee, Delivery Fee, Leaderboard Pool, Season, Points, Backing, Request, Offer, Backer, and Railcar's Prize (a car now hands out TXP).
+
 ### Money
 
 **Lock** (code and on-chain: Position):
@@ -128,7 +190,7 @@ A Match opened by one Player for a specific opponent through a link, outside the
 _Avoid_: invite, private table, duel
 
 **Keeper**:
-The off-chain service that does only what no Player transaction can carry: the Season run, the safety sweep, the janitor and the Table-pool repair, each started by a timer and exiting when done, plus on the test cluster the Advance price writer. It pays fees and rent, holds no Player funds and is permissionless on chain. Anything a Player's next transaction can do (join with a Table assigned, finalize, settle chunks, close) is done there instead. See ADR 0015.
+The off-chain service that does only what no Player transaction can carry: the Season run, the safety sweep, the janitor and the Table-pool repair, each started by a timer and exiting when done, plus on the test cluster the Advance price writer. It pays fees and rent, holds no Player funds and is permissionless on chain. Anything a Player's next transaction can do (join with a Table assigned, finalize, settle chunks, close) is done there instead. See ADR 0016.
 _Avoid_: bot, cranker, relayer (the relayer is the fee payer of free Player transactions)
 
 **Table**:
