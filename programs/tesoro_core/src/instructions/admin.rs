@@ -1,224 +1,144 @@
+//! Admin settings: Config with its money accounts, the Invite gate and the sponsor.
+
 use crate::error::{core_err, TesoroError};
-use crate::ledger::{FeeTerms, LeaderboardTerms};
+use crate::ledger::Settings;
 use crate::state::*;
 use anchor_lang::prelude::*;
+use anchor_spl::token::{Mint, Token, TokenAccount};
 
-/// The Studio Fee is exempt from the Yield Fee; routing Gemas through one must never pay
-/// (founder 2026-10-22, red-team 31 #4). Every setter of the Platform, Leaderboard or Yield Fee
-/// checks it at the largest Studio Fee a Game may set.
-pub(crate) fn require_studio_exemption_safe(
-    yield_fee_bps: u16,
-    platform_bps: u16,
-    leaderboard_bps: u16,
-) -> Result<()> {
-    require!(
-        crate::ledger::yield_fee::studio_exemption_safe(
-            yield_fee_bps,
-            platform_bps,
-            leaderboard_bps,
-            MAX_STUDIO_BPS
-        ),
-        TesoroError::StudioFeeLaundering
-    );
-    Ok(())
-}
-
-/// The Yield Fee of the Treasury at the `["treasury"]` PDA; 0 while it does not exist yet.
-pub(crate) fn treasury_yield_fee(info: &AccountInfo) -> Result<u16> {
-    if info.data_is_empty() {
-        return Ok(0);
-    }
-    require_keys_eq!(*info.owner, crate::ID, TesoroError::InvalidAccount);
-    let data = info.try_borrow_data()?;
-    Ok(Treasury::try_deserialize(&mut &data[..])?.yield_fee_bps)
-}
-
-pub(crate) fn validate_fees(
-    platform_bps: u16,
-    studio_bps: u16,
-    leaderboard_bps: u16,
-) -> Result<()> {
-    let fees = FeeTerms {
-        platform_bps,
-        studio_bps,
-        platform_recipient: [0; 32],
-        studio_recipient: [0; 32],
-    };
-    fees.validate().map_err(core_err)?;
-    LeaderboardTerms {
-        bps: leaderboard_bps,
-        recipient: [0; 32],
-    }
-    .validate(&fees)
-    .map_err(core_err)
-}
-
+/// Creates Config, the USDO mint (6 decimals, minted only by the authority PDA, no freeze
+/// authority), the Reserve (USDC) and the Rollover (USDO), and pins them with the USDC mint and the
+/// fee account.
 #[derive(Accounts)]
 pub struct InitializeConfig<'info> {
     #[account(mut)]
     pub admin: Signer<'info>,
+    #[account(init, payer = admin, space = Config::SPACE, seeds = [V2, CONFIG_SEED], bump)]
+    pub config: Box<Account<'info, Config>>,
+    /// CHECK: the authority PDA; owns no data, only signs.
+    #[account(seeds = [V2, AUTHORITY_SEED], bump)]
+    pub authority: UncheckedAccount<'info>,
+    /// USDC: 6 decimals, so one base unit of USDC, USDO and Gemas is the same amount.
+    #[account(mint::decimals = 6, mint::token_program = token_program)]
+    pub usdc_mint: Box<Account<'info, Mint>>,
     #[account(
         init,
         payer = admin,
-        space = Config::SPACE,
-        seeds = [CONFIG_SEED],
-        bump
+        seeds = [V2, USDO_MINT_SEED],
+        bump,
+        mint::decimals = 6,
+        mint::authority = authority,
+        mint::token_program = token_program
     )]
-    pub config: Box<Account<'info, Config>>,
+    pub usdo_mint: Box<Account<'info, Mint>>,
     #[account(
-        seeds = [ACCOUNT_SEED, platform_recipient.authority.as_ref()],
-        bump = platform_recipient.bump
+        init,
+        payer = admin,
+        seeds = [V2, RESERVE_SEED],
+        bump,
+        token::mint = usdc_mint,
+        token::authority = authority,
+        token::token_program = token_program
     )]
-    pub platform_recipient: Account<'info, TesoroAccount>,
+    pub reserve: Box<Account<'info, TokenAccount>>,
+    #[account(
+        init,
+        payer = admin,
+        seeds = [V2, ROLLOVER_SEED],
+        bump,
+        token::mint = usdo_mint,
+        token::authority = authority,
+        token::token_program = token_program
+    )]
+    pub rollover: Box<Account<'info, TokenAccount>>,
+    #[account(token::mint = usdc_mint, token::token_program = token_program)]
+    pub fee_account: Box<Account<'info, TokenAccount>>,
+    pub token_program: Program<'info, Token>,
     pub system_program: Program<'info, System>,
 }
 
 pub(crate) fn initialize_config(
     ctx: Context<InitializeConfig>,
-    oracle_authority: Pubkey,
-    platform_bps: u16,
+    settings: Settings,
+    kyc_authority: Pubkey,
 ) -> Result<()> {
-    validate_fees(platform_bps, 0, 0)?;
-    let config = &mut ctx.accounts.config;
-    config.bump = ctx.bumps.config;
-    config.admin = ctx.accounts.admin.key();
-    config.oracle_authority = oracle_authority;
-    config.platform_bps = platform_bps;
-    config.platform_recipient = ctx.accounts.platform_recipient.key();
-    config.legacy_games = Vec::new();
-    config.leaderboard_bps = 0;
-    config.pool_account = Pubkey::default();
-    config.leaderboard_since = 0;
-    config.entry_sizes = [0; crate::ledger::MAX_ENTRY_SIZES];
-    config.oracle_locked = false;
+    settings.validate().map_err(core_err)?;
+    let a = &ctx.accounts;
+    require_keys_neq!(
+        a.fee_account.key(),
+        a.reserve.key(),
+        TesoroError::AliasedAccount
+    );
+    let (admin, usdc_mint, usdo_mint, reserve, rollover, fee_account) = (
+        a.admin.key(),
+        a.usdc_mint.key(),
+        a.usdo_mint.key(),
+        a.reserve.key(),
+        a.rollover.key(),
+        a.fee_account.key(),
+    );
+    let c = &mut ctx.accounts.config;
+    c.bump = ctx.bumps.config;
+    c.admin = admin;
+    c.rules_version = RULES_VERSION;
+    c.usdc_mint = usdc_mint;
+    c.usdo_mint = usdo_mint;
+    c.reserve = reserve;
+    c.rollover = rollover;
+    c.fee_account = fee_account;
+    c.authority_bump = ctx.bumps.authority;
+    c.settings = settings;
+    c.kyc_authority = kyc_authority;
+    c.latest_tournament = 0;
     Ok(())
 }
 
+/// Admin: new settings (from the next Tournament opened: a running Tournament keeps its snapshot),
+/// KYC key and fee account.
 #[derive(Accounts)]
 pub struct UpdateConfig<'info> {
     pub admin: Signer<'info>,
     #[account(
         mut,
-        seeds = [CONFIG_SEED],
+        seeds = [V2, CONFIG_SEED],
         bump = config.bump,
         has_one = admin @ TesoroError::Unauthorized
     )]
     pub config: Box<Account<'info, Config>>,
-    #[account(
-        seeds = [ACCOUNT_SEED, platform_recipient.authority.as_ref()],
-        bump = platform_recipient.bump
-    )]
-    pub platform_recipient: Account<'info, TesoroAccount>,
-    /// CHECK: the Treasury PDA, read for its Yield Fee; may not exist yet.
-    #[account(seeds = [TREASURY_SEED], bump)]
-    pub treasury: UncheckedAccount<'info>,
+    #[account(token::mint = config.usdc_mint)]
+    pub fee_account: Box<Account<'info, TokenAccount>>,
 }
 
-/// Replaces the oracle authority and the Platform Fee terms. Matches already open keep the
-/// fee terms they snapshotted.
 pub(crate) fn update_config(
     ctx: Context<UpdateConfig>,
-    oracle_authority: Pubkey,
-    platform_bps: u16,
+    settings: Settings,
+    kyc_authority: Pubkey,
 ) -> Result<()> {
-    validate_fees(
-        platform_bps,
-        MAX_STUDIO_BPS,
-        ctx.accounts.config.leaderboard_bps,
-    )?;
-    require_studio_exemption_safe(
-        treasury_yield_fee(&ctx.accounts.treasury)?,
-        platform_bps,
-        ctx.accounts.config.leaderboard_bps,
-    )?;
-    let config = &mut ctx.accounts.config;
-    config.oracle_authority = oracle_authority;
-    config.platform_bps = platform_bps;
-    config.platform_recipient = ctx.accounts.platform_recipient.key();
+    settings.validate().map_err(core_err)?;
+    let fee_account = ctx.accounts.fee_account.key();
+    let c = &mut ctx.accounts.config;
+    require_keys_neq!(fee_account, c.reserve, TesoroError::AliasedAccount);
+    c.settings = settings;
+    c.kyc_authority = kyc_authority;
+    c.fee_account = fee_account;
     Ok(())
 }
 
-/// Rotates `Config.admin`. Gated on the program's upgrade authority rather than the current
-/// admin, so a compromised admin key cannot call it (or block its own replacement).
 #[derive(Accounts)]
 pub struct SetAdmin<'info> {
-    pub authority: Signer<'info>,
-    #[account(mut, seeds = [CONFIG_SEED], bump = config.bump)]
-    pub config: Box<Account<'info, Config>>,
-    #[account(
-        constraint = program.programdata_address()? == Some(program_data.key())
-            @ TesoroError::Unauthorized
-    )]
-    pub program: Program<'info, crate::program::TesoroCore>,
-    #[account(constraint = program_data.upgrade_authority_address == Some(authority.key())
-        @ TesoroError::Unauthorized)]
-    pub program_data: Account<'info, ProgramData>,
-}
-
-pub(crate) fn set_admin(ctx: Context<SetAdmin>, new_admin: Pubkey) -> Result<()> {
-    ctx.accounts.config.admin = new_admin;
-    Ok(())
-}
-
-/// Sets up the Leaderboard on a Config that predates it, or changes its fee: extends the Config
-/// account, creates the Leaderboard Pool Account (owned by the `["leaderboard"]` address, which
-/// nobody can sign for, so only this program ever moves its Gemas) and sets the fee. Safe to
-/// call again to change `leaderboard_bps`.
-#[derive(Accounts)]
-pub struct InitLeaderboard<'info> {
-    #[account(mut)]
     pub admin: Signer<'info>,
     #[account(
         mut,
-        seeds = [CONFIG_SEED],
+        seeds = [V2, CONFIG_SEED],
         bump = config.bump,
-        has_one = admin @ TesoroError::Unauthorized,
-        realloc = Config::SPACE,
-        realloc::payer = admin,
-        realloc::zero = true
+        has_one = admin @ TesoroError::Unauthorized
     )]
     pub config: Box<Account<'info, Config>>,
-    /// CHECK: address only; the PDA that owns the pool Account.
-    #[account(seeds = [LEADERBOARD_SEED], bump)]
-    pub pool_authority: UncheckedAccount<'info>,
-    #[account(
-        init_if_needed,
-        payer = admin,
-        space = TesoroAccount::SPACE,
-        seeds = [ACCOUNT_SEED, pool_authority.key().as_ref()],
-        bump
-    )]
-    pub pool_account: Account<'info, TesoroAccount>,
-    /// CHECK: the Treasury PDA, read for its Yield Fee; may not exist yet.
-    #[account(seeds = [TREASURY_SEED], bump)]
-    pub treasury: UncheckedAccount<'info>,
-    pub system_program: Program<'info, System>,
 }
 
-pub(crate) fn init_leaderboard(ctx: Context<InitLeaderboard>, leaderboard_bps: u16) -> Result<()> {
-    let pool = &mut ctx.accounts.pool_account;
-    if pool.authority == Pubkey::default() {
-        pool.bump = ctx.bumps.pool_account;
-        pool.authority = ctx.accounts.pool_authority.key();
-        pool.evm_address = [0; 20];
-    }
-    validate_fees(
-        ctx.accounts.config.platform_bps,
-        MAX_STUDIO_BPS,
-        leaderboard_bps,
-    )?;
-    require_studio_exemption_safe(
-        treasury_yield_fee(&ctx.accounts.treasury)?,
-        ctx.accounts.config.platform_bps,
-        leaderboard_bps,
-    )?;
-    let pool_key = ctx.accounts.pool_account.key();
-    let config = &mut ctx.accounts.config;
-    config.leaderboard_bps = leaderboard_bps;
-    config.pool_account = pool_key;
-    if config.leaderboard_since == 0 {
-        config.leaderboard_since = crate::util::now()?;
-    }
+pub(crate) fn set_admin(ctx: Context<SetAdmin>, new_admin: Pubkey) -> Result<()> {
+    require_keys_neq!(new_admin, Pubkey::default(), TesoroError::Unauthorized);
+    ctx.accounts.config.admin = new_admin;
     Ok(())
 }
 
@@ -227,7 +147,7 @@ pub struct SetInviteGate<'info> {
     #[account(mut)]
     pub admin: Signer<'info>,
     #[account(
-        seeds = [CONFIG_SEED],
+        seeds = [V2, CONFIG_SEED],
         bump = config.bump,
         has_one = admin @ TesoroError::Unauthorized
     )]
@@ -236,7 +156,7 @@ pub struct SetInviteGate<'info> {
         init_if_needed,
         payer = admin,
         space = InviteGate::SPACE,
-        seeds = [INVITE_GATE_SEED],
+        seeds = [V2, INVITE_GATE_SEED],
         bump
     )]
     pub invite_gate: Account<'info, InviteGate>,
@@ -250,7 +170,7 @@ pub(crate) fn set_invite_gate(
 ) -> Result<()> {
     require!(
         !required || key != Pubkey::default(),
-        TesoroError::InviteKeyMissing
+        TesoroError::InvalidAccount
     );
     let gate = &mut ctx.accounts.invite_gate;
     gate.bump = ctx.bumps.invite_gate;
@@ -259,54 +179,62 @@ pub(crate) fn set_invite_gate(
     Ok(())
 }
 
-/// Sets the entry sizes (admin). Extends a Config that predates the field. Matches, Requests and
-/// Offers already open keep the entry they were made with.
 #[derive(Accounts)]
-pub struct SetEntrySizes<'info> {
+pub struct InitSponsor<'info> {
     #[account(mut)]
     pub admin: Signer<'info>,
     #[account(
-        mut,
-        seeds = [CONFIG_SEED],
+        seeds = [V2, CONFIG_SEED],
         bump = config.bump,
-        has_one = admin @ TesoroError::Unauthorized,
-        realloc = Config::SPACE,
-        realloc::payer = admin,
-        realloc::zero = true
+        has_one = admin @ TesoroError::Unauthorized
     )]
     pub config: Box<Account<'info, Config>>,
+    #[account(init, payer = admin, space = SponsorState::SPACE, seeds = [V2, SPONSOR_SEED], bump)]
+    pub sponsor: Account<'info, SponsorState>,
     pub system_program: Program<'info, System>,
 }
 
-pub(crate) fn set_entry_sizes(ctx: Context<SetEntrySizes>, sizes: Vec<u64>) -> Result<()> {
-    crate::ledger::validate_entry_sizes(&sizes).map_err(core_err)?;
-    let mut padded = [0u64; crate::ledger::MAX_ENTRY_SIZES];
-    padded[..sizes.len()].copy_from_slice(&sizes);
-    ctx.accounts.config.entry_sizes = padded;
+pub(crate) fn init_sponsor(
+    ctx: Context<InitSponsor>,
+    relayer: Pubkey,
+    accounts_cap: u64,
+    profiles_cap: u64,
+) -> Result<()> {
+    let s = &mut ctx.accounts.sponsor;
+    s.bump = ctx.bumps.sponsor;
+    s.relayer = relayer;
+    s.paused = false;
+    s.accounts_cap = accounts_cap;
+    s.accounts_spent = 0;
+    s.profiles_cap = profiles_cap;
+    s.profiles_spent = 0;
     Ok(())
 }
 
-/// Locks or unlocks the oracle's test-mode powers (admin). Extends a Config that predates the
-/// field. While locked, `open_position`, `apply_yield` and the oracle-priced `take_advance`
-/// refuse: ETH and HYPE Positions come only from the bridge and Advances are priced on chain.
 #[derive(Accounts)]
-pub struct SetOracleLock<'info> {
-    #[account(mut)]
+pub struct SetSponsor<'info> {
     pub admin: Signer<'info>,
     #[account(
-        mut,
-        seeds = [CONFIG_SEED],
+        seeds = [V2, CONFIG_SEED],
         bump = config.bump,
-        has_one = admin @ TesoroError::Unauthorized,
-        realloc = Config::SPACE,
-        realloc::payer = admin,
-        realloc::zero = true
+        has_one = admin @ TesoroError::Unauthorized
     )]
     pub config: Box<Account<'info, Config>>,
-    pub system_program: Program<'info, System>,
+    #[account(mut, seeds = [V2, SPONSOR_SEED], bump = sponsor.bump)]
+    pub sponsor: Account<'info, SponsorState>,
 }
 
-pub(crate) fn set_oracle_lock(ctx: Context<SetOracleLock>, locked: bool) -> Result<()> {
-    ctx.accounts.config.oracle_locked = locked;
+pub(crate) fn set_sponsor(
+    ctx: Context<SetSponsor>,
+    relayer: Pubkey,
+    paused: bool,
+    accounts_cap: u64,
+    profiles_cap: u64,
+) -> Result<()> {
+    let s = &mut ctx.accounts.sponsor;
+    s.relayer = relayer;
+    s.paused = paused;
+    s.accounts_cap = accounts_cap;
+    s.profiles_cap = profiles_cap;
     Ok(())
 }
