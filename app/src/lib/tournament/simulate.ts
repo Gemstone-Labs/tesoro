@@ -65,7 +65,7 @@ export type TournamentResult = {
 
 const LADDER = [10, 5, 1] as const;
 
-function rng(seed: number) {
+export function rng(seed: number) {
   let a = seed >>> 0;
   return () => {
     a = (a + 0x6d2b79f5) >>> 0;
@@ -82,22 +82,9 @@ const bigMin = (a: bigint, b: bigint) => (a < b ? a : b);
 
 const largestEntry = (gemas: number) => LADDER.find((e) => e <= gemas) ?? 0;
 
-/** Chance that at least one of `draws` independent draws lands in `txp` of `totalTxp`. */
-export function chanceOfAnyPrize(txp: bigint, totalTxp: bigint, draws: number): number {
-  if (totalTxp === 0n) return 0;
-  const share = Number(txp) / Number(totalTxp);
-  return 1 - (1 - share) ** draws;
-}
-
-export function simulateTournament(s: Scenario): TournamentResult {
-  const random = rng(s.seed);
-  type Player = { spent: number; left: number; skill: number; burned: number; txp: number };
-  const honest: Player[] = Array.from({ length: s.players }, () => {
-    const spent = s.spendDollars[Math.floor(random() * s.spendDollars.length)];
-    return { spent, left: Math.floor(spent * s.playShare), skill: 0.35 + random() * 0.3, burned: 0, txp: 0 };
-  });
-
-  let active = honest.filter((p) => p.left >= 1);
+/** One week of public Matches: Players paired at random each round, until fewer than two can still afford an entry. */
+export function playMatches(players: { left: number; skill: number; burned: number; txp: number }[], random: () => number) {
+  let active = players.filter((p) => p.left >= 1);
   while (active.length >= 2) {
     for (let i = active.length - 1; i > 0; i--) {
       const j = Math.floor(random() * (i + 1));
@@ -115,20 +102,42 @@ export function simulateTournament(s: Scenario): TournamentResult {
     }
     active = active.filter((p) => p.left >= 1);
   }
+}
 
-  const bot = { spent: s.bot?.dollars ?? 0, burned: 0, txp: 0 };
-  if (s.bot) {
-    const half = Math.floor(s.bot.dollars / 2);
-    let [winnerLeft, loserLeft] = [half, s.bot.dollars - half];
-    while (Math.min(winnerLeft, loserLeft) >= 1) {
-      const entry = Math.min(largestEntry(winnerLeft), largestEntry(loserLeft));
-      winnerLeft -= entry;
-      loserLeft -= entry;
-      bot.burned += 2 * entry;
-      bot.txp += winTxp(entry);
-      [winnerLeft, loserLeft] = [loserLeft, winnerLeft];
-    }
+/** A bot playing only its own two Accounts with `dollars` of Gemas: every Gema burned, one side wins each Match. */
+export function selfPlay(dollars: number): { burned: number; txp: number } {
+  const out = { burned: 0, txp: 0 };
+  const half = Math.floor(dollars / 2);
+  let [winnerLeft, loserLeft] = [half, dollars - half];
+  while (Math.min(winnerLeft, loserLeft) >= 1) {
+    const entry = Math.min(largestEntry(winnerLeft), largestEntry(loserLeft));
+    winnerLeft -= entry;
+    loserLeft -= entry;
+    out.burned += 2 * entry;
+    out.txp += winTxp(entry);
+    [winnerLeft, loserLeft] = [loserLeft, winnerLeft];
   }
+  return out;
+}
+
+/** Chance that at least one of `draws` independent draws lands in `txp` of `totalTxp`. */
+export function chanceOfAnyPrize(txp: bigint, totalTxp: bigint, draws: number): number {
+  if (totalTxp === 0n) return 0;
+  const share = Number(txp) / Number(totalTxp);
+  return 1 - (1 - share) ** draws;
+}
+
+export function simulateTournament(s: Scenario): TournamentResult {
+  const random = rng(s.seed);
+  type Player = { spent: number; left: number; skill: number; burned: number; txp: number };
+  const honest: Player[] = Array.from({ length: s.players }, () => {
+    const spent = s.spendDollars[Math.floor(random() * s.spendDollars.length)];
+    return { spent, left: Math.floor(spent * s.playShare), skill: 0.35 + random() * 0.3, burned: 0, txp: 0 };
+  });
+
+  playMatches(honest, random);
+
+  const bot = { spent: s.bot?.dollars ?? 0, ...selfPlay(s.bot?.dollars ?? 0) };
 
   const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
   const honestSpent = sum(honest.map((p) => p.spent));
