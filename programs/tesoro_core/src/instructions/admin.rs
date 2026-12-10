@@ -1,7 +1,7 @@
 //! Admin settings: Config with its money accounts, the Invite gate and the sponsor.
 
 use crate::error::{core_err, TesoroError};
-use crate::ledger::{Settings, ENTRY_SIZES};
+use crate::ledger::Settings;
 use crate::state::*;
 use anchor_lang::prelude::*;
 use anchor_spl::token::{Mint, Token, TokenAccount};
@@ -18,7 +18,8 @@ pub struct InitializeConfig<'info> {
     /// CHECK: the authority PDA; owns no data, only signs.
     #[account(seeds = [V2, AUTHORITY_SEED], bump)]
     pub authority: UncheckedAccount<'info>,
-    #[account(mint::token_program = token_program)]
+    /// USDC: 6 decimals, so one base unit of USDC, USDO and Gemas is the same amount.
+    #[account(mint::decimals = 6, mint::token_program = token_program)]
     pub usdc_mint: Box<Account<'info, Mint>>,
     #[account(
         init,
@@ -88,7 +89,6 @@ pub(crate) fn initialize_config(
     c.authority_bump = ctx.bumps.authority;
     c.settings = settings;
     c.kyc_authority = kyc_authority;
-    c.entry_sizes = ENTRY_SIZES;
     c.latest_tournament = 0;
     Ok(())
 }

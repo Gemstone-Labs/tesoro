@@ -406,9 +406,21 @@ impl Env {
     }
 
     fn open_and_join(&mut self, entry: u64) {
+        self.open_and_join_as(entry, false);
+    }
+
+    /// Alice opens and Bob joins a public or private (`private`) Match.
+    fn open_and_join_as(&mut self, entry: u64, private: bool) {
         let (alice, bob) = (dup(&self.alice), dup(&self.bob));
-        let m = flow::open_match(&mut self.svm, &alice.kp, block_puzzle::ID, entry, false, 0)
-            .expect("open match");
+        let m = flow::open_match(
+            &mut self.svm,
+            &alice.kp,
+            block_puzzle::ID,
+            entry,
+            private,
+            0,
+        )
+        .expect("open match");
         flow::join_match(&mut self.svm, &bob.kp, &m, block_puzzle::ID).expect("join match");
         self.tmatch = m.key;
         self.mref = Some(m);
@@ -2643,6 +2655,46 @@ fn equal_scores_are_a_no_show_when_both_made_fewer_than_five_moves_and_a_draw_ot
         outcome_of(&env),
         (OUTCOME_WIN0, block_puzzle::REASON_PLAYED)
     );
+}
+
+/// How tesoro_core closed the Match under test.
+fn core_kind(env: &Env) -> tesoro_core::ledger::lifecycle::RunKind {
+    let r: SettlementReceipt = env.load(tpda(&[V2, RECEIPT_SEED, env.tmatch.as_ref()]));
+    r.receipt.kind
+}
+
+#[test]
+fn a_private_win_pays_the_winner_both_entries_and_no_txp() {
+    let mut env = Env::new();
+    env.open_and_join_as(ENTRY, true);
+    let epoch = env.table_at(table_addr(0, 0)).epoch;
+    env.assign(0, 0, epoch).expect("assign");
+    env.table = table_addr(0, 0);
+    env.play_out(8, 5);
+    assert_eq!(settle(&mut env), (2 * ENTRY as i64, 0));
+    assert_eq!((txp_of(&env, 0), txp_of(&env, 1)), (0, 0));
+}
+
+#[test]
+fn a_void_run_is_refunded_as_never_played_and_a_played_draw_settles_as_a_draw() {
+    use tesoro_core::ledger::lifecycle::RunKind;
+    let mut env = begun();
+    let end = env.table().play_end().unwrap();
+    env.play_any(0, 3).unwrap();
+    let ts = env.table().ready_ts + 10_000;
+    env.set_clock(end + 1, ts);
+    env.close().expect("close");
+    assert_eq!(outcome_of(&env), (OUTCOME_DRAW, block_puzzle::REASON_VOID));
+    assert_eq!(settle(&mut env), BACK);
+    // a refund by the Game: the entries go back to the Entry Limit too
+    assert_eq!(core_kind(&env), RunKind::ByGame);
+
+    let mut env = Env::new();
+    env.next_match_on(0);
+    env.play_out(5, 5);
+    assert_eq!(outcome_of(&env), (OUTCOME_DRAW, block_puzzle::REASON_DRAW));
+    assert_eq!(settle(&mut env), BACK);
+    assert_eq!(core_kind(&env), RunKind::Draw);
 }
 
 #[test]

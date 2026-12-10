@@ -98,7 +98,7 @@ pub enum RunKind {
     Abandoned,
     /// The Game's program changed since the Match opened.
     GameUpgraded,
-    /// Refunded by the Game (its own draw, a table that never ran).
+    /// Refunded by the Game: a Match it never played (a void run, a table that never ran).
     ByGame,
 }
 

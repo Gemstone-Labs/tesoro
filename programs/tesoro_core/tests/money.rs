@@ -248,6 +248,16 @@ fn the_config_refuses_out_of_bounds_settings_and_a_fee_account_that_is_the_reser
         code(env.init_config(bad).unwrap_err()),
         ce(CoreError::InvalidConfig)
     );
+    // a USDC mint of other than 6 decimals is refused: Gemas, USDO and USDC share one base unit
+    let usdc = env.usdc_mint;
+    let admin = a(env.admin.pubkey());
+    put_mint(&mut env.svm, usdc, admin, 0);
+    let mut acct = env.svm.get_account(&s(usdc)).unwrap();
+    acct.data[44] = 9;
+    env.svm.set_account(s(usdc), acct).unwrap();
+    let e = env.init_config(settings()).unwrap_err();
+    assert_eq!(code(e), anchor(AnchorCode::ConstraintMintDecimals));
+    put_mint(&mut env.svm, usdc, admin, 0);
     env.init_config(settings()).unwrap();
     let c = env.config();
     assert_eq!(c.usdo_mint, usdo_mint());

@@ -778,9 +778,9 @@ pub mod block_puzzle {
     }
 
     /// Base, permissionless. Settles the tesoro_core Match from the result in the committed
-    /// table's ring (a win, a draw or a no-show), by CPI signed by this Game's `authority` PDA.
-    /// Without a result it refunds only when the table has demonstrably moved past the
-    /// Assignment's epoch without the Match. Remaining accounts go to tesoro_core as they are:
+    /// table's ring (a win, a played draw or a no-show), by CPI signed by this Game's `authority`
+    /// PDA. A void run or a missing Seed is refunded; without a result it refunds only when the
+    /// table has demonstrably moved past the Assignment's epoch without the Match. Remaining accounts go to tesoro_core as they are:
     /// both Players' Accounts and, for a public win, the Tournaments, the winner's TXP record and
     /// its shard.
     pub fn finalize<'info>(ctx: Context<'_, '_, 'info, 'info, Finalize<'info>>) -> Result<()> {
@@ -813,11 +813,14 @@ pub mod block_puzzle {
             }
         };
         let log = log.unwrap_or_else(|| blank_log(REASON_NONE));
+        // A void run or a Seed that never came is a Match that was never played: refunded, so the
+        // entries go back to the Entry Limit. A played draw settles as a Draw.
+        let played = ran && !(outcome == OUTCOME_DRAW && log.reason != REASON_DRAW);
 
         let bump = [ctx.bumps.authority];
         let signer_seeds: &[&[&[u8]]] = &[&[AUTHORITY_SEED, &bump]];
         let remaining = ctx.remaining_accounts.to_vec();
-        if !ran {
+        if !played {
             let cpi = CpiContext::new_with_signer(
                 ctx.accounts.tesoro_program.to_account_info(),
                 tesoro_core::cpi::accounts::RefundMatch {

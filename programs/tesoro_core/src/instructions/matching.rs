@@ -43,6 +43,24 @@ impl MatchResult {
     }
 }
 
+/// The Game's deploy slot, or `None` when its program cannot be read (closed, or not an
+/// upgradeable program). A ProgramData that is not the program's own is refused: it must not read
+/// as "unlisted" or "the Game was upgraded".
+fn deploy_slot(game_program: &AccountInfo, program_data: &AccountInfo) -> Result<Option<u64>> {
+    match super::registry::read_deploy(game_program, program_data) {
+        Ok(deploy) => Ok(Some(deploy.slot)),
+        Err(_) => {
+            let own =
+                Pubkey::find_program_address(&[game_program.key.as_ref()], &LOADER_UPGRADEABLE).0;
+            require!(
+                game_program.owner != &LOADER_UPGRADEABLE || *program_data.key == own,
+                TesoroError::GameProofInvalid
+            );
+            Ok(None)
+        }
+    }
+}
+
 /// Whether the Game counts as listed right now, and its deploy slot. While the admin's listing is
 /// in force, a program that cannot be read is an error, not "unlisted".
 fn listing(
@@ -51,17 +69,16 @@ fn listing(
     program_data: &AccountInfo,
 ) -> Result<(bool, u64)> {
     let now = now()?;
-    match super::registry::read_deploy(game_program, program_data) {
-        Ok(deploy) => Ok((record.is_listed(now, Some(deploy.slot)), deploy.slot)),
-        Err(_) => {
+    match deploy_slot(game_program, program_data)? {
+        Some(slot) => Ok((record.is_listed(now, Some(slot)), slot)),
+        None => {
             require!(record.listed_until <= now, TesoroError::GameProofInvalid);
             Ok((false, 0))
         }
     }
 }
 
-/// Whether the Game is still the build the Match opened under. A ProgramData that is not the
-/// program's own is refused: it must not read as "the Game was upgraded".
+/// Whether the Game is still the build the Match opened under.
 fn same_build(
     record: &GameRecord,
     m: &MatchState,
@@ -69,18 +86,10 @@ fn same_build(
     program_data: &AccountInfo,
 ) -> Result<bool> {
     let opened = m.inner.deploy_slot;
-    match super::registry::read_deploy(game_program, program_data) {
-        Ok(deploy) => Ok(record.same_build_at(opened, m.listing_epoch, deploy.slot)),
-        Err(_) => {
-            let own =
-                Pubkey::find_program_address(&[game_program.key.as_ref()], &LOADER_UPGRADEABLE).0;
-            require!(
-                game_program.owner != &LOADER_UPGRADEABLE || *program_data.key == own,
-                TesoroError::GameProofInvalid
-            );
-            Ok(opened == 0)
-        }
-    }
+    Ok(match deploy_slot(game_program, program_data)? {
+        Some(slot) => record.same_build_at(opened, m.listing_epoch, slot),
+        None => opened == 0,
+    })
 }
 
 /// Takes `entry` Gemas from the Account into the Match, counting it against the Entry Limit.
@@ -93,7 +102,10 @@ fn take_entry(account: &mut TesoroAccount, protections: &AccountInfo, entry: u64
         .gemas
         .checked_sub(entry)
         .ok_or(TesoroError::NotEnoughGemas)?;
-    account.open_matches += 1;
+    account.open_matches = account
+        .open_matches
+        .checked_add(1)
+        .ok_or(ProgramError::ArithmeticOverflow)?;
     count_entry(protections, entry)
 }
 
@@ -342,14 +354,9 @@ fn find<'a, 'info>(
         .ok_or_else(|| error!(TesoroError::MissingAccount))
 }
 
-/// Tournament `n` among `infos`. Only this program creates Tournaments, each at the address of its
-/// number, so owner, discriminator and number identify it.
+/// Tournament `n` among `infos`, found at its address.
 fn tournament_of(infos: &[AccountInfo], n: u64) -> Result<Tournament> {
-    infos
-        .iter()
-        .filter(|i| i.owner == &crate::ID)
-        .find_map(|i| load::<Tournament>(i).ok().filter(|t| t.n == n))
-        .ok_or_else(|| error!(TesoroError::MissingAccount))
+    load(find(infos, &tournament_pda(n))?)
 }
 
 /// Creates a PDA of this program owned by it, `payer` paying the rent (also when someone already
@@ -536,7 +543,10 @@ fn apply(c: Closing, m: &MatchRecord, payout: Payout) -> Result<(MatchClosed, Op
             .gemas
             .checked_add(payout.credit[i])
             .ok_or(ProgramError::ArithmeticOverflow)?;
-        account.open_matches = account.open_matches.saturating_sub(1);
+        account.open_matches = account
+            .open_matches
+            .checked_sub(1)
+            .ok_or(ProgramError::ArithmeticOverflow)?;
         store(info, &account)?;
         if payout.kind.releases_entry() {
             release_entry(c.infos, &key, m.entry, party.limit_from)?;
@@ -587,7 +597,7 @@ fn apply(c: Closing, m: &MatchRecord, payout: Payout) -> Result<(MatchClosed, Op
         game: closed.game,
         entry: m.entry,
         player: player(sides[w as usize]),
-        loser: player(sides[1 - w as usize]),
+        loser: player(sides[usize::from(w ^ 1)]),
         private: m.meta.private,
         gemas: payout.credit[w as usize],
         txp: payout.txp,

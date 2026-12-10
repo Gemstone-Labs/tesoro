@@ -95,14 +95,12 @@ pub struct Config {
     pub settings: Settings,
     /// Co-signs big-prize claims after the ID check (ticket 03).
     pub kyc_authority: Pubkey,
-    /// The entry ladder in base units.
-    pub entry_sizes: [u64; 3],
     /// The highest Tournament number opened (zero: none yet).
     pub latest_tournament: u64,
 }
 
 impl Config {
-    pub const SPACE: usize = DISC + 1 + 32 + 2 + 5 * 32 + 1 + Settings::SPACE + 32 + 3 * 8 + 8;
+    pub const SPACE: usize = DISC + 1 + 32 + 2 + 5 * 32 + 1 + Settings::SPACE + 32 + 8;
 }
 
 /// The Invite gate: while `required`, `create_account` needs `key` as an extra signer.
@@ -195,8 +193,8 @@ impl PairState {
 /// refund).
 pub const MAX_OPEN_MATCHES: u32 = 8;
 
-/// A Player. `["v2", "account", wallet]`. Gemas are a balance here, in base units: play credit with
-/// no mint and no transfer instruction. They move only by purchase, entry, refund and private win.
+/// A Player. `["v2", "account", wallet]`. Gemas are a balance here, in base units (no mint and no
+/// transfer instruction). They move only by purchase, entry, refund and private win.
 #[account]
 pub struct TesoroAccount {
     pub bump: u8,
