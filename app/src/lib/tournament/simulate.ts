@@ -10,7 +10,10 @@
  * the big-prize duplicate skip is ignored (it moves at most ten prizes); everyone cashes out
  * every prize.
  */
-import { prizePlan, publicWinTxp, USDO, type PrizePlan, type PrizeRules } from "./rules";
+import { GEMA, prizePlan, publicWinTxp, TXP_PER_GEMA_BURNED, USDO, type PrizePlan, type PrizeRules } from "./rules";
+
+/** The founders' proposed starting prize rules: grand 25%, ten big prizes of 2.5%, 50% in $100 prizes. */
+export const STARTING_PRIZE_RULES: PrizeRules = { grandBps: 2_500, bigCount: 10, bigBps: 250, smallBps: 5_000, smallPrize: 100n * USDO, maxSmall: 4_096 };
 
 export type Scenario = {
   seed: number;
@@ -54,6 +57,8 @@ export type TournamentResult = {
   prizeCount: number;
   honest: SideResult & { returnPerDollarPlayed: number };
   bot: SideResult;
+  /** An honest Player of average skill who plays the bot's dollars. */
+  honestWithBotSpend: { expectedPrizes: number; net: number };
   /** A Player who spends $5 and wins half their Matches (250 TXP). */
   fiveDollarPlayer: { txp: number; chanceOfAnyPrize: number; chanceOfGrandPrize: number };
 };
@@ -70,6 +75,8 @@ function rng(seed: number) {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
+
+const winTxp = (entry: number) => Number(publicWinTxp(BigInt(entry)) ?? 0n);
 
 const bigMin = (a: bigint, b: bigint) => (a < b ? a : b);
 
@@ -104,7 +111,7 @@ export function simulateTournament(s: Scenario): TournamentResult {
       a.burned += entry;
       b.burned += entry;
       const winner = random() < a.skill / (a.skill + b.skill) ? a : b;
-      winner.txp += Number(publicWinTxp(BigInt(entry)));
+      winner.txp += winTxp(entry);
     }
     active = active.filter((p) => p.left >= 1);
   }
@@ -118,7 +125,7 @@ export function simulateTournament(s: Scenario): TournamentResult {
       winnerLeft -= entry;
       loserLeft -= entry;
       bot.burned += 2 * entry;
-      bot.txp += Number(publicWinTxp(BigInt(entry)));
+      bot.txp += winTxp(entry);
       [winnerLeft, loserLeft] = [loserLeft, winnerLeft];
     }
   }
@@ -132,11 +139,11 @@ export function simulateTournament(s: Scenario): TournamentResult {
   const frozen =
     s.funding.at === "purchase"
       ? BigInt(Math.round((purchases - purchaseFees) * 1e6)) + s.rollover
-      : (burned * USDO * BigInt(10_000 - s.purchaseFeeBps)) / 10_000n +
+      : (burned * GEMA * BigInt(10_000 - s.purchaseFeeBps)) / 10_000n +
         bigMin(s.rollover, burned * BigInt(Math.round(s.funding.rolloverPerGemaBurned * 1e6)));
-  const plan = prizePlan(frozen, s.rules);
   const honestTxp = sum(honest.map((p) => p.txp));
   const totalTxp = honestTxp + bot.txp;
+  const plan = prizePlan(frozen, BigInt(totalTxp), s.rules);
   const paid = totalTxp === 0 ? 0 : Number(frozen - plan.remainder) / Number(USDO);
   const keep = 1 - s.cashOutFeeBps / 10_000;
   const prizesFor = (txp: number) => (totalTxp === 0 ? 0 : (paid * txp) / totalTxp) * keep;
@@ -149,8 +156,8 @@ export function simulateTournament(s: Scenario): TournamentResult {
     net: prizesFor(txp) - spent,
   });
   const honestSide = side(honestSpent, honestBurned, honestTxp);
-  const prizeCount = 1 + plan.bigCount + plan.smallCount;
-  const fiveTxp = 5 * 50;
+  const prizeCount = (plan.grand > 0n ? 1 : 0) + plan.bigCount + plan.smallCount;
+  const fiveTxp = 5 * Number(TXP_PER_GEMA_BURNED);
 
   return {
     tesoroRevenue: { purchaseFees, cashOutFees: paid * (1 - keep), total: purchaseFees + paid * (1 - keep) },
@@ -160,6 +167,7 @@ export function simulateTournament(s: Scenario): TournamentResult {
     prizeCount,
     honest: { ...honestSide, returnPerDollarPlayed: honestBurned === 0 ? 0 : honestSide.expectedPrizes / honestBurned },
     bot: side(bot.spent, bot.burned, bot.txp),
+    honestWithBotSpend: { expectedPrizes: prizesFor(bot.spent * Number(TXP_PER_GEMA_BURNED)), net: prizesFor(bot.spent * Number(TXP_PER_GEMA_BURNED)) - bot.spent },
     fiveDollarPlayer: {
       txp: fiveTxp,
       chanceOfAnyPrize: chanceOfAnyPrize(BigInt(fiveTxp), BigInt(totalTxp), prizeCount),

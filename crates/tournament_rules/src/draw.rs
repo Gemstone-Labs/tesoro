@@ -1,8 +1,8 @@
 //! The drawn point: where on the Tournament's TXP line a prize lands.
 //!
-//! Sealing lays every TXP record end to end from 0 to the total. Prize `i`,
-//! attempt `a`, lands on `u128_le(sha256(preimage)[0..16]) mod total`, and the
-//! record whose `[start, start + txp)` holds that point wins. The caller hashes
+//! Sealing lays every TXP record end to end from 0 to the total. Prize number
+//! `i` (`PrizePlan::number`), attempt `a`, lands on
+//! `u128_le(sha256(preimage)[0..16]) mod total`, and the record whose `[start, start + txp)` holds that point wins. The caller hashes
 //! (the program with the sha256 syscall, the app and keeper with their own
 //! sha256), so this crate stays free of hashing code. Modulo bias is below
 //! 2^-64 because the total fits in 64 bits.

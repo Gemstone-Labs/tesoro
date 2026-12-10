@@ -11,7 +11,7 @@ Player words and code words: on 2026-10-19 the founder renamed the money terms P
 These terms replace the yield economy when ADR 0017 ships. Until then the sections below still describe the running code.
 
 **Gema** (paid entry):
-The play unit, bought with dollars: 1 Gema = $1, paid in USDC or USDO. It is a whole-number balance on the Player's Account (10^6 base units per Gema), not a token: it cannot be sent, sold or cashed out. A public Match burns it; a Private Match moves it to the winner.
+The play unit, bought with dollars: 1 Gema = $1, paid in USDC or USDO. It is a whole-number balance on the Player's Account (10^6 base units per Gema), not a token: it cannot be sent, sold or cashed out. A Public Match burns it; a Private Match moves it to the winner.
 _Avoid_: credit, token, coin, chip, ticket
 
 **TXP** (Tesoro XP):
@@ -30,7 +30,7 @@ _Avoid_: Leaderboard Pool (retired), Pot (one Match's entries), jackpot
 The one account that collects money no current prize took: rounding remainders, unclaimed or voided prizes, a second big prize won by the same person, a Tournament with no TXP. The next draw takes all of it.
 _Avoid_: carry-over Pool, next Pool
 
-**Grand prize, big prizes, $100 prizes**:
+**Grand prize, big prizes, small prizes**:
 A Tournament's prizes: one grand prize, up to ten big prizes and as many small prizes ($100 each to start) as half the Pool allows, up to a set cap (at most 4,096). Big prizes need an ID check. One Account and one person win at most one big prize; a duplicate Account is skipped by the draw. Small prizes are paid straight to the winner's wallet, with no limit per Player.
 _Avoid_: jackpot, reward
 
@@ -39,7 +39,7 @@ Laying every TXP record of an ended Tournament end to end, as one line from 0 to
 _Avoid_: snapshot, Merkle root
 
 **Drawn point**:
-Where one prize lands on the sealed line: `sha256("tesoro-draw-v1" ‖ program id ‖ Tournament ‖ randomness ‖ prize ‖ attempt)`, first 16 bytes little-endian, mod total TXP. The record whose stretch holds it wins. Anyone can recompute it from chain data.
+Where one prize lands on the sealed line: `sha256("tesoro-draw-v1" ‖ program id ‖ Tournament (u64 LE) ‖ randomness ‖ prize number (u32 LE) ‖ attempt (u32 LE))`, first 16 bytes as a little-endian u128, mod total TXP. Prize numbers run grand 0, big 1 to 10, then the small prizes. The record whose stretch holds it wins. Anyone can recompute it from chain data.
 _Avoid_: ticket number, winning number
 
 **USDO**:

@@ -1,18 +1,18 @@
 // Runs the paid-entry Tournament simulation over a few scenarios and prints a table.
 // Usage (from app/): ../keeper/node_modules/.bin/tsx scripts/tournament-sim.mts [purchaseFeeBps] [cashOutFeeBps]
-import { USDO, type PrizeRules } from "../src/lib/tournament/rules";
-import { simulateTournament, type Scenario } from "../src/lib/tournament/simulate";
+import { USDO } from "../src/lib/tournament/rules";
+import { simulateTournament, STARTING_PRIZE_RULES, type Scenario } from "../src/lib/tournament/simulate";
 
 const purchaseFeeBps = Number(process.argv[2] ?? 1_500);
 const cashOutFeeBps = Number(process.argv[3] ?? 500);
-const rules: PrizeRules = { grandBps: 2_500, bigCount: 10, bigBps: 250, smallBps: 5_000, smallPrize: 100n * USDO, maxSmall: 4_096 };
-const common = { seed: 11, purchaseFeeBps, cashOutFeeBps, rules, bot: { dollars: 200 }, funding: { at: "purchase" } as Scenario["funding"] };
+const rules = STARTING_PRIZE_RULES;
+const common = { seed: 11, purchaseFeeBps, cashOutFeeBps, rules, bot: { dollars: 200 } };
 const fundings: [string, Scenario["funding"]][] = [
   ["at purchase", { at: "purchase" }],
   ["by Gemas burned, Rollover up to the fee per Gema", { at: "burn", rolloverPerGemaBurned: purchaseFeeBps / 10_000 }],
 ];
 
-const scenarios: [string, Scenario][] = [
+const scenarios: [string, Omit<Scenario, "funding">][] = [
   ["Busy: 50,000 Players, $1-$10, all played", { ...common, players: 50_000, spendDollars: [1, 2, 4, 5, 10], playShare: 1, rollover: 0n }],
   ["Quiet: 2,000 Players, $1-$10, all played", { ...common, players: 2_000, spendDollars: [1, 2, 4, 5, 10], playShare: 1, rollover: 0n }],
   ["Banked: 5,000 Players buy $5-$50, play 30% now", { ...common, players: 5_000, spendDollars: [5, 10, 20, 50], playShare: 0.3, rollover: 0n }],

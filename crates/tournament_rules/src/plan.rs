@@ -34,6 +34,8 @@ pub enum PlanError {
     TooManyBigPrizes,
     SmallPrizeTooSmall,
     TooManySmallPrizes,
+    /// Arithmetic out of range: cannot happen for rules that pass `validate`.
+    Overflow,
 }
 
 impl PrizeRules {
@@ -71,23 +73,69 @@ pub struct PrizePlan {
     pub remainder: u64,
 }
 
-/// Plans the prizes for `frozen` USDO base units. Each share is rounded down;
-/// whatever is not promised is the remainder.
-pub fn prize_plan(frozen: u64, rules: &PrizeRules) -> Result<PrizePlan, PlanError> {
+/// One prize of a plan.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Prize {
+    Grand,
+    /// Big prize `j`, from 0.
+    Big(u8),
+    /// Small prize `k`, from 0.
+    Small(u32),
+}
+
+impl PrizePlan {
+    /// The prize number the drawn point hashes: 0 for the grand prize, then
+    /// 1..=big_count, then the small prizes. `None` for a prize the plan does
+    /// not promise.
+    pub fn number(&self, prize: Prize) -> Option<u32> {
+        let bigs = u32::from(self.big_count);
+        match prize {
+            Prize::Grand if self.grand > 0 => Some(0),
+            Prize::Big(j) if j < self.big_count && self.big_each > 0 => Some(1 + u32::from(j)),
+            Prize::Small(k) if k < self.small_count => 1u32.checked_add(bigs)?.checked_add(k),
+            _ => None,
+        }
+    }
+}
+
+/// Plans the prizes for `frozen` USDO base units over `total_txp`. Each share
+/// is rounded down; whatever is not promised is the remainder. With no TXP
+/// nothing is drawn and the whole amount is the remainder.
+pub fn prize_plan(frozen: u64, total_txp: u64, rules: &PrizeRules) -> Result<PrizePlan, PlanError> {
     rules.validate()?;
-    let share = |bps: u16| (u128::from(frozen) * u128::from(bps) / 10_000) as u64;
-    let grand = share(rules.grand_bps);
-    let big_each = share(rules.big_bps);
+    if total_txp == 0 {
+        return Ok(PrizePlan {
+            grand: 0,
+            big_each: 0,
+            big_count: 0,
+            small_prize: rules.small_prize,
+            small_count: 0,
+            remainder: frozen,
+        });
+    }
+    let share = |bps: u16| -> Result<u64, PlanError> {
+        let part = u128::from(frozen)
+            .checked_mul(u128::from(bps))
+            .ok_or(PlanError::Overflow)?
+            / 10_000;
+        u64::try_from(part).map_err(|_| PlanError::Overflow)
+    };
+    let grand = share(rules.grand_bps)?;
+    let big_each = share(rules.big_bps)?;
+    let fits = share(rules.small_bps)? / rules.small_prize;
     let small_count =
-        (share(rules.small_bps) / rules.small_prize).min(u64::from(rules.max_small)) as u32;
-    let promised =
-        grand + big_each * u64::from(rules.big_count) + rules.small_prize * u64::from(small_count);
+        u32::try_from(fits.min(u64::from(rules.max_small))).map_err(|_| PlanError::Overflow)?;
+    let promised = big_each
+        .checked_mul(u64::from(rules.big_count))
+        .and_then(|big| big.checked_add(grand))
+        .and_then(|sum| sum.checked_add(rules.small_prize.checked_mul(u64::from(small_count))?))
+        .ok_or(PlanError::Overflow)?;
     Ok(PrizePlan {
         grand,
         big_each,
         big_count: rules.big_count,
         small_prize: rules.small_prize,
         small_count,
-        remainder: frozen - promised,
+        remainder: frozen.checked_sub(promised).ok_or(PlanError::Overflow)?,
     })
 }

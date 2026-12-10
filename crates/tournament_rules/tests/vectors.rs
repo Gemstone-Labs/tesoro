@@ -9,7 +9,7 @@
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use tournament_rules::draw::{drawn_point, drawn_point_preimage};
-use tournament_rules::plan::{prize_plan, PrizeRules, USDO};
+use tournament_rules::plan::{prize_plan, Prize, PrizeRules, USDO};
 use tournament_rules::{public_win_txp, railcar::railcar_txp};
 
 fn hex(bytes: &[u8]) -> String {
@@ -20,7 +20,7 @@ fn vectors() -> Value {
     let mut railcar = vec![];
     for seats in 1..=100u32 {
         for placed in 0..=4u32 {
-            railcar.push(json!({ "seats": seats, "entryGemas": 1, "placed": placed, "txp": railcar_txp(seats, 1, placed) }));
+            railcar.push(json!({ "seats": seats, "entryGemas": 1, "placed": placed, "txp": railcar_txp(seats, 1, placed).unwrap() }));
         }
     }
 
@@ -58,6 +58,20 @@ fn vectors() -> Value {
             small_bps: 4_999,
             ..launch
         },
+        PrizeRules {
+            big_count: 11,
+            big_bps: 200,
+            small_bps: 5_300,
+            ..launch
+        },
+        PrizeRules {
+            small_prize: USDO - 1,
+            ..launch
+        },
+        PrizeRules {
+            max_small: 4_097,
+            ..launch
+        },
     ];
     let amounts = [
         0,
@@ -70,22 +84,43 @@ fn vectors() -> Value {
     ];
     let mut plans = vec![];
     for rules in &rule_sets {
-        for frozen in amounts {
-            let result = match prize_plan(frozen, rules) {
+        for (frozen, total_txp) in amounts.iter().flat_map(|f| [(*f, 10_000_000u64), (*f, 0)]) {
+            let result = match prize_plan(frozen, total_txp, rules) {
                 Ok(p) => {
-                    json!({ "grand": p.grand.to_string(), "bigEach": p.big_each.to_string(), "bigCount": p.big_count, "smallPrize": p.small_prize.to_string(), "smallCount": p.small_count, "remainder": p.remainder.to_string() })
+                    let probes = [
+                        ("grand", Prize::Grand),
+                        ("big", Prize::Big(0)),
+                        ("big", Prize::Big(9)),
+                        ("big", Prize::Big(10)),
+                        ("small", Prize::Small(0)),
+                        ("small", Prize::Small(p.small_count.saturating_sub(1))),
+                        ("small", Prize::Small(p.small_count)),
+                    ];
+                    let numbers: Vec<Value> = probes
+                        .iter()
+                        .map(|(kind, prize)| {
+                            let index = match prize {
+                                Prize::Grand => 0,
+                                Prize::Big(j) => u32::from(*j),
+                                Prize::Small(k) => *k,
+                            };
+                            json!({ "kind": kind, "index": index, "number": p.number(*prize) })
+                        })
+                        .collect();
+                    json!({ "grand": p.grand.to_string(), "bigEach": p.big_each.to_string(), "bigCount": p.big_count, "smallPrize": p.small_prize.to_string(), "smallCount": p.small_count, "remainder": p.remainder.to_string(), "numbers": numbers })
                 }
                 Err(e) => json!({ "error": format!("{e:?}") }),
             };
             plans.push(json!({
                 "frozen": frozen.to_string(),
+                "totalTxp": total_txp.to_string(),
                 "rules": { "grandBps": rules.grand_bps, "bigCount": rules.big_count, "bigBps": rules.big_bps, "smallBps": rules.small_bps, "smallPrize": rules.small_prize.to_string(), "maxSmall": rules.max_small },
                 "plan": result,
             }));
         }
     }
 
-    let mut points = vec![];
+    let mut drawn_points = vec![];
     for seed in 0..40u8 {
         let program: [u8; 32] = Sha256::digest([b'p', seed]).into();
         let randomness: [u8; 32] = Sha256::digest([b'r', seed]).into();
@@ -95,7 +130,7 @@ fn vectors() -> Value {
         let total = [0u64, 1, 2, 500, 10_000_000, u64::MAX][usize::from(seed) % 6];
         let pre = drawn_point_preimage(&program, tournament, &randomness, prize, attempt);
         let digest: [u8; 32] = Sha256::digest(pre).into();
-        points.push(json!({
+        drawn_points.push(json!({
             "programId": hex(&program), "tournament": tournament.to_string(), "randomness": hex(&randomness),
             "prize": prize, "attempt": attempt, "totalTxp": total.to_string(),
             "preimage": hex(&pre), "point": drawn_point(&digest, total).map(|p| p.to_string()),
@@ -106,7 +141,7 @@ fn vectors() -> Value {
         .iter()
         .map(|e| json!({ "entryGemas": e, "txp": public_win_txp(*e) }))
         .collect();
-    json!({ "wins": wins, "railcar": railcar, "plans": plans, "points": points })
+    json!({ "wins": wins, "railcar": railcar, "plans": plans, "drawnPoints": drawn_points })
 }
 
 #[test]

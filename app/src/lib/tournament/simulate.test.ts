@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { USDO, type PrizeRules } from "./rules";
-import { chanceOfAnyPrize, simulateTournament, type Scenario } from "./simulate";
-
-const LAUNCH: PrizeRules = { grandBps: 2_500, bigCount: 10, bigBps: 250, smallBps: 5_000, smallPrize: 100n * USDO, maxSmall: 4_096 };
+import { USDO } from "./rules";
+import { chanceOfAnyPrize, simulateTournament, STARTING_PRIZE_RULES, type Scenario } from "./simulate";
 
 const base: Scenario = {
   seed: 7,
@@ -12,7 +10,7 @@ const base: Scenario = {
   cashOutFeeBps: 500,
   playShare: 1,
   rollover: 0n,
-  rules: LAUNCH,
+  rules: STARTING_PRIZE_RULES,
   bot: { dollars: 200 },
   funding: { at: "purchase" },
 };
@@ -22,6 +20,17 @@ describe("simulateTournament", () => {
     const result = simulateTournament(base);
     expect(result.bot.txpPerGemaBurned).toBe(50);
     expect(result.honest.txpPerGemaBurned).toBe(50);
+  });
+
+  it("spec worked example: Ana's two Accounts play each other five times at 10 Gemas, burning 100 Gemas for 5,000 TXP", () => {
+    const result = simulateTournament({ ...base, bot: { dollars: 100 } });
+    expect(result.bot.gemasBurned).toBe(100);
+    expect(result.bot.txp).toBe(5_000);
+  });
+
+  it("the bot ends exactly where an honest Player of average skill with the same spend ends", () => {
+    const result = simulateTournament(base);
+    expect(result.bot.net).toBeCloseTo(result.honestWithBotSpend.net, 6);
   });
 });
 
@@ -56,7 +65,7 @@ describe("honest return per dollar played", () => {
 });
 
 describe("Rollover released at the Purchase Fee per Gema burned", () => {
-  it("keeps self-play losing at every fee level, even with a Rollover ten times the Tournament's play", () => {
+  it("keeps self-play losing at every fee level, even with a Rollover far larger than the Tournament's play", () => {
     for (const purchaseFeeBps of [500, 1_000, 1_500, 2_500]) {
       const r = simulateTournament({ ...base, purchaseFeeBps, rollover: 1_000_000n * USDO, funding: { at: "burn", rolloverPerGemaBurned: purchaseFeeBps / 10_000 } });
       expect(r.bot.net, `${purchaseFeeBps / 100}% fee`).toBeLessThan(0);
@@ -71,5 +80,6 @@ describe("chanceOfAnyPrize", () => {
   it("matches the worked example's 4.2%", () => {
     expect(chanceOfAnyPrize(500n, 10_000_000n, 861)).toBeCloseTo(0.042137535, 8);
     expect(chanceOfAnyPrize(500n, 10_000_000n, 850)).toBeCloseTo(0.041610553, 8);
+    expect(chanceOfAnyPrize(500n, 10_000_000n, 1)).toBeCloseTo(1 / 20_000, 12);
   });
 });
