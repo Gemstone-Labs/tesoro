@@ -231,11 +231,13 @@ pub(crate) fn exclude(ctx: Context<Exclude>, n: u64) -> Result<()> {
 /// A MagicBlock request is made only while this much of its window is left.
 pub const MAGICBLOCK_ASK_MARGIN_SECS: i64 = 30;
 
-/// The window now, as an absolute deadline.
-fn current_window(t: &Tournament, ts: i64) -> Result<(DrawWindow, i64)> {
+/// The current window, if it is `provider`'s, with its end as a unix time.
+fn current_window(t: &Tournament, ts: i64, provider: Provider) -> Result<(DrawWindow, i64)> {
+    require_stage(t, TournamentStage::Drawing)?;
     let elapsed = ts.checked_sub(t.draw_from).ok_or_else(overflow)?;
     let w = draw_window(elapsed, t.backup_vrf == BackupVrf::Orao).ok_or_else(overflow)?;
     let end = t.draw_from.checked_add(w.end).ok_or_else(overflow)?;
+    require!(w.provider == provider, TesoroError::NotThisWindow);
     Ok((w, end))
 }
 
@@ -246,7 +248,7 @@ fn open_request(
     w: &DrawWindow,
     end: i64,
     asked: AskedFrom,
-    latest_orao: Option<&AccountInfo>,
+    latest_orao: Option<&UncheckedAccount>,
 ) -> Result<()> {
     require!(
         t.req_asked == AskedFrom::Nobody || t.req_window != w.index,
@@ -254,7 +256,7 @@ fn open_request(
     );
     if t.req_asked == AskedFrom::Orao && t.req_pending {
         let info = latest_orao.ok_or_else(|| error!(TesoroError::WrongBackupAnswer))?;
-        require_keys_eq!(*info.key, t.orao_request, TesoroError::WrongBackupAnswer);
+        require_keys_eq!(info.key(), t.orao_request, TesoroError::WrongBackupAnswer);
         require!(
             orao::answer(info, &t.orao_seed).is_none(),
             TesoroError::BackupAnswered
@@ -443,18 +445,18 @@ pub(crate) fn ask_magicblock(
 ) -> Result<()> {
     let ts = now()?;
     let t = &mut ctx.accounts.tournament;
-    require_stage(t, TournamentStage::Drawing)?;
-    let (w, end) = current_window(t, ts)?;
+    let (w, end) = current_window(t, ts, Provider::MagicBlock)?;
     require!(
-        w.provider == Provider::MagicBlock && end.saturating_sub(ts) >= MAGICBLOCK_ASK_MARGIN_SECS,
+        end.saturating_sub(ts) >= MAGICBLOCK_ASK_MARGIN_SECS,
         TesoroError::NotThisWindow
     );
-    let latest = ctx
-        .accounts
-        .latest_orao
-        .as_ref()
-        .map(|a| a.to_account_info());
-    open_request(t, &w, end, AskedFrom::MagicBlock, latest.as_ref())?;
+    open_request(
+        t,
+        &w,
+        end,
+        AskedFrom::MagicBlock,
+        ctx.accounts.latest_orao.as_ref(),
+    )?;
 
     let payer = ctx.accounts.payer.to_account_info();
     let before = payer.lamports();
@@ -519,16 +521,15 @@ pub(crate) fn commit_orao(ctx: Context<CommitOrao>, _n: u64) -> Result<()> {
     let ts = now()?;
     let tournament = ctx.accounts.tournament.key();
     let t = &mut ctx.accounts.tournament;
-    require_stage(t, TournamentStage::Drawing)?;
     require!(t.backup_vrf == BackupVrf::Orao, TesoroError::NoBackup);
-    let (w, end) = current_window(t, ts)?;
-    require!(w.provider == Provider::Orao, TesoroError::NotThisWindow);
-    let latest = ctx
-        .accounts
-        .latest_orao
-        .as_ref()
-        .map(|a| a.to_account_info());
-    open_request(t, &w, end, AskedFrom::Orao, latest.as_ref())?;
+    let (w, end) = current_window(t, ts, Provider::Orao)?;
+    open_request(
+        t,
+        &w,
+        end,
+        AskedFrom::Orao,
+        ctx.accounts.latest_orao.as_ref(),
+    )?;
 
     let slot_hashes = ctx.accounts.slot_hashes.try_borrow_data()?;
     // `len: u64`, then `(slot: u64, hash: [u8; 32])` newest first.
@@ -1025,4 +1026,36 @@ pub struct CloseShard<'info> {
 /// Anyone, once the Tournament is closed: returns a TXP shard's rent to whoever paid it.
 pub(crate) fn close_shard(ctx: Context<CloseShard>, _n: u64, _k: u8) -> Result<()> {
     require_stage(&ctx.accounts.tournament, TournamentStage::Closed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn wallet(lamports: &mut u64, data: &mut [u8], owner: &Pubkey, check: impl Fn(&AccountInfo)) {
+        let key = Pubkey::new_unique();
+        check(&AccountInfo::new(
+            &key, true, true, lamports, data, owner, false, 0,
+        ));
+    }
+
+    #[test]
+    fn a_provider_may_take_up_to_the_cap_and_must_leave_a_plain_wallet() {
+        let system = anchor_lang::system_program::ID;
+        let ok = |l: &mut u64| wallet(l, &mut [], &system, |p| check_payer(p, 1_000, 400).unwrap());
+        ok(&mut 600);
+        let over = |l: &mut u64| {
+            wallet(l, &mut [], &system, |p| {
+                assert!(check_payer(p, 1_000, 400).is_err())
+            })
+        };
+        over(&mut 599);
+        // Taken over by another program, or given data: refused whatever it cost.
+        wallet(&mut 1_000, &mut [], &crate::ID, |p| {
+            assert!(check_payer(p, 1_000, 400).is_err())
+        });
+        wallet(&mut 1_000, &mut [0], &system, |p| {
+            assert!(check_payer(p, 1_000, 400).is_err())
+        });
+    }
 }

@@ -287,20 +287,29 @@ fn measure_a_full_seal_batch() {
     env.at_seal_start(1);
     let keys: Vec<APk> = people.iter().map(|p| p.account).collect();
     // The most records a legacy transaction carries with their shards.
-    let fits = (1..=keys.len())
-        .rev()
-        .find(|n| {
-            let i = env.seal_ix(1, &keys[..*n]);
-            let msg = solana_sdk::message::Message::new(&[i], Some(&env.admin.pubkey()));
-            msg.serialize().len() + 1 + 64 <= 1_232
-        })
-        .unwrap();
-    env.seal(1, &keys[..fits]).unwrap();
+    // Shards follow the random keys, so every batch is sized to fit, not just the first.
+    let fits = |env: &Env, keys: &[APk]| {
+        (1..=keys.len())
+            .rev()
+            .find(|n| {
+                let i = env.seal_ix(1, &keys[..*n]);
+                let msg = solana_sdk::message::Message::new(&[i], Some(&env.admin.pubkey()));
+                msg.serialize().len() + 1 + 64 <= 1_232
+            })
+            .unwrap()
+    };
+    let first = fits(&env, &keys);
+    env.seal(1, &keys[..first]).unwrap();
     println!(
-        "seal batch of {fits} records with their shards: {} CU, {} B",
+        "seal batch of {first} records with their shards: {} CU, {} B",
         env.last_cu, env.last_size
     );
-    env.seal(1, &keys[fits..]).unwrap();
+    let mut rest = &keys[first..];
+    while !rest.is_empty() {
+        let n = fits(&env, rest);
+        env.seal(1, &rest[..n]).unwrap();
+        rest = &rest[n..];
+    }
     env.finish_seal(1).unwrap();
     println!("finish_seal: {} CU, {} B", env.last_cu, env.last_size);
     assert_eq!(env.tournament(1).total_txp, 40_000);

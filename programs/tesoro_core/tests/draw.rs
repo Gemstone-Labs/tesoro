@@ -489,7 +489,12 @@ fn a_magicblock_request_needs_30_seconds_left_and_its_answer_counts_only_inside_
 #[test]
 fn after_an_hour_without_magicblock_the_orao_backup_draws() {
     let (mut f, from) = drawing(BackupVrf::Orao);
-    f.env.ask_magicblock(1).unwrap();
+    // MagicBlock gets windows 0..23, one request each, and never answers.
+    for window in 0..24 {
+        f.env.set_time(from + 150 * window);
+        f.env.ask_magicblock(1).unwrap();
+        assert_eq!(f.env.tournament(1).req_window, window as u64);
+    }
     f.env.set_time(from + 3_599);
     assert_eq!(
         f.env.commit_orao(1).map_err(code),
@@ -653,6 +658,14 @@ fn only_a_fulfilled_orao_request_for_the_candidates_seed_counts_as_an_answer() {
     // The answer for another seed, at the right address.
     f.env
         .put_orao_request(t.orao_request, orao_fulfilled([1; 32], ANSWER));
+    assert_eq!(
+        f.env.draw_from_orao(1).map_err(code),
+        Err(te(TesoroError::NotAnswered))
+    );
+    // One byte longer than ORAO's fulfilled layout.
+    let mut longer = orao_fulfilled(t.orao_seed, ANSWER);
+    longer.push(0);
+    f.env.put_orao_request(t.orao_request, longer);
     assert_eq!(
         f.env.draw_from_orao(1).map_err(code),
         Err(te(TesoroError::NotAnswered))
@@ -1074,4 +1087,40 @@ fn after_the_claim_window_the_rest_rolls_over_and_the_tournament_closes_returnin
     assert!(!f.env.exists(shard_pda(1, k).0));
     // The number can never be opened again.
     assert!(f.env.exists(tournament_pda(1)));
+}
+
+#[test]
+fn another_account_at_oraos_address_costs_only_that_window() {
+    let (mut f, from) = drawing(BackupVrf::Orao);
+    f.env.set_time(from + 3_600);
+    f.env.commit_orao(1).unwrap();
+    // Someone made ORAO's legacy request at our address first: ORAO-owned, another layout.
+    let request = f.env.tournament(1).orao_request;
+    f.env.put_orao_request(request, vec![1; 780]);
+    assert_eq!(
+        f.env.ask_orao(1).map_err(code),
+        Err(te(TesoroError::BackupAlreadyAsked))
+    );
+    assert_eq!(
+        f.env.draw_from_orao(1).map_err(code),
+        Err(te(TesoroError::NotAnswered))
+    );
+    // Window 25 goes past it to MagicBlock, which answers.
+    f.env.set_time(from + 4_200);
+    f.env.ask_magicblock(1).unwrap();
+    f.env.callback(1, RANDOMNESS).unwrap();
+    assert_eq!(f.env.tournament(1).stage, TournamentStage::Drawn);
+}
+
+#[test]
+fn setting_the_backup_after_a_tournament_opened_does_not_change_its_draw() {
+    let (mut f, from) = drawing(BackupVrf::None);
+    f.env.set_backup_vrf(BackupVrf::Orao).unwrap();
+    f.env.set_time(from + 3_600);
+    assert_eq!(
+        f.env.commit_orao(1).map_err(code),
+        Err(te(TesoroError::NoBackup))
+    );
+    f.env.ask_magicblock(1).unwrap();
+    assert_eq!(f.env.tournament(1).req_window, 24);
 }

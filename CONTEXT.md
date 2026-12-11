@@ -43,7 +43,7 @@ Laying every TXP record of an ended Tournament end to end, as one line from 0 to
 _Avoid_: snapshot, Merkle root
 
 **Drawn point**:
-Where one prize lands on the sealed line: `sha256("tesoro-draw-v1" ‖ program id ‖ Tournament (u64 LE) ‖ randomness ‖ prize number (u32 LE) ‖ attempt (u32 LE))`, first 16 bytes as a little-endian u128, mod total TXP. Prize numbers run grand 0, big 1 to 10, then the small prizes. The record whose stretch holds it wins. Anyone can recompute it from chain data.
+Where one prize lands on the sealed line: `sha256("tesoro-draw-v1" ‖ program id ‖ Tournament (u64 LE) ‖ randomness ‖ prize number (u32 LE) ‖ attempt (u32 LE))`, first 16 bytes as a little-endian u128, mod total TXP. Prize numbers run grand 0, big 1 to 10, then the small prizes. The record whose stretch holds it wins. Anyone can recompute it from chain data. The randomness is MagicBlock VRF's 32 bytes, or, when the draw fell back to the backup (ORAO VRF, after an hour of MagicBlock windows), `sha256` of ORAO's 64 bytes.
 _Avoid_: ticket number, winning number
 
 **USDO**:

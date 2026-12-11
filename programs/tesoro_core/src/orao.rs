@@ -19,8 +19,13 @@ const RANDOMNESS_V2: [u8; 8] = [139, 239, 184, 215, 227, 86, 191, 226];
 /// Anchor discriminator of the `NetworkState` account.
 const NETWORK_STATE_DISC: [u8; 8] = [212, 237, 148, 56, 97, 245, 51, 169];
 /// A fulfilled `RandomnessV2`: discriminator, tag 1, client, seed, the 64-byte answer.
-const FULFILLED_LEN: usize = 8 + 1 + 32 + 32 + 64;
+const TAG_AT: usize = 8;
+const SEED_AT: usize = TAG_AT + 1 + 32;
+const ANSWER_AT: usize = SEED_AT + 32;
+const FULFILLED_LEN: usize = ANSWER_AT + 64;
 const FULFILLED: u8 = 1;
+/// `NetworkState`: discriminator, then `config.authority`, then `config.treasury`.
+const TREASURY_AT: usize = 8 + 32;
 
 /// ORAO's request account for `seed`.
 pub fn request_address(seed: &[u8; 32]) -> Pubkey {
@@ -50,11 +55,10 @@ pub fn treasury(info: &AccountInfo) -> Option<Pubkey> {
         return None;
     }
     let data = info.try_borrow_data().ok()?;
-    // Discriminator, then `config.authority`, then `config.treasury`.
     if data.get(..8)? != NETWORK_STATE_DISC {
         return None;
     }
-    Pubkey::try_from(data.get(40..72)?).ok()
+    Pubkey::try_from(data.get(TREASURY_AT..TREASURY_AT + 32)?).ok()
 }
 
 /// ORAO's 64-byte answer for `seed`, if `info` holds one: owned by ORAO, a fulfilled
@@ -70,13 +74,13 @@ pub fn answer(info: &AccountInfo, seed: &[u8; 32]) -> Option<[u8; 64]> {
 }
 
 fn fulfilled(data: &[u8], seed: &[u8; 32]) -> Option<[u8; 64]> {
-    if data.len() != FULFILLED_LEN || data[..8] != RANDOMNESS_V2 || data[8] != FULFILLED {
+    if data.len() != FULFILLED_LEN || data[..TAG_AT] != RANDOMNESS_V2 || data[TAG_AT] != FULFILLED {
         return None;
     }
-    if data[41..73] != seed[..] {
+    if data[SEED_AT..ANSWER_AT] != seed[..] {
         return None;
     }
-    data[73..137].try_into().ok()
+    data[ANSWER_AT..FULFILLED_LEN].try_into().ok()
 }
 
 #[cfg(test)]

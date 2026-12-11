@@ -63,6 +63,8 @@ pub const MAGICBLOCK_WINDOW_SECS: i64 = 150;
 pub const ORAO_WINDOW_SECS: i64 = 600;
 /// MagicBlock alone answers for this long after the draw starts.
 pub const MAGICBLOCK_ONLY_SECS: i64 = 3_600;
+/// After that hour: one ORAO window, then one MagicBlock window.
+const PAIR_SECS: i64 = ORAO_WINDOW_SECS + MAGICBLOCK_WINDOW_SECS;
 
 /// One answer window of a draw: at most one request in it, made to its provider.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,10 +91,9 @@ pub fn draw_window(elapsed: i64, backup: bool) -> Option<DrawWindow> {
             end: index.checked_add(1)?.checked_mul(MAGICBLOCK_WINDOW_SECS)?,
         });
     }
-    let pair = ORAO_WINDOW_SECS + MAGICBLOCK_WINDOW_SECS;
-    let k = elapsed - MAGICBLOCK_ONLY_SECS;
-    let (j, r) = (k / pair, k % pair);
-    let pair_start = MAGICBLOCK_ONLY_SECS.checked_add(j.checked_mul(pair)?)?;
+    let k = elapsed.checked_sub(MAGICBLOCK_ONLY_SECS)?;
+    let (j, r) = (k / PAIR_SECS, k % PAIR_SECS);
+    let pair_start = MAGICBLOCK_ONLY_SECS.checked_add(j.checked_mul(PAIR_SECS)?)?;
     let first = u64::try_from(MAGICBLOCK_ONLY_SECS / MAGICBLOCK_WINDOW_SECS).ok()?;
     let index = first.checked_add(u64::try_from(j).ok()?.checked_mul(2)?)?;
     Some(if r < ORAO_WINDOW_SECS {
@@ -105,7 +106,7 @@ pub fn draw_window(elapsed: i64, backup: bool) -> Option<DrawWindow> {
         DrawWindow {
             index: index.checked_add(1)?,
             provider: Provider::MagicBlock,
-            end: pair_start.checked_add(pair)?,
+            end: pair_start.checked_add(PAIR_SECS)?,
         }
     })
 }
