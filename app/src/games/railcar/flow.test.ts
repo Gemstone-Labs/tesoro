@@ -430,6 +430,10 @@ describe("the Result of a car the page closed stays for its linger (local-stack 
     expect(heldResult(shown("boarding"), nextBoarding, null, 5).snap).toBe(nextBoarding);
   });
 
+  it("nothing is held once Play again drops the held car, even when no car is boarding (local-stack proof, ride 12)", () => {
+    expect(heldResult(null, gone, 1_000, 2_000)).toEqual({ snap: gone, goneSince: null });
+  });
+
   it("keeps holding when a read finds the same car with its core Match gone (local-stack proof, ride 10)", () => {
     const emptied: Snap = { car: { carNo: 4n, table: 0, match }, loaded: null, mine: false };
     expect(heldResult(shown("departed"), emptied, null, 5).snap).toEqual(shown("departed"));

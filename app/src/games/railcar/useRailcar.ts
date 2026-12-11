@@ -758,6 +758,9 @@ export function useRailcar(): RailcarPage {
 
   const playAgain = useCallback(() => {
     if (meKey) remember(meKey, null);
+    // Play again leaves the Result at once: drop the held car so the next read shows the car to board.
+    shownSnap.current = null;
+    goneSince.current = null;
     void refresh();
   }, [meKey, refresh]);
 
