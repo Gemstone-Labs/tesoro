@@ -468,10 +468,6 @@ export class HoldemChain {
     return info ? this.tesoro.coder.accounts.decode("matchState", info.data) : null;
   }
 
-  /** A tesoro_core Match that can still be settled (Active); false once settled, refunded or gone. */
-  private isLive(tesoroMatch: any | null): boolean {
-    return !!tesoroMatch && "active" in tesoroMatch.inner.stage;
-  }
 
   /** The table in the rollup, through a Player's (or the keeper's) token; the table itself is public. */
   async readTable(viewer: PlayerSigner, a: TableRef): Promise<Table | null> {

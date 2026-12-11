@@ -625,9 +625,6 @@ export class TradingDuelChain {
     return this.sendBase("close_assignment", [ix], [payer]);
   }
 
-  private isLive(tesoroMatch: any | null): boolean {
-    return !!tesoroMatch && "active" in tesoroMatch.inner.stage;
-  }
 
   // -- rollup: starting ----------------------------------------------------------------------
 
