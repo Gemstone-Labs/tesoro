@@ -1,3 +1,6 @@
+// Anchor 0.31 #[program] expands AccountInfo::realloc (deprecated in solana-account-info 2.3+).
+#![allow(deprecated)]
+
 //! Heads-up No-Limit Hold'em as a Tesoro Game, on persistent tables.
 //!
 //! Matches run on **tables** that stay delegated to MagicBlock's TEE rollup across Matches (see
