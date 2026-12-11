@@ -1,209 +1,119 @@
-import { Keypair, PublicKey } from "@solana/web3.js";
+import { Keypair, type PublicKey } from "@solana/web3.js";
 import { describe, expect, it } from "vitest";
-import { basketPda, spillPda } from "./basket";
-import { seatPagePda, type CarView, type PlaceView, type SeatRunView, type SeatView } from "./many-seat";
-import { aheadOf, chunkRemaining, creditsOf, planSeatChunk, roomNeeds, type SeatLines } from "./many-seat-plan";
-import type { Core, Reader } from "./settle-plan";
-import { matchOverflowPda } from "./overflow";
+import { txpRecordPda, shardPda, shardOf, tournamentPda } from "./core/pdas";
+import { carFieldAt, carLen, seatMarkPda, seatPagePda } from "./many-seat";
+import { closeIxs, loadCar, refundIxs } from "./many-seat-plan";
+import type { Info, Reader } from "./tx-fit";
+import { placedRemaining } from "./many-seat";
+import { CORE_PROGRAM_ID } from "./core-ix";
+import idl from "./idl/tesoro_core.json";
 
-/**
- * The spec's worked example (spec.md): Ana, Ben, Cy, Dee and Eve each enter 500. Ana Jumps early (350 back); Dee, Ben and
- * Cy are placed 60/25/15; Eve is aboard at Impact. Fees 129 (Platform 44, Studio 64, Leaderboard 21); winnings 313 / 130 / 78.
- * The run walks own Gemas home first (Ana's refund, the placed seats' entries), then the forfeits (Ana's 150, Eve's 500),
- * each from its last line backward: fees first, then first place, then second, then third.
- */
 const k = () => Keypair.generate().publicKey;
-const [ana, ben, cy, dee, eve, studio] = [k(), k(), k(), k(), k(), k()];
-const players = [ana, ben, cy, dee, eve];
-const sources = players.map(() => k());
+const DISC = 8;
+const caller = k();
+const car = k();
+const [ana, ben, cy] = [k(), k(), k()];
 
-const seat = (i: number, o: Partial<SeatView> = {}): SeatView => ({
-  index: i,
-  seated: true,
-  shareBps: 0,
-  placeBps: 0,
-  place: 0,
-  potLines: 1,
-  hold: 2,
-  refund: 0n,
-  player: players[i],
-  funder: players[i],
-  pot: k(),
-  signer: players[i],
-  ...o,
-});
-const seats = [seat(0, { refund: 350n }), seat(1, { place: 2, placeBps: 2500 }), seat(2, { place: 3, placeBps: 1500 }), seat(3, { place: 1, placeBps: 6000 }), seat(4)];
-const oneLine = (i: number): SeatLines => [{ source: sources[i], amount: 500n }];
+const carBytes = (stage: number, o: { pages: number; seated: number; payer?: PublicKey }) => {
+  const d = Buffer.alloc(carLen());
+  (o.payer ?? k()).toBuffer().copy(d, DISC + 1 + 2 + 4 + 1);
+  d[carFieldAt("stage")] = stage;
+  d[carFieldAt("pages")] = o.pages;
+  d[carFieldAt("seated")] = o.seated;
+  return d;
+};
+const pageBytes = (index: number, payer: PublicKey, seats: Record<number, { state: number; player: PublicKey }>) => {
+  const d = Buffer.alloc(DISC + 72 + 10 * 80);
+  car.toBuffer().copy(d, DISC);
+  payer.toBuffer().copy(d, DISC + 32);
+  d[DISC + 65] = index;
+  for (const [i, s] of Object.entries(seats)) {
+    const at = DISC + 72 + Number(i) * 80;
+    d[at] = s.state;
+    s.player.toBuffer().copy(d, at + 16);
+  }
+  return d;
+};
+const markBytes = (account: PublicKey, payer: PublicKey) => {
+  const d = Buffer.alloc(DISC + 1 + 32 + 32 + 1 + 32);
+  car.toBuffer().copy(d, DISC + 1);
+  account.toBuffer().copy(d, DISC + 33);
+  payer.toBuffer().copy(d, DISC + 66);
+  return d;
+};
+const info = (data: Buffer): Info => ({ data, owner: CORE_PROGRAM_ID, lamports: 1, executable: false }) as Info;
+const reader = (held: Map<string, Buffer>): Reader => ({ many: async (keys) => keys.map((x) => (held.has(x.toBase58()) ? info(held.get(x.toBase58())!) : null)) });
 
-const place = (s: number, shareBps: number, won: bigint, o: Partial<PlaceView> = {}): PlaceView => ({ seat: s, shareBps, playerShareBps: 0, won, player: players[s], funder: players[s], ...o });
-const places = [place(3, 6000, 313n), place(1, 2500, 130n), place(2, 1500, 78n)];
+const pagePayer = k();
+const chain = (stage: number) => {
+  const held = new Map<string, Buffer>();
+  held.set(car.toBase58(), carBytes(stage, { pages: 2, seated: 3 }));
+  held.set(seatPagePda(car, 0).toBase58(), pageBytes(0, pagePayer, { 0: { state: 1, player: ana }, 1: { state: 1, player: ben } }));
+  held.set(seatPagePda(car, 1).toBase58(), pageBytes(1, pagePayer, { 0: { state: 1, player: cy } }));
+  return held;
+};
 
-const run = (o: Partial<SeatRunView> = {}): SeatRunView => ({
-  kind: 0,
-  phase: "home",
-  nPlaces: 3,
-  placeI: 0,
-  seatI: 0,
-  inSeat: false,
-  visited: 0,
-  feesCapped: false,
-  lineI: 0,
-  seatLeft: 0n,
-  wonLeft: 313n,
-  playerLeft: 0n,
-  fees: [44n, 64n, 21n],
-  cutLeft: [44n, 64n, 21n],
-  chunks: 0,
-  steps: 0,
-  places,
-  ...o,
-});
-
-const car = (r: SeatRunView, o: Partial<CarView> = {}): CarView => ({
-  address: k(),
-  payer: k(),
-  opener: ana,
-  n: 0n,
-  game: k(),
-  settleAuthority: k(),
-  studioOwner: studio,
-  entry: 500n,
-  openedAt: 0,
-  deadlineAbs: 0,
-  minSince: 0,
-  firstMinAt: 0,
-  departedAt: 0,
-  platformBps: 200,
-  studioBps: 300,
-  listed: true,
-  minSeats: 5,
-  maxSeats: 100,
-  seated: 5,
-  pages: 1,
-  stage: "settling",
-  refundAfter: 0,
-  run: r,
-  ...o,
-});
-
-const names = (ks: PublicKey[]) => ks.map((x) => [...players, studio].findIndex((p) => p.equals(x)));
-
-describe("the next chunk's accounts (a port of ManySeatRecord::ahead)", () => {
-  it("the worked example's first seven steps: four entries home, then Ana's forfeit cut into the three fees", () => {
-    const a = aheadOf(car(run()), seats, seats.map((_, i) => oneLine(i)), 7);
-    expect(a.pages).toEqual([0]);
-    // Eve gets nothing back, so her Pot is not touched at home; Ana's is touched twice (refund, then her fees).
-    expect(a.seats).toEqual([0, 1, 2, 3]);
-    // Ana, Ben, Cy, Dee credited at home; the Studio Fee goes to the outside Studio.
-    expect(names(a.owners)).toEqual([0, 1, 2, 3, 5]);
-    expect(a.sources.map((s) => sources.findIndex((x) => x.equals(s)))).toEqual([0, 1, 2, 3]);
-    expect(a.cutSources.map((s) => sources.findIndex((x) => x.equals(s)))).toEqual([0]);
-    expect(a.steps).toBe(7);
-  });
-
-  it("the rest of the run: Ana's last 21 to Dee, then Eve's 500 to Dee, Ben and Cy", () => {
-    // After the seven steps above: Ana's line has 21 left, every fee is cut, first place still owed 313.
-    const mid = run({ phase: "forfeits", seatI: 0, inSeat: true, seatLeft: 21n, lineI: 1, cutLeft: [0n, 0n, 0n] });
-    const lines = seats.map((_, i) => oneLine(i));
-    lines[0] = [{ source: sources[0], amount: 21n }];
-    const a = aheadOf(car(mid), seats, lines, 7);
-    expect(a.steps).toBe(4);
-    expect(a.seats).toEqual([0, 4]);
-    expect(names(a.owners)).toEqual([3, 1, 2]);
-    expect(a.cutSources).toEqual([]);
-  });
-
-  it("a Backed first place: the Player's Offer share is paid first, then the Backer", () => {
-    const backer = k();
-    const backed = [place(3, 6000, 313n, { funder: backer, playerShareBps: 4000 }), places[1], places[2]];
-    // Player share of 313 at 40% is 125: Eve's 500 pays Dee 125, Dee's Backer 188, then Ben 130, Cy 57 of Cy's 78.
-    const mid = run({ phase: "forfeits", seatI: 4, places: backed, wonLeft: 313n, playerLeft: 125n, cutLeft: [0n, 0n, 0n] });
-    const a = aheadOf(car(mid), seats, seats.map((_, i) => oneLine(i)), 7);
-    expect(a.steps).toBe(4);
-    expect(a.owners.map((o) => (o.equals(backer) ? "backer" : names([o])[0]))).toEqual([3, "backer", 1, 2]);
-  });
-
-  it("a refund run sends every seat's whole entry home and nothing else", () => {
-    const r = run({ kind: 6, nPlaces: 0, places: [], wonLeft: 0n, fees: [0n, 0n, 0n], cutLeft: [0n, 0n, 0n] });
-    const plain = seats.map((s) => ({ ...s, refund: 0n, place: 0, placeBps: 0 }));
-    const a = aheadOf(car(r, { stage: "refunding" }), plain, plain.map((_, i) => oneLine(i)), 7);
-    expect(a.steps).toBe(5);
-    expect(a.seats).toEqual([0, 1, 2, 3, 4]);
-    expect(names(a.owners)).toEqual([0, 1, 2, 3, 4]);
-  });
-
-  it("nothing ahead of a car that is not settling", () => {
-    const a = aheadOf(car(run(), { stage: "paid" }), seats, seats.map((_, i) => oneLine(i)), 7);
-    expect(a.steps).toBe(0);
-    expect(a.pages).toEqual([]);
-  });
-
-  it("an entry of many lines: one step per line, and a refund splits one line at most", () => {
-    const many: SeatLines = [100n, 100n, 100n, 100n, 100n].map((amount) => ({ source: sources[0], amount }));
-    const lines = seats.map((_, i) => (i === 0 ? many : oneLine(i)));
-    // Ana's 350 back: lines 0, 1, 2 whole and 50 of line 3.
-    const a = aheadOf(car(run()), seats, lines, 4);
-    expect(a.seats).toEqual([0]);
-    expect(a.steps).toBe(4);
+describe("loading a car", () => {
+  it("reads the car with its pages and every seat, or null when the car is gone", async () => {
+    const l = await loadCar(reader(chain(1)), car);
+    expect(l?.car.stage).toBe("departed");
+    expect(l?.pages.map((p) => p.index)).toEqual([0, 1]);
+    expect(l?.seats.filter((s) => s.seated).map((s) => s.player.toBase58())).toEqual([ana, ben, cy].map((x) => x.toBase58()));
+    expect(await loadCar(reader(new Map()), car)).toBeNull();
   });
 });
 
-describe("what a whole run credits (room each Account needs)", () => {
-  it("the worked example: who gets lines, and how many", () => {
-    const c = creditsOf(car(run()), seats, seats.map((_, i) => oneLine(i)));
-    const by = new Map(c.map((x) => [names([x.account])[0], x.lines]));
-    // Home: Ana 1 (refund), Ben, Cy, Dee 1 each. Forfeits: Dee 2 (21 from Ana, 292 from Eve), Ben 1, Cy 1; the Studio 1 cut.
-    expect(Object.fromEntries(by)).toEqual({ 0: 1, 1: 2, 2: 2, 3: 3, 5: 1 });
+describe("paying a refunding car back, page by page", () => {
+  it("one refund per page that still holds a taken seat; nothing for a car that is not refunding", async () => {
+    const l = (await loadCar(reader(chain(2)), car))!;
+    expect(refundIxs(caller, l)).toHaveLength(2);
+    expect(refundIxs(caller, (await loadCar(reader(chain(1)), car))!)).toEqual([]);
+    const held = chain(2);
+    held.set(seatPagePda(car, 0).toBase58(), pageBytes(0, pagePayer, {}));
+    expect(refundIxs(caller, (await loadCar(reader(held), car))!)).toHaveLength(1);
   });
 });
 
-describe("before the forfeits move", () => {
-  it("only winners and the Studio short of room get an overflow record, sized to the shortfall", () => {
-    const credits = [
-      { account: ana, lines: 1 },
-      { account: dee, lines: 3 },
-      { account: ben, lines: 2 },
-      { account: studio, lines: 1 },
-    ];
-    const free = (a: PublicKey) => (a.equals(dee) ? 1 : a.equals(ben) ? 5 : a.equals(studio) ? 0 : 0);
-    // Ana is not paid beyond her own seat's hold, so her credits never need room here.
-    const needs = roomNeeds(credits, free, [dee, ben, studio]);
-    expect(needs.map((n) => [names([n.account])[0], n.lines])).toEqual([
-      [3, 2],
-      [5, 1],
-    ]);
+describe("closing what a finished car leaves", () => {
+  const names = (ixs: { data: Uint8Array }[]) => {
+    const disc = (n: string) => Buffer.from((idl.instructions.find((i) => i.name === n) as { discriminator: number[] }).discriminator).toString("hex");
+    const by = new Map(["close_seat_mark", "close_seat_page", "close_many_seat_match"].map((n) => [disc(n), n]));
+    return ixs.map((i) => by.get(Buffer.from(i.data.subarray(0, 8)).toString("hex")));
+  };
+
+  it("each mark still there, each page, then the car, in the order they can close", async () => {
+    const held = chain(3);
+    held.set(seatMarkPda(car, ana).toBase58(), markBytes(ana, caller));
+    held.set(seatMarkPda(car, cy).toBase58(), markBytes(cy, caller));
+    // Ben's mark closed already (he stepped off before departure and the seat was refunded)
+    const l = (await loadCar(reader(held), car))!;
+    expect(names(await closeIxs(reader(held), caller, l))).toEqual(["close_seat_mark", "close_seat_mark", "close_seat_page", "close_seat_page", "close_many_seat_match"]);
   });
 
-  it("a chunk passes each page, each moving seat's Pot, each credited Account's stores and only overflow records that exist", () => {
-    const c = car(run());
-    const a = aheadOf(c, seats, seats.map((_, i) => oneLine(i)), 7);
-    const record = matchOverflowPda(dee, { opener: c.opener, n: c.n });
-    const metas = chunkRemaining({ car: c, seats }, a, (r) => r.equals(record));
-    const has = (x: PublicKey) => metas.some((m) => m.pubkey.equals(x) && m.isWritable);
-    expect(has(seatPagePda(c.address, 0))).toBe(true);
-    expect([0, 1, 2, 3].every((i) => has(seats[i].pot))).toBe(true);
-    expect(has(seats[4].pot)).toBe(false);
-    expect([ana, ben, cy, dee, studio].every((o) => has(basketPda(o)) && has(spillPda(o)))).toBe(true);
-    expect(has(record)).toBe(true);
-    expect(has(matchOverflowPda(ben, { opener: c.opener, n: c.n }))).toBe(false);
+  it("a car that is not Closed keeps its car: only the marks and pages that may close", async () => {
+    const held = chain(2);
+    const l = (await loadCar(reader(held), car))!;
+    expect(names(await closeIxs(reader(held), caller, l))).toEqual(["close_seat_page", "close_seat_page"]);
   });
 });
 
-describe("a chunk that ends the run", () => {
-  // Core marks a run Paid only when a chunk takes one step past its last credit (`ManySeatRecord::chunk`).
-  const refunding = (o: Partial<SeatRunView> = {}) => car(run({ kind: 6, nPlaces: 0, places: [], wonLeft: 0n, fees: [0n, 0n, 0n], cutLeft: [0n, 0n, 0n], ...o }), { stage: "refunding" });
-  const plain = seats.map((s) => ({ ...s, refund: 0n, place: 0, placeBps: 0 }));
-  const loaded = (c: CarView) => ({ car: c, pages: [], seats: plain, lines: plain.map((_, i) => oneLine(i)), potPayers: [] });
-  const none: Reader = { many: async (keys) => keys.map(() => null) };
-  const core = {} as Core;
-
-  it("a run that ends inside the chunk asks one step past its last credit, so the same chunk marks the car Paid", async () => {
-    const p = await planSeatChunk(core, none, k(), loaded(refunding()), () => true);
-    expect(p!.ix.data[8]).toBe(6);
+describe("a placed car's finalize accounts", () => {
+  it("the Tournament of departure, then the TXP record and shard of each placed Player in the one that is credited", () => {
+    const [a, b] = [k(), k()];
+    const r = placedRemaining({ tournament: 4n, latest: 4n, players: [a, b], credited: [4n] }).map((m) => m.pubkey.toBase58());
+    expect(r).toEqual([tournamentPda(4n), txpRecordPda(4n, a), shardPda(4n, shardOf(a)), txpRecordPda(4n, b), shardPda(4n, shardOf(b))].map((x) => x.toBase58()));
   });
 
-  it("a run whose last credit went at the end of the last chunk still gets the one call that marks the car Paid", async () => {
-    const p = await planSeatChunk(core, none, k(), loaded(refunding({ visited: 5, seatI: 5 })), () => true);
-    expect(p!.ix.data[8]).toBe(1);
+  it("both Tournaments are passed at the grace's edge, and the later one's TXP accounts follow", () => {
+    const a = k();
+    const r = placedRemaining({ tournament: 4n, latest: 5n, players: [a], credited: [4n, 5n] }).map((m) => m.pubkey.toBase58());
+    expect(r.slice(0, 2)).toEqual([tournamentPda(4n), tournamentPda(5n)].map((x) => x.toBase58()));
+    expect(r).toContain(txpRecordPda(5n, a).toBase58());
+  });
+
+  it("an account named twice is passed once", () => {
+    const a = k();
+    expect(placedRemaining({ tournament: 4n, latest: 4n, players: [a, a], credited: [4n] })).toHaveLength(3);
   });
 });
+

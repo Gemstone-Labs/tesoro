@@ -189,20 +189,22 @@ function toRecords(name: string, d: any): MatchRecord[] {
         },
       ];
     case "ManySeatSettled": {
+      // core's `RunKind::Placed` (7) is the history's win (0): the Match with places and their TXP.
+      const kind = d.kind === 7 ? 0 : d.kind;
       const places = (d.places as any[]).map((p, i) => ({ place: i + 1, seat: p.seat as number, player: key(p.player), txp: num(p.txp) }));
       return [
         {
           type: "seats-start",
           ...id,
           game: key(d.game),
-          kind: d.kind,
+          kind,
           entry: gemas(d.entry),
           seated: d.aboard,
           openedAt: num(d.ts),
           ts: num(d.ts),
           places,
         },
-        { type: "settled", ...id, kind: d.kind, chunks: 0 },
+        { type: "settled", ...id, kind, chunks: 0 },
       ];
     }
     default:
