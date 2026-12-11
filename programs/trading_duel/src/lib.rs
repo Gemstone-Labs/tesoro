@@ -40,7 +40,8 @@ use tesoro_core::{
     ledger::lifecycle::Stage,
     state::{
         Config as CoreConfig, GameRecord, MatchState, TesoroAccount, ACCOUNT_SEED,
-        CONFIG_SEED as CORE_CONFIG_SEED, GAME_SEED, MATCH_SEED as CORE_MATCH_SEED,
+        CONFIG_SEED as CORE_CONFIG_SEED, GAME_SEED, MATCH_SEED as CORE_MATCH_SEED, RECEIPT_SEED,
+        V2,
     },
 };
 
@@ -617,7 +618,6 @@ pub mod trading_duel {
                 program_data: ctx.accounts.program_data.to_account_info(),
                 match_state: ctx.accounts.tesoro_match.to_account_info(),
                 receipt: ctx.accounts.receipt.to_account_info(),
-                opener_protections: None,
                 system_program: ctx.accounts.system_program.to_account_info(),
                 event_authority: ctx.accounts.event_authority.to_account_info(),
                 program: ctx.accounts.tesoro_program.to_account_info(),
@@ -644,7 +644,8 @@ pub mod trading_duel {
     /// Base, permissionless. Settles the tesoro_core Match from the result in the committed
     /// table's ring, by CPI signed by this Game's `authority` PDA. Without a result it refunds
     /// only when the table has demonstrably moved past the Assignment's epoch without the Match.
-    /// Only starts the settlement in tesoro_core; its chunks follow.
+    /// Remaining accounts go to tesoro_core as they are: both Players' Accounts and, for a public
+    /// win, the Tournaments, the winner's TXP record and its shard.
     pub fn finalize<'info>(ctx: Context<'_, '_, 'info, 'info, Finalize<'info>>) -> Result<()> {
         let now = Clock::get()?.unix_timestamp;
         let assignment = &ctx.accounts.assignment;
@@ -683,7 +684,6 @@ pub mod trading_duel {
                     program_data: ctx.accounts.program_data.to_account_info(),
                     match_state: ctx.accounts.tesoro_match.to_account_info(),
                     receipt: ctx.accounts.receipt.to_account_info(),
-                    opener_protections: None,
                     system_program: ctx.accounts.system_program.to_account_info(),
                     event_authority: ctx.accounts.event_authority.to_account_info(),
                     program: ctx.accounts.tesoro_program.to_account_info(),
@@ -1292,19 +1292,19 @@ pub struct AssignMatch<'info> {
     pub config: Account<'info, TableConfig>,
     #[account(
         mut,
-        seeds = [CORE_MATCH_SEED, tesoro_match.inner.id.opener.as_ref(), &tesoro_match.inner.id.n.to_le_bytes()],
+        seeds = [V2, CORE_MATCH_SEED, tesoro_match.inner.id.opener.as_ref(), &tesoro_match.inner.id.n.to_le_bytes()],
         bump = tesoro_match.bump,
         seeds::program = tesoro_core::ID
     )]
     pub tesoro_match: Box<Account<'info, MatchState>>,
     #[account(
-        seeds = [ACCOUNT_SEED, account_a.authority.as_ref()],
+        seeds = [V2, ACCOUNT_SEED, account_a.authority.as_ref()],
         bump = account_a.bump,
         seeds::program = tesoro_core::ID
     )]
     pub account_a: Account<'info, TesoroAccount>,
     #[account(
-        seeds = [ACCOUNT_SEED, account_b.authority.as_ref()],
+        seeds = [V2, ACCOUNT_SEED, account_b.authority.as_ref()],
         bump = account_b.bump,
         seeds::program = tesoro_core::ID
     )]
@@ -1351,15 +1351,15 @@ pub struct Finalize<'info> {
     #[account(
         mut,
         address = assignment.tesoro_match,
-        seeds = [CORE_MATCH_SEED, tesoro_match.inner.id.opener.as_ref(), &tesoro_match.inner.id.n.to_le_bytes()],
+        seeds = [V2, CORE_MATCH_SEED, tesoro_match.inner.id.opener.as_ref(), &tesoro_match.inner.id.n.to_le_bytes()],
         bump = tesoro_match.bump,
         seeds::program = tesoro_core::ID
     )]
     pub tesoro_match: Box<Account<'info, MatchState>>,
-    #[account(seeds = [CORE_CONFIG_SEED], bump = config.bump, seeds::program = tesoro_core::ID)]
+    #[account(seeds = [V2, CORE_CONFIG_SEED], bump = config.bump, seeds::program = tesoro_core::ID)]
     pub config: Box<Account<'info, CoreConfig>>,
     #[account(
-        seeds = [GAME_SEED, crate::ID.as_ref()],
+        seeds = [V2, GAME_SEED, crate::ID.as_ref()],
         bump = game_record.bump,
         seeds::program = tesoro_core::ID
     )]
@@ -1372,10 +1372,10 @@ pub struct Finalize<'info> {
     pub game_program: UncheckedAccount<'info>,
     /// CHECK: this program's ProgramData, checked by tesoro_core.
     pub program_data: UncheckedAccount<'info>,
-    /// CHECK: the settlement receipt, created by tesoro_core at `["settled", match]`.
+    /// CHECK: the settlement receipt, created by tesoro_core at `["v2", "settled", match]`.
     #[account(
         mut,
-        seeds = [b"settled", tesoro_match.key().as_ref()],
+        seeds = [V2, RECEIPT_SEED, tesoro_match.key().as_ref()],
         bump,
         seeds::program = tesoro_core::ID
     )]
@@ -1397,13 +1397,13 @@ pub struct RefundUntabled<'info> {
     pub assignment: UncheckedAccount<'info>,
     #[account(
         mut,
-        seeds = [CORE_MATCH_SEED, tesoro_match.inner.id.opener.as_ref(), &tesoro_match.inner.id.n.to_le_bytes()],
+        seeds = [V2, CORE_MATCH_SEED, tesoro_match.inner.id.opener.as_ref(), &tesoro_match.inner.id.n.to_le_bytes()],
         bump = tesoro_match.bump,
         seeds::program = tesoro_core::ID
     )]
     pub tesoro_match: Box<Account<'info, MatchState>>,
     #[account(
-        seeds = [GAME_SEED, crate::ID.as_ref()],
+        seeds = [V2, GAME_SEED, crate::ID.as_ref()],
         bump = game_record.bump,
         seeds::program = tesoro_core::ID
     )]
@@ -1416,10 +1416,10 @@ pub struct RefundUntabled<'info> {
     pub game_program: UncheckedAccount<'info>,
     /// CHECK: this program's ProgramData, checked by tesoro_core.
     pub program_data: UncheckedAccount<'info>,
-    /// CHECK: the settlement receipt, created by tesoro_core at `["settled", match]`.
+    /// CHECK: the settlement receipt, created by tesoro_core at `["v2", "settled", match]`.
     #[account(
         mut,
-        seeds = [b"settled", tesoro_match.key().as_ref()],
+        seeds = [V2, RECEIPT_SEED, tesoro_match.key().as_ref()],
         bump,
         seeds::program = tesoro_core::ID
     )]
@@ -1453,7 +1453,7 @@ pub struct BeginMatch<'info> {
     pub assignment: Account<'info, Assignment>,
     #[account(
         address = assignment.tesoro_match,
-        seeds = [CORE_MATCH_SEED, tesoro_match.inner.id.opener.as_ref(), &tesoro_match.inner.id.n.to_le_bytes()],
+        seeds = [V2, CORE_MATCH_SEED, tesoro_match.inner.id.opener.as_ref(), &tesoro_match.inner.id.n.to_le_bytes()],
         bump = tesoro_match.bump,
         seeds::program = tesoro_core::ID
     )]
