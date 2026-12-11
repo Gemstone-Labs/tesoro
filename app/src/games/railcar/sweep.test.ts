@@ -35,7 +35,7 @@ const env = (base: Reader, rollup: Reader, match: PublicKey, sent: string[], lan
   caller: key(),
   match,
   now: 1_800_000_000,
-  fits: () => true,
+  fitsTx: () => true,
   send: async (s: SweepSend) => {
     sent.push(s.what.split(" ")[0]);
     landed(s.what);

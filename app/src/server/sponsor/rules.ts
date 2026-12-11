@@ -137,7 +137,7 @@ export const ROWS: Readonly<Record<string, Row>> = {
   refund_match: { class: "exit", relayer: ["caller", "payer"], cu: 300_000, extra: MAX_CLOSING_EXTRA, spend: () => ({ refundable: RECEIPT_RENT, sunk: 0n }) },
   // Many-seat Matches (Railcar). A seat: the relayer fronts the seat page it may create and the seat mark; both come back when the
   // car closes. It travels inside Railcar's boarding shapes (rules-railcar.ts). The seat key or the wallet steps a seat off.
-  join_many_seat_match: { class: "admission", relayer: ["payer"], cu: 400_000, playerSigns: true, spend: () => ({ refundable: SEAT_PAGE_RENT + SEAT_MARK_RENT, sunk: 0n }) },
+  join_many_seat_match: { class: "admission", relayer: ["payer"], cu: 400_000, spend: () => ({ refundable: SEAT_PAGE_RENT + SEAT_MARK_RENT, sunk: 0n }) },
   step_off_many_seat_match: { class: "exit", relayer: ["mark_payer"], cu: 300_000, playerSigns: true },
   // Anyone may refund a car, pay its pages back, and close what a finished car leaves: the relayer is the caller, and the payer
   // that gets rent back.

@@ -53,8 +53,8 @@ export const BUILD_TTL_MS = 75_000;
  */
 export type BuildAuth = { kind: "wallet" } | { kind: "token" } | { kind: "seat"; signer: PublicKey; match: PublicKey };
 
-/** What a token-only request may build: the entry. */
-const ENTRY_NAMES = new Set(["open_match", "join_match"]);
+/** What a token-only request may build: the entry (and, around a Railcar join, the car's own open and departure check). */
+const ENTRY_NAMES = new Set(["open_match", "join_match", "join_many_seat_match", "open_car", "check_departure"]);
 /** What a seat key may ask the sponsor for (by instruction name): a Game's finish steps and the Match's own finish, never a move of value. */
 export const SEAT_STEP_NAMES: ReadonlySet<string> = new Set([
   "finalize",
@@ -510,6 +510,8 @@ export class Sponsor {
       if (plan.kind !== "core" || plan.onboarding || plan.playerSigns || !plan.names.every((n) => ENTRY_NAMES.has(n))) {
         throw new DemoHttpError(403, "wallet-only", "This needs your wallet.");
       }
+      // Railcar's departure check is an entry step only inside a boarding transaction.
+      if (plan.names.includes("check_departure") && !plan.names.includes("join_many_seat_match")) throw new DemoHttpError(403, "wallet-only", "This needs your wallet.");
     } else if (auth.kind === "seat") {
       if (!plan.names.every((n) => SEAT_STEP_NAMES.has(n))) throw new DemoHttpError(403, "wallet-only", "This needs your wallet.");
       if (!ixs.some((i) => i.keys.some((k) => k.pubkey.equals(auth.match)))) throw new DemoHttpError(400, "bad-request", "The request names another Match than the transaction.");
