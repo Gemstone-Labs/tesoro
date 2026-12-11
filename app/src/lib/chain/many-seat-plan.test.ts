@@ -99,7 +99,10 @@ describe("closing what a finished car leaves", () => {
 
 describe("a placed car's finalize accounts", () => {
   it("the Tournament of departure, then the TXP record and shard of each placed Player in the one that is credited", () => {
-    const [a, b] = [k(), k()];
+    const a = k();
+    // two Players on one shard share its account, so the keys are drawn on different shards
+    let b = k();
+    while (shardOf(b) === shardOf(a)) b = k();
     const r = placedRemaining({ tournament: 4n, latest: 4n, players: [a, b], credited: [4n] }).map((m) => m.pubkey.toBase58());
     expect(r).toEqual([tournamentPda(4n), txpRecordPda(4n, a), shardPda(4n, shardOf(a)), txpRecordPda(4n, b), shardPda(4n, shardOf(b))].map((x) => x.toBase58()));
   });
