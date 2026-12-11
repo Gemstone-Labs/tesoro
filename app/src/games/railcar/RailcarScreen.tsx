@@ -277,7 +277,7 @@ const PILE_SHOWN = 8;
  */
 export function PlaceTxp({ txp, seats }: { txp: bigint[]; seats: number }) {
   return (
-    <div className="cut cut-card rc-prize" role="group" aria-label={`Places earn ${txp.map((t) => `${t} TXP`).join(", ")} for ${seats} aboard`}>
+    <div className="cut cut-card rc-prize rc-txp-card" role="group" aria-label={`Places earn ${txp.map((t) => `${t} TXP`).join(", ")} for ${seats} aboard`}>
       <p className="rc-prize-main">
         <span className="rc-prize-label">Last three off earn</span>
         <small>for {seats} aboard, more as it fills</small>
@@ -301,7 +301,7 @@ export function PlaceTxp({ txp, seats }: { txp: bigint[]; seats: number }) {
 export function TxpPile({ txp, pile }: { txp: bigint[]; pile: number }) {
   const shown = Math.min(pile, PILE_SHOWN);
   return (
-    <div className="cut cut-card rc-prize" role="group" aria-label={`Places earn ${txp.map((t) => `${t} TXP`).join(", ")}, fixed when the car left. ${pile} on the pile.`}>
+    <div className="cut cut-card rc-prize rc-txp-card" role="group" aria-label={`Places earn ${txp.map((t) => `${t} TXP`).join(", ")}, fixed when the car left. ${pile} on the pile.`}>
       <p className="rc-prize-main">
         <span className="rc-prize-label">Last three off earn</span>
         <small>Fixed when the car left</small>
