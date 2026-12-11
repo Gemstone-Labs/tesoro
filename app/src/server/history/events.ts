@@ -110,9 +110,8 @@ export interface ManySeatStartRecord {
   /** 0 win, 4 abandoned, 5 Game upgraded, 6 refunded by the Game. */
   kind: number;
   entry: number;
-  fees: [number, number, number];
   seated: number;
-  /** MatchWon's open time when the transaction has one, else the run's start. */
+  /** The settle time (a car records no open time on this event). */
   openedAt: number;
   ts: number;
   places: StoredRide["places"];
@@ -189,6 +188,23 @@ function toRecords(name: string, d: any): MatchRecord[] {
           openedAt: num(d.opened_at),
         },
       ];
+    case "ManySeatSettled": {
+      const places = (d.places as any[]).map((p, i) => ({ place: i + 1, seat: p.seat as number, player: key(p.player), txp: num(p.txp) }));
+      return [
+        {
+          type: "seats-start",
+          ...id,
+          game: key(d.game),
+          kind: d.kind,
+          entry: gemas(d.entry),
+          seated: d.aboard,
+          openedAt: num(d.ts),
+          ts: num(d.ts),
+          places,
+        },
+        { type: "settled", ...id, kind: d.kind, chunks: 0 },
+      ];
+    }
     default:
       return [];
   }
@@ -238,7 +254,7 @@ function rideRecords(inner: InnerInstruction[]): RideRevealedRecord[] {
         reason: RIDE_REASONS[d.reason] ?? "none",
         draw: draw.some((b) => b !== 0) ? hex(draw) : null,
         brakes: d.brakes.map((b: any) => ({ seat: b.seat, ms: b.ms })),
-        seats: d.seats.map((s: any) => ({ seat: s.seat, player: key(s.player), funder: key(s.backer ?? s.player), shareBps: s.share_bps, order: s.order, jumpMs: s.jump_ms, refund: num(s.refund) })),
+        seats: d.seats.map((s: any) => ({ seat: s.seat, player: key(s.player), order: s.order, jumpMs: s.jump_ms })),
         ...(typeof d.rules === "number" && d.rules > 0 ? { rules: d.rules as 1 | 2 | 3 } : {}),
       },
     });
