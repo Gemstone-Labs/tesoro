@@ -34,10 +34,8 @@ export function rideRecordOf(m: { entry: number; ride?: StoredRide | null }): Ri
     reason: r.reason,
     draw: r.draw ? hexToBytes(r.draw) : null,
     brakes: r.brakes,
-    seats: r.seats.map((s) => ({ seat: s.seat, player: s.player, funder: s.funder, shareBps: s.shareBps, order: s.order, jumpMs: s.jumpMs, refund: BigInt(s.refund) })),
-    places: r.places.map((p) => ({ seat: p.seat, won: BigInt(p.won), shareBps: p.shareBps })),
-    fees: BigInt(r.fees[0] + r.fees[1] + r.fees[2]),
-    feeParts: [BigInt(r.fees[0]), BigInt(r.fees[1]), BigInt(r.fees[2])],
+    seats: r.seats.map((s) => ({ seat: s.seat, player: s.player, order: s.order, jumpMs: s.jumpMs })),
+    places: r.places.map((p) => ({ seat: p.seat, txp: BigInt(p.txp) })),
     rules: rulesOf({ ...r, entry: m.entry }),
   };
 }

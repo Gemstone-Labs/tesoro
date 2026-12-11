@@ -1,16 +1,15 @@
 /**
  * Who signs what in a Railcar ride. Privy bills every wallet signature, so the wallet signs one thing: the boarding.
  *
- * - Boarding: the wallet (with the seat key co-signing once core names seat keys on seats, seat keys ticket 08).
+ * - Boarding: the wallet, with the seat key co-signing (core's join names the seat key on the seat).
  * - Jump: the seat key the seat names (Railcar's `jump` accepts it through core's `acts_for`, `JUMP_TAKES_SEAT_KEY`).
  * - Brake: a flag on the tick the seat key signs; the wallet only when the seat names no key of this page's (`brakeRoute`).
  * - Signals, starting the ride and commits (rollup, anyone): a key made for the page.
- * - The departure check, finalize, room, every settle chunk and the closes (base, anyone): the relayer calls and pays; the
+ * - The departure check, reveal, finalize, the refund pages and the closes (base, anyone): the relayer calls and pays; the
  *   seat key vouches for the request (the server checks the car names that key in the Player's seat).
  */
 import type { PublicKey, TransactionInstruction } from "@solana/web3.js";
 import type { ChainSigner } from "@/games/block-puzzle/chain";
-import { SEATS_TAKE_SEAT_KEYS } from "@/lib/chain/many-seat";
 import type { GetToken } from "@/lib/chain/demo-client";
 import { sponsoredSend } from "@/lib/chain/sponsor-client";
 import { cosigned } from "@/lib/seat/cosigned";
@@ -22,13 +21,13 @@ import type { SeatKey } from "@/lib/seat/seat-key";
  */
 export const JUMP_TAKES_SEAT_KEY = true;
 
-/** The boarding transaction's signer: the wallet, with the seat key co-signing when core takes seat keys. */
-export function boardingSigner(wallet: ChainSigner, seat: SeatKey | null, seatsTakeKeys = SEATS_TAKE_SEAT_KEYS): ChainSigner {
-  return seatsTakeKeys && seat ? cosigned(wallet, seat) : wallet;
+/** The boarding transaction's signer: the wallet, with the seat key co-signing. */
+export function boardingSigner(wallet: ChainSigner, seat: SeatKey | null): ChainSigner {
+  return seat ? cosigned(wallet, seat) : wallet;
 }
 
-/** The seat key named in the join, when core takes one. */
-export const joinSeatKey = (seat: SeatKey | null, seatsTakeKeys = SEATS_TAKE_SEAT_KEYS): PublicKey | undefined => (seatsTakeKeys && seat ? seat.publicKey : undefined);
+/** The seat key named in the join: the device's, else the wallet itself (core's join always names one). */
+export const joinSeatKey = (wallet: PublicKey, seat: SeatKey | null): PublicKey => seat?.publicKey ?? wallet;
 
 /** The Jump's signer. */
 export function jumpSigner(wallet: ChainSigner, seat: SeatKey | null, takesSeatKey = JUMP_TAKES_SEAT_KEY): ChainSigner {
@@ -53,7 +52,7 @@ export function brakeRoute<W extends { publicKey: PublicKey }, K extends { publi
  * Sends one finish step with the relayer paying, vouched for by the seat key. Null without a seat key the car names: the page
  * then leaves the finish to another rider's page or the keeper's safety sweep, and never asks the wallet.
  */
-export function finishSender(seat: SeatKey | null, getToken: GetToken, seatsTakeKeys = SEATS_TAKE_SEAT_KEYS): ((ixs: TransactionInstruction[]) => Promise<string>) | null {
-  if (!seat || !seatsTakeKeys) return null;
+export function finishSender(seat: SeatKey | null, getToken: GetToken): ((ixs: TransactionInstruction[]) => Promise<string>) | null {
+  if (!seat) return null;
   return (ixs) => sponsoredSend(seat, getToken, ixs);
 }
