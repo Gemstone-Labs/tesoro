@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { PublicKey } from "@solana/web3.js";
 import { log } from "./act.ts";
+import { carFieldAt, carLen } from "../../app/src/lib/chain/many-seat.ts";
 import { discriminatorOf } from "./lists.ts";
 
 /**
@@ -14,6 +15,12 @@ import { discriminatorOf } from "./lists.ts";
  *  - `refund`: an Open Match nobody joined, or an Active one with no result, once its deadline has passed: `refund_match`;
  *  - `untabled`: a joined Match that got no table in its Game's table wait (5 minutes): the Game's `refund_untabled`, then
  *    `close_match` (ticket 58). No grace: the Players' pages had the same five minutes.
+ * A many-seat Match (a Railcar car) is a fifth case and a second way into `finish`:
+ *  - `ride`: a car that left (or is due to leave) and whose ride nobody finished, `RIDE_TIMEOUT_SECS` after it left, or a
+ *    car still Boarding (once core's boarding has ended it is refunded): the one step a Player's page would have sent (the
+ *    Game's adapter picks it: start the ride, the signal that applies its Impact, the Table's commit, `finalize`, or core's
+ *    refund once 24 h have passed), one per sweep;
+ *  - `finish`: a car core is refunding or has closed: each page's refund, then the closes of its marks, pages and itself.
  * Every send is idempotent, so a page that did the step first costs nothing. A Match the sweep tried once and finds in the
  * same state on the next sweep is stuck: it raises an alert and is not retried.
  */
@@ -28,6 +35,11 @@ export const RETRY_ALERTED_SECS = 3600;
 /** A full chain scan runs at least this often (seconds); the runs between take their candidates from the database. */
 export const FULL_SCAN_SECS = Number(process.env.KEEPER_SWEEP_FULL_SCAN_SECS ?? 60 * 60);
 export const GRACE_SECS = Number(process.env.KEEPER_SWEEP_GRACE_SECS ?? 10 * 60);
+/**
+ * A car's ride is left to its Players' pages this long after it left: Railcar's 90 s draw window plus its 10-minute ride cap
+ * and a margin. A car that held its minimum this long ago and never left is late by as much.
+ */
+export const RIDE_TIMEOUT_SECS = Number(process.env.KEEPER_SWEEP_RIDE_TIMEOUT_SECS ?? 15 * 60);
 export type Stage = "open" | "active" | "closed";
 const STAGES: Stage[] = ["open", "active", "closed"];
 
@@ -40,7 +52,46 @@ export interface Head {
   joined: boolean;
   openedAt: number;
   deadline: number;
+  /** Set for a many-seat Match (a car); its stage is mapped onto the Match stages (Boarding open, Departed active, Refunding and Closed closed). */
+  car?: CarFacts;
 }
+
+/** What the sweep reads of a car to tell whether its ride was left unfinished. */
+export interface CarFacts {
+  seated: number;
+  minSeats: number;
+  /** When the car first held its minimum (0 never). */
+  firstMinAt: number;
+  departedAt: number;
+  /** From this time anyone may refund the car through core. */
+  refundAfter: number;
+}
+
+/** Core's stage byte of a car (`ledger::many_seat`), mapped onto the Match stages. */
+const CAR_STAGES: Record<number, Stage> = { 0: "open", 1: "active", 2: "closed", 3: "closed" };
+let carDiscriminator: Buffer | null = null;
+
+/** A car's head from a sliced scan row (its first `SLICE_LEN` bytes hold every field read here); null when the row is not a car. */
+export function carHeadAt(address: PublicKey, data: Buffer): Head | null {
+  carDiscriminator ??= discriminatorOf("ManySeatMatch");
+  if (data.length < carLen() || !data.subarray(0, 8).equals(carDiscriminator)) return null;
+  const stage = CAR_STAGES[data[carFieldAt("stage")]];
+  if (!stage) return null;
+  const at = (field: string) => Number(data.readBigInt64LE(carFieldAt(field)));
+  const game = carFieldAt("game");
+  return {
+    address,
+    game: new PublicKey(data.subarray(game, game + KEY_LEN)),
+    stage,
+    joined: true,
+    openedAt: at("opened_at"),
+    deadline: at("deadline_abs"),
+    car: { seated: data[carFieldAt("seated")], minSeats: data[carFieldAt("min_seats")], firstMinAt: at("first_min_at"), departedAt: at("departed_at"), refundAfter: at("refund_after") },
+  };
+}
+
+/** A Match's or a car's head. */
+export const anyHeadOf = (address: PublicKey, data: Buffer): Head | null => headOf(address, data) ?? carHeadAt(address, data);
 
 /**
  * Bytes of a Match account the sweep reads: through the `stage` byte of the longest layout. The byte's offset moves with the
@@ -150,6 +201,11 @@ export interface SweepDeps {
    * scan; without them every run scans. Throws when the database cannot be read.
    */
   dbMatches?(): Promise<PublicKey[]>;
+  /**
+   * The cars a Game is boarding now (Railcar's Config names one): read every run, so a car opened since the last hourly scan
+   * is still looked at (a car whose boarding ended is refunded).
+   */
+  boardingCars?(): Promise<PublicKey[]>;
   /** Reads these Match accounts by address; `gone` lists the ones that no longer exist. */
   readHeads?(addresses: PublicKey[]): Promise<{ heads: Head[]; gone: PublicKey[] }>;
   /** Tells the database these Match accounts no longer exist. */
@@ -159,9 +215,14 @@ export interface SweepDeps {
   /** Where the Match is now: a key that changes when a step lands; null once it is closed away. */
   progress(address: PublicKey): Promise<string | null>;
   finalize(head: Head): Promise<void>;
-  /** `close_match` of a Closed Match. Throws when the step fails with the Match unmoved. */
+  /** `close_match` of a Closed Match; for a car, its refund pages and closes. Throws when a step fails with the Match unmoved. */
   finish(address: PublicKey): Promise<void>;
   refund(head: Head): Promise<void>;
+  /**
+   * The one step a car's unfinished ride needs now, through its Game's adapter. Throws `Deferred` when nothing is due yet (the
+   * ride is still inside its time), which is not a try.
+   */
+  ride?(head: Head): Promise<void>;
   /**
    * Why an Active Match with no committed result is waiting, read after `committed` said no: `untabled` (no Assignment, and
    * its Game's table wait is over: `refundUntabled` refunds it, ticket 58), `unbegun` (its Assignment's start window closed
@@ -171,9 +232,14 @@ export interface SweepDeps {
   waiting?(head: Head): Promise<"untabled" | "unbegun" | null>;
   /** The Game's `refund_untabled`. */
   refundUntabled?(head: Head): Promise<void>;
+  /**
+   * Railcar's Tables, judged on their own after the Matches: a Table waiting for a car core refunded or closed before it rode
+   * (a page's refund never sends `skip_car`) passes it over and its Car closes. Not run on a dry run.
+   */
+  tables?(): Promise<void>;
 }
 
-export type Case = "finalize" | "finish" | "refund" | "untabled";
+export type Case = "finalize" | "finish" | "refund" | "untabled" | "ride";
 
 export interface Candidate {
   address: PublicKey;
@@ -205,6 +271,14 @@ const label = (a: PublicKey) => a.toBase58();
 
 /** Picks the case a head falls in; `finalize` also needs the committed check, made by the caller. */
 function caseOf(h: Head, now: number): Case | null {
+  if (h.car) {
+    const c = h.car;
+    // A Boarding car is looked at every run (the ride step waits, not a try, when nothing is due): past core's boarding end it
+    // is refunded, and a car that held its minimum and never left is sent on its way.
+    if (h.stage === "open") return "ride";
+    if (h.stage === "active") return now - c.departedAt >= RIDE_TIMEOUT_SECS ? "ride" : null;
+    return "finish";
+  }
   if (h.stage === "open") return !h.joined && now > h.deadline ? "refund" : null;
   if (h.stage === "active") return now - h.openedAt >= GRACE_SECS ? "finalize" : null;
   return "finish";
@@ -232,7 +306,10 @@ async function findHeads(deps: SweepDeps, state: SweepState, now: number, dryRun
   };
   if (hasDb && dbAddresses && !full) {
     const tracked = Object.keys(state.seen).map((k) => new PublicKey(k));
-    const byId = new Map([...dbAddresses, ...tracked].map((a) => [label(a), a]));
+    const boarding = deps.boardingCars
+      ? await deps.boardingCars().catch((e) => (log("sweep", "-", `boarding car unreadable (${String((e as Error).message ?? e).slice(0, 160)})`), [] as PublicKey[]))
+      : [];
+    const byId = new Map([...dbAddresses, ...tracked, ...boarding].map((a) => [label(a), a]));
     const { heads, gone } = await deps.readHeads!([...byId.values()]);
     await tellGone(gone);
     report.mode = "db";
@@ -260,7 +337,8 @@ export async function safetySweep(deps: SweepDeps, store: SweepStore, opts: { no
     let kind = caseOf(head, now);
     if (!kind) continue;
     const id = label(head.address);
-    if (dbIds && !dbIds.has(id)) report.dbMisses.push(id);
+    // The webhook's open_match table lists head-to-head Matches only: a car the full scan finds is no miss.
+    if (dbIds && !head.car && !dbIds.has(id)) report.dbMisses.push(id);
     let seen = state.seen[id] && { ...state.seen[id] };
     // An untabled refund that did not land yet is looked at afresh: a table may have come since.
     if (kind === "finalize" && (!seen || seen.case === "untabled")) {
@@ -304,7 +382,8 @@ export async function safetySweep(deps: SweepDeps, store: SweepStore, opts: { no
     next.seen[id] = seen;
 
     const ageSecs = now - seen.since;
-    const ready = kind === "refund" || kind === "untabled" || ageSecs >= GRACE_SECS;
+    // A ride case is already past its own timeout.
+    const ready = kind === "refund" || kind === "untabled" || kind === "ride" || ageSecs >= GRACE_SECS;
     const candidate: Candidate = { address: head.address, case: kind, ageSecs, action: ready ? "send" : "wait" };
     report.candidates.push(candidate);
     if (!ready) continue;
@@ -351,7 +430,10 @@ export async function safetySweep(deps: SweepDeps, store: SweepStore, opts: { no
     if (dryRun) continue;
     seen.lastTryAt = now;
     try {
-      if (kind === "refund") {
+      if (kind === "ride") {
+        if (!deps.ride) continue;
+        await deps.ride(head);
+      } else if (kind === "refund") {
         await deps.refund(head);
         await deps.finish(head.address);
       } else if (kind === "untabled") {
@@ -375,6 +457,13 @@ export async function safetySweep(deps: SweepDeps, store: SweepStore, opts: { no
     if ((await deps.progress(head.address)) === null) delete next.seen[id];
   }
 
+  if (!dryRun && deps.tables) {
+    try {
+      await deps.tables();
+    } catch (e) {
+      log("sweep", "-", `ERROR Railcar Tables: ${String((e as Error).message ?? e).split("\n")[0].slice(0, 200)}`);
+    }
+  }
   if (!dryRun) store.save(next);
   return report;
 }

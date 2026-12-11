@@ -1,44 +1,64 @@
-// Many-seat accounts as tesoro_core's own Rust code writes them (`keeper_fixtures` in programs/tesoro_core writes
-// keeper/fixtures/core-layouts.json), read by the app's decoders. A layout change in core
-// fails the Rust test until the file is regenerated, and then fails here if the decoders were not updated.
-import { PublicKey } from "@solana/web3.js";
-import { readFileSync } from "node:fs";
+// Many-seat accounts as the app's decoders and the sponsor's seat-key check read them. The byte layouts follow
+// programs/tesoro_core/src/state.rs (`SeatPage`, `SeatMark`) and ledger/many_seat.rs (`Seat`, 80 bytes). The keeper's Rust
+// fixture file (keeper/fixtures/core-layouts.json) does not hold the v2 accounts yet; the bytes here are built by hand.
+import { Keypair, PublicKey } from "@solana/web3.js";
 import { describe, expect, it } from "vitest";
-import { decodeCar, decodeSeatMark, decodeSeatPage } from "./many-seat";
+import { carNamesSeatKey } from "../../server/seat-keys";
+import { CORE_PROGRAM_ID } from "./core-ix";
+import { decodeSeatMark, decodeSeatPage, seatMarkPda, seatPagePda } from "./many-seat";
 
-const fx = Object.fromEntries(
-  Object.entries(JSON.parse(readFileSync(new URL("../../../../keeper/fixtures/core-layouts.json", import.meta.url), "utf8")) as Record<string, string>).map(([k, v]) => [k, Buffer.from(v, "hex")]),
-);
-/** The Rust fixtures' `key(n)`. */
-const keyOf = (n: number) => {
-  const b = Buffer.alloc(32, n);
-  b[0] = (n * 3 + 1) & 0xff;
-  return new PublicKey(b);
+const key = () => Keypair.generate().publicKey;
+const DISC = 8;
+
+const markOf = (car: PublicKey, account: PublicKey, seat: number, payer = key()) => {
+  const d = Buffer.alloc(DISC + 1 + 32 + 32 + 1 + 32);
+  car.toBuffer().copy(d, DISC + 1);
+  account.toBuffer().copy(d, DISC + 33);
+  d[DISC + 65] = seat;
+  payer.toBuffer().copy(d, DISC + 66);
+  return d;
+};
+const pageOf = (car: PublicKey, index: number, seats: Record<number, { state: number; player: PublicKey; signer: PublicKey }>) => {
+  const d = Buffer.alloc(DISC + 72 + 10 * 80);
+  car.toBuffer().copy(d, DISC);
+  d[DISC + 65] = index;
+  for (const [i, s] of Object.entries(seats)) {
+    const at = DISC + 72 + Number(i) * 80;
+    d[at] = s.state;
+    s.player.toBuffer().copy(d, at + 16);
+    s.signer.toBuffer().copy(d, at + 48);
+  }
+  return d;
 };
 
-describe("many-seat accounts written by tesoro_core", () => {
-  it("a seat page: the funded seat's Player, Backer, Pot, share and seat key", () => {
-    const page = decodeSeatPage(fx.seatPage);
-    expect([page.matchKey, page.payer, page.index]).toEqual([keyOf(54), keyOf(55), 1]);
-    expect(page.seats.map((s) => s.seated)).toEqual([false, false, true, false, false, false, false, false, false, false]);
-    const s = page.seats[2];
-    expect([s.index, s.shareBps, s.potLines, s.hold, s.place, s.refund]).toEqual([12, 4_000, 3, 2, 0, 0n]);
-    expect([s.player, s.funder, s.pot, s.signer]).toEqual([keyOf(56), keyOf(57), keyOf(59), keyOf(58)]);
+describe("the sponsor finds a seat's key in the car's own accounts", () => {
+  const car = key();
+  const ana = key();
+  const anaKey = key();
+  const read = (mark: Buffer | null, page: Buffer | null) => async (k: PublicKey) => {
+    const data = k.equals(seatMarkPda(car, ana)) ? mark : k.equals(seatPagePda(car, 1)) ? page : null;
+    return data ? { owner: CORE_PROGRAM_ID, data } : null;
+  };
+  const seated = pageOf(car, 1, { 2: { state: 1, player: ana, signer: anaKey } });
+
+  it("through the Player's mark to the seat's page: that key and no other", async () => {
+    const r = read(markOf(car, ana, 12), seated);
+    expect(decodeSeatPage(seated).seats[2].signer.equals(anaKey)).toBe(true);
+    expect(decodeSeatMark(markOf(car, ana, 12)).seat).toBe(12);
+    expect(await carNamesSeatKey(r, car, ana, anaKey)).toBe(true);
+    expect(await carNamesSeatKey(r, car, ana, key())).toBe(false);
+    expect(await carNamesSeatKey(r, car, key(), anaKey)).toBe(false);
   });
 
-  it("a seat mark: as the join leaves it, and as a step-off leaves it (the lines on their way home, the funder, the Pot)", () => {
-    const seated = decodeSeatMark(fx.seatMark);
-    expect([seated.seat, seated.returning, seated.hold]).toEqual([12, false, 0]);
-    expect([seated.matchKey, seated.account, seated.payer]).toEqual([keyOf(54), keyOf(56), keyOf(60)]);
-    const m = decodeSeatMark(fx.seatMarkReturning);
-    expect([m.seat, m.returning, m.hold]).toEqual([12, true, 2]);
-    expect([m.matchKey, m.account, m.payer, m.funder, m.pot]).toEqual([keyOf(54), keyOf(56), keyOf(60), keyOf(57), keyOf(59)]);
+  it("a seat that was refunded or stepped off no longer vouches for its key", async () => {
+    const refunded = pageOf(car, 1, { 2: { state: 2, player: ana, signer: anaKey } });
+    expect(await carNamesSeatKey(read(markOf(car, ana, 12), refunded), car, ana, anaKey)).toBe(false);
+    expect(await carNamesSeatKey(read(null, seated), car, ana, anaKey)).toBe(false);
   });
 
-  it("a departed car: its id, Game, fees, seat bounds and times", () => {
-    const c = decodeCar(keyOf(1), fx.manySeatMatch);
-    expect([c.payer, c.opener, c.n, c.game, c.settleAuthority, c.studioOwner]).toEqual([keyOf(53), keyOf(50), 7n, keyOf(51), keyOf(52), null]);
-    expect([c.entry, c.platformBps, c.studioBps, c.listed, c.minSeats, c.maxSeats, c.seated, c.pages, c.stage]).toEqual([500n, 200, 300, true, 5, 100, 5, 1, "departed"]);
-    expect([c.openedAt, c.deadlineAbs, c.firstMinAt, c.minSince, c.departedAt, c.refundAfter]).toEqual([1_790_000_000, 1_790_000_000 + 7 * 86_400, 1_790_000_040, 1_790_000_040, 1_790_000_100, 1_790_000_100 + 86_400]);
+  it("a mark of another car, or a page the program does not own, vouches for nothing", async () => {
+    expect(await carNamesSeatKey(read(markOf(key(), ana, 12), seated), car, ana, anaKey)).toBe(false);
+    const foreign = async (k: PublicKey) => ((await read(markOf(car, ana, 12), seated)(k)) ? { owner: key(), data: Buffer.alloc(0) } : null);
+    expect(await carNamesSeatKey(foreign, car, ana, anaKey)).toBe(false);
   });
 });

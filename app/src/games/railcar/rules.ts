@@ -1,13 +1,12 @@
 // The Railcar numbers Players read in Help, Docs, Risks and Terms (rules round 2, decisions Q40).
 // Every figure comes from the engine, so a page can never drift from the rules.
-import { BOLT_LEAD, BOLT_SHOWS, BRAKE_MS, MAX_CRASH_MS, MEDIAN_MS, MIN_CRASH_MS, SCREW_LEAD, SPARK_LEAD, SPARK_SHOWS, placeSharesBps, refund, split } from "./engine";
+import { railcarTxp, TXP_PER_GEMA_BURNED } from "../../lib/tournament/rules";
+import { BOLT_LEAD, BOLT_SHOWS, BRAKE_MS, MAX_CRASH_MS, MEDIAN_MS, MIN_CRASH_MS, SCREW_LEAD, SPARK_LEAD, SPARK_SHOWS, placeSharesBps } from "./engine";
 
-export const ENTRY_GEMAS = 100n;
+export const ENTRY_GEMAS = 1n;
 export const MIN_PLAYERS = 5;
 export const MAX_PLAYERS = 100;
 export const COUNTDOWN_SECONDS = 30;
-/** Platform 2% + Studio 3% + Leaderboard 1%, taken from the Pot at settlement, out of the forfeited entries. */
-export const FEE_BPS = 600n;
 
 const s = (ms: number) => ms / 1000;
 const median = s(Number(MEDIAN_MS));
@@ -64,6 +63,9 @@ export function tellOdds() {
   return { sparksFloorSeconds: s(SPARK_LEAD[0]), screwsOnly: ridesIn((boltOf - bolt) * (sparkOf - spark), boltOf * sparkOf) };
 }
 
+/** TXP each place earns in a car of `seats` Players (50 per Gema aboard, split 60/25/15; 70/30 with two Jumpers, all with one). */
+export const placeTxp = (seats: number, placed = 3): bigint[] => railcarTxp(seats, ENTRY_GEMAS, placed) ?? [];
+
 export function payoutRows(): [string, string][] {
   const fmt = (placed: number) =>
     placeSharesBps(placed)
@@ -77,28 +79,15 @@ export function payoutRows(): [string, string][] {
   ];
 }
 
-/** Ana, Ben, Cy, Dee and Eve each enter 100; Ana Jumps at 8 s and gets nothing; Dee, Ben, Cy are the last three off. */
+/** Ana, Ben, Cy, Dee and Eve each enter 1 Gema; Ana Jumps at 8 s; Dee, Ben, Cy are the last three off and share the TXP. */
 export function workedExample() {
-  const entries = ENTRY_GEMAS * 5n;
-  const anaRefund = refund(ENTRY_GEMAS, 8_000);
-  const fees = (entries * FEE_BPS) / 10_000n;
-  const prize = entries - fees;
-  const rest = prize - ENTRY_GEMAS * 3n;
-  const [first, second, third] = split(rest, 3);
+  const aboard = 5;
+  const [first, second, third] = placeTxp(aboard);
   return {
     entry: ENTRY_GEMAS,
-    pot: entries,
-    anaRefund,
-    fees,
-    /** What the car shows at departure: the entries less fees, all the last three off can share. */
-    prize,
-    rest,
-    payouts: {
-      Dee: ENTRY_GEMAS + first,
-      Ben: ENTRY_GEMAS + second,
-      Cy: ENTRY_GEMAS + third,
-      Ana: anaRefund,
-      Eve: 0n,
-    },
+    aboard,
+    /** 50 TXP per Gema burned: all the car's entries. */
+    txpBudget: BigInt(aboard) * ENTRY_GEMAS * TXP_PER_GEMA_BURNED,
+    txp: { Dee: first, Ben: second, Cy: third, Ana: 0n, Eve: 0n },
   };
 }

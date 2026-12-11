@@ -2,19 +2,19 @@ import { Keypair, PublicKey, TransactionMessage, TransactionInstruction, Version
 import nacl from "tweetnacl";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChainSigner } from "@/games/block-puzzle/chain";
-import { matchKeyOf } from "@/lib/chain/match-id";
-import { closeCarIx, closeSeatIx, joinSeatIx, reserveRoomIx, seatChunkIx, type SeatView } from "@/lib/chain/many-seat";
+import { matchAddressOf, matchKeyOf } from "@/lib/chain/match-id";
+import { closeCarIx, closeSeatMarkIx, closeSeatPageIx, joinSeatIx } from "@/lib/chain/many-seat";
 import { resetEntryTokenState, setIdentityTokenGetter, sponsoredSendBuilt } from "@/lib/chain/sponsor-client";
 import { SeatKeyManager, memorySeatKeyStore } from "@/lib/seat/seat-key";
 import { counted, countingFor, resetWalletSignatures, walletSignatures } from "@/lib/seat/signature-counter";
-import { RAILCAR_PROGRAM_ID, checkDepartureIx, finalizeIx, tickIx } from "./chain";
+import { RAILCAR_PROGRAM_ID, checkDepartureIx, finalizeIx, revealRideIx, tickIx } from "./chain";
 import { boardingSigner, brakeRoute, finishSender, joinSeatKey, jumpSigner } from "./signers";
 
 const relayer = Keypair.generate().publicKey;
 const walletKp = Keypair.generate();
 const opener = Keypair.generate().publicKey;
 const matchKey = matchKeyOf({ opener: opener.toBase58(), n: 4n });
-const car = PublicKey.findProgramAddressSync([Buffer.from("match"), opener.toBuffer(), Buffer.from([4, 0, 0, 0, 0, 0, 0, 0])], new PublicKey("AR9c426k5531GhYNSvQAz3YhpBvCc5x22YaKCesTAckh"))[0];
+const car = matchAddressOf(matchKey)!;
 const key = () => Keypair.generate().publicKey;
 
 /** The Player's wallet, every signature counted as the app counts them (`__tesoroWalletSignatures`). */
@@ -50,50 +50,49 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-const seat = (i: number): SeatView => ({ index: i, seated: true, shareBps: 0, placeBps: 0, place: 0, potLines: 1, hold: 0, refund: 0n, player: key(), funder: key(), pot: key(), signer: key() });
-
-/** The finish of an `n`-seat car as finish.ts sends it: finalize, room, every chunk, every seat close, the car's close. */
-function finishSteps(n: number, chunks: number): TransactionInstruction[][] {
+/** The finish of an `n`-seat car as finish.ts sends it: the departure check, the reveal, finalize, every seat mark's close every page's and the car's (Railcar's own `close_car` is the keeper's). */
+function finishSteps(n: number): TransactionInstruction[][] {
   const pages = Math.ceil(n / 10);
+  const payer = key();
   return [
     [checkDepartureIx(4n, car)],
-    [finalizeIx(relayer, { carNo: 4n, table: 0, tesoroMatch: car, payer: key() }, pages)],
-    [reserveRoomIx(relayer, { address: car, opener, n: 4n }, key(), 100)],
-    ...Array.from({ length: chunks }, () => [seatChunkIx(relayer, car, 7, [])]),
-    ...Array.from({ length: n }, (_, i) => [closeSeatIx({ caller: relayer, car, seat: seat(i), markPayer: relayer, potPayer: relayer, sponsor: true })]),
-    [closeCarIx(relayer, { address: car, payer: relayer }, Array.from({ length: pages }, (_, p) => ({ index: p, matchKey: car, payer: relayer, seats: [] })))],
+    [revealRideIx(relayer, { carNo: 4n, table: 0, tesoroMatch: car }, pages)],
+    [finalizeIx(relayer, { carNo: 4n, table: 0, tesoroMatch: car, payer }, pages)],
+    ...Array.from({ length: n }, () => [closeSeatMarkIx(relayer, car, key(), relayer)]),
+    ...Array.from({ length: pages }, (_, p) => [closeSeatPageIx(relayer, car, { index: p, payer: relayer })]),
+    [closeCarIx(relayer, { address: car, payer: relayer })],
   ];
 }
 
-async function ride(n: number, chunks: number) {
+async function ride(n: number) {
   const w = wallet();
   const seatKey = await new SeatKeyManager({ store: memorySeatKeyStore() }).forMatch(matchKey, walletKp.publicKey);
   // Boarding: the one transaction the wallet signs (the seat key co-signs it once core names seat keys).
-  const join = joinSeatIx({ payer: relayer, player: walletKp.publicKey, car, game: RAILCAR_PROGRAM_ID, page: 0, pot: { address: key(), nonce: 1n, lines: 1 }, seatSigner: joinSeatKey(seatKey) });
+  const join = joinSeatIx({ payer: relayer, player: walletKp.publicKey, car, game: RAILCAR_PROGRAM_ID, page: 0, entry: 1_000_000n, seatSigner: joinSeatKey(walletKp.publicKey, seatKey) });
   await sponsoredSendBuilt(boardingSigner(w, seatKey), async () => "jwt", [join, checkDepartureIx(4n, car)], { entry: true });
   const afterBoarding = walletSignatures()[matchKey]?.total ?? 0;
   // The whole finish, with the seat key vouching for every request (the switch as it will be with seat keys ticket 08).
-  const send = finishSender(seatKey, async () => "jwt", true)!;
-  const steps = finishSteps(n, chunks);
+  const send = finishSender(seatKey, async () => "jwt")!;
+  const steps = finishSteps(n);
   for (const ixs of steps) await send(ixs);
   const finishRequests = requests.filter((r) => r.url.endsWith("/build")).slice(1);
   return { afterBoarding, total: walletSignatures()[matchKey]?.total ?? 0, steps: steps.length, finishRequests, seatKey };
 }
 
 describe("a Railcar ride's wallet signatures (Privy bills each one)", () => {
-  it("5 Players: the wallet signs the boarding; the departure check, finalize, room, chunks and closes need none", async () => {
-    const r = await ride(5, 2);
+  it("5 Players: the wallet signs the boarding; the departure check, reveal, finalize and closes need none", async () => {
+    const r = await ride(5);
     expect(r.afterBoarding).toBe(1);
-    expect(r.steps).toBe(11);
+    expect(r.steps).toBe(3 + 5 + 1 + 1);
     expect(r.total).toBe(1);
     // Every finish request is the seat key's: it names the key and its Match, and carries no wallet signature.
     expect(r.finishRequests).toHaveLength(r.steps);
     expect(r.finishRequests.every((q) => q.body.signer === r.seatKey.publicKey.toBase58() && q.body.match === car.toBase58())).toBe(true);
   });
 
-  it("100 Players with the worst-case 145 settle chunks: still the one boarding signature", async () => {
-    const r = await ride(100, 145);
-    expect(r.steps).toBe(1 + 1 + 1 + 145 + 100 + 1);
+  it("100 Players: still the one boarding signature", async () => {
+    const r = await ride(100);
+    expect(r.steps).toBe(3 + 100 + 10 + 1);
     expect(r.total).toBe(1);
   });
 
@@ -103,7 +102,7 @@ describe("a Railcar ride's wallet signatures (Privy bills each one)", () => {
     expect(jumpSigner(w, seatKey)).toBe(seatKey);
     expect(jumpSigner(w, null)).toBe(w);
     expect(jumpSigner(w, seatKey, false)).toBe(w);
-    expect(finishSender(null, async () => null, true)).toBeNull();
+    expect(finishSender(null, async () => null)).toBeNull();
   });
 
   it("a Brake rides the seat key's tick: no wallet prompt", async () => {

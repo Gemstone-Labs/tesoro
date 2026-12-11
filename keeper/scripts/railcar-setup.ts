@@ -10,13 +10,13 @@
  * `list-game` until the admin re-lists it).
  *
  *   pnpm --filter @tesoro/keeper exec tsx scripts/railcar-setup.ts [--rpc <url>] [--tee-rpc <url>] [--tables 2] \
- *     [--operator <pubkey>] [--studio <core Account>] [--sponsor-sol 0.1] [--fuel-sol 0.05] [--listed-days 365]
+ *     [--operator <pubkey>] [--sponsor-sol 0.1] [--fuel-sol 0.05] [--listed-days 365]
  *   ... --check
  *   ... --send --keypair <deployer file> --operator-keypair <operator file>
  *
  * Signers: the deployer (Railcar's upgrade authority and tesoro_core's admin on devnet) signs register_game, the TEE-only
  * whitelist, set_config and list_game; the operator signs the Sponsor, Fuel and Table steps and the rollup's init_vault.
- * The operator defaults to the four live Games' operator, the Studio to tesoro_core's `tesoro_studio` Account.
+ * The operator defaults to the four live Games' operator.
  */
 import anchor from "@coral-xyz/anchor";
 import { getAuthToken } from "@magicblock-labs/ephemeral-rollups-sdk";
@@ -27,9 +27,9 @@ import { assertCluster, clusterOf, exitOnUnknownFlag, loadKeypair, parseArgs } f
 import { RAILCAR_PROGRAM_ID, tablePda } from "../../app/src/games/railcar/chain.ts";
 import { describeIx, railcarSetupPlan, readSetupFacts, setupCheck, setupProblems, withPending, type SetupInput, type SetupStep } from "../../app/src/games/railcar/setup.ts";
 
-const USAGE = "usage: railcar-setup.ts [--check | --send --keypair <deployer file> --operator-keypair <operator file>] [--rpc <url>] [--tee-rpc <url>] [--tables 2] [--operator <pubkey>] [--studio <core Account>] [--sponsor-sol 0.1] [--fuel-sol 0.05] [--listed-days 365]";
+const USAGE = "usage: railcar-setup.ts [--check | --send --keypair <deployer file> --operator-keypair <operator file>] [--rpc <url>] [--tee-rpc <url>] [--tables 2] [--operator <pubkey>] [--sponsor-sol 0.1] [--fuel-sol 0.05] [--listed-days 365]";
 const argv = process.argv.slice(2);
-exitOnUnknownFlag(argv, { bare: ["send", "check"], valued: ["rpc", "tee-rpc", "keypair", "operator-keypair", "operator", "studio", "tables", "sponsor-sol", "fuel-sol", "listed-days"] }, USAGE);
+exitOnUnknownFlag(argv, { bare: ["send", "check"], valued: ["rpc", "tee-rpc", "keypair", "operator-keypair", "operator", "tables", "sponsor-sol", "fuel-sol", "listed-days"] }, USAGE);
 const a = parseArgs(argv, ["send", "check"]);
 const send = a.flag("send");
 const check = a.flag("check");
@@ -79,9 +79,8 @@ async function rollupConnection(): Promise<Connection | null> {
 }
 const tee = await rollupConnection();
 
-const studioFlag = a.value("studio");
 async function inputNow(): Promise<SetupInput> {
-  const base = { tables: Number(a.value("tables") ?? 2), fuel: 0, studioAccount: studioFlag ? new PublicKey(studioFlag) : PublicKey.default };
+  const base = { tables: Number(a.value("tables") ?? 2), fuel: 0 };
   const facts = await readSetupFacts(conn, tee, base);
   return {
     ...base,
@@ -89,8 +88,6 @@ async function inputNow(): Promise<SetupInput> {
     admin: deployer?.publicKey ?? facts.coreConfig?.admin ?? PublicKey.default,
     operator,
     validator,
-    studioAccount: studioFlag ? base.studioAccount : facts.tesoroStudio ?? PublicKey.default,
-    studioBps: 300,
     sponsorLamports: lamportsOf("sponsor-sol", "0.1"),
     fuelLamports: lamportsOf("fuel-sol", "0.05"),
     listedDays: Number(a.value("listed-days") ?? 365),
@@ -115,7 +112,7 @@ const keyOf = (s: SetupStep) => (s.signer === "operator" ? operator : s.signer =
 const signerOf = (s: SetupStep): Keypair => (s.signer === "operator" ? operatorKey! : deployer!);
 
 console.log(`Railcar ${RAILCAR_PROGRAM_ID.toBase58()} on ${rpc} (rollup ${teeRpc})`);
-console.log(`upgrade authority ${upgradeAuthority.toBase58()}, core admin ${input.admin.toBase58()}, operator ${operator.toBase58()}, Studio Account ${input.studioAccount.toBase58()}, ${input.tables} Tables\n`);
+console.log(`upgrade authority ${upgradeAuthority.toBase58()}, core admin ${input.admin.toBase58()}, operator ${operator.toBase58()}, ${input.tables} Tables\n`);
 
 /** Simulates `chain` (a step with its prerequisites not on chain yet) as one transaction, signatures not checked. */
 async function simulate(chain: SetupStep[]): Promise<string> {

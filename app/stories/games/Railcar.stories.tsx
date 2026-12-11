@@ -1,14 +1,15 @@
 import type { Meta, StoryObj } from "@storybook/nextjs-vite";
-import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { isMuted, subscribeMuted } from "@/games/fx/sfx";
 import { brakeState, type BrakeFacts, type TellCue } from "@/games/railcar/brake";
 import { Button } from "@/components/ui";
-import { PrizePile, RailcarScreen, type RailcarBrake, type RailcarOffer, type RailcarWatch } from "@/games/railcar/RailcarScreen";
+import { PlaceTxp, RailcarScreen, TxpPile, type RailcarBrake, type RailcarWatch } from "@/games/railcar/RailcarScreen";
 import { RailcarStage } from "@/games/railcar/RailcarStage";
 import { RailcarShowcase } from "@/games/railcar/showcase";
 import { RideHistory } from "@/games/railcar/RideHistory";
 import { playTells, railcarHaptics } from "@/games/railcar/tells";
 import * as fx from "@/games/railcar/fixtures";
+import { placeTxp } from "@/games/railcar/rules";
 import { hexToBytes } from "@/games/railcar/engine";
 import { RailcarPractice } from "@/games/railcar/practice/RailcarPractice";
 import { newPractice, practiceBrake, practiceJump, practiceView, type Practice } from "@/games/railcar/practice/session";
@@ -23,8 +24,8 @@ export default meta;
 
 const noop = () => undefined;
 const actions = { onBoard: noop, onStepOff: noop, onJump: noop, onPlayAgain: noop, onShare: noop, onAddFriend: noop, onSignIn: noop };
-const screen = (view: RailcarView, o: { busy?: string; error?: string; brake?: RailcarBrake; offer?: RailcarOffer; watch?: RailcarWatch; waiting?: ReactNode } = {}): StoryObj => ({
-  render: () => <RailcarScreen view={view} actions={actions} busy={o.busy ?? null} error={o.error ?? null} brake={o.brake ?? null} offer={o.offer ?? null} watch={o.watch ?? null} waiting={o.waiting ?? null} />,
+const screen = (view: RailcarView, o: { busy?: string; error?: string; brake?: RailcarBrake; watch?: RailcarWatch } = {}): StoryObj => ({
+  render: () => <RailcarScreen view={view} actions={actions} busy={o.busy ?? null} error={o.error ?? null} brake={o.brake ?? null} watch={o.watch ?? null} />,
 });
 const phone = { globals: { viewport: { value: "phone390", isRotated: false } } };
 const desk = { globals: { viewport: { value: "desktop1440", isRotated: false } } };
@@ -46,33 +47,37 @@ export const RideDelayed = { ...screen(fx.rideDelayed()), ...phone };
 export const RideDelayedWatching = { ...screen(fx.rideDelayed(null), { watch: { signedIn: true, nextSeated: 3 } }), ...phone };
 /** A day after it left: the refund is open. */
 export const RideDelayedRefundOpen = { ...screen(fx.rideDelayed(fx.PLAYERS[0], true)), ...phone };
-/** Mid-ride: 1:12, the first glow heard, 29 of 40 still aboard; the Prize 3,760 (40 x 100 less 6% fees) with 11 entries on the pile. */
+/** Mid-ride: 1:12, the first glow heard, 29 of 40 still aboard; the last three off earn 1,200 / 500 / 300 TXP (40 entries of 1 Gema, 50 TXP each) with 11 entries on the pile. */
 export const Riding = screen(fx.riding());
 export const Riding390: StoryObj = { ...Riding, ...phone };
-/** You jumped at 0:25: last off so far, and you keep watching. Nothing comes back unless fewer than three Jump after you. */
+/** You jumped at 0:25: last off so far, and you keep watching. You earn TXP only if fewer than three Jump after you. */
 export const RidingAfterYourJump = screen(fx.riding(fx.PLAYERS[0], { jumpedMe: true }));
 export const RidingAfterYourJump390: StoryObj = { ...RidingAfterYourJump, ...phone };
 const outOfPlaces = (v: RailcarView): RailcarView => (v.phase === "ride" && v.me && !v.me.aboard ? { ...v, me: { ...v.me, after: 3 } } : v);
 /** Three Jumped after you: out of the last three, 0. */
 export const RidingAfterYourJumpOutOfPlaces = { ...screen(outOfPlaces(fx.riding(fx.PLAYERS[0], { jumpedMe: true }))), ...phone };
 
-// ---- The Prize and the pile (rules round 2, decisions Q40) -----------------------------------------------------------
+// ---- What the places earn and the pile (paid entry: TXP, no Prize) -----------------------------------------------------
 
-/** At departure: the Prize is fixed (5 x 100 less 6% fees = 470) and nothing is on the pile yet. */
-export const PrizePileAtDeparture: StoryObj = { render: () => <PrizePile prize={470n} pile={0} />, ...phone };
-/** Two Jumped: their entries lie on the pile; the Prize still reads 470. */
-export const PrizePileTwoJumped: StoryObj = { render: () => <PrizePile prize={470n} pile={2} />, ...phone };
-/** A 100-seat car with 37 Jumped: 8 entries drawn, the rest as +29; the Prize 9,400 never moves. */
-export const PrizePileFullCar: StoryObj = { render: () => <PrizePile prize={9_400n} pile={37} />, ...phone };
-/** Live: a Jump every 1.2 s drops one entry onto the pile (the newest falls in); the Prize number stays 470 the whole time. Loops. */
-export const PrizePileDropping: StoryObj = {
+/** Before departure: what the three places would earn at 5 aboard (250 TXP split 60 / 25 / 15), more as the car fills. */
+export const PlaceTxpBoarding: StoryObj = { render: () => <PlaceTxp txp={placeTxp(5)} seats={5} />, ...phone };
+/** A full car of 100: 5,000 TXP, 3,000 / 1,250 / 750. */
+export const PlaceTxpFullCar: StoryObj = { render: () => <PlaceTxp txp={placeTxp(100)} seats={100} />, ...phone };
+/** At departure: the TXP are fixed (5 x 50 = 250) and nothing is on the pile yet. */
+export const TxpPileAtDeparture: StoryObj = { render: () => <TxpPile txp={placeTxp(5)} pile={0} />, ...phone };
+/** Two Jumped: their entries lie on the pile; the TXP still read 151 / 62 / 37. */
+export const TxpPileTwoJumped: StoryObj = { render: () => <TxpPile txp={placeTxp(5)} pile={2} />, ...phone };
+/** A 100-seat car with 37 Jumped: 8 entries drawn, the rest as +29; the TXP never move. */
+export const TxpPileFullCar: StoryObj = { render: () => <TxpPile txp={placeTxp(100)} pile={37} />, ...phone };
+/** Live: a Jump every 1.2 s drops one entry onto the pile (the newest falls in); the TXP stay the same the whole time. Loops. */
+export const TxpPileDropping: StoryObj = {
   render: function Dropping() {
     const [n, setN] = useState(0);
     useEffect(() => {
       const id = setInterval(() => setN((x) => (x >= 5 ? 0 : x + 1)), 1_200);
       return () => clearInterval(id);
     }, []);
-    return <PrizePile prize={470n} pile={n} />;
+    return <TxpPile txp={placeTxp(5)} pile={n} />;
   },
   ...phone,
 };
@@ -96,7 +101,7 @@ export const RidingBrakeWaiting = screen(fx.riding(), { brake: brake({ allBound:
 export const RidingBrakeSignFirst = screen(fx.riding(), { brake: brake({ walletCopied: false }) });
 /** Ben's screen while Ana's Brake runs: exactly the Riding screen. */
 export const RidingAnothersBrake = screen(fx.riding(fx.BEN), { brake: brake({}) });
-/** You jumped after your Brake: your place so far, as after any Jump (a Brake never changes what an early Jump gets: nothing). */
+/** You jumped after your Brake: your place so far, as after any Jump (a Brake never changes what an early Jump earns: nothing). */
 export const RidingAfterYourBrakeAndJump = screen(fx.riding(fx.PLAYERS[0], { jumpedMe: true, myBrakeMs: 15_000 }));
 const withTells = (v: RailcarView, tells: Tells): RailcarView => (v.phase === "ride" ? { ...v, tells } : v);
 const withTell = (v: RailcarView, stage: number): RailcarView => withTells(v, tellsUpTo(stage));
@@ -146,7 +151,7 @@ export const Showcase: StoryObj = { render: () => <RailcarShowcase /> };
 /** A Player watching a car they are not in. */
 export const RidingWatching = screen(fx.riding(null));
 
-/** The worked example, as Dee (last off): 203 / 142 / 125 / 0 / 0, fees 30, the bomb at 0:30. */
+/** The worked example, as Dee (last off): 151 / 62 / 37 / 0 / 0 TXP, the bomb at 0:30. */
 export const ResultLastOff = screen(fx.workedResult());
 export const ResultLastOff390: StoryObj = { ...ResultLastOff, ...phone };
 /** The worked example as Ben (second-last off). */
@@ -156,28 +161,8 @@ export const ResultJumpedEarly = screen(fx.workedResult(fx.ANA));
 export const ResultJumpedEarly390: StoryObj = { ...ResultJumpedEarly, ...phone };
 /** The worked example as Eve (aboard at the blast). */
 export const ResultAboardAtImpact = screen(fx.workedResult(fx.EVE));
-/** Nobody jumped: every entry back, no fees. */
+/** Nobody jumped: every entry back, no TXP. */
 export const ResultNobodyJumped = screen(fx.nobodyJumped());
-
-// ---- Backing (ticket 13): Ben rides with Bob's Gemas, keeping 40% of any winnings --------------------------------------
-
-const BOB = fx.BOB.toBase58();
-const benBacked = { seat: 1, backer: fx.BOB, shareBps: 4_000 };
-
-/** `/play/railcar?backing=<offer>`: Bob's accepted Offer, before boarding. Their 100 board for you. */
-export const BoardingWithBacking = screen(fx.boardingCountdown(null), { offer: { backer: BOB, sharePct: 40 } });
-/** Bob already has a seat in this car: the Offer waits for the next one (core would refuse it here). */
-export const BoardingBackerInThisCar = screen(fx.boardingCountdown(null), { offer: { backer: BOB, sharePct: 40, blocked: "Your Backer is in this car: board the next one" } });
-/** Boarded with Bob's Gemas: a step-off sends the full 100 back to Bob. */
-export const BoardingBackedAboard = screen(fx.boardingCountdown(fx.BEN, benBacked));
-/** Ana jumped under Bob's Backing: her place so far; Bob gets his entry back only if she ends in the last three. */
-export const RidingBackedAfterJump = screen(fx.riding(fx.ANA, { jumpedMe: true, backed: { ...benBacked, seat: 0 } }));
-/** The worked example as Ben, backed: 142 back, Bob 126 (his 100 first), Ben 16 (40% of 42). */
-export const ResultBackedSecondLastOff = screen(fx.workedResult(fx.BEN, benBacked));
-/** Backed and aboard at Impact: Bob bears the 100, Eve owes nothing. */
-export const ResultBackedAboard = screen(fx.workedResult(fx.EVE, { ...benBacked, seat: 4 }));
-/** Someone else's backed place on the result: Ben's plate shows the split. */
-export const ResultWithABackedPlace = screen(fx.workedResult(fx.DEE, benBacked));
 
 /** Boarding turns into the Ride in place: the countdown runs out, the same car starts rolling right, Players leap off, then the Result. 4x speed. */
 export const LeavesInPlace: StoryObj = {
@@ -242,25 +227,11 @@ export const RideFromHistoryWithBrake = history(fx.storedWorkedRide({ brake: tru
 export const RideFromHistoryNoSparks = history(fx.storedWorkedRide({ shows: { sparks: false } }), null);
 export const RideFromHistoryWithBrake390: StoryObj = { ...RideFromHistoryWithBrake, ...phone };
 /** A car core refunded before anyone revealed its ride: nothing to replay, and the page says so. */
-export const RideRefundedUnrevealed: StoryObj = { render: () => <RideHistory page={{ id: "Opener1-7", entry: 100, ride: null, refunded: true }} me={null} actions={actions} /> };
+export const RideRefundedUnrevealed: StoryObj = { render: () => <RideHistory page={{ id: "Opener1-7", entry: 1, ride: null, refunded: true }} me={null} actions={actions} /> };
 export const RideRefundedUnrevealed390: StoryObj = { ...RideRefundedUnrevealed, ...phone };
 export const RideRefundedUnrevealed1440: StoryObj = { ...RideRefundedUnrevealed, ...desk };
-/** A record the replay does not give (Ana shown 40 back where round 2 gives nothing): the page lists the difference. */
+/** A record the replay does not give (Dee shown 160 TXP where the rules give 151): the page lists the difference. */
 export const RideFromHistoryDiffers = history(fx.storedWorkedRide({ tamper: true }), fx.ANA.toBase58());
-const backedHistory = fx.storedWorkedRide({ deeBackedBy: { funder: fx.BOB.toBase58(), shareBps: 4_000 } });
-/** Dee rode on Bob's Backing, 40% to Dee: core paid place 1 its 60% share; the split shown by the Offer (Bob 162 with his 100 first, Dee 41). */
-export const RideFromHistoryBacked: StoryObj = { ...history(backedHistory, fx.DEE.toBase58()), ...phone };
-/** Someone paid 10 Gemas to the wrong place (Dee 193, Ben 152: places and total right): the check names both amounts. */
-export const RideFromHistoryWrongAmount: StoryObj = {
-  ...history(
-    (() => {
-      const page = fx.storedWorkedRide();
-      return { ...page, ride: { ...page.ride, places: page.ride.places.map((x, i) => (i === 0 ? { ...x, won: x.won - 10 } : i === 1 ? { ...x, won: x.won + 10 } : x)) } };
-    })(),
-    null,
-  ),
-  ...phone,
-};
 
 // ---- Practice free (ticket 20): you and 9 simulated riders, the real engine, nothing staked ------------------------
 

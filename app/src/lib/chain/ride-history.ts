@@ -1,5 +1,5 @@
 /** A stored ride (`ride-record.ts`) put to use: its replay record, and the lines a Backer reads about it. */
-import { RULES_Q39, RULES_Q40, RULES_ROUND1, hexToBytes, type RulesVersion } from "../../games/railcar/engine";
+import { RULES_CURRENT, RULES_Q39, RULES_Q40, RULES_ROUND1, hexToBytes, type RulesVersion } from "../../games/railcar/engine";
 import type { RideRecord } from "../../games/railcar/replay";
 import { rideLine } from "../../games/railcar/words";
 import { fmtGemas } from "../format";
@@ -15,6 +15,8 @@ export const UNPROMISED_TELLS_FROM_CAR = BigInt(process.env.NEXT_PUBLIC_RAILCAR_
 
 /** Railcar's entry since rules round 2; a stored ride at it with no rules byte is a round 2 ride. */
 const ROUND2_ENTRY = 100;
+/** Railcar's entry under paid entry (1 Gema): every such ride runs the current rules. */
+const PAID_ENTRY = 1;
 
 /**
  * The rules a stored ride replays under: what the program recorded; else, for a ride stored without the byte (revealed
@@ -22,7 +24,7 @@ const ROUND2_ENTRY = 100;
  * is never ingested again), round 2 when it rode at the 100-Gema entry, otherwise round 1 or Q39 by car number.
  */
 export const rulesOf = (r: Pick<StoredRide, "carNo" | "rules"> & { entry: number }, cutoff = UNPROMISED_TELLS_FROM_CAR): RulesVersion =>
-  r.rules ?? (r.entry === ROUND2_ENTRY ? RULES_Q40 : BigInt(r.carNo) < cutoff ? RULES_ROUND1 : RULES_Q39);
+  r.rules ?? (r.entry === PAID_ENTRY ? RULES_CURRENT : r.entry === ROUND2_ENTRY ? RULES_Q40 : BigInt(r.carNo) < cutoff ? RULES_ROUND1 : RULES_Q39);
 
 /** The replayable record of a stored ride, or null when the Match is not a ride. */
 export function rideRecordOf(m: { entry: number; ride?: StoredRide | null }): RideRecord | null {
@@ -34,10 +36,8 @@ export function rideRecordOf(m: { entry: number; ride?: StoredRide | null }): Ri
     reason: r.reason,
     draw: r.draw ? hexToBytes(r.draw) : null,
     brakes: r.brakes,
-    seats: r.seats.map((s) => ({ seat: s.seat, player: s.player, funder: s.funder, shareBps: s.shareBps, order: s.order, jumpMs: s.jumpMs, refund: BigInt(s.refund) })),
-    places: r.places.map((p) => ({ seat: p.seat, won: BigInt(p.won), shareBps: p.shareBps })),
-    fees: BigInt(r.fees[0] + r.fees[1] + r.fees[2]),
-    feeParts: [BigInt(r.fees[0]), BigInt(r.fees[1]), BigInt(r.fees[2])],
+    seats: r.seats.map((s) => ({ seat: s.seat, player: s.player, order: s.order, jumpMs: s.jumpMs })),
+    places: r.places.map((p) => ({ seat: p.seat, txp: BigInt(p.txp) })),
     rules: rulesOf({ ...r, entry: m.entry }),
   };
 }

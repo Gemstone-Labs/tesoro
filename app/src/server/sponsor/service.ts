@@ -28,7 +28,7 @@ import { GAME_IDS, gameOfProgram } from "@/lib/chain/games";
 import { HIDDEN_GAMES } from "@/lib/games";
 import type { GameId } from "@/lib/mock/types";
 import { DemoHttpError } from "../request-auth";
-import { matchNamesSeatKey, matchSides } from "../seat-keys";
+import { carNamesSeatKey, isManySeat, matchNamesSeatKey, matchSides } from "../seat-keys";
 import { TxTooLarge, checkedV0 } from "@/lib/chain/tx-size";
 import { admissionFits, admit, checkOnboarding, exitFits, exitsBlocked, rentExitFits, onboardingAlertDue, onboardUserOf, recordCycle, recordFailure, takeOnboarding, type Balance, type Limits } from "./policy";
 import { CORE_ID, PRIORITY_MICROLAMPORTS, RECEIPT_RENT, SETTLEMENT_RECEIPT_BYTES, TOKEN_ACCOUNT_RENT, RuleError, SIGNATURE_LAMPORTS, planTransaction, type Ix, type Plan } from "./rules";
@@ -53,10 +53,26 @@ export const BUILD_TTL_MS = 75_000;
  */
 export type BuildAuth = { kind: "wallet" } | { kind: "token" } | { kind: "seat"; signer: PublicKey; match: PublicKey };
 
-/** What a token-only request may build: the entry. */
-const ENTRY_NAMES = new Set(["open_match", "join_match"]);
+/** What a token-only request may build: the entry (and, around a Railcar join, the car's own open and departure check). */
+const ENTRY_NAMES = new Set(["open_match", "join_match", "join_many_seat_match", "open_car", "check_departure"]);
 /** What a seat key may ask the sponsor for (by instruction name): a Game's finish steps and the Match's own finish, never a move of value. */
-export const SEAT_STEP_NAMES: ReadonlySet<string> = new Set(["finalize", "refund_untabled", "close_assignment", "close_match", "refund_match", "open_tournament"]);
+export const SEAT_STEP_NAMES: ReadonlySet<string> = new Set([
+  "finalize",
+  "refund_untabled",
+  "close_assignment",
+  "close_match",
+  "refund_match",
+  "open_tournament",
+  // a many-seat car (Railcar): the step-off of the seat, the departure check, the ride's reveal and the refund and close steps
+  "step_off_many_seat_match",
+  "check_departure",
+  "reveal_ride",
+  "refund_many_seat_match",
+  "refund_many_seat_page",
+  "close_seat_mark",
+  "close_seat_page",
+  "close_many_seat_match",
+]);
 const JOIN_SEAT_AT = (coreIdl as unknown as { instructions: { name: string; accounts: { name: string }[] }[] }).instructions.find((i) => i.name === "join_match")!.accounts.findIndex((a) => a.name === "seat_signer");
 
 /** Compute budget `assign_match` adds to a join (measured 28k to 36k CU). */
@@ -310,7 +326,7 @@ export class Sponsor {
 
   /** An obligation (a Match) must exist before it is continued or exited; an admission creates its own, a join needs the one it enters. */
   private async requireObligations(plan: Plan) {
-    const joins = plan.names.includes("join_match");
+    const joins = plan.names.includes("join_match") || plan.names.includes("join_many_seat_match");
     const mustExist = plan.class === "admission" ? (joins ? plan.obligations.slice(0, 1) : []) : plan.obligations;
     for (const key of mustExist) {
       const a = await this.d.chain.account(key);
@@ -494,12 +510,19 @@ export class Sponsor {
       if (plan.kind !== "core" || plan.onboarding || plan.playerSigns || !plan.names.every((n) => ENTRY_NAMES.has(n))) {
         throw new DemoHttpError(403, "wallet-only", "This needs your wallet.");
       }
+      // Railcar's departure check is an entry step only inside a boarding transaction.
+      if (plan.names.includes("check_departure") && !plan.names.includes("join_many_seat_match")) throw new DemoHttpError(403, "wallet-only", "This needs your wallet.");
     } else if (auth.kind === "seat") {
       if (!plan.names.every((n) => SEAT_STEP_NAMES.has(n))) throw new DemoHttpError(403, "wallet-only", "This needs your wallet.");
       if (!ixs.some((i) => i.keys.some((k) => k.pubkey.equals(auth.match)))) throw new DemoHttpError(400, "bad-request", "The request names another Match than the transaction.");
       const match = await this.d.chain.account(auth.match);
+      // A many-seat car names each seat's key in the seat (read through the Player's seat mark); a head-to-head Match on its sides.
       // A cancel is the opener's, and only while the Match is Open; the seat key of the other side cannot send it.
-      if (!matchNamesSeatKey(match, accountPda(player), auth.signer, plan.names.includes("refund_match"))) throw new DemoHttpError(403, "not-your-seat-key", "That key is not this Player's key for the Match.");
+      const named =
+        match && isManySeat(match)
+          ? await carNamesSeatKey((k) => this.d.chain.account(k), auth.match, accountPda(player), auth.signer)
+          : matchNamesSeatKey(match, accountPda(player), auth.signer, plan.names.includes("refund_match"));
+      if (!named) throw new DemoHttpError(403, "not-your-seat-key", "That key is not this Player's key for the Match.");
     }
   }
 

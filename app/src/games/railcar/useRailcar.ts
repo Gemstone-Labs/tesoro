@@ -18,34 +18,32 @@ import { accountOfSigner, keypairSigner, walletOf, type ChainSigner } from "@/ga
 import { useAccount } from "@/lib/account";
 import { plainError } from "@/lib/errors";
 import { ReadHealth } from "./read-health";
-import { BackingError, backingProblem, fetchOffer, type ChainOffer } from "@/lib/chain/backing";
-import { countersPda, matchPda, settledPda } from "@/lib/chain/basket";
+import { matchPda, settledPda } from "@/lib/chain/basket";
 import { getChain } from "@/lib/chain/client";
-import { drawRemaining, freshPot, nextMatchOf, readNextTicket, sendEntryTx } from "@/lib/chain/entry";
+import { accountPda } from "@/lib/chain/core/pdas";
+import { decodeAccount } from "@/lib/chain/core/state";
+import { sendEntryTx } from "@/lib/chain/entry";
 import { matchKeyOf } from "@/lib/chain/match-id";
-import { SEATS_TAKE_SEAT_KEYS, joinSeatIx } from "@/lib/chain/many-seat";
+import { joinSeatIx } from "@/lib/chain/many-seat";
 import { loadCar, type LoadedCar } from "@/lib/chain/many-seat-plan";
-import { connReader, fits, simulatedUnits, type Reader } from "@/lib/chain/settle-plan";
-import { SponsorError, sponsorStatus, sponsoredSend } from "@/lib/chain/sponsor-client";
-import { prepareEntryTicket, readyBackingTicket } from "@/lib/chain/ticket";
-import { joinTargetTag, seatSpends } from "@/lib/chain/ticket-target";
-import { cosigned, ticketSteps } from "@/lib/seat/cosigned";
+import { connReader, fits, type Reader } from "@/lib/chain/tx-fit";
+import { sponsorStatus, sponsoredSend } from "@/lib/chain/sponsor-client";
 import { seatKeys, type SeatKey } from "@/lib/seat/seat-key";
 import { countingFor } from "@/lib/seat/signature-counter";
 import { browserStore } from "@/lib/storage";
 import { bindTargets, brakeState, earlyCopyDue, pageSend, tellCues, type EarlyCopy } from "./brake";
-import { ENTRY_GEMAS, RAILCAR_PROGRAM_ID, bindBrakeIx, brakeSeatPda, carPda, checkDepartureIx, commitTableIx, configPda, decodeBrakeSeat, decodeCarAccount, decodeConfig, decodeTable, jumpIx, openCarIx, signalIx, skipCarIx, startRideIx, tablePda, tickIx, type BrakeSeatView, type RailcarConfigView, type TableView } from "./chain";
-import { backerSeatedIn, boardWithRetry, boardingEntry, type BoardingBacking } from "./boarding";
+import { cosigned } from "@/lib/seat/cosigned";
+import { ENTRY_UNITS, RAILCAR_PROGRAM_ID, bindBrakeIx, brakeSeatPda, carPda, checkDepartureIx, commitTableIx, configPda, decodeBrakeSeat, decodeCarAccount, decodeConfig, decodeTable, jumpIx, openCarIx, signalIx, skipCarIx, startRideIx, tablePda, tickIx, type BrakeSeatView, type RailcarConfigView, type TableView } from "./chain";
+import { boardWithRetry } from "./boarding";
 import { stepOffFor } from "./step-off";
 import { sendStepOff } from "./step-off-send";
 import { PENDING_SKIP_POLL_MS, checkPendingSkips, finishRide, type FinishResult, type PendingSkip } from "./finish";
 import { mayFinish, nextRideStep, pageIntervalMs, poissonGapMs, queueChoice, rememberedCarGone, sendJump, watchedRide, withPushedTable } from "./flow";
 import type { RailcarWatch } from "./RailcarScreen";
 import { boardingSigner, brakeRoute, finishSender, joinSeatKey, jumpSigner } from "./signers";
-import type { RailcarBrake, RailcarOffer } from "./RailcarScreen";
+import type { RailcarBrake } from "./RailcarScreen";
 import type { Tells } from "./tell-state";
 import { playTells } from "./tells";
-import { RAILCAR_FEES } from "./payout";
 import { watchAccount } from "@/games/block-puzzle/table-feed";
 import { PaceWatch, backupDue } from "./pace";
 import { RideTicker } from "./ticker";
@@ -77,8 +75,6 @@ interface MyCar {
   match: string;
   /** `<opener Account>-<n>`: the seat key's name. */
   matchKey: string;
-  /** Boarded with a Backer's Gemas: whose, and the Player's share of the winnings (the seat forgets them when it closes). */
-  backing?: { backer: string; shareBps: number };
 }
 const memoryKey = (account: string) => `railcar:car:${account}`;
 const remember = (account: string, car: MyCar | null) => {
@@ -97,16 +93,6 @@ const recall = (account: string): MyCar | null => {
   }
 };
 
-/** The key an address names; null for none or for text that is not a key. */
-function keyOf(address: string | null): PublicKey | null {
-  if (!address) return null;
-  try {
-    return new PublicKey(address);
-  } catch {
-    return null;
-  }
-}
-
 interface Snapshot {
   config: RailcarConfigView | null;
   /** The car shown: the Player's, else a ride in progress (watched), else the boarding one. */
@@ -121,8 +107,6 @@ interface Snapshot {
   /** Core's receipt for the car the rollup Table holds exists (when that is not this car). */
   previousReceipt: boolean;
   mine: boolean;
-  /** The Offer's Backer holds a mark in the car shown (core would refuse the backed join there). */
-  backerSeated: boolean;
   /** The car this page remembered is gone (closed, or boarding without the Player): the page forgets it. */
   forgot: boolean;
 }
@@ -136,7 +120,7 @@ export interface ReadHints {
   watching?: { carNo: bigint; table: number; match: PublicKey } | null;
 }
 
-export async function readSnapshot(read: Reader, tee: () => Promise<Connection | null>, me: PublicKey | null, remembered: MyCar | null, backer: PublicKey | null, hints: ReadHints = {}): Promise<Snapshot> {
+export async function readSnapshot(read: Reader, tee: () => Promise<Connection | null>, me: PublicKey | null, remembered: MyCar | null, hints: ReadHints = {}): Promise<Snapshot> {
   // A remembered car that is closed, or still boarding without a seat of the Player's, must not stand in for the car boarding now.
   let my = remembered;
   let forgot = false;
@@ -179,11 +163,9 @@ export async function readSnapshot(read: Reader, tee: () => Promise<Connection |
       }
     }
   }
-  if (!car) return { config, car: null, loaded: null, boarding, watching, rollup: null, base: null, previousReceipt: false, mine: false, backerSeated: false, forgot };
+  if (!car) return { config, car: null, loaded: null, boarding, watching, rollup: null, base: null, previousReceipt: false, mine: false, forgot };
   const loaded = boarding && boarding.carNo === car.carNo ? boarding.loaded : await loadCar(read, car.match);
   const mine = !!me && !!loaded?.seats.some((s) => s.seated && s.player.equals(me));
-  // The Backer's mark is checked in the car the Queue boards, which a watched ride is not.
-  const backerSeated = !!backer && !!boarding && !boarding.loaded.seats.some((x) => x.seated && !!me && x.player.equals(me)) && (await backerSeatedIn(read, boarding.loaded.car.address, backer));
   let rollup: TableView | null = null;
   let base: TableView | null = null;
   let previousReceipt = false;
@@ -198,7 +180,7 @@ export async function readSnapshot(read: Reader, tee: () => Promise<Connection |
     }
     if (rollup && rollup.carNo !== car.carNo && rollup.phase === "over") previousReceipt = !!(await read.many([settledPda(rollup.tesoroMatch)]))[0];
   }
-  return { config, car, loaded, boarding, watching, rollup, base, previousReceipt, mine, backerSeated, forgot };
+  return { config, car, loaded, boarding, watching, rollup, base, previousReceipt, mine, forgot };
 }
 
 export interface RailcarPage {
@@ -212,10 +194,6 @@ export interface RailcarPage {
   signedIn: boolean;
   /** Set while this page watches a ride it is not in. */
   watch: RailcarWatch | null;
-  /** The accepted Offer this page boards with (`?backing=`), null without one. */
-  offer: RailcarOffer | null;
-  /** The `?backing=` Offer has been used (this page boarded with it): the page drops it from its address. */
-  offerSpent: boolean;
   board(): Promise<void>;
   stepOff(): Promise<void>;
   jump(): Promise<void>;
@@ -259,8 +237,7 @@ const rememberCopied = (account: string, carNo: bigint) => {
   }
 };
 
-/** `offerAddress`: an accepted Offer to board with, from `/play/railcar?backing=<offer>`. */
-export function useRailcar(offerAddress: string | null = null): RailcarPage {
+export function useRailcar(): RailcarPage {
   const { auth } = useAccount();
   const wallet: ChainSigner | null = auth.signer ?? null;
   const getToken = auth.getAccessToken;
@@ -298,32 +275,6 @@ export function useRailcar(offerAddress: string | null = null): RailcarPage {
   const [mine, setMine] = useState<BrakeSeatView | null>(null);
   const [copy, setCopy] = useState<{ car: bigint; state: EarlyCopy } | null>(null);
   const lastBind = useRef(0);
-  // The Offer as the chain has it, read for one address (an address that is not a key reads as no Offer).
-  const offerKey = useMemo(() => keyOf(offerAddress), [offerAddress]);
-  const [offerRead, setOfferRead] = useState<{ address: string; offer: ChainOffer | null } | null>(null);
-  // Read again after every action: boarding or a step-off uses the Offer.
-  const [offerReads, setOfferReads] = useState(0);
-  useEffect(() => {
-    if (!offerKey) return;
-    let live = true;
-    void fetchOffer(offerKey)
-      .catch(() => null)
-      .then((o) => live && setOfferRead({ address: offerKey.toBase58(), offer: o }));
-    return () => {
-      live = false;
-    };
-  }, [offerKey, offerReads]);
-  // undefined while unread; null when there is none.
-  const offer: ChainOffer | null | undefined = !offerAddress ? undefined : !offerKey ? null : offerRead?.address === offerAddress ? offerRead.offer : undefined;
-  // Judged once the Offer is read and, for one that exists, once the Player's Account is known.
-  const nowSecs = Math.floor(now / 1000);
-  const offerProblem = useMemo(
-    () => (offerAddress && offer !== undefined && (offer === null || meKey) ? backingProblem(offer, { account: meKey ?? "", game: "railcar", entry: ENTRY_GEMAS, now: nowSecs }) : null),
-    [offerAddress, offer, meKey, nowSecs],
-  );
-  const backing = useMemo<BoardingBacking | null>(() => (offer && !offerProblem ? { offer: offer.address, backerAccount: new PublicKey(offer.backer) } : null), [offer, offerProblem]);
-  const backerKey = backing?.backerAccount.toBase58() ?? null;
-
   const tee = useCallback(async () => {
     try {
       return await getChain().tee(pageKey.current);
@@ -336,7 +287,7 @@ export function useRailcar(offerAddress: string | null = null): RailcarPage {
     read.current ??= connReader(getChain().base);
     const scan = Date.now() - lastScan.current >= SCAN_EVERY_MS;
     if (scan) lastScan.current = Date.now();
-    const s = await readSnapshot(read.current, tee, me, meKey ? recall(meKey) : null, backerKey ? new PublicKey(backerKey) : null, {
+    const s = await readSnapshot(read.current, tee, me, meKey ? recall(meKey) : null, {
       fed: (table) => {
         const f = feed.current;
         return f && f.table === table && Date.now() - f.at < FED_FRESH_MS ? f.view : null;
@@ -348,7 +299,7 @@ export function useRailcar(offerAddress: string | null = null): RailcarPage {
     if (s.forgot && meKey) remember(meKey, null);
     setSnap(s);
     return s;
-  }, [me, meKey, tee, backerKey]);
+  }, [me, meKey, tee]);
 
   // The seat key this device holds for the Player's car (made at boarding).
   const myMatchKey = meKey ? (recall(meKey)?.matchKey ?? null) : null;
@@ -469,15 +420,15 @@ export function useRailcar(offerAddress: string | null = null): RailcarPage {
         if (me && ride && mayFinish(ride, me)) run(() => chain.sendTee(page, [commitTableIx(page.publicKey, car.table)]));
         return;
       case "finalize":
-      case "settle":
+      case "refund-pages":
       case "close":
-        if (send && me && (!ride || mayFinish(ride, me) || step.kind !== "finalize")) run(() => finishFromPage(send, car, snap.base, me));
+        if (send && me && (!ride || mayFinish(ride, me) || step.kind !== "finalize")) run(() => finishFromPage(send, car, snap.base));
         return;
       case "refund":
         // core refunds every seat: any rider's page may send it; the page then passes the car over on its Table on its own
         // (the effect below), whatever becomes of the finisher's later steps
         if (!pendingSkips.current.has(car.carNo.toString())) pendingSkips.current.set(car.carNo.toString(), { carNo: car.carNo, table: car.table, match: car.match });
-        if (send && me) run(() => finishFromPage(send, car, snap.base, me));
+        if (send && me) run(() => finishFromPage(send, car, snap.base));
         return;
       default:
         // finalize-previous: the previous car's riders (or the keeper's sweep) finalize it; this page waits.
@@ -667,7 +618,6 @@ export function useRailcar(offerAddress: string | null = null): RailcarPage {
         setError(plainError(e));
       } finally {
         setBusy(null);
-        setOfferReads((n) => n + 1);
       }
     },
     [refresh],
@@ -682,62 +632,31 @@ export function useRailcar(offerAddress: string | null = null): RailcarPage {
         if (!s.config) throw new Error("Railcar is not open yet.");
         const loaded = s.boarding?.loaded ?? null;
         const seatedThere = !!loaded?.seats.some((x) => x.seated && x.player.equals(me));
-        if (offerAddress && offerProblem) throw new BackingError(offerProblem);
-        const choice = queueChoice({ config: s.config, boarding: loaded && s.boarding ? { car: loaded.car, carNo: s.boarding.carNo, pages: loaded.pages } : null, now: Math.floor(Date.now() / 1000), mine: seatedThere, backerSeated: s.backerSeated });
+        const choice = queueChoice({ config: s.config, boarding: loaded && s.boarding ? { car: loaded.car, carNo: s.boarding.carNo, pages: loaded.pages } : null, now: Math.floor(Date.now() / 1000), mine: seatedThere });
         if (choice.kind === "seated") return;
-        if (choice.kind === "backer-seated") throw new Error("Your Backer is in this car: board the next one.");
         // The car's Match key names the seat key: the boarding car's opener and number, or the Player's own next Match.
-        const n = choice.kind === "open" ? nextMatchOf((await chain.base.getAccountInfo(countersPda(me)))?.data) : 0n;
+        const n = choice.kind === "open" ? nextMatchNo(await chain.base.getAccountInfo(accountPda(wallet.publicKey))) : 0n;
         const match = choice.kind === "join" ? choice.car : matchPda(me, n);
         const key = choice.kind === "join" ? matchKeyOf({ opener: loaded!.car.opener.toBase58(), n: loaded!.car.n }) : matchKeyOf({ opener: me.toBase58(), n });
         countingFor(key);
         const seatKey = await seatKeys().forMatch(key, wallet.publicKey);
-        // The entry draws the Player's Gemas (more lines than one transaction draws are staged in an Entry Ticket first), or
-        // under a Backing always comes from the Offer's Backing Ticket, opened now (or found again after a reload).
-        const { funder, preview } = await boardingEntry(chain.base, me, backing ?? undefined);
-        // The Entry Ticket is bound to the car the rider boards (the one joined, or the one this rider opens), so the seat key
-        // alone opens and boards it: one wallet signature in all, `open_ticket`'s. A Backed rider who opens sends the open first.
-        const targetTag = await joinTargetTag(match);
-        const staging = { signer: wallet, seat: seatKey, getToken, game: RAILCAR_PROGRAM_ID, entry: BigInt(ENTRY_GEMAS), lines: preview.ticketLines };
-        const ticket = backing ? await readyBackingTicket({ ...staging, ...backing }) : preview.needsTicket ? await prepareEntryTicket({ ...staging, targetTag }) : null;
-        const seatAlone = !backing && !!ticket && targetTag !== 0n && SEATS_TAKE_SEAT_KEYS && seatSpends(ticket, targetTag);
-        const remaining = ticket ? [] : await drawRemaining(preview.plan);
-        // A Backed Player who opens the car opens it first: the open and a Backed join do not fit one transaction.
-        const opensFirst = choice.kind === "open" && !!backing;
-        const build = (alone: boolean) => async (payer: PublicKey, sponsored: boolean) => {
-          const pot = ticket ? { address: ticket.address, nonce: ticket.nonce, lines: ticket.lineCap } : freshPot(funder, preview.potLines, await readNextTicket(funder));
-          const join = joinSeatIx({ payer, player: wallet.publicKey, car: match, game: RAILCAR_PROGRAM_ID, page: choice.kind === "join" ? choice.page : 0, pot, backing: backing ?? undefined, remaining, seatSigner: joinSeatKey(seatKey), walletSigns: !(alone && sponsored) });
+        // One wallet signature in all (the seat key co-signs); the relayer pays. A car with no seat on the page yet is opened in the same transaction.
+        const build = async (payer: PublicKey, sponsored: boolean) => {
+          const join = joinSeatIx({ payer, player: wallet.publicKey, seatSigner: joinSeatKey(wallet.publicKey, seatKey), car: match, game: RAILCAR_PROGRAM_ID, page: choice.kind === "join" ? choice.page : 0, entry: ENTRY_UNITS });
           const ixs: TransactionInstruction[] = sponsored ? [] : [ComputeBudgetProgram.setComputeUnitLimit({ units: SELF_PAID_UNITS })];
-          if (choice.kind === "join" || opensFirst) ixs.push(join, checkDepartureIx(choice.carNo, match));
+          if (choice.kind === "join") ixs.push(join, checkDepartureIx(choice.carNo, match));
           else {
             if (choice.departFirst) ixs.push(checkDepartureIx(choice.departFirst.carNo, choice.departFirst.car));
-            const opener = alone && sponsored && ticket ? { ticket: ticket.address, seat: seatKey.publicKey } : undefined;
-            ixs.push(openCarIx({ payer, opener: wallet.publicKey, config: s.config!, n, seatAlone: opener }), join, checkDepartureIx(choice.carNo, match));
+            ixs.push(openCarIx({ payer, opener: wallet.publicKey, config: s.config!, n }), join, checkDepartureIx(choice.carNo, match));
           }
           return ixs;
         };
-        if (opensFirst) {
-          await sendEntryTx(wallet, getToken, async (payer, sponsored) => [
-            ...(sponsored ? [] : [ComputeBudgetProgram.setComputeUnitLimit({ units: SELF_PAID_UNITS })]),
-            ...(choice.departFirst ? [checkDepartureIx(choice.departFirst.carNo, choice.departFirst.car)] : []),
-            openCarIx({ payer, opener: wallet.publicKey, config: s.config!, n }),
-          ]);
-        }
-        // The one wallet signature of the ride (the seat key co-signs); the relayer pays. With a bound Entry Ticket the wallet
-        // signed `open_ticket` already and the seat key boards alone (the wallet signs when it pays the fee itself).
-        const send = (alone: boolean) => sendEntryTx(alone ? ticketSteps(wallet, seatKey) : boardingSigner(wallet, seatKey), getToken, build(alone), alone ? { selfPay: cosigned(wallet, seatKey) } : {});
-        try {
-          await send(seatAlone);
-        } catch (e) {
-          // the sponsor wants the wallet after all (the car moved on, the window closed): once more, with it
-          if (!(seatAlone && e instanceof SponsorError && e.code === "wallet-signs")) throw e;
-          await send(false);
-        }
+        await sendEntryTx(boardingSigner(wallet, seatKey), getToken, build, { selfPay: cosigned(wallet, seatKey) });
         const carNo = choice.carNo;
-        remember(meKey, { carNo: carNo.toString(), table: Number(carNo % BigInt(s.config.tables)), match: match.toBase58(), matchKey: key, ...(backing && offer ? { backing: { backer: offer.backer, shareBps: offer.shareBps } } : {}) });
+        remember(meKey, { carNo: carNo.toString(), table: Number(carNo % BigInt(s.config.tables)), match: match.toBase58(), matchKey: key });
         setSeat(seatKey);
       })),
-    [act, wallet, me, meKey, getToken, refresh, backing, offer, offerAddress, offerProblem],
+    [act, wallet, me, meKey, getToken, refresh],
   );
 
   const stepOff = useCallback(
@@ -746,14 +665,13 @@ export function useRailcar(offerAddress: string | null = null): RailcarPage {
         if (!wallet || !me || !meKey || !snap?.loaded) return;
         const s = snap.loaded.seats.find((x) => x.seated && x.player.equals(me));
         if (!s) return;
-        // A Backed seat's lines go home to the Backer; the Offer stays used, so the Player asks again to ride backed.
         // The seat key signs it when the seat names it (no wallet signature); else the wallet, as the Player's own exit.
         const loaded = snap.loaded;
         await sendStepOff({
           wallet,
           seat,
           seatSigner: s.signer,
-          build: (caller) => stepOffFor(getChain().core, read.current!, { caller, loaded, seat: s }),
+          build: (caller) => stepOffFor(read.current!, { caller, car: loaded.car, seat: s }),
           sponsored: (signer, ixs) => sponsoredSend(signer, getToken, ixs),
           selfPaid: (signer, ixs) => getChain().sendBase(signer, [ComputeBudgetProgram.setComputeUnitLimit({ units: SELF_PAID_UNITS }), ...ixs]),
         });
@@ -833,38 +751,32 @@ export function useRailcar(offerAddress: string | null = null): RailcarPage {
     void refresh();
   }, [meKey, refresh]);
 
-  const my = meKey ? recall(meKey) : null;
-  const myBacking = my && snap?.car && my.match === snap.car.match.toBase58() ? (my.backing ?? null) : null;
   const view =
     snap?.loaded && snap.car
-      ? railcarView({ me: meKey, core: snap.loaded.car, seats: snap.loaded.seats, table: snap.rollup && snap.rollup.carNo === snap.car.carNo ? snap.rollup : snap.base && snap.base.carNo === snap.car.carNo ? snap.base : null, fees: RAILCAR_FEES, nowMs: now, myBacking, myBrakeMs: knownPress })
+      ? railcarView({ me: meKey, core: snap.loaded.car, seats: snap.loaded.seats, table: snap.rollup && snap.rollup.carNo === snap.car.carNo ? snap.rollup : snap.base && snap.base.carNo === snap.car.carNo ? snap.base : null, nowMs: now, myBrakeMs: knownPress })
       : null;
   const watch: RailcarWatch | null = snap?.watching && !snap.mine ? { signedIn: !!wallet, nextSeated: snap.boarding ? snap.boarding.loaded.car.seated : null } : null;
-  const blocked = offerProblem ? new BackingError(offerProblem).message : snap?.backerSeated ? "Your Backer is in this car: board the next one" : null;
-  const shownOffer: RailcarOffer | null = offer ? { backer: offer.backer, sharePct: offer.shareBps / 100, ...(blocked ? { blocked } : {}) } : null;
-  const missing = offerAddress && offer === null ? new BackingError("missing").message : null;
-  return { view, match: snap?.car?.match ?? null, busy, error: error ?? readError ?? (stepTrouble && now - stepTrouble.at < STEP_TROUBLE_SHOWN_MS ? stepTrouble.text : null) ?? missing, readsFailing: readError !== null, signedIn: !!wallet, watch, offer: shownOffer, offerSpent: offer?.status === "consumed", board, stepOff, jump, brake, playAgain };
+  return { view, match: snap?.car?.match ?? null, busy, error: error ?? readError ?? (stepTrouble && now - stepTrouble.at < STEP_TROUBLE_SHOWN_MS ? stepTrouble.text : null), readsFailing: readError !== null, signedIn: !!wallet, watch, board, stepOff, jump, brake, playAgain };
 }
 
-/** A share of the finish (finalize, room, chunks, closes) through the relayer, sized against the server's lookup tables. */
-async function finishFromPage(send: (ixs: TransactionInstruction[]) => Promise<string>, car: { carNo: bigint; match: PublicKey }, base: TableView | null, mine: PublicKey): Promise<FinishResult> {
+/** A share of the finish (finalize, refund pages, closes) through the relayer, sized against the server's lookup tables. */
+async function finishFromPage(send: (ixs: TransactionInstruction[]) => Promise<string>, car: { carNo: bigint; match: PublicKey }, base: TableView | null): Promise<FinishResult> {
   const status = await sponsorStatus();
   const conn = getChain().base;
   const relayer = new PublicKey(status.relayer);
   const tables = (await Promise.all((status.tables ?? []).map((t) => conn.getAddressLookupTable(new PublicKey(t)).then((r) => r.value)))).filter((t): t is AddressLookupTableAccount => !!t);
   return finishRide({
     read: connReader(conn),
-    core: getChain().core as unknown as Parameters<typeof finishRide>[0]["core"],
     caller: relayer,
     carNo: car.carNo,
     match: car.match,
-    committed: async () => !!base && base.carNo === car.carNo && base.phase === "over",
-    fits: (ix) => fits(relayer, [ix], { units: 1_000_000, tables }),
+    committed: async () => (base && base.carNo === car.carNo && base.phase === "over" ? base : null),
     fitsTx: (ixs) => fits(relayer, ixs, { units: 1_000_000, tables }),
-    mine,
-    simulate: (ix) => simulatedUnits(conn, relayer, [ix], { units: 1_000_000, tables }),
     send: (ixs) => send(ixs),
     maxSends: FINISH_PER_POLL,
     now: Math.floor(Date.now() / 1000),
   });
 }
+
+/** The `n` the Player's next Match gets: the Account's `next_match` (0 before the Account exists). */
+const nextMatchNo = (info: { data: Uint8Array } | null): bigint => (info ? decodeAccount(info.data).nextMatch : 0n);
