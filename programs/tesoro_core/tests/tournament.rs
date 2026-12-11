@@ -153,6 +153,7 @@ fn a_whole_tournament_from_purchase_to_cash_out() {
     );
     // 6. The oracle's answer puts small prize 311 (prize number 322) in Ana's stretch.
     let randomness = small_prize_lands_in(&env, 311, 0, 500);
+    env.ask_magicblock(1).unwrap();
     env.callback(1, randomness).unwrap();
 
     // Big prizes in order: with eleven draws over four crowd Accounts some land twice and roll.

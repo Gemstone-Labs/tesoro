@@ -29,6 +29,7 @@ tournament_rules = { path = "../../crates/tournament_rules" }
 bytemuck = { version = "1.25", features = ["derive", "min_const_generics"] }
 
 [dev-dependencies]
+orao-solana-vrf = { version = "=0.6.1", default-features = false, features = ["cpi"] }
 litesvm = "=0.11.0"
 litesvm_magic_stub = { path = "../../crates/litesvm_magic_stub" }
 ephemeral-rollups-sdk = { version = "=0.16.2", features = ["anchor-compat", "vrf"] }

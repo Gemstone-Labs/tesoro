@@ -120,8 +120,8 @@ pub enum TesoroError {
     DrawOutOfOrder,
     #[msg("this answer is not for the outstanding draw request")]
     StaleRequest,
-    #[msg("the draw request is still waiting for its answer")]
-    RetryTooEarly,
+    #[msg("this answer window's draw request was already made")]
+    AlreadyAsked,
     #[msg("big prizes are resolved in order")]
     ResolveOutOfOrder,
     #[msg("the plan has no such prize")]
@@ -140,6 +140,22 @@ pub enum TesoroError {
     ClaimWindowOpen,
     #[msg("an account was passed twice")]
     DuplicateAccount,
+    #[msg("this draw request is for another answer window or provider")]
+    NotThisWindow,
+    #[msg("this Tournament has no backup randomness provider")]
+    NoBackup,
+    #[msg("the account is not the backup request this draw is waiting on")]
+    WrongBackupAnswer,
+    #[msg("the backup provider has answered: draw with its answer")]
+    BackupAnswered,
+    #[msg("the backup provider has not answered")]
+    NotAnswered,
+    #[msg("the provider took more lamports than allowed, or changed the payer's account")]
+    FeeTooHigh,
+    #[msg("the answer came after its window ended")]
+    AnswerTooLate,
+    #[msg("the backup request already exists")]
+    BackupAlreadyAsked,
 }
 
 pub fn core_err(e: CoreError) -> Error {

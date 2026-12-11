@@ -49,10 +49,11 @@ pub struct OpenTournament<'info> {
 
 /// Anyone: opens Tournament `n`, the one after the latest, once that one has ended. It starts where
 /// the previous one ended (Tournament 1: now), lasts the Config length in force now, and snapshots
-/// the prize rules, Payout cap and windows. A number is never opened twice: the account stays.
+/// the prize rules, Payout cap, windows and the draw's backup randomness. A number is never opened twice: the account stays.
 pub(crate) fn open_tournament(ctx: Context<OpenTournament>, n: u64) -> Result<()> {
     let a = &ctx.accounts;
     let settings = a.config.settings;
+    let backup_vrf = a.config.backup_vrf;
     let prev_end = a.previous.as_ref().map(|p| p.end);
     let (start, end) = ledger::next_window(
         n,
@@ -69,6 +70,7 @@ pub(crate) fn open_tournament(ctx: Context<OpenTournament>, n: u64) -> Result<()
     t.start = start;
     t.end = end;
     t.rules = TournamentRules::of(&settings);
+    t.backup_vrf = backup_vrf;
     t.stage = TournamentStage::Running;
     t.pool_bump = ctx.bumps.pool;
     t.total_txp = 0;

@@ -6,6 +6,7 @@
 
 use crate::error::TesoroError;
 use crate::instructions::money::{authority_seeds, send};
+use crate::orao;
 use crate::state::*;
 use crate::util::now;
 use anchor_lang::prelude::*;
@@ -18,11 +19,10 @@ use ephemeral_rollups_sdk::vrf::instructions::{
     create_request_scoped_randomness_ix, RequestRandomnessParams,
 };
 use ephemeral_rollups_sdk::vrf::types::SerializableAccountMeta;
-use tournament_rules::draw::{drawn_point, drawn_point_preimage};
+use tournament_rules::draw::{
+    draw_window, drawn_point, drawn_point_preimage, DrawWindow, Provider,
+};
 use tournament_rules::plan::{frozen_prize_money, prize_plan, Prize};
-
-/// A request unanswered for this long may be made again: the queue drops it after 120 s.
-pub const DRAW_RETRY_SECS: i64 = 150;
 
 fn overflow() -> Error {
     ProgramError::ArithmeticOverflow.into()
@@ -222,46 +222,85 @@ pub(crate) fn exclude(ctx: Context<Exclude>, n: u64) -> Result<()> {
 
 // ---------------------------------------------------------------------------------------------
 // The draw
+//
+// `request_draw` freezes the prize money and starts the clock; nothing is asked yet. From then on
+// the answer windows of `tournament_rules::draw::draw_window` decide who may be asked: MagicBlock
+// in its first hour, then (with the ORAO backup) ORAO and MagicBlock in turn. One request per
+// window; only the latest request's answer counts (spec ticket 08, `backup-vrf-design.md`).
 
-/// The request instruction for `nonce`: answered by `draw_callback` with `[tournament, marker]`.
-fn draw_request(payer: Pubkey, queue: Pubkey, tournament: Pubkey, nonce: u64) -> Instruction {
-    let marker = Tournament::request_marker(&tournament, nonce);
-    let caller_seed = hashv(&[
-        VRF_PROGRAM_ID.as_ref(),
-        queue.as_ref(),
-        tournament.as_ref(),
-        &nonce.to_le_bytes(),
-    ])
-    .to_bytes();
-    create_request_scoped_randomness_ix(RequestRandomnessParams {
-        payer,
-        oracle_queue: queue,
-        callback_program_id: crate::ID,
-        callback_discriminator: crate::instruction::DrawCallback::DISCRIMINATOR.to_vec(),
-        caller_seed,
-        accounts_metas: Some(vec![
-            SerializableAccountMeta {
-                pubkey: tournament,
-                is_signer: false,
-                is_writable: true,
-            },
-            SerializableAccountMeta {
-                pubkey: marker,
-                is_signer: false,
-                is_writable: false,
-            },
-        ]),
-        ..Default::default()
-    })
+/// A MagicBlock request is made only while this much of its window is left.
+pub const MAGICBLOCK_ASK_MARGIN_SECS: i64 = 30;
+
+/// The window now, as an absolute deadline.
+fn current_window(t: &Tournament, ts: i64) -> Result<(DrawWindow, i64)> {
+    let elapsed = ts.checked_sub(t.draw_from).ok_or_else(overflow)?;
+    let w = draw_window(elapsed, t.backup_vrf == BackupVrf::Orao).ok_or_else(overflow)?;
+    let end = t.draw_from.checked_add(w.end).ok_or_else(overflow)?;
+    Ok((w, end))
 }
 
-#[vrf]
+/// Opens window `w`'s request, after checking nobody asked in it and that the latest request, if
+/// an ORAO candidate, has not answered (`latest_orao` must then be exactly its account).
+fn open_request(
+    t: &mut Tournament,
+    w: &DrawWindow,
+    end: i64,
+    asked: AskedFrom,
+    latest_orao: Option<&AccountInfo>,
+) -> Result<()> {
+    require!(
+        t.req_asked == AskedFrom::Nobody || t.req_window != w.index,
+        TesoroError::AlreadyAsked
+    );
+    if t.req_asked == AskedFrom::Orao && t.req_pending {
+        let info = latest_orao.ok_or_else(|| error!(TesoroError::WrongBackupAnswer))?;
+        require_keys_eq!(*info.key, t.orao_request, TesoroError::WrongBackupAnswer);
+        require!(
+            orao::answer(info, &t.orao_seed).is_none(),
+            TesoroError::BackupAnswered
+        );
+    }
+    t.req_asked = asked;
+    t.req_window = w.index;
+    t.req_end = end;
+    t.req_pending = true;
+    emit!(DrawAsked {
+        n: t.n,
+        window: w.index,
+        provider: asked,
+    });
+    Ok(())
+}
+
+/// The one answer of the latest request: the draw is done.
+fn finish_draw(t: &mut Tournament, randomness: [u8; 32]) -> Result<()> {
+    require!(
+        t.stage == TournamentStage::Drawing && t.req_pending,
+        TesoroError::StaleRequest
+    );
+    t.randomness = randomness;
+    t.req_pending = false;
+    t.drawn_at = now()?;
+    t.stage = TournamentStage::Drawn;
+    emit!(TournamentDrawn { n: t.n, randomness });
+    Ok(())
+}
+
+/// After a provider's CPI: the payer lost at most `max_lamports` and is still a plain wallet.
+fn check_payer(payer: &AccountInfo, before: u64, max_lamports: u64) -> Result<()> {
+    let lost = before.saturating_sub(payer.lamports());
+    require!(
+        lost <= max_lamports
+            && payer.owner == &anchor_lang::system_program::ID
+            && payer.data_is_empty(),
+        TesoroError::FeeTooHigh
+    );
+    Ok(())
+}
+
 #[derive(Accounts)]
 #[instruction(n: u64)]
 pub struct RequestDraw<'info> {
-    /// Pays the VRF fee.
-    #[account(mut)]
-    pub payer: Signer<'info>,
     #[account(seeds = [V2, CONFIG_SEED], bump = config.bump)]
     pub config: Box<Account<'info, Config>>,
     #[account(mut, seeds = [V2, TOURNAMENT_SEED, &n.to_le_bytes()], bump = tournament.bump)]
@@ -279,22 +318,20 @@ pub struct RequestDraw<'info> {
     /// CHECK: the authority PDA; owns the Pool and the Rollover.
     #[account(seeds = [V2, AUTHORITY_SEED], bump = config.authority_bump)]
     pub authority: UncheckedAccount<'info>,
-    /// CHECK: the base-layer VRF queue, pinned.
-    #[account(mut, address = DEFAULT_QUEUE)]
-    pub oracle_queue: AccountInfo<'info>,
     pub token_program: Program<'info, Token>,
 }
 
 /// Anyone, once review is over and Tournament `n − 1` has requested its own draw: freezes the
 /// prize money (the Pool and the Rollover, at most the Payout cap), plans the prizes from the
 /// rules snapshot, leaves exactly the promised prizes in the Pool (the rest to the Rollover, or
-/// the shortfall from it) and asks the VRF for one answer. With nothing to pay, no VRF is asked:
-/// the Tournament is rolled over at once.
+/// the shortfall from it) and starts the draw's clock. With nothing to pay, the Tournament is
+/// rolled over at once. Asks nobody: a provider refusing requests cannot undo the freeze.
 pub(crate) fn request_draw(ctx: Context<RequestDraw>, n: u64) -> Result<()> {
     let a = &ctx.accounts;
     let t = &a.tournament;
     require_stage(t, TournamentStage::Sealed)?;
-    require!(now()? >= t.review_until(), TesoroError::ReviewNotOver);
+    let ts = now()?;
+    require!(ts >= t.review_until(), TesoroError::ReviewNotOver);
     if n > 1 {
         let previous = a
             .previous
@@ -332,41 +369,59 @@ pub(crate) fn request_draw(ctx: Context<RequestDraw>, n: u64) -> Result<()> {
     let t = &mut ctx.accounts.tournament;
     t.frozen = frozen;
     t.plan = plan;
-    if promised == 0 {
-        t.stage = TournamentStage::RolledOver;
-        emit!(DrawRequested {
-            n,
-            frozen,
-            promised,
-            nonce: None
-        });
-        return Ok(());
-    }
-    let nonce = t.req_nonce;
-    t.req_at = now()?;
-    t.req_pending = true;
-    t.stage = TournamentStage::Drawing;
-    let ix = draw_request(
-        ctx.accounts.payer.key(),
-        ctx.accounts.oracle_queue.key(),
-        ctx.accounts.tournament.key(),
-        nonce,
-    );
-    ctx.accounts
-        .invoke_signed_vrf(&ctx.accounts.payer.to_account_info(), &ix)?;
+    t.stage = if promised == 0 {
+        TournamentStage::RolledOver
+    } else {
+        t.draw_from = ts;
+        t.req_asked = AskedFrom::Nobody;
+        t.req_pending = false;
+        TournamentStage::Drawing
+    };
     emit!(DrawRequested {
         n,
         frozen,
-        promised,
-        nonce: Some(nonce)
+        promised
     });
     Ok(())
+}
+
+/// The MagicBlock request for `nonce`: answered by `draw_callback` with `[tournament, marker]`.
+fn magicblock_request(payer: Pubkey, queue: Pubkey, tournament: Pubkey, nonce: u64) -> Instruction {
+    let marker = Tournament::request_marker(&tournament, nonce);
+    let caller_seed = hashv(&[
+        VRF_PROGRAM_ID.as_ref(),
+        queue.as_ref(),
+        tournament.as_ref(),
+        &nonce.to_le_bytes(),
+    ])
+    .to_bytes();
+    create_request_scoped_randomness_ix(RequestRandomnessParams {
+        payer,
+        oracle_queue: queue,
+        callback_program_id: crate::ID,
+        callback_discriminator: crate::instruction::DrawCallback::DISCRIMINATOR.to_vec(),
+        caller_seed,
+        accounts_metas: Some(vec![
+            SerializableAccountMeta {
+                pubkey: tournament,
+                is_signer: false,
+                is_writable: true,
+            },
+            SerializableAccountMeta {
+                pubkey: marker,
+                is_signer: false,
+                is_writable: false,
+            },
+        ]),
+        ..Default::default()
+    })
 }
 
 #[vrf]
 #[derive(Accounts)]
 #[instruction(n: u64)]
-pub struct RetryDraw<'info> {
+pub struct AskMagicblock<'info> {
+    /// Pays MagicBlock's fee.
     #[account(mut)]
     pub payer: Signer<'info>,
     #[account(mut, seeds = [V2, TOURNAMENT_SEED, &n.to_le_bytes()], bump = tournament.bump)]
@@ -374,41 +429,43 @@ pub struct RetryDraw<'info> {
     /// CHECK: the base-layer VRF queue, pinned.
     #[account(mut, address = DEFAULT_QUEUE)]
     pub oracle_queue: AccountInfo<'info>,
+    /// CHECK: when the latest request is an ORAO candidate: exactly its account (it must not hold
+    /// an answer). Checked in `open_request`.
+    pub latest_orao: Option<UncheckedAccount<'info>>,
 }
 
-/// Anyone, when the request has gone unanswered for `DRAW_RETRY_SECS`: asks again under a new
-/// nonce, which makes any late answer to the old request stale. The frozen amount and the plan do
-/// not change.
-pub(crate) fn retry_draw(ctx: Context<RetryDraw>, n: u64) -> Result<()> {
+/// Anyone, in a MagicBlock window with at least `MAGICBLOCK_ASK_MARGIN_SECS` left, once per
+/// window: asks MagicBlock under the window's number. The payer loses at most `max_lamports`.
+pub(crate) fn ask_magicblock(
+    ctx: Context<AskMagicblock>,
+    _n: u64,
+    max_lamports: u64,
+) -> Result<()> {
     let ts = now()?;
     let t = &mut ctx.accounts.tournament;
     require_stage(t, TournamentStage::Drawing)?;
+    let (w, end) = current_window(t, ts)?;
     require!(
-        t.req_pending && ts >= t.req_at.saturating_add(DRAW_RETRY_SECS),
-        TesoroError::RetryTooEarly
+        w.provider == Provider::MagicBlock && end.saturating_sub(ts) >= MAGICBLOCK_ASK_MARGIN_SECS,
+        TesoroError::NotThisWindow
     );
-    let nonce = t.req_nonce.checked_add(1).ok_or_else(overflow)?;
-    t.req_nonce = nonce;
-    t.req_at = ts;
-    let ix = draw_request(
-        ctx.accounts.payer.key(),
+    let latest = ctx
+        .accounts
+        .latest_orao
+        .as_ref()
+        .map(|a| a.to_account_info());
+    open_request(t, &w, end, AskedFrom::MagicBlock, latest.as_ref())?;
+
+    let payer = ctx.accounts.payer.to_account_info();
+    let before = payer.lamports();
+    let ix = magicblock_request(
+        payer.key(),
         ctx.accounts.oracle_queue.key(),
         ctx.accounts.tournament.key(),
-        nonce,
+        w.index,
     );
-    ctx.accounts
-        .invoke_signed_vrf(&ctx.accounts.payer.to_account_info(), &ix)?;
-    emit!(DrawRequested {
-        n,
-        frozen: ctx.accounts.tournament.frozen,
-        promised: ctx
-            .accounts
-            .tournament
-            .plan
-            .promised()
-            .ok_or_else(overflow)?,
-        nonce: Some(nonce)
-    });
+    ctx.accounts.invoke_signed_vrf(&payer, &ix)?;
+    check_payer(&payer, before, max_lamports)?;
     Ok(())
 }
 
@@ -421,29 +478,149 @@ pub struct DrawCallback<'info> {
         bump = tournament.bump
     )]
     pub tournament: Box<Account<'info, Tournament>>,
-    /// CHECK: names the request this answer is for: `["drawreq", tournament, nonce]` of the one
-    /// outstanding request. The account itself never exists.
+    /// CHECK: names the request this answer is for: `["drawreq", tournament, window]` of the
+    /// latest request. The account itself never exists.
     #[account(
-        constraint = request.key() == Tournament::request_marker(&tournament.key(), tournament.req_nonce)
+        constraint = request.key() == Tournament::request_marker(&tournament.key(), tournament.req_window)
             @ TesoroError::StaleRequest
     )]
     pub request: UncheckedAccount<'info>,
 }
 
-/// The VRF program, signing with this program's scoped identity: the one answer to the
-/// outstanding request. Any other answer is refused.
+/// The VRF program, signing with this program's scoped identity: the one answer to the latest
+/// request, if it went to MagicBlock and its window has not ended.
 pub(crate) fn draw_callback(ctx: Context<DrawCallback>, randomness: [u8; 32]) -> Result<()> {
     let t = &mut ctx.accounts.tournament;
     require!(
-        t.stage == TournamentStage::Drawing && t.req_pending,
+        t.req_asked == AskedFrom::MagicBlock,
         TesoroError::StaleRequest
     );
-    t.randomness = randomness;
-    t.req_pending = false;
-    t.drawn_at = now()?;
-    t.stage = TournamentStage::Drawn;
-    emit!(TournamentDrawn { n: t.n, randomness });
+    require!(now()? < t.req_end, TesoroError::AnswerTooLate);
+    finish_draw(t, randomness)
+}
+
+#[derive(Accounts)]
+#[instruction(n: u64)]
+pub struct CommitOrao<'info> {
+    #[account(mut, seeds = [V2, TOURNAMENT_SEED, &n.to_le_bytes()], bump = tournament.bump)]
+    pub tournament: Box<Account<'info, Tournament>>,
+    /// CHECK: the SlotHashes sysvar; its newest hash goes into the seed.
+    #[account(address = anchor_lang::solana_program::sysvar::slot_hashes::ID)]
+    pub slot_hashes: UncheckedAccount<'info>,
+    /// CHECK: when the latest request is an ORAO candidate: exactly its account.
+    pub latest_orao: Option<UncheckedAccount<'info>>,
+}
+
+/// Anyone, once per ORAO window: the window's request. Stores the seed (`"tesoro-draw-orao" ‖
+/// tournament ‖ window ‖ newest slot hash`) and ORAO's request account for it as the latest
+/// candidate: from now on ORAO's answer for that seed draws, whoever creates ORAO's request
+/// (`ask_orao`).
+pub(crate) fn commit_orao(ctx: Context<CommitOrao>, _n: u64) -> Result<()> {
+    let ts = now()?;
+    let tournament = ctx.accounts.tournament.key();
+    let t = &mut ctx.accounts.tournament;
+    require_stage(t, TournamentStage::Drawing)?;
+    require!(t.backup_vrf == BackupVrf::Orao, TesoroError::NoBackup);
+    let (w, end) = current_window(t, ts)?;
+    require!(w.provider == Provider::Orao, TesoroError::NotThisWindow);
+    let latest = ctx
+        .accounts
+        .latest_orao
+        .as_ref()
+        .map(|a| a.to_account_info());
+    open_request(t, &w, end, AskedFrom::Orao, latest.as_ref())?;
+
+    let slot_hashes = ctx.accounts.slot_hashes.try_borrow_data()?;
+    // `len: u64`, then `(slot: u64, hash: [u8; 32])` newest first.
+    let newest = slot_hashes
+        .get(16..48)
+        .ok_or_else(|| error!(TesoroError::InvalidAccount))?;
+    let seed = hashv(&[
+        b"tesoro-draw-orao",
+        tournament.as_ref(),
+        &w.index.to_le_bytes(),
+        newest,
+    ])
+    .to_bytes();
+    t.orao_seed = seed;
+    t.orao_request = orao::request_address(&seed);
     Ok(())
+}
+
+#[derive(Accounts)]
+#[instruction(n: u64)]
+pub struct AskOrao<'info> {
+    /// Pays ORAO's fee and its request account's rent (most of it comes back when ORAO answers).
+    #[account(mut)]
+    pub payer: Signer<'info>,
+    #[account(seeds = [V2, TOURNAMENT_SEED, &n.to_le_bytes()], bump = tournament.bump)]
+    pub tournament: Box<Account<'info, Tournament>>,
+    /// CHECK: ORAO's network state, pinned; read for its SOL treasury.
+    #[account(mut, address = orao::NETWORK_STATE)]
+    pub network_state: UncheckedAccount<'info>,
+    /// CHECK: must be the SOL treasury the network state names.
+    #[account(mut)]
+    pub treasury: UncheckedAccount<'info>,
+    /// CHECK: ORAO's request account for the candidate's seed; still empty.
+    #[account(mut, address = tournament.orao_request @ TesoroError::WrongBackupAnswer)]
+    pub request: UncheckedAccount<'info>,
+    /// CHECK: ORAO's program, pinned.
+    #[account(address = orao::PROGRAM_ID)]
+    pub orao_program: UncheckedAccount<'info>,
+    pub system_program: Program<'info, System>,
+}
+
+/// Anyone, while the latest request is an unanswered ORAO candidate whose request ORAO does not
+/// have yet: creates it (`request_v2(seed)`). The payer loses at most `max_lamports`.
+pub(crate) fn ask_orao(ctx: Context<AskOrao>, _n: u64, max_lamports: u64) -> Result<()> {
+    let a = &ctx.accounts;
+    let t = &a.tournament;
+    require_stage(t, TournamentStage::Drawing)?;
+    require!(
+        t.req_asked == AskedFrom::Orao && t.req_pending,
+        TesoroError::NotThisWindow
+    );
+    require!(a.request.data_is_empty(), TesoroError::BackupAlreadyAsked);
+    let treasury = orao::treasury(&a.network_state.to_account_info())
+        .ok_or_else(|| error!(TesoroError::InvalidAccount))?;
+    require_keys_eq!(a.treasury.key(), treasury, TesoroError::InvalidAccount);
+
+    let payer = a.payer.to_account_info();
+    let before = payer.lamports();
+    let ix = orao::request_v2(payer.key(), treasury, a.request.key(), t.orao_seed);
+    anchor_lang::solana_program::program::invoke(
+        &ix,
+        &[
+            payer.clone(),
+            a.network_state.to_account_info(),
+            a.treasury.to_account_info(),
+            a.request.to_account_info(),
+            a.system_program.to_account_info(),
+            a.orao_program.to_account_info(),
+        ],
+    )?;
+    check_payer(&payer, before, max_lamports)?;
+    Ok(())
+}
+
+#[derive(Accounts)]
+#[instruction(n: u64)]
+pub struct DrawFromOrao<'info> {
+    #[account(mut, seeds = [V2, TOURNAMENT_SEED, &n.to_le_bytes()], bump = tournament.bump)]
+    pub tournament: Box<Account<'info, Tournament>>,
+    /// CHECK: the latest candidate's ORAO request account; parsed by `orao::answer`.
+    #[account(address = tournament.orao_request @ TesoroError::WrongBackupAnswer)]
+    pub request: UncheckedAccount<'info>,
+}
+
+/// Anyone: ORAO's answer to the latest candidate draws, at any time until a later request is
+/// made. The draw's randomness is `sha256` of ORAO's 64 bytes.
+pub(crate) fn draw_from_orao(ctx: Context<DrawFromOrao>, _n: u64) -> Result<()> {
+    let t = &mut ctx.accounts.tournament;
+    require!(t.req_asked == AskedFrom::Orao, TesoroError::StaleRequest);
+    let answer = orao::answer(&ctx.accounts.request.to_account_info(), &t.orao_seed)
+        .ok_or_else(|| error!(TesoroError::NotAnswered))?;
+    finish_draw(t, hash(&answer).to_bytes())
 }
 
 // ---------------------------------------------------------------------------------------------

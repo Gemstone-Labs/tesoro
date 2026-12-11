@@ -8,7 +8,7 @@
 
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use tournament_rules::draw::{drawn_point, drawn_point_preimage};
+use tournament_rules::draw::{draw_window, drawn_point, drawn_point_preimage, Provider};
 use tournament_rules::plan::{frozen_prize_money, prize_plan, Prize, PrizeRules, USDO};
 use tournament_rules::{public_win_txp, railcar::railcar_txp};
 
@@ -152,11 +152,52 @@ fn vectors() -> Value {
         }
     }
 
+    let mut draw_windows = vec![];
+    for elapsed in [
+        -1i64,
+        0,
+        149,
+        150,
+        3_599,
+        3_600,
+        4_199,
+        4_200,
+        4_349,
+        4_350,
+        4_950,
+        86_399,
+        1 << 40,
+        i64::MAX,
+    ] {
+        for backup in [false, true] {
+            let window = draw_window(elapsed, backup).map(|w| {
+                let provider = match w.provider {
+                    Provider::MagicBlock => "magicblock",
+                    Provider::Orao => "orao",
+                };
+                json!({ "index": w.index.to_string(), "provider": provider, "end": w.end.to_string() })
+            });
+            draw_windows.push(
+                json!({ "elapsed": elapsed.to_string(), "backup": backup, "window": window }),
+            );
+        }
+    }
+
+    // ORAO's 64-byte answer becomes the draw's 32-byte randomness by sha256.
+    let orao_inputs: Vec<Value> = (0..4u8)
+        .map(|seed| {
+            let mut answer = [0u8; 64];
+            answer[..32].copy_from_slice(&Sha256::digest([b'o', seed, 0]));
+            answer[32..].copy_from_slice(&Sha256::digest([b'o', seed, 1]));
+            json!({ "answer": hex(&answer), "randomness": hex(&Sha256::digest(answer)) })
+        })
+        .collect();
+
     let wins: Vec<Value> = [1u64, 5, 10]
         .iter()
         .map(|e| json!({ "entryGemas": e, "txp": public_win_txp(*e) }))
         .collect();
-    json!({ "wins": wins, "railcar": railcar, "plans": plans, "frozen": frozen, "drawnPoints": drawn_points })
+    json!({ "wins": wins, "railcar": railcar, "plans": plans, "frozen": frozen, "drawnPoints": drawn_points, "drawWindows": draw_windows, "oraoInputs": orao_inputs })
 }
 
 #[test]
