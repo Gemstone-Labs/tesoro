@@ -11,8 +11,8 @@ type IdlType = string | { array: [IdlType, number] } | { defined: { name: string
 type Field = { name: string; type: IdlType } | IdlType;
 interface TypeDef { name: string; type: { kind: "struct"; fields: Field[] } | { kind: "enum"; variants: { name: string }[] } }
 
-const idl = coreIdl as unknown as Idl & { types: TypeDef[] };
-const coder = new BorshAccountsCoder(idl);
+const idl = coreIdl as unknown as { types: TypeDef[] };
+const coder = new BorshAccountsCoder(coreIdl as unknown as Idl);
 const NUMBERS = new Set(["u8", "i8", "u16", "i16", "u32", "i32"]);
 
 function zero(t: IdlType): unknown {
