@@ -31,7 +31,7 @@ const table = (o: Partial<TableView> = {}): TableView => ({
   nextCar: 5n,
   car: key(),
   tesoroMatch: key(),
-  entry: 1n,
+  entry: 1_000_000n,
   startedSlot: 0n,
   rideSlot: 0n,
   rideTs: T0 + 40,

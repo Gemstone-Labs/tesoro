@@ -335,7 +335,12 @@ export async function safetySweep(deps: SweepDeps, store: SweepStore, opts: { no
   for (const head of heads) {
     report.scanned[head.stage] = (report.scanned[head.stage] ?? 0) + 1;
     let kind = caseOf(head, now);
-    if (!kind) continue;
+    if (!kind) {
+      // A departed car is not looked at for its first minutes, but it stays tracked: the next run between hourly scans reads it
+      // by address, and the hourly scan is no longer the only way to find it.
+      if (head.car && head.stage === "active") next.seen[label(head.address)] = state.seen[label(head.address)] ?? { since: now };
+      continue;
+    }
     const id = label(head.address);
     // The webhook's open_match table lists head-to-head Matches only: a car the full scan finds is no miss.
     if (dbIds && !head.car && !dbIds.has(id)) report.dbMisses.push(id);

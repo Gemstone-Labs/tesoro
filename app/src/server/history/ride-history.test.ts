@@ -182,6 +182,18 @@ describe("Railcar rides in the Match history, from the reveal and core's settled
     expect([bannerLine(r), amountText(r)]).toEqual(["Entry 1", "Entry refunded"]);
   });
 
+  it("core refunds a car nobody revealed: every Player, whoever they are, sees their entry returned from SeatRefunded alone", async () => {
+    const riders = [ANA, BEN, CY, DEE, EVE].map((who) => ({ who }) as Rider);
+    const refund = (seat: number): InnerInstruction[] => [cpi(CORE, "SeatRefunded", { car: MATCH(7), seat, player: riders[seat].who, gemas: 1_000_000n })];
+    // the page can send a refund page before its start is read: it waits (throws), and lands once the start is in
+    await expect(ingest(rpc, [refund(0)])).rejects.toThrow(/no start yet/);
+    await ingest(rpc, [settle(7, riders, { draw, kind: 4 }), refund(0), refund(1), refund(2), refund(3), refund(4), refund(4)]);
+    for (const who of riders.map((r) => r.who)) {
+      const rows = await rowIn(rpc, who, 7);
+      expect(rows.map((r) => [r.game, r.role, r.result, r.delta, r.txp, r.ride])).toEqual([["railcar", "player", "refunded", 0, 0, { seated: 5, kind: "refund" }]]);
+    }
+  });
+
   it("a RideRevealed that Railcar did not emit names nobody; one Railcar emitted that does not decode stops the cursor", () => {
     const [ix] = reveal(8, workedRiders(), workedRun(draw));
     expect(decodeMatchRecords([{ ...ix, accounts: [key(99).toBase58()] }])).toEqual([]);

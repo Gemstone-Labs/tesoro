@@ -106,6 +106,8 @@ export interface ManySeatStartRecord {
   type: "seats-start";
   opener: string;
   n: bigint;
+  /** The car's account: a `SeatRefunded` names only this, so the history stores it with the start. */
+  car: string;
   game: string;
   /** 0 win, 4 abandoned, 5 Game upgraded, 6 refunded by the Game. */
   kind: number;
@@ -115,6 +117,20 @@ export interface ManySeatStartRecord {
   openedAt: number;
   ts: number;
   places: StoredRide["places"];
+}
+/**
+ * One seat paid back (`SeatRefunded`). The event names the car, not the Match id: the history resolves `car` to the Match
+ * its start record stored, so `opener` and `n` are unknown here (empty and 0).
+ */
+export interface SeatRefundedRecord {
+  type: "seat-refund";
+  opener: "";
+  n: 0n;
+  car: string;
+  seat: number;
+  player: string;
+  /** Base units returned. */
+  gemas: string;
 }
 /** A finished Railcar ride as `reveal_ride` published it (`RideRevealed`, Railcar's own event authority). */
 export interface RideRevealedRecord {
@@ -129,7 +145,7 @@ export interface SeatLineRef {
   purpose: number;
   recipient: string;
 }
-export type MatchRecord = (MatchRunStartedRecord | MatchWonRecord | MatchChunkRecord | MatchSettledRecord | ManySeatStartRecord | RideRevealedRecord) & { coreEvent?: string };
+export type MatchRecord = (MatchRunStartedRecord | MatchWonRecord | MatchChunkRecord | MatchSettledRecord | ManySeatStartRecord | RideRevealedRecord | SeatRefundedRecord) & { coreEvent?: string };
 
 const ZERO = PublicKey.default.toBase58();
 const opt = (k: string) => (k === ZERO ? null : k);
@@ -139,6 +155,7 @@ const gemas = (v: unknown) => Number(BigInt((v as { toString(): string }).toStri
 
 /** The records of one core event: `MatchClosed` (how any Match ended) is the history's start and settled records; `MatchWon` its win. */
 function toRecords(name: string, d: any): MatchRecord[] {
+  if (name === "SeatRefunded") return [{ type: "seat-refund", opener: "", n: 0n, car: key(d.car), seat: d.seat, player: key(d.player), gemas: d.gemas.toString() }];
   const id = { opener: key(d.opener), n: BigInt(d.n.toString()) };
   switch (name) {
     case "MatchClosed": {
@@ -196,6 +213,7 @@ function toRecords(name: string, d: any): MatchRecord[] {
         {
           type: "seats-start",
           ...id,
+          car: key(d.car),
           game: key(d.game),
           kind,
           entry: gemas(d.entry),

@@ -5,7 +5,7 @@ import { accountPda } from "@/lib/chain/core/pdas";
 import { closeCarIx, closeSeatMarkIx, closeSeatPageIx, joinSeatIx, refundCarIx, stepOffIx } from "@/lib/chain/many-seat";
 import { RAILCAR_PROGRAM_ID, checkDepartureIx, finalizeIx, openCarIx, revealRideIx } from "@/games/railcar/chain";
 import { openTournamentIx } from "@/lib/chain/core/ix";
-import { RECEIPT_RENT, planTransaction, type Ix } from "./rules";
+import { RECEIPT_RENT, TXP_RECORD_RENT, TXP_SHARD_RENT, planTransaction, type Ix } from "./rules";
 import { RAILCAR_ID } from "./rules-railcar";
 
 const key = () => Keypair.generate().publicKey;
@@ -105,8 +105,13 @@ describe("Railcar's finish on the relayer", () => {
     // pages, then three placed Players' TXP records and shards and the Tournament: still inside the bound
     const placed = Array.from({ length: 8 }, () => ({ pubkey: key(), isSigner: false, isWritable: true }));
     expect(plan([finalizeIx(relayer, car, 10, placed)]).names).toEqual(["finalize"]);
-    const tooMany = finalizeIx(relayer, car, 10, Array.from({ length: 13 }, () => ({ pubkey: key(), isSigner: false, isWritable: true })));
+    // the worst case near a seal-grace edge: 10 pages, 2 Tournaments, and 3 places' records and shards in each of 2 Tournaments
+    const edge = Array.from({ length: 2 + 3 * 2 * 2 }, () => ({ pubkey: key(), isSigner: false, isWritable: true }));
+    expect(plan([finalizeIx(relayer, car, 10, edge)]).names).toEqual(["finalize"]);
+    const tooMany = finalizeIx(relayer, car, 10, Array.from({ length: edge.length + 1 }, () => ({ pubkey: key(), isSigner: false, isWritable: true })));
     refused([tooMany], "bad-accounts");
+    // the relayer fronts three places' TXP records and shards, not two
+    expect(p.spend.refundable).toBe(RECEIPT_RENT + 3n * (TXP_RECORD_RENT + TXP_SHARD_RENT));
     const signing = finalizeIx(relayer, car, 10);
     signing.keys.push({ pubkey: key(), isSigner: true, isWritable: false });
     refused([signing], "bad-accounts");

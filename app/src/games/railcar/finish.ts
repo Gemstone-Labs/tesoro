@@ -9,7 +9,7 @@
  */
 import type { PublicKey, TransactionInstruction } from "@solana/web3.js";
 import { loadCar, closeIxs, placedAccountsFor, refundIxs } from "../../lib/chain/many-seat-plan";
-import { boardingEnds, refundCarIx } from "../../lib/chain/many-seat";
+import { MAX_MANY_SEAT_BATCH, boardingEnds, refundCarIx } from "../../lib/chain/many-seat";
 import type { Reader } from "../../lib/chain/tx-fit";
 import { carPda, closeRailcarCarIx, decodeCarAccount, finalizeIx, placedAccounts, revealRideIx, type TableView } from "./chain";
 import { assertStepIxs, type FinishStep } from "./finish-steps";
@@ -43,12 +43,12 @@ export interface FinishResult {
   waiting?: "not-committed" | "cap" | "no-car";
 }
 
-/** Groups `ixs` into as few transactions as fit, in order. */
-export function packIxs(ixs: TransactionInstruction[], fitsTx: (ixs: TransactionInstruction[]) => boolean): TransactionInstruction[][] {
+/** Groups `ixs` into as few transactions as fit, in order, none longer than the sponsor's many-seat batch limit. */
+export function packIxs(ixs: TransactionInstruction[], fitsTx: (ixs: TransactionInstruction[]) => boolean, max = MAX_MANY_SEAT_BATCH): TransactionInstruction[][] {
   const out: TransactionInstruction[][] = [];
   for (const ix of ixs) {
     const last = out.at(-1);
-    if (last && fitsTx([...last, ix])) last.push(ix);
+    if (last && last.length < max && fitsTx([...last, ix])) last.push(ix);
     else out.push([ix]);
   }
   return out;

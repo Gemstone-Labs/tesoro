@@ -3,7 +3,14 @@
 -- the history keeps it in match_history.places ({ place, seat, player, txp }) and each seat's row says what it did.
 -- A seat's Gemas moved is -entry (burned) on a placed ride and 0 on a refund; no Backing, so no backer or funder rows.
 -- 0029 left Railcar rows at 0 TXP and the ticker paying `entry + places`: Railcar rows now carry the places' TXP, no Gemas won.
--- Functions only, no table change: undo by re-running 0029's mh_row, win_card and recent_wins and 0027's mh_rebuild_seats.
+-- Adds match_history.car and the seat-refund event type; undo by re-running 0029's mh_row, win_card and recent_wins and 0027's mh_rebuild_seats and ingest_match_event, then dropping the column.
+
+alter table public.match_history add column if not exists car text;
+create index if not exists match_history_car on public.match_history (car) where car is not null;
+alter table public.match_events drop constraint match_events_type_check;
+alter table public.match_events add constraint match_events_type_check check (type in ('start', 'won', 'chunk', 'settled', 'ride', 'seat-refund'));
+
+-- A refund nobody revealed leaves a start (kind 4, 5 or 6) and one SeatRefunded per seat paid back, keyed by car.
 
 create or replace function public.mh_rebuild_seats(o text, k bigint) returns void
 language plpgsql as $$
@@ -29,13 +36,10 @@ begin
       end loop;
     else
       insert into public.match_parties (opener, n, account, role, side, result, delta, ride)
-      select distinct on (seat) o, k, recipient, 'funder', seat, 'refunded', 0, '{"kind":"refund"}'::jsonb
-      from (
-        select (l->>'seat')::smallint as seat, l->>'recipient' as recipient
-        from public.match_events e, jsonb_array_elements(coalesce(e.payload->'seat_lines', '[]'::jsonb)) l
-        where e.opener = o and e.n = k and e.type = 'chunk' and (l->>'purpose')::integer in (3, 5)
-      ) lines
-      order by seat
+      select distinct on (e.payload->>'seat') o, k, e.payload->>'player', 'player', (e.payload->>'seat')::smallint, 'refunded', 0, '{"kind":"refund"}'::jsonb
+      from public.match_events e
+      where e.opener = o and e.n = k and e.type = 'seat-refund'
+      order by e.payload->>'seat'
       on conflict do nothing;
     end if;
     return;
@@ -121,3 +125,108 @@ language sql stable as $$
     limit p_limit
   ) s
 $$;
+
+create or replace function public.ingest_match_event(p jsonb) returns boolean
+language plpgsql as $$
+declare
+  t text := p->>'type';
+  o text := p->>'opener';
+  k bigint := (p->>'n')::bigint;
+  party jsonb;
+  seats boolean := coalesce((p->>'many_seat')::boolean, false) or t = 'ride';
+begin
+  if t = 'seat-refund' then
+    -- core's SeatRefunded names the car only: find the Match its start stored the car for. No start yet: nothing to attach to,
+    -- so the record fails and the cursor waits (a refund page cannot run before the car's start).
+    select opener, n into o, k from public.match_history where car = p->>'car';
+    if not found then
+      raise exception 'a seat refund for car % whose Match has no start yet', p->>'car';
+    end if;
+    insert into public.match_events (event_id, opener, n, type, signature, slot, payload)
+    values (p->>'event_id', o, k, t, p->>'signature', (p->>'slot')::bigint, p)
+    on conflict (event_id) do nothing;
+    if not found then
+      return false;
+    end if;
+    perform public.mh_rebuild_seats(o, k);
+    return true;
+  end if;
+  if t not in ('start', 'won', 'chunk', 'settled', 'ride', 'seat-refund') then
+    raise exception 'unknown match record type %', t;
+  end if;
+  insert into public.match_events (event_id, opener, n, type, chunk_no, signature, slot, payload)
+  values (p->>'event_id', o, k, t, (p->>'chunk_no')::integer, p->>'signature', (p->>'slot')::bigint, p)
+  on conflict (event_id) do nothing;
+  if not found then
+    return false;
+  end if;
+
+  insert into public.match_history (opener, n) values (o, k) on conflict do nothing;
+  if seats then
+    update public.match_history set many_seat = true where opener = o and n = k;
+  end if;
+
+  if t = 'start' then
+    update public.match_history set
+      game = p->>'game',
+      entry = (p->>'entry')::bigint,
+      challenge = (p->>'challenge')::boolean,
+      asset = (p->>'asset')::smallint,
+      opened_at = public.mh_ts((p->>'opened_at')::bigint),
+      kind = (p->>'kind')::smallint,
+      winner_side = (p->>'winner_side')::smallint,
+      a_player = p->>'a_player',
+      a_funder = p->>'a_funder',
+      b_player = p->>'b_player',
+      b_funder = p->>'b_funder',
+      platform_fee = (p->'fees'->>0)::bigint,
+      studio_fee = (p->'fees'->>1)::bigint,
+      leaderboard_fee = (p->'fees'->>2)::bigint,
+      started_at = public.mh_ts((p->>'ts')::bigint),
+      scores = coalesce(p->'scores', scores),
+      places = coalesce(p->'places', places),
+      car = coalesce(p->>'car', car),
+      status = case
+        when status in ('settled', 'refunded') then status
+        when (p->>'kind')::smallint in (0, 2) then 'settling'
+        else 'refunding'
+      end
+    where opener = o and n = k;
+    if not seats then
+      delete from public.match_parties where opener = o and n = k;
+      for party in select * from jsonb_array_elements(coalesce(p->'parties', '[]'::jsonb)) loop
+        insert into public.match_parties (opener, n, account, role, side, result, delta, backing_other, share_bps)
+        values (o, k, party->>'account', party->>'role', (party->>'side')::smallint, party->>'result',
+                (party->>'delta')::bigint, party->>'backing_other', (party->>'share_bps')::integer);
+      end loop;
+    end if;
+  elsif t = 'ride' then
+    update public.match_history set ride = p->'ride', game = coalesce(game, 'railcar') where opener = o and n = k;
+  elsif t = 'won' then
+    update public.match_history set
+      game = coalesce(game, p->>'game'),
+      entry = coalesce(entry, (p->>'entry')::bigint),
+      challenge = coalesce(challenge, (p->>'challenge')::boolean),
+      asset = coalesce(asset, (p->>'asset')::smallint),
+      opened_at = coalesce(opened_at, public.mh_ts((p->>'opened_at')::bigint)),
+      winner = p->>'winner',
+      loser = p->>'loser',
+      points = (p->>'points')::bigint,
+      pool_fee = (p->>'pool_fee')::bigint,
+      season = (p->>'season')::integer,
+      won_at = public.mh_ts((p->>'ts')::bigint)
+    where opener = o and n = k;
+  elsif t = 'chunk' then
+    update public.match_history set chunks = greatest(chunks, (p->>'chunk_no')::integer)
+    where opener = o and n = k;
+  else
+    update public.match_history set
+      chunks = greatest(chunks, (p->>'chunks')::integer),
+      settled_at = public.mh_ts((p->>'ts')::bigint),
+      kind = coalesce(kind, (p->>'kind')::smallint),
+      status = case when (p->>'kind')::smallint in (0, 2) then 'settled' else 'refunded' end
+    where opener = o and n = k;
+  end if;
+  perform public.mh_rebuild_seats(o, k);
+  return true;
+end $$;
