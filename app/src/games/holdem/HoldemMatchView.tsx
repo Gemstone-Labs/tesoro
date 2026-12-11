@@ -123,7 +123,7 @@ export function HoldemMatchView({ matchId }: { matchId: string }) {
           <div className="stack">
             <Label>Match over</Label>
             <Busy>{view.commit ? commitCopy(view.commit).title : `${view.note || "Saving the result"}…`}</Busy>
-            <p className="note">{view.commit ? commitCopy(view.commit).line : "Saving the result and paying out the Pot. This takes a few seconds."}</p>
+            <p className="note">{view.commit ? commitCopy(view.commit).line : "Saving the result. This takes a few seconds."}</p>
           </div>
         </Card>
       )}

@@ -42,6 +42,7 @@ import {
 import nacl from "tweetnacl";
 import { gameAccounts } from "../../lib/chain/game-record";
 import { closingAccounts } from "../../lib/chain/core/closing";
+import { accountPda as coreAccountPda, configPda as coreConfigPda } from "../../lib/chain/core/pdas";
 import { MAGICBLOCK } from "../../lib/cluster-settings";
 import { baseRpc } from "../../lib/chain/rpc-config";
 import { beginSettled, receiptMetas } from "../../lib/chain/table-clean";
@@ -100,8 +101,9 @@ export function keypairSigner(kp: Keypair): PlayerSigner {
 }
 
 const tesoroPda = (seeds: Buffer[]) => PublicKey.findProgramAddressSync(seeds, TESORO_CORE_PROGRAM_ID)[0];
-export const tesoroAccountPda = (authority: PublicKey) => tesoroPda([Buffer.from("account"), authority.toBuffer()]);
-export const tesoroConfigPda = () => tesoroPda([Buffer.from("config")]);
+/** A Player's core Account and core's Config: core's own v2 addresses, never derived here. */
+export const tesoroAccountPda = coreAccountPda;
+export const tesoroConfigPda = coreConfigPda;
 export { settledPda };
 export const eventAuthorityPda = () => tesoroPda([Buffer.from("__event_authority")]);
 

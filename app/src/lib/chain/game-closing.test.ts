@@ -8,19 +8,31 @@ import { HoldemChain } from "../../games/holdem/chain";
 import { TradingDuelChain } from "../../games/trading-duel/chain";
 import { VanguardChain } from "../../games/vanguard/chain";
 import { world } from "./core/match-fixture";
-import { shardOf, shardPda, tournamentPda, txpRecordPda } from "./core/pdas";
+import { configPda, shardOf, shardPda, tournamentPda, txpRecordPda } from "./core/pdas";
 
 const k = () => Keypair.generate().publicKey;
 
 const GAMES = [
-  { name: "Hold'em", make: (base: unknown) => new HoldemChain(holdemIdl as never, coreIdl, { base: base as never }) },
-  { name: "Trading Duel", make: (base: unknown) => new TradingDuelChain(duelIdl as never, coreIdl, { base: base as never }) },
-  { name: "Vanguard", make: (base: unknown) => new VanguardChain(vanguardIdl as never, coreIdl, { base: base as never }) },
+  { name: "Hold'em", idl: holdemIdl, make: (base: unknown) => new HoldemChain(holdemIdl as never, coreIdl, { base: base as never }) },
+  { name: "Trading Duel", idl: duelIdl, make: (base: unknown) => new TradingDuelChain(duelIdl as never, coreIdl, { base: base as never }) },
+  { name: "Vanguard", idl: vanguardIdl, make: (base: unknown) => new VanguardChain(vanguardIdl as never, coreIdl, { base: base as never }) },
 ];
 
 const metas = (ix: TransactionInstruction) => ix.keys.map((m) => m.pubkey.toBase58());
 
-describe.each(GAMES)("$name closes on the paid-entry core", ({ make }) => {
+/** The key an instruction passes for its IDL account `name`. */
+function named(idl: { instructions: { name: string; accounts: { name: string }[] }[] }, instruction: string, ix: TransactionInstruction, name: string): string {
+  const i = idl.instructions.find((x) => x.name === instruction)!.accounts.findIndex((a) => a.name === name);
+  return ix.keys[i].pubkey.toBase58();
+}
+
+describe.each(GAMES)("$name closes on the paid-entry core", ({ idl, make }) => {
+  it("finalize passes core's v2 Config (the local-stack proof found the v1 seed)", async () => {
+    const { base, assignment } = await world(false);
+    const [finalize] = (await (make(base) as HoldemChain).finalizeIx(k(), assignment))!;
+    expect(named(idl as never, "finalize", finalize, "config")).toBe(configPda().toBase58());
+  });
+
   it("a public finalize passes both Accounts, the Tournament and both Players' TXP record and shard", async () => {
     const { base, ana, ben, assignment } = await world(false);
     const ixs = (await (make(base) as HoldemChain).finalizeIx(k(), assignment))!;

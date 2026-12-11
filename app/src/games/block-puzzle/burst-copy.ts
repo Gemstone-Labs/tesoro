@@ -42,7 +42,7 @@ export const ELSEWHERE_LINE = "This Match is being played in another tab.";
  */
 export function afterRunLine(i: { phase: LivePhase | null; tableClosed: boolean; commit: CommitState | null }): string {
   if (i.commit) return i.commit.phase === "slow" ? commitCopy(i.commit).line : "Saving the result…";
-  if (i.tableClosed) return "Paying out the Pot…";
+  if (i.tableClosed) return "Saving the result…";
   if (i.phase === "running" || i.phase === "frozen") return "Your opponent still has time. The result comes when it runs out.";
   return "Time’s up. Adding up both scores…";
 }
