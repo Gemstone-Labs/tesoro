@@ -141,9 +141,12 @@ export async function readSnapshot(read: Reader, tee: () => Promise<Connection |
     const [info] = await read.many([carPda(carNo)]);
     if (info) {
       const c = decodeCarAccount(info.data);
-      car = { carNo, table: c.table, match: c.tesoroMatch };
       const loadedBoarding = await loadCar(read, c.tesoroMatch);
-      if (loadedBoarding?.car.stage === "boarding") boarding = { carNo, loaded: loadedBoarding };
+      // The last car's core Match is gone once its ride was paid and closed: there is no car to show, and the Queue opens the next.
+      if (loadedBoarding) {
+        car = { carNo, table: c.table, match: c.tesoroMatch };
+        if (loadedBoarding.car.stage === "boarding") boarding = { carNo, loaded: loadedBoarding };
+      }
     }
   }
   // Not in a car: watch the ride in progress, if any, on the rollup's Tables.

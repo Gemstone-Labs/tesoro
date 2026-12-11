@@ -55,6 +55,13 @@ describe("readSnapshot with a stale railcar:car key", () => {
     expect(s.mine).toBe(false);
   });
 
+  it("shows no car when the last car's core Match is gone (the page closed it): no empty 'Waiting for 5 Players, 0 aboard' car", async () => {
+    loads.clear();
+    const s = await readSnapshot(read, async () => null, ME, null);
+    expect(s.car).toBeNull();
+    expect(s.boarding).toBeNull();
+  });
+
   it("keeps a remembered car the Player really sits in", async () => {
     loads.set(boarding.address.toBase58(), { car: boarding, seats: [seat(ME)], pages: [] });
     const s = await readSnapshot(read, async () => null, ME, { ...stale, carNo: "8", match: boarding.address.toBase58() });

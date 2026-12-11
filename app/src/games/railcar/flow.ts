@@ -298,7 +298,8 @@ export function heldResult<S extends { car: { match: PublicKey } | null; loaded:
   nowMs: number,
 ): { snap: S; goneSince: number | null } {
   const finished = !!prev?.car && !!prev.loaded && prev.loaded.car.stage !== "boarding";
-  const sameCar = !!prev?.car && !!next.car && next.car.match.equals(prev.car.match);
+  // A read of the same car counts only while core still has it: once the page closed it, its Railcar account names a Match that is gone.
+  const sameCar = !!prev?.car && !!next.car && !!next.loaded && next.car.match.equals(prev.car.match);
   if (!finished || sameCar || next.mine) return { snap: next, goneSince: null };
   const since = goneSince ?? nowMs;
   return nowMs - since < RESULT_LINGER_SECS * 1000 ? { snap: prev!, goneSince: since } : { snap: next, goneSince: null };
