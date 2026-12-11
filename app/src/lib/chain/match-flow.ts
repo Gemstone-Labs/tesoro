@@ -17,6 +17,7 @@ import { entryError } from "./entry-errors";
 import { matchKeyOf } from "./match-id";
 import { queueLockName, recentQueueEntry, rememberQueueEntry, withEntryLock } from "./entry-lock";
 import { mergeQueue, queueEntry, type Entered, type MergeDeps, type Merged, type QueueDeps } from "./queue";
+import { CHALLENGE_TEXT, challengeOffer, type ChallengeProblem } from "./challenge-offer";
 import { fetchAccountState, fetchMatch, listLiveMatchIds, listQueueMatchIds, type AccountSnapshot, type ChainMatch } from "./read";
 import { filterByLease, freshLeases } from "./presence";
 import { BRAND } from "../brand";
@@ -182,27 +183,19 @@ export async function createChallenge(signer: ChainSigner, entry: number, getTok
 }
 
 export class ChallengeError extends Error {
-  constructor(readonly code: "missing" | "own" | "taken" | "not-challenge") {
-    super(
-      {
-        missing: "This Challenge does not exist.",
-        own: "This is your own Challenge. Send the link to your opponent.",
-        taken: "Someone already joined this Challenge.",
-        "not-challenge": "This link is not a Challenge.",
-      }[code],
-    );
+  constructor(readonly code: ChallengeProblem) {
+    super(CHALLENGE_TEXT[code]);
   }
 }
 
-/** Opening a Challenge link joins it. Already-joined participants just continue to the Match. */
+/** Joins a Challenge once its Player accepted it on the link's page. Already-joined participants just continue to the Match. */
 export async function joinChallenge(signer: ChainSigner, key: string, getToken: GetToken): Promise<void> {
   const snap = await ensureReady(signer, getToken);
   const m = await fetchMatch(key, snap.accountKey);
-  if (!m) throw new ChallengeError("missing");
-  if (!m.challenge) throw new ChallengeError("not-challenge");
-  if (m.seat !== null) return;
-  if (m.status !== "open") throw new ChallengeError("taken");
-  await joinEntry({ signer, getToken, game: m.game, entry: m.entry, key, private: true });
+  const offer = challengeOffer(m);
+  if (offer.kind === "gone") throw new ChallengeError(offer.problem);
+  if (offer.kind === "yours" || !m) return;
+  await joinEntry({ signer, getToken, game: m.game, entry: offer.entry, key, private: true });
 }
 
 // ---- Match orchestration --------------------------------------------------------------------

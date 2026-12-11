@@ -1,0 +1,30 @@
+import type { ChainMatch } from "./read";
+
+/** Why a Challenge link cannot be joined, in the words its page shows. */
+export const CHALLENGE_TEXT = {
+  missing: "This Challenge does not exist.",
+  own: "This is your own Challenge. Send the link to your opponent.",
+  taken: "Someone already joined this Challenge.",
+  ended: "This Challenge has ended.",
+  "not-challenge": "This link is not a Challenge.",
+};
+export type ChallengeProblem = keyof typeof CHALLENGE_TEXT;
+
+/** What a Challenge link offers the Player who opens it, before any Gemas are spent. */
+export type ChallengeOffer =
+  | { kind: "offer"; entry: number; opener: string }
+  /** The Player is already in this Match: nothing to accept, go on to it. */
+  | { kind: "yours" }
+  | { kind: "gone"; problem: ChallengeProblem; text: string };
+
+const gone = (problem: ChallengeProblem): ChallengeOffer => ({ kind: "gone", problem, text: CHALLENGE_TEXT[problem] });
+
+/** `m`: the Match read with the viewer's Account as `me`, so `seat` says whether they are already in it. */
+export function challengeOffer(m: ChainMatch | null): ChallengeOffer {
+  if (!m) return gone("missing");
+  if (!m.challenge) return gone("not-challenge");
+  if (m.seat !== null) return { kind: "yours" };
+  if (m.status === "active") return gone("taken");
+  if (m.status !== "open") return gone("ended");
+  return { kind: "offer", entry: m.entry, opener: m.opener };
+}

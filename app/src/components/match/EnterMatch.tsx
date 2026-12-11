@@ -10,7 +10,9 @@ import { useFriends } from "@/lib/friends/FriendsProvider";
 import { FriendsError } from "@/lib/friends/client";
 import { useQueue } from "@/components/lobby/useQueue";
 import { useAccount } from "@/lib/account";
-import { winLine } from "@/lib/tournament/win";
+import { PRIVATE_WIN_LINE, winLine } from "@/lib/tournament/win";
+import { challengeOffer, type ChallengeOffer } from "@/lib/chain/challenge-offer";
+import { fetchMatch } from "@/lib/chain/read";
 import { entryError, errorNameOf } from "@/lib/chain/entry-errors";
 import { chainShortfall, checkGemas } from "@/lib/chain/fresh-gemas";
 import { seatsAt } from "@/lib/chain/lobby-plays";
@@ -51,8 +53,9 @@ function explain(e: unknown): { text: string; short?: boolean } {
 }
 
 /**
- * Sign-in gate -> Queue / Challenge -> the Match. For the Queue and a Challenge link, opening this page
- * is the confirmation; a new Challenge waits for Open Challenge, so a Friend can be picked first.
+ * Sign-in gate -> Queue / Challenge -> the Match. For the Queue, opening this page is the confirmation (Play now
+ * was the tap). A new Challenge waits for Open Challenge, so a Friend can be picked first. A Challenge link shows
+ * the Challenge (its entry, who sent it) and waits for Accept Challenge: a link alone never spends Gemas.
  * It runs once per visit.
  */
 export function EnterMatch(props: EnterKind) {
@@ -67,7 +70,9 @@ export function EnterMatch(props: EnterKind) {
   const friends = useFriends();
   const [picked, setPicked] = useState<string | null>(props.kind === "challenge-new" ? (props.opponent ?? null) : null);
   const [picking, setPicking] = useState(false);
-  const [confirmed, setConfirmed] = useState(props.kind !== "challenge-new");
+  const [confirmed, setConfirmed] = useState(props.kind === "queue");
+  // A Challenge link: the Challenge as read for this Player, "failed" when the read failed.
+  const [offer, setOffer] = useState<ChallengeOffer | "failed" | null>(null);
   const pickedName = usePlayerLabel(picked);
   const pickedFriend = picked !== null && friends.relation(picked) === "friend";
   /**
@@ -120,6 +125,29 @@ export function EnterMatch(props: EnterKind) {
       stopped = true;
     };
   }, [rechecking, refresh]);
+
+  const me = snapshot?.accountKey ?? null;
+  const challengeId = props.kind === "challenge-join" ? props.id : null;
+  useEffect(() => {
+    if (challengeId === null || !snapshot) return;
+    let stopped = false;
+    void fetchMatch(challengeId, me).then(
+      (m) => {
+        if (stopped) return;
+        const o = challengeOffer(m);
+        setOffer(o);
+        // Already in this Match: nothing to accept, the join step just goes on to it.
+        if (o.kind === "yours") setConfirmed(true);
+      },
+      () => !stopped && setOffer("failed"),
+    );
+    return () => {
+      stopped = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [challengeId, me?.toBase58()]);
+  const offered = offer !== null && offer !== "failed" && offer.kind === "offer" ? offer : null;
+  const openerName = usePlayerLabel(offered?.opener ?? null);
 
   const authorityKey = signer?.publicKey.toBase58() ?? null;
   // Only read once a signer exists, which is after hydration.
@@ -194,14 +222,14 @@ export function EnterMatch(props: EnterKind) {
 
   const assetName = game === "trading-duel" ? (["SOL", "ETH", "HYPE"][asset] ?? "SOL") : "";
   const title = props.kind === "queue" ? "Play now" : props.kind === "challenge-new" ? "New Challenge" : "Challenge";
-  const me = snapshot?.accountKey.toBase58() ?? null;
+  const meKey = me?.toBase58() ?? null;
   // Players waiting at this entry you can be paired with (the opponent seat cycles through them while the Queue runs).
   // A Player you back never is: tesoro_core refuses that join.
-  const here = props.kind === "queue" && seats ? seatsAt(seats[game].filter((w) => game !== "trading-duel" || w.asset === asset), props.entry, me ?? undefined) : { open: [], backed: 0 };
+  const here = props.kind === "queue" && seats ? seatsAt(seats[game].filter((w) => game !== "trading-duel" || w.asset === asset), props.entry, meKey ?? undefined) : { open: [], backed: 0 };
   const waiting = here.open;
   const found = status === "Opponent found.";
   const busy = !signedOut && existing === null && !needsGemas && !failure && gate !== "ask";
-  const seat = found ? "Opponent" : props.kind === "challenge-new" ? (picked ? pickedName : null) : props.kind === "challenge-join" ? "Opponent" : waiting.length ? `${waiting.length} waiting` : "Open seat";
+  const seat = found ? "Opponent" : props.kind === "challenge-new" ? (picked ? pickedName : null) : props.kind === "challenge-join" ? (offered ? openerName : "Opponent") : waiting.length ? `${waiting.length} waiting` : "Open seat";
   // Under Open Challenge, before the Match exists: what happens to the Friend picked.
   const waitLine = pickedFriend
     ? `${pickedName} sees it on their Friends page. You also get a link to send.`
@@ -219,7 +247,7 @@ export function EnterMatch(props: EnterKind) {
       </header>
       <div className="enter-arena">
         <figure className="enter-seat">
-          <span className="cut enter-av">{me ? <PlayerAvatar account={me} size={112} /> : <span className="enter-q">?</span>}</span>
+          <span className="cut enter-av">{meKey ? <PlayerAvatar account={meKey} size={112} /> : <span className="enter-q">?</span>}</span>
           <figcaption>You</figcaption>
         </figure>
         <div className="enter-pot">
@@ -229,13 +257,25 @@ export function EnterMatch(props: EnterKind) {
               <GemaAmount value={props.entry} size="lg" usd />
               <small>{winLine(props.entry, props.kind === "challenge-new")}</small>
             </div>
+          ) : offered ? (
+            <div className="cut cut-card enter-plaque">
+              <span className="enter-label">Your entry</span>
+              <GemaAmount value={offered.entry} size="lg" usd />
+              <small>{PRIVATE_WIN_LINE}</small>
+            </div>
           ) : (
             <span className="enter-vs">VS</span>
           )}
         </div>
         <figure className={`enter-seat${busy && confirmed && !found ? " seeking" : ""}`}>
           <span className="cut enter-av">
-            {props.kind === "challenge-new" && picked ? <PlayerAvatar account={picked} size={112} /> : <SeekingFace keys={found ? [] : waiting} />}
+            {props.kind === "challenge-new" && picked ? (
+              <PlayerAvatar account={picked} size={112} />
+            ) : offered ? (
+              <PlayerAvatar account={offered.opener} size={112} />
+            ) : (
+              <SeekingFace keys={found ? [] : waiting} />
+            )}
           </span>
           {seat && <figcaption>{seat}</figcaption>}
           {props.kind === "challenge-new" && !confirmed && !signedOut && (
@@ -279,6 +319,35 @@ export function EnterMatch(props: EnterKind) {
               <Button href="/play">Back to games</Button>
             </div>
           </>
+        ) : !confirmed && props.kind === "challenge-join" ? (
+          offer === null ? (
+            <Busy>Reading the Challenge…</Busy>
+          ) : offer === "failed" ? (
+            <>
+              <p className="status err" role="alert">Could not read this Challenge. Check your connection and try again.</p>
+              <div className="hstack wrap">
+                <Button onClick={() => window.location.reload()}>Retry</Button>
+                <Button href="/play">Back to games</Button>
+              </div>
+            </>
+          ) : offer.kind === "gone" ? (
+            <>
+              <p className="status err" role="alert">{offer.text}</p>
+              <Button href="/play">Back to games</Button>
+            </>
+          ) : offered ? (
+            <>
+              <p className="meta">
+                {openerName} challenged you to {GAME_NAMES[game]}. You both put in {fmtGemas(offered.entry)} {offered.entry === 1 ? "Gema" : "Gemas"}.
+              </p>
+              <div className="hstack wrap">
+                <Button variant="money" onClick={() => setConfirmed(true)}>
+                  Accept Challenge
+                </Button>
+                <Button href="/play">Not now</Button>
+              </div>
+            </>
+          ) : null
         ) : !confirmed ? (
           <>
             <Button variant="money" block onClick={() => setConfirmed(true)}>
