@@ -9,8 +9,9 @@
  * GPU compositing the page; `wf-recorder` records that output at 60 fps. The camera is a CSS transform on the page root, eased in the
  * page, and the clip is a fixed crop of the screen. A magenta cover marks the start and the end of each take in the video.
  *
- *   # the app: a production build of this worktree with the dev wallet on, served where BASE can reach it
- *   #   (`NEXT_PUBLIC_DEV_WALLET=1`, and the `NODE_ENV` check dropped from `lib/chain/config.ts` in that copy)
+ *   # the app: `next dev` of this worktree with `NEXT_PUBLIC_DEV_WALLET=1` (and `NEXT_PUBLIC_SHOW_RAILCAR=1` for Railcar), served on a
+ *   #   localhost BASE (a tunnel to a remote server is fine; a non-localhost http origin is not a secure context). On 2026-12-11 a
+ *   #   production build with the dev wallet forced on rendered every app page blank, so the Railcar clips were recorded from `next dev`.
  *   BASE=http://localhost:3178 PW=<playwright-core dir> WFR=<wf-recorder> tsx scripts/capture-how-to-play.mjs
  *
  * Run it with tsx (it imports the app's TypeScript rules). Needs Hyprland, wf-recorder, Chromium, playwright-core and ffmpeg
@@ -766,17 +767,14 @@ const vgTagMoved = (page, before) => page.evaluate((b) => {
 
 /**
  * One exact Practice ride, replayed by `&draw=`: the crash point, the Tells and the 9 simulated riders all follow from it, so every
- * take and every re-run sees the same ride (times are ride-clock seconds, no Brake pressed):
- *   crash 37.1 · false screws 5.8, 11.5 (sound only) · Screws 16.4 · Panel 25.1 · Sparks 29.1
- *   riders Jump at 10.5, 11.8, 12.1 (early), 26.3 (the Panel scares one), 30.2, 30.4, 31.2 (after the Sparks); two stay aboard.
- * Chosen because the Tells come 20.7 / 12.0 / 8.0 s before the wall (the 12.7 s from Screws to Sparks is about the shortest a ride can
- * show), three riders leap together at 10.5 s before the first Tell, and three more Jump after the Sparks.
- *
- * STALE since later Tells are not promised (decisions Q39, ticket 27): under the current engine this draw shows no Sparks and the riders
- * Jump at other times. The clips on file were recorded before that and still show a ride with all three Tells. Before re-recording, pick
- * a draw whose ride shows the Screws, the Panel and the Sparks and rewrite the times above.
+ * take and every re-run sees the same ride (times are ride-clock seconds, no Brake pressed; rules after ticket 27, later Tells not promised):
+ *   crash 33.0 · false screws 7.3, 8.8 (sound only) · Screws 16.8 · Panel 24.7 · Sparks 28.1
+ *   riders Jump at 11.5, 12.0, 13.3 (early), 27.1 (the Panel scares one), 29.2, 29.8, 30.4 (after the Sparks); two stay aboard.
+ * Chosen (2026-12-11) from about 700 draws that show all three Tells, as the one closest to the previous clips' ride: three riders leap
+ * before the first Tell, one after the Panel, three after the Sparks. A draw that shows the Panel and the Sparks is rarer now that
+ * neither is promised (3 rides in 4 and 2 in 3), so re-check these times with the engine before changing the draw.
  */
-const RC_DRAW = "0a4c74bd1eb7dd886217c7597294d3af3a16eb1314e2fd38c500a62ad96023e2";
+const RC_DRAW = "4ba6301c56047b41a8f8bd6902d1123785cae1adcfc68adb438f4c2e851d928d";
 const RC_ROUTE = `/play/practice?game=railcar&draw=${RC_DRAW}`;
 
 /**
@@ -790,6 +788,11 @@ async function rcBoard(page) {
     const look = () => { if (document.querySelector(".rc-clock")) { window.__rc0 = performance.now(); ok(); } else requestAnimationFrame(look); };
     look();
   }));
+  // the car is an image, drawn once the ride starts: a take that starts before it loads records an empty track (the riders' faces load lazily, so they are not awaited)
+  await page.waitForFunction(() => {
+    const car = document.querySelector(".rc-stage .rc-car-art");
+    return !!car && car.complete && car.naturalWidth > 0;
+  }, null, { timeout: 60000 });
 }
 
 /** Waits until the ride clock reaches `ms` (checked every frame), and reads it. */
@@ -1369,13 +1372,13 @@ const GAMES = {
           await rcStart(page);
           const m = marks(page, info);
           const a = m.at(300, { kind: "label", target: ".rc-car", text: "Riders aboard", side: "above", gap: 12 }, 2400);
-          const b = m.at(3000, { kind: "label", target: ".rc-tells", text: "Wall ahead, hidden", side: "below", gap: 26 }, 2600);
+          const b = m.at(3000, { kind: "label", target: ".rc-tells", text: "A hidden bomb", side: "below", gap: 26 }, 2600);
           await rcUntil(page, 9400);
           await Promise.all([a, b]);
         },
         poster: 0.45,
       },
-      // Screws, then Panel, then Sparks: the chips light and the car takes damage (the stretch is 12.7 s: played a little faster)
+      // Screws, then Panel, then Sparks: the chips light and the car glows hotter (the stretch is 11.2 s: played a little faster)
       2: {
         route: RC_ROUTE,
         prep: rcPrep(16000),
@@ -1385,10 +1388,10 @@ const GAMES = {
           await rcStart(page);
           const m = marks(page, info);
           const a = m.at(0, [{ kind: "ring", target: ".rc-tells", shape: "rect", pad: 2 }, { kind: "label", target: ".rc-tells", text: "Tells", side: "below", gap: 14 }], 2600);
-          await rcUntil(page, 29000);
+          await rcUntil(page, 27950);
           await a;
-          const b = m.at(0, { kind: "label", target: ".rc-car", text: "The wall is close", side: "above", gap: 10 }, 800);
-          await rcUntil(page, 30100);
+          const b = m.at(0, { kind: "label", target: ".rc-car", text: "The bomb is close", side: "above", gap: 10 }, 800);
+          await rcUntil(page, 29050);
           await b;
         },
         poster: 0.8,
@@ -1396,14 +1399,14 @@ const GAMES = {
       // riders leap out of their windows, then you tap Jump and leap too
       3: {
         route: RC_ROUTE,
-        prep: rcPrep(9200),
+        prep: rcPrep(10200),
         camera: { keys: [{ rect: RC_VIEWS.row, sec: 0 }] },
         act: async (page, info) => {
           await rcStart(page);
           const m = marks(page, info);
           const a = m.at(0, [{ kind: "ring", target: RC_WIN_ME, shape: "rect", pad: 5 }, { kind: "label", target: RC_WIN_ME, text: "You", side: "above", gap: 12 }], 1500);
           const b = m.at(1300, { kind: "label", target: ".rc-car", text: "Riders jump", side: "above", gap: 12 }, 2200);
-          await rcUntil(page, 13600);
+          await rcUntil(page, 14600);
           await Promise.all([a, b]);
           await rcJump(page);
           await m.show({ kind: "label", target: ".rc-car", text: "You jump", side: "above", gap: 12 }, 1700);
@@ -1427,17 +1430,17 @@ const GAMES = {
         },
         poster: 0.55,
       },
-      // after the Sparks others jump, you jump late and the car hits the wall: the clip ends on the crash, before the Result
+      // after the Sparks others jump, you jump late and the bomb goes off: the clip ends on the crash, before the Result
       5: {
         route: RC_ROUTE,
-        prep: rcPrep(28600),
+        prep: rcPrep(27600),
         camera: { keys: [{ rect: RC_VIEWS.row, sec: 0 }] },
         tail: 0,
         act: async (page, info) => {
           await rcStart(page);
           const m = marks(page, info);
           const a = m.at(1500, { kind: "label", target: ".rc-car", text: "Others jump", side: "above", gap: 12 }, 1800);
-          await rcUntil(page, 35000);
+          await rcUntil(page, 31000);
           await a;
           await rcJump(page);
           const b = m.at(0, { kind: "label", target: ".rc-car", text: "Last 3 off win", side: "above", gap: 12 }, 1800);
