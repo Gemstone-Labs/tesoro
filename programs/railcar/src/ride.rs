@@ -9,9 +9,9 @@
 //! them are ones whose result is public in the same transaction (the ride ends). The LiteSVM
 //! tests hold the compiled program to equal compute units across Brake schedules.
 
-use crate::engine::{self, BRAKE_MS, RIDE_CAP_MS};
+use crate::engine::{BRAKE_MS, RIDE_CAP_MS};
 use crate::state::*;
-use tesoro_core::ledger::many_seat::{ManySeatResult, SeatPlace, SeatRefund};
+use tesoro_core::instructions::many_seat::ManySeatResult;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RideError {
@@ -229,32 +229,19 @@ fn finish(t: &mut Table, v: Option<&Vault>, over_ms: u32, now: i64) {
     t.set_over_at(now);
 }
 
-/// What core is told: places with their shares (last off first) and the refunds by core seat
-/// (none since rules round 2: every seat's `refund` is 0 and the list stays empty).
+/// What core is told: every entry back, or the core seats of the last one to three off, last off
+/// first (core burns every entry aboard and computes their TXP).
 pub fn result(t: &Table) -> Option<ManySeatResult> {
     match t.outcome {
         OUTCOME_REFUND => Some(ManySeatResult::Refund),
         OUTCOME_PLACED => {
-            let placed: Vec<u8> = t.places.iter().copied().filter(|p| *p != NO_SEAT).collect();
-            let shares = engine::place_shares_bps(placed.len());
-            let places = placed
+            let seats = t
+                .places
                 .iter()
-                .zip(shares)
-                .map(|(&p, bps)| SeatPlace {
-                    seat: t.seats[usize::from(p)].seat,
-                    share_bps: bps as u16,
-                })
+                .filter(|p| **p != NO_SEAT)
+                .map(|&p| t.seats[usize::from(p)].seat)
                 .collect();
-            let mut refunds: Vec<SeatRefund> = t.seats[..usize::from(t.seated)]
-                .iter()
-                .filter(|s| s.refund() > 0)
-                .map(|s| SeatRefund {
-                    seat: s.seat,
-                    gemas: s.refund(),
-                })
-                .collect();
-            refunds.sort_by_key(|r| r.seat);
-            Some(ManySeatResult::Placed { places, refunds })
+            Some(ManySeatResult::Placed { seats })
         }
         _ => None,
     }

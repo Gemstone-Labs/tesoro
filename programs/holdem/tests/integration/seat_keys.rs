@@ -16,21 +16,17 @@ fn keyed_match(env: &mut Env, ak: &Keypair, bk: &Keypair) {
         env.svm.airdrop(&k.pubkey(), SOL).expect("airdrop");
     }
     let (alice, bob) = (dup(&env.alice), dup(&env.bob));
-    let n = env.nonce;
-    env.nonce += 2;
     let m = flow::open_match_keyed(
         &mut env.svm,
         &alice.kp,
         Some(ak),
         holdem::ID,
-        1_000,
-        n,
+        ENTRY,
         false,
         env.speed,
     )
     .expect("open match");
-    flow::join_match_keyed(&mut env.svm, &bob.kp, Some(bk), &m, holdem::ID, n + 1)
-        .expect("join match");
+    flow::join_match_keyed(&mut env.svm, &bob.kp, Some(bk), &m, holdem::ID).expect("join match");
     env.tmatch = m.key;
     env.mref = Some(m);
     let epoch = env.table_at(table_addr(0, 0)).epoch;

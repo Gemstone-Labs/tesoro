@@ -25,6 +25,7 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("solana"
 anchor-lang = { version = "0.31.1", features = ["init-if-needed", "event-cpi"] }
 anchor-spl = "0.31.1"
 tournament_rules = { path = "../../crates/tournament_rules" }
+bytemuck = { version = "1.25", features = ["derive", "min_const_generics"] }
 
 [dev-dependencies]
 litesvm = "=0.11.0"
