@@ -1,6 +1,7 @@
 //! Many-seat Matches (cars) against the built program: boarding, the two result shapes, the TXP
 //! the last three off get (ticket 01's vectors), paged refunds, and closing. The test Game's
 //! settle authority signs directly, as Railcar's authority PDA does by CPI.
+#![allow(clippy::result_large_err)]
 
 mod common;
 
