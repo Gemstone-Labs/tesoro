@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import vectors from "../../../../crates/tournament_rules/tests/vectors.json";
-import { drawnPoint, drawnPointPreimage, prizeNumber, prizePlan, publicWinTxp, railcarTxp, USDO, type Prize, type PrizeRules } from "./rules";
+import { drawnPoint, drawnPointPreimage, frozenPrizeMoney, prizeNumber, prizePlan, publicWinTxp, railcarTxp, USDO, type Prize, type PrizeRules } from "./rules";
 
 const bytes = (hex: string) => Uint8Array.from(Buffer.from(hex, "hex"));
 const sha256 = (data: Uint8Array) => Uint8Array.from(createHash("sha256").update(data).digest());
@@ -23,6 +23,16 @@ describe("worked example (spec)", () => {
     expect(prizeNumber(plan, { kind: "small", index: 311 })).toBe(322);
   });
 
+  it("past 4,096 small prizes each one grows in whole USDO: 300,001 with a limit of 1,000 pays 150 each", () => {
+    const rules: PrizeRules = { grandBps: 2_500, bigCount: 10, bigBps: 250, smallBps: 5_000, smallPrize: 100n * USDO, maxSmall: 1_000 };
+    const plan = prizePlan(300_001n * USDO, 10_000_000n, rules);
+    expect([plan.smallPrize, plan.smallCount, plan.remainder]).toEqual([150n * USDO, 1_000, 500_000n]);
+  });
+
+  it("the Payout cap: 10,000,000 TXP at 0.019 USDO each freezes 190,000 of a 230,000 Pool and Rollover", () => {
+    expect(frozenPrizeMoney(200_000n * USDO, 30_000n * USDO, 10_000_000n, 19_000n)).toBe(190_000n * USDO);
+  });
+
   it("rules a u16 / u8 / u32 field could not hold are refused", () => {
     const rules: PrizeRules = { grandBps: 2_500, bigCount: 10, bigBps: 250, smallBps: 5_000, smallPrize: 100n * USDO, maxSmall: 4_096 };
     expect(() => prizePlan(1n, 1n, { ...rules, grandBps: 2_500.5, smallBps: 4_999.5 })).toThrow("Overflow");
@@ -38,7 +48,8 @@ describe("worked example (spec)", () => {
 describe("Rust parity vectors (crates/tournament_rules)", () => {
   it("has vectors", () => {
     expect(vectors.railcar.length).toBe(500);
-    expect(vectors.plans.length).toBe(112);
+    expect(vectors.plans.length).toBe(128);
+    expect(vectors.frozen.length).toBe(180);
     expect(new Set(vectors.plans.map((v) => ("error" in v.plan ? v.plan.error : "ok")))).toEqual(
       new Set(["ok", "SharesNot100Percent", "TooManyBigPrizes", "SmallPrizeTooSmall", "TooManySmallPrizes"]),
     );
@@ -68,6 +79,12 @@ describe("Rust parity vectors (crates/tournament_rules)", () => {
       smallPrize: BigInt(v.plan.smallPrize), smallCount: v.plan.smallCount, remainder: BigInt(v.plan.remainder),
     });
     for (const probe of v.plan.numbers) expect(prizeNumber(plan, probe as Prize), JSON.stringify(probe)).toBe(probe.number);
+  });
+
+  it("the Payout cap freezes the same amount for every Pool, Rollover and TXP total", () => {
+    for (const v of vectors.frozen) {
+      expect(frozenPrizeMoney(BigInt(v.pool), BigInt(v.rollover), BigInt(v.totalTxp), BigInt(v.maxPayoutPerTxp)), JSON.stringify(v)).toBe(BigInt(v.frozen));
+    }
   });
 
   it.each(vectors.drawnPoints.map((v, i) => [i, v] as const))("drawn point %i", (_i, v) => {

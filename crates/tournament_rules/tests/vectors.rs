@@ -9,7 +9,7 @@
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use tournament_rules::draw::{drawn_point, drawn_point_preimage};
-use tournament_rules::plan::{prize_plan, Prize, PrizeRules, USDO};
+use tournament_rules::plan::{frozen_prize_money, prize_plan, Prize, PrizeRules, USDO};
 use tournament_rules::{public_win_txp, railcar::railcar_txp};
 
 fn hex(bytes: &[u8]) -> String {
@@ -79,6 +79,7 @@ fn vectors() -> Value {
         199_990_000,
         170_000 * USDO,
         300_000 * USDO,
+        300_001 * USDO,
         123_456_789_012,
         u64::MAX / 2,
     ];
@@ -137,11 +138,25 @@ fn vectors() -> Value {
         }));
     }
 
+    let mut frozen = vec![];
+    for pool in [0u64, 1, 150_000 * USDO, 200_000 * USDO, u64::MAX] {
+        for rollover in [0u64, 20_000 * USDO, u64::MAX] {
+            for total_txp in [0u64, 1, 10_000_000, u64::MAX] {
+                for cap in [1u64, 19_000, 20_000] {
+                    frozen.push(json!({
+                        "pool": pool.to_string(), "rollover": rollover.to_string(), "totalTxp": total_txp.to_string(),
+                        "maxPayoutPerTxp": cap.to_string(), "frozen": frozen_prize_money(pool, rollover, total_txp, cap).to_string(),
+                    }));
+                }
+            }
+        }
+    }
+
     let wins: Vec<Value> = [1u64, 5, 10]
         .iter()
         .map(|e| json!({ "entryGemas": e, "txp": public_win_txp(*e) }))
         .collect();
-    json!({ "wins": wins, "railcar": railcar, "plans": plans, "drawnPoints": drawn_points })
+    json!({ "wins": wins, "railcar": railcar, "plans": plans, "frozen": frozen, "drawnPoints": drawn_points })
 }
 
 #[test]

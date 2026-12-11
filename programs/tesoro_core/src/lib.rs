@@ -153,6 +153,70 @@ pub mod tesoro_core {
         tournament::open_tournament(ctx, n)
     }
 
+    // --- The draw ---------------------------------------------------------------------------
+
+    pub fn seal<'info>(ctx: Context<'_, '_, 'info, 'info, Seal<'info>>, n: u64) -> Result<()> {
+        draw::seal(ctx, n)
+    }
+
+    pub fn finish_seal(ctx: Context<FinishSeal>, n: u64) -> Result<()> {
+        draw::finish_seal(ctx, n)
+    }
+
+    pub fn exclude(ctx: Context<Exclude>, n: u64) -> Result<()> {
+        draw::exclude(ctx, n)
+    }
+
+    pub fn request_draw(ctx: Context<RequestDraw>, n: u64) -> Result<()> {
+        draw::request_draw(ctx, n)
+    }
+
+    pub fn retry_draw(ctx: Context<RetryDraw>, n: u64) -> Result<()> {
+        draw::retry_draw(ctx, n)
+    }
+
+    pub fn draw_callback(ctx: Context<DrawCallback>, randomness: [u8; 32]) -> Result<()> {
+        draw::draw_callback(ctx, randomness)
+    }
+
+    pub fn resolve_big(ctx: Context<ResolveBig>, n: u64, prize: u8) -> Result<()> {
+        draw::resolve_big(ctx, n, prize)
+    }
+
+    pub fn claim_big(
+        ctx: Context<ClaimBig>,
+        n: u64,
+        prize: u8,
+        nullifier: [u8; 32],
+        expiry: i64,
+    ) -> Result<()> {
+        draw::claim_big(ctx, n, prize, nullifier, expiry)
+    }
+
+    pub fn void_big(ctx: Context<VoidBig>, n: u64, prize: u8) -> Result<()> {
+        draw::void_big(ctx, n, prize)
+    }
+
+    pub fn pay_small(ctx: Context<PaySmall>, n: u64, prize: u32) -> Result<()> {
+        draw::pay_small(ctx, n, prize)
+    }
+
+    pub fn roll_over(ctx: Context<RollOver>, n: u64) -> Result<()> {
+        draw::roll_over(ctx, n)
+    }
+
+    pub fn close_tournament(ctx: Context<CloseTournament>, n: u64) -> Result<()> {
+        draw::close_tournament(ctx, n)
+    }
+
+    pub fn close_record(ctx: Context<CloseRecord>, n: u64) -> Result<()> {
+        draw::close_record(ctx, n)
+    }
+
+    pub fn close_shard(ctx: Context<CloseShard>, n: u64, k: u8) -> Result<()> {
+        draw::close_shard(ctx, n, k)
+    }
+
     // --- Matches ----------------------------------------------------------------------------
 
     pub fn open_match(

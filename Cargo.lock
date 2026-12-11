@@ -6070,7 +6070,9 @@ dependencies = [
  "anchor-lang",
  "anchor-spl",
  "bytemuck",
+ "ephemeral-rollups-sdk",
  "litesvm",
+ "litesvm_magic_stub",
  "solana-sdk",
  "tournament_rules",
 ]

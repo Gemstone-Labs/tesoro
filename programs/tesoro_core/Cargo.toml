@@ -24,9 +24,13 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("solana"
 [dependencies]
 anchor-lang = { version = "0.31.1", features = ["init-if-needed", "event-cpi"] }
 anchor-spl = "0.31.1"
+ephemeral-rollups-sdk = { version = "=0.16.2", features = ["anchor-compat", "vrf"] }
 tournament_rules = { path = "../../crates/tournament_rules" }
 bytemuck = { version = "1.25", features = ["derive", "min_const_generics"] }
 
 [dev-dependencies]
 litesvm = "=0.11.0"
+litesvm_magic_stub = { path = "../../crates/litesvm_magic_stub" }
+ephemeral-rollups-sdk = { version = "=0.16.2", features = ["anchor-compat", "vrf"] }
 solana-sdk = "3.0.0"
+tournament_rules = { path = "../../crates/tournament_rules" }
