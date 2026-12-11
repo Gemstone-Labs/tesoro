@@ -77,6 +77,9 @@ export type RailcarView =
             outcome: "placed" | "refund";
     };
 
+/** Core and the Table store an entry in base units (6 decimals); the screens speak Gemas. */
+const gemasOf = (units: bigint): bigint => units / 1_000_000n;
+
 /** The Boarding screen before any car is read (or none is boarding): empty, at the one Railcar entry. */
 export const NO_CAR: RailcarView = { phase: "boarding", seated: 0, maxSeats: 100, minSeats: 5, leavesInSec: null, riders: [], mySeat: null, entry: BigInt(ENTRY_GEMAS), txp: placesTxp(5) };
 
@@ -105,7 +108,7 @@ function delayedOf(core: CarView | null, t: TableView | null, nowMs: number): { 
 
 export function railcarView(f: RailcarFacts): RailcarView {
   const core = f.core;
-  const entry = core ? core.entry / 1_000_000n : (f.table?.entry ?? BigInt(ENTRY_GEMAS));
+  const entry = core ? gemasOf(core.entry) : f.table ? gemasOf(f.table.entry) : BigInt(ENTRY_GEMAS);
   const t = f.table;
   if (!t && core?.stage === "boarding") {
     const riders = f.seats.filter((s) => s.seated).map((s) => ({ account: s.player.toBase58(), seat: s.index + 1, me: s.player.toBase58() === f.me }));
@@ -143,7 +146,7 @@ export function railcarView(f: RailcarFacts): RailcarView {
 }
 
 function resultOf(t: TableView, me: string | null): Extract<RailcarView, { phase: "result" }> {
-  const entry = t.entry;
+  const entry = gemasOf(t.entry);
   const rider = (i: number) => {
     const s = t.seats[i];
     return { account: s.account.toBase58(), seat: s.seat + 1, me: s.account.toBase58() === me };
