@@ -23,6 +23,7 @@ use tesoro_core::state::*;
 use tesoro_core::{accounts, instruction, MatchResult};
 
 pub mod draw;
+pub mod many_seat;
 
 pub const SOL: u64 = 1_000_000_000;
 /// The clock at setup; Tournament 1 starts here.

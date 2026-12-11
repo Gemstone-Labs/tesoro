@@ -7,6 +7,7 @@
 //! completely before it mutates, so an `Err` leaves its inputs untouched.
 
 pub mod lifecycle;
+pub mod many_seat;
 pub mod money;
 pub mod protections;
 pub mod tournament;

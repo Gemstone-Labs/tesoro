@@ -100,9 +100,39 @@ pub enum RunKind {
     GameUpgraded,
     /// Refunded by the Game: a Match it never played (a void run, a table that never ran).
     ByGame,
+    /// A many-seat ride ended with its last one to three off placed: every entry burned.
+    Placed,
 }
 
 impl RunKind {
+    /// The kind as one byte (events, the many-seat record).
+    pub fn code(self) -> u8 {
+        match self {
+            RunKind::Win { .. } => 0,
+            RunKind::NoShow => 1,
+            RunKind::Draw => 2,
+            RunKind::Cancelled => 3,
+            RunKind::Abandoned => 4,
+            RunKind::GameUpgraded => 5,
+            RunKind::ByGame => 6,
+            RunKind::Placed => 7,
+        }
+    }
+
+    /// The kind a code stands for, for every kind but `Win` (its code carries no winner).
+    pub fn from_code(code: u8) -> Option<Self> {
+        Some(match code {
+            1 => RunKind::NoShow,
+            2 => RunKind::Draw,
+            3 => RunKind::Cancelled,
+            4 => RunKind::Abandoned,
+            5 => RunKind::GameUpgraded,
+            6 => RunKind::ByGame,
+            7 => RunKind::Placed,
+            _ => return None,
+        })
+    }
+
     /// A Match that never played gives the entries back to the Entry Limit. A played Match (a win,
     /// a draw, a no-show the table recorded) stays counted.
     pub fn releases_entry(self) -> bool {

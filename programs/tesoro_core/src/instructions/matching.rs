@@ -7,8 +7,7 @@
 
 use crate::error::{core_err, lc_err, TesoroError};
 use crate::ledger::lifecycle::{
-    MatchId, MatchMeta, MatchRecord, Outcome, Party, Payout, Receipt, RefundBy, RunKind, Stage,
-    Terms,
+    MatchId, MatchMeta, MatchRecord, Outcome, Party, Payout, Receipt, RefundBy, Stage, Terms,
 };
 use crate::ledger::{self, CoreError};
 use crate::registry::LOADER_UPGRADEABLE;
@@ -63,7 +62,7 @@ fn deploy_slot(game_program: &AccountInfo, program_data: &AccountInfo) -> Result
 
 /// Whether the Game counts as listed right now, and its deploy slot. While the admin's listing is
 /// in force, a program that cannot be read is an error, not "unlisted".
-fn listing(
+pub(crate) fn listing(
     record: &GameRecord,
     game_program: &AccountInfo,
     program_data: &AccountInfo,
@@ -85,27 +84,55 @@ fn same_build(
     game_program: &AccountInfo,
     program_data: &AccountInfo,
 ) -> Result<bool> {
-    let opened = m.inner.deploy_slot;
+    build_is(
+        record,
+        m.inner.deploy_slot,
+        m.listing_epoch,
+        game_program,
+        program_data,
+    )
+}
+
+/// Whether the Game is still the build opened at `opened` (its deploy slot then) under listing
+/// epoch `epoch`.
+pub(crate) fn build_is(
+    record: &GameRecord,
+    opened: u64,
+    epoch: u32,
+    game_program: &AccountInfo,
+    program_data: &AccountInfo,
+) -> Result<bool> {
     Ok(match deploy_slot(game_program, program_data)? {
-        Some(slot) => record.same_build_at(opened, m.listing_epoch, slot),
+        Some(slot) => record.same_build_at(opened, epoch, slot),
         None => opened == 0,
     })
 }
 
-/// Takes `entry` Gemas from the Account into the Match, counting it against the Entry Limit.
+/// Takes `entry` Gemas from the Account into a head-to-head Match, counting it against the Entry
+/// Limit and the Account's open Matches.
 fn take_entry(account: &mut TesoroAccount, protections: &AccountInfo, entry: u64) -> Result<i64> {
     require!(
         account.open_matches < MAX_OPEN_MATCHES,
         TesoroError::TooManyOpenMatches
     );
-    account.gemas = account
-        .gemas
-        .checked_sub(entry)
-        .ok_or(TesoroError::NotEnoughGemas)?;
     account.open_matches = account
         .open_matches
         .checked_add(1)
         .ok_or(ProgramError::ArithmeticOverflow)?;
+    debit_entry(account, protections, entry)
+}
+
+/// Takes `entry` Gemas from the Account (refused on a Break or Self-Exclusion), counting it against
+/// the Entry Limit; returns the period it counted in (zero: not counted).
+pub(crate) fn debit_entry(
+    account: &mut TesoroAccount,
+    protections: &AccountInfo,
+    entry: u64,
+) -> Result<i64> {
+    account.gemas = account
+        .gemas
+        .checked_sub(entry)
+        .ok_or(TesoroError::NotEnoughGemas)?;
     count_entry(protections, entry)
 }
 
@@ -332,19 +359,19 @@ pub(crate) fn join_match(
 // Closing a Match: settle and refund
 // ---------------------------------------------------------------------------------------------
 
-fn load<T: AccountDeserialize>(info: &AccountInfo) -> Result<T> {
+pub(crate) fn load<T: AccountDeserialize>(info: &AccountInfo) -> Result<T> {
     require_keys_eq!(*info.owner, crate::ID, TesoroError::InvalidAccount);
     let data = info.try_borrow_data()?;
     T::try_deserialize(&mut &data[..])
 }
 
-fn store<T: AccountSerialize>(info: &AccountInfo, value: &T) -> Result<()> {
+pub(crate) fn store<T: AccountSerialize>(info: &AccountInfo, value: &T) -> Result<()> {
     require!(info.is_writable, TesoroError::NotWritable);
     let mut data = info.try_borrow_mut_data()?;
     value.try_serialize(&mut &mut data[..])
 }
 
-fn find<'a, 'info>(
+pub(crate) fn find<'a, 'info>(
     infos: &'a [AccountInfo<'info>],
     key: &Pubkey,
 ) -> Result<&'a AccountInfo<'info>> {
@@ -370,7 +397,7 @@ fn tournament_of(infos: &[AccountInfo], n: u64) -> Result<TournamentHead> {
 
 /// Creates a PDA of this program owned by it, `payer` paying the rent (also when someone already
 /// sent lamports to the address).
-fn create_pda<'info>(
+pub(crate) fn create_pda<'info>(
     payer: &AccountInfo<'info>,
     target: &AccountInfo<'info>,
     system: &AccountInfo<'info>,
@@ -429,20 +456,21 @@ fn create_pda<'info>(
     )
 }
 
-/// Adds `txp` to the winner's record in the Tournament the Match credits, creating the record (and
-/// its shard) on the first TXP; returns the Tournament number.
-fn credit_txp<'info>(
+/// Adds `txp` to the winner's record in the Tournament a Match paired (or departed) in
+/// `tournament` credits, creating the record (and its shard) on the first TXP; returns the
+/// Tournament number.
+pub(crate) fn credit_txp<'info>(
     infos: &[AccountInfo<'info>],
     payer: &AccountInfo<'info>,
     system: &AccountInfo<'info>,
     config: &Config,
-    m: &MatchRecord,
+    tournament: u64,
     winner: &Pubkey,
     txp: u64,
 ) -> Result<u64> {
     let ts = now()?;
-    let paired = tournament_of(infos, m.tournament)?.window();
-    let latest = if paired.takes_txp(ts) || config.latest_tournament == m.tournament {
+    let paired = tournament_of(infos, tournament)?.window();
+    let latest = if paired.takes_txp(ts) || config.latest_tournament == tournament {
         None
     } else {
         Some(tournament_of(infos, config.latest_tournament)?.window())
@@ -515,18 +543,6 @@ fn credit_txp<'info>(
     Ok(n)
 }
 
-fn kind_code(k: RunKind) -> u8 {
-    match k {
-        RunKind::Win { .. } => 0,
-        RunKind::NoShow => 1,
-        RunKind::Draw => 2,
-        RunKind::Cancelled => 3,
-        RunKind::Abandoned => 4,
-        RunKind::GameUpgraded => 5,
-        RunKind::ByGame => 6,
-    }
-}
-
 /// What every closing instruction shares: the accounts it reaches and the payout to apply.
 struct Closing<'a, 'info> {
     infos: &'a [AccountInfo<'info>],
@@ -571,7 +587,7 @@ fn apply(c: Closing, m: &MatchRecord, payout: Payout) -> Result<(MatchClosed, Op
             c.payer,
             c.system,
             config,
-            m,
+            m.tournament,
             &Pubkey::new_from_array(party.player),
             payout.txp,
         )?;
@@ -590,7 +606,7 @@ fn apply(c: Closing, m: &MatchRecord, payout: Payout) -> Result<(MatchClosed, Op
         opener: Pubkey::new_from_array(m.id.opener),
         n: m.id.n,
         game: Pubkey::new_from_array(m.game),
-        kind: kind_code(payout.kind),
+        kind: payout.kind.code(),
         winner: winner.unwrap_or(u8::MAX),
         entry: m.entry,
         private: m.meta.private,

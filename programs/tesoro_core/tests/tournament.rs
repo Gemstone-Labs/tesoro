@@ -2,13 +2,15 @@
 //! from purchases to cash-out, at the worked example's numbers. Ana, Ben and the other named
 //! Players act through the program; "the crowd" (everyone else whose wins make up the 10,000,000
 //! TXP and the 170,000 USDO Pool) is written directly as four large TXP records and a Pool
-//! deposit, since playing thousands of Matches would add nothing. Railcar's many-seat settle is
-//! not in core yet (ticket 04).
+//! deposit, since playing thousands of Matches would add nothing. The Railcar ride goes through
+//! the many-seat path with the test Game's settle authority signing, as Railcar's authority PDA
+//! does by CPI.
 
 mod common;
 
 use anchor_lang::prelude::Pubkey as APk;
 use common::draw::*;
+use common::many_seat::*;
 use common::*;
 use solana_sdk::signature::Keypair;
 use solana_sdk::signer::Signer;
@@ -81,6 +83,17 @@ fn a_whole_tournament_from_purchase_to_cash_out() {
     assert_eq!((env.gemas(&cat), env.gemas(&dan)), (5 * ONE, 5 * ONE));
     env.public_win(&dan, &cat, ONE);
 
+    // A Railcar ride: ten riders board, seat 9 is last off, then seat 0, then seat 4. They get
+    // 300, 125 and 75 TXP (ticket 01's vectors) and every entry aboard is burned.
+    let (car, riders) = env.boarded(10, MAX);
+    env.depart(car).unwrap();
+    env.place(car, &[9, 0, 4]).unwrap();
+    let placed = [(9, 300), (0, 125), (4, 75)];
+    for (seat, txp) in placed {
+        assert_eq!(env.txp(1, riders[seat].account).unwrap().txp, txp);
+    }
+    assert!(riders.iter().all(|p| env.gemas(p) == 19 * ONE));
+
     // Eve and Fay pair just before the end; the Game settles after the seal grace, so Eve's TXP
     // goes to Tournament 2.
     let eve = env.player_with(ONE);
@@ -94,7 +107,7 @@ fn a_whole_tournament_from_purchase_to_cash_out() {
     // 170,000 USDO. One person owns crowd[2] and crowd[3].
     let crowd: Vec<Person> = (0..4).map(|_| env.person()).collect();
     for c in &crowd {
-        env.crowd_record(1, c.account, (TOTAL_TXP - 600) / 4);
+        env.crowd_record(1, c.account, (TOTAL_TXP - 600 - 500) / 4);
     }
     let held = env.token(pool_pda(1));
     env.fund_pool(1, POOL - held);
@@ -110,6 +123,7 @@ fn a_whole_tournament_from_purchase_to_cash_out() {
     // 5. Sealing, in three batches: Ana's 500 TXP is [0, 500), Dan's 100 is [500, 600).
     let mut holders = vec![ana.account, dan.account];
     holders.extend(crowd.iter().map(|c| c.account));
+    holders.extend(placed.iter().map(|&(seat, _)| riders[seat].account));
     env.seal(1, &holders[..2]).unwrap();
     env.seal(1, &holders[2..4]).unwrap();
     env.seal(1, &holders[1..]).unwrap();

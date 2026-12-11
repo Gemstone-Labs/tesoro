@@ -1,4 +1,7 @@
-//! Railcar: a many-Player Game where the last three Players off share the Pot.
+// Anchor 0.31 #[program] expands AccountInfo::realloc (deprecated in solana-account-info 2.3+).
+#![allow(deprecated)]
+
+//! Railcar: a many-Player Game where the last three Players off share the car's TXP.
 //!
 //! A car is a `tesoro_core` many-seat Match (ADR 0015); Railcar decides when it leaves, runs the
 //! ride and reports the result. Design and review: `.scratch/railcar/06-ride-decision.md`.
@@ -7,7 +10,9 @@
 //!   `authority` PDA); Players board and step off through core directly. `check_departure` makes
 //!   the car leave 30 s after it first held 5 Players (core's `first_min_at`; a step-off never
 //!   restarts it), at once at 100, and the moment a 5th boards when fewer were aboard at that
-//!   time. `finalize` reads the committed Table and sends core the result.
+//!   time. `finalize` reads the committed Table and sends core the result: every entry aboard is
+//!   burned and the last three off share 50 TXP per Gema aboard (core computes the shares), or,
+//!   when nobody Jumped, every entry comes back.
 //! * **Rollup.** A car rides on Table `car_no % tables`, Tables take their cars strictly in order.
 //!   `start_ride` copies the seats and asks MagicBlock VRF for one output; the callback keeps it
 //!   and the ride it gives in the Table's Vault (a rollup-only account behind a private
@@ -49,8 +54,8 @@ use table_kit::{
 use tesoro_core::{
     ledger::many_seat::{seat_index, ManyStage, Seat, SeatState},
     state::{
-        Config as CoreConfig, EconomyConfig, GameRecord, ManySeatMatch, SeatPage, TesoroAccount,
-        ACCOUNT_SEED, CONFIG_SEED as CORE_CONFIG_SEED, COUNTERS_SEED, ECONOMY_SEED, GAME_SEED,
+        Config as CoreConfig, GameRecord, ManySeatMatch, SeatPage, TesoroAccount, ACCOUNT_SEED,
+        CONFIG_SEED as CORE_CONFIG_SEED, GAME_SEED, V2,
     },
     util::acts_for,
 };
@@ -119,7 +124,7 @@ pub enum RailcarError {
     NotRevealed,
     #[msg("The ride is already revealed")]
     AlreadyRevealed,
-    #[msg("The car's absolute deadline has passed: core can only refund it")]
+    #[msg("The car's settle cutoff has passed: core can only refund it")]
     CarPastDeadline,
 }
 
@@ -205,18 +210,12 @@ pub struct RevealedSeat {
     pub order: u8,
     /// Ride ms of the Jump (0 aboard).
     pub jump_ms: u32,
-    /// Gemas of the entry the result refunds (0 since rules round 2).
-    pub refund: u64,
     /// The Player's core Account.
     pub player: Pubkey,
-    /// The Backer who funded a backed seat's entry; none when the Player funded it.
-    pub backer: Option<Pubkey>,
-    /// A backed seat's Player share of the winnings (the Offer's), in bps.
-    pub share_bps: u16,
 }
 
-/// Bytes of one `RevealedSeat` at most (a backed seat).
-const REVEALED_SEAT_MAX: usize = 1 + 1 + 4 + 8 + 32 + 33 + 2;
+/// Bytes of one `RevealedSeat`.
+const REVEALED_SEAT_LEN: usize = 1 + 1 + 4 + 32;
 
 /// `RideRevealed` as event-CPI data, written field by field into one buffer of the exact size while `reveal_ride`
 /// reads the seats. A 100-seat reveal is up to 8.7 KB (under the 10,240 B CPI data limit) and Anchor's `emit_cpi!`
@@ -242,7 +241,7 @@ impl RideReveal {
             + 4
             + brakes * 5
             + 4
-            + seats.len() * REVEALED_SEAT_MAX
+            + seats.len() * REVEALED_SEAT_LEN
             + 1;
         let mut data = Vec::with_capacity(cap);
         data.extend_from_slice(anchor_lang::event::EVENT_IX_TAG_LE);
@@ -265,15 +264,11 @@ impl RideReveal {
     }
 
     fn seat(&mut self, s: &RideSeat, core: &Seat) -> Result<()> {
-        let backed = core.funder() != core.player();
         RevealedSeat {
             seat: s.seat,
             order: s.order,
             jump_ms: s.jump_ms(),
-            refund: s.refund(),
             player: Pubkey::new_from_array(core.player()),
-            backer: backed.then(|| Pubkey::new_from_array(core.funder())),
-            share_bps: core.share_bps(),
         }
         .serialize(&mut self.data)?;
         Ok(())
@@ -369,7 +364,7 @@ fn for_each_seated(
         let page: &SeatPage = bytemuck::from_bytes(&data[8..SeatPage::SPACE]);
         for (slot, seat) in page.seats.iter().enumerate() {
             if seat.state() == SeatState::Seated {
-                f(seat_index(p, slot), seat)?;
+                f(seat_index(p, slot).ok_or(RailcarError::Overflow)?, seat)?;
             }
         }
     }
@@ -648,11 +643,10 @@ pub mod railcar {
     // Base: boarding
     // ------------------------------------------------------------------------------------
 
-    /// Base, the opening Player. Opens the next car (core's many-seat open at `ENTRY_GEMAS`, 5
-    /// to 100 seats, signed by Railcar's authority) when no car can still take seats. The opener
-    /// boards with core's join like everyone else, in the same transaction. The opener's wallet
-    /// signs, or the seat key of the Entry Ticket the opener boards with, bound to this car (core
-    /// checks it: `opener_ticket`, `seat_signer`).
+    /// Base, the opening Player. Opens the next car (core's many-seat open at `ENTRY_GEMAS`, the
+    /// 1-Gema entry, 5 to 100 seats, signed by Railcar's authority) when no car can still take
+    /// seats. The opener's wallet signs; the opener boards with core's join like everyone else, in
+    /// the same transaction.
     pub fn open_car(ctx: Context<OpenCar>, n: u64) -> Result<()> {
         let now = Clock::get()?.unix_timestamp;
         require!(
@@ -661,54 +655,29 @@ pub mod railcar {
         );
         let bump = [ctx.bumps.authority];
         let signer: &[&[&[u8]]] = &[&[AUTHORITY_SEED, &bump]];
-        let accounts = tesoro_core::cpi::accounts::OpenManySeatMatch {
-            payer: ctx.accounts.payer.to_account_info(),
-            opener_authority: ctx.accounts.opener.to_account_info(),
-            game_authority: ctx.accounts.authority.to_account_info(),
-            config: ctx.accounts.core_config.to_account_info(),
-            economy: ctx.accounts.economy.to_account_info(),
-            game_record: ctx.accounts.game_record.to_account_info(),
-            game_program: ctx.accounts.game_program.to_account_info(),
-            program_data: ctx.accounts.program_data.to_account_info(),
-            opener_account: ctx.accounts.opener_account.to_account_info(),
-            counters: ctx.accounts.counters.to_account_info(),
-            match_state: ctx.accounts.match_state.to_account_info(),
-            system_program: ctx.accounts.system_program.to_account_info(),
-            opener_ticket: ctx
-                .accounts
-                .opener_ticket
-                .as_ref()
-                .map(|t| t.to_account_info()),
-            seat_signer: ctx
-                .accounts
-                .seat_signer
-                .as_ref()
-                .map(|k| k.to_account_info()),
-        };
-        // core's `opener_authority` is unchecked (the seat key of the opener's Ticket may stand in
-        // for it), so the generated CPI would always pass it unsigned: the wallet's signature, when
-        // it signed, travels on as it is
-        let opener = ctx.accounts.opener.key();
-        let mut metas = accounts.to_account_metas(None);
-        for m in metas.iter_mut().filter(|m| m.pubkey == opener) {
-            m.is_signer |= ctx.accounts.opener.is_signer;
-        }
-        let open = anchor_lang::solana_program::instruction::Instruction {
-            program_id: tesoro_core::ID,
-            accounts: metas,
-            data: anchor_lang::InstructionData::data(
-                &tesoro_core::instruction::OpenManySeatMatch {
-                    entry: ENTRY_GEMAS,
-                    n,
-                    min_seats: MIN_SEATS,
-                    max_seats: MAX_SEATS,
-                    asset: 0,
+        tesoro_core::cpi::open_many_seat_match(
+            CpiContext::new_with_signer(
+                ctx.accounts.tesoro_program.to_account_info(),
+                tesoro_core::cpi::accounts::OpenManySeatMatch {
+                    payer: ctx.accounts.payer.to_account_info(),
+                    opener_authority: ctx.accounts.opener.to_account_info(),
+                    game_authority: ctx.accounts.authority.to_account_info(),
+                    config: ctx.accounts.core_config.to_account_info(),
+                    game_record: ctx.accounts.game_record.to_account_info(),
+                    game_program: ctx.accounts.game_program.to_account_info(),
+                    program_data: ctx.accounts.program_data.to_account_info(),
+                    opener_account: ctx.accounts.opener_account.to_account_info(),
+                    match_state: ctx.accounts.match_state.to_account_info(),
+                    system_program: ctx.accounts.system_program.to_account_info(),
                 },
+                signer,
             ),
-        };
-        let mut infos = accounts.to_account_infos();
-        infos.push(ctx.accounts.tesoro_program.to_account_info());
-        anchor_lang::solana_program::program::invoke_signed(&open, &infos, signer)?;
+            ENTRY_GEMAS,
+            n,
+            MIN_SEATS,
+            MAX_SEATS,
+            0,
+        )?;
         let config = &mut ctx.accounts.config;
         let car_no = config.next_car;
         let table = u16::try_from(car_no % u64::from(config.tables))
@@ -760,6 +729,7 @@ pub mod railcar {
             ctx.accounts.tesoro_program.to_account_info(),
             tesoro_core::cpi::accounts::DepartManySeatMatch {
                 game_authority: ctx.accounts.authority.to_account_info(),
+                config: ctx.accounts.core_config.to_account_info(),
                 game_record: ctx.accounts.game_record.to_account_info(),
                 game_program: ctx.accounts.game_program.to_account_info(),
                 program_data: ctx.accounts.program_data.to_account_info(),
@@ -780,9 +750,11 @@ pub mod railcar {
     // ------------------------------------------------------------------------------------
 
     /// Base, anyone. Reads base's committed copy of the car's Table and sends core the result, by
-    /// CPI signed by Railcar's authority: the places (no seat is refunded since rules round 2), or a full refund. The
-    /// Table must name this car and Match, be over, and hold exactly the car's seated Players.
-    /// `remaining_accounts`: every seat page of the car. Closes the car (its job is done).
+    /// CPI signed by Railcar's authority: the last one to three off (core burns every entry aboard
+    /// and gives them their TXP), or a full refund. The Table must name this car and Match, be
+    /// over, and hold exactly the car's seated Players. `remaining_accounts`: every seat page of
+    /// the car and, for a placed ride, the Tournament(s), the placed Players' TXP records and
+    /// shards (core finds them by address). Closes the car (its job is done).
     pub fn finalize<'info>(ctx: Context<'_, '_, 'info, 'info, Finalize<'info>>) -> Result<()> {
         let car = &ctx.accounts.car;
         let match_key = car.tesoro_match;
@@ -828,8 +800,8 @@ pub mod railcar {
 
     /// Base, anyone, once per car, after the rollup committed the car's finished ride and before
     /// `finalize` (which waits for it). Publishes the ride for the round history: the draw, every
-    /// Brake, every seat with its Player, Backer, Offer share, Jump and refund, and the rules the
-    /// car left under (`RideRevealed`). Checks the committed Table as `finalize` does. `remaining_accounts`:
+    /// Brake, every seat with its Player and Jump, and the rules the car left under
+    /// (`RideRevealed`). Checks the committed Table as `finalize` does. `remaining_accounts`:
     /// every seat page of the car.
     pub fn reveal_ride<'info>(ctx: Context<'_, '_, 'info, 'info, RevealRide<'info>>) -> Result<()> {
         let car = &ctx.accounts.car;
@@ -919,15 +891,16 @@ pub mod railcar {
     /// Rollup, anyone. Puts the Table's next car on it once that car has left: copies its seated
     /// Players from every seat page (remaining accounts) and asks for the draw. A Table whose
     /// last ride is over is reset first, once core has frozen that car (its receipt) or once this
-    /// car departed at or after that car's absolute deadline, from which core refuses to settle
-    /// it (`Table::deadline_abs`; a legacy Table without it waits `TABLE_REUSE_AFTER_SECS` from
-    /// the ride's end instead). A car past its own deadline never rides: core can only refund it.
+    /// car departed at or after that car's settle cutoff (`refund_after`), from which core refuses
+    /// its result (`Table::deadline_abs`; a legacy Table without it waits
+    /// `TABLE_REUSE_AFTER_SECS` from the ride's end instead). A car within
+    /// `START_CUTOFF_MARGIN_SECS` of its own cutoff never rides: core can only refund it.
     pub fn start_ride(ctx: Context<StartRide>) -> Result<()> {
         let clock = Clock::get()?;
         let slot = clock.slot;
         let car = &ctx.accounts.car;
         let match_key = car.tesoro_match;
-        let (pages, seated, entry, departed_at, deadline_abs) = {
+        let (pages, seated, entry, departed_at, settle_until) = {
             let m = ctx.accounts.match_state.load()?;
             require!(
                 m.inner.game == ID.to_bytes()
@@ -940,11 +913,14 @@ pub mod railcar {
                 m.inner.seated,
                 m.inner.entry(),
                 m.inner.departed_at(),
-                m.inner.deadline_abs(),
+                m.inner.refund_after(),
             )
         };
         require!(
-            clock.unix_timestamp < deadline_abs,
+            clock
+                .unix_timestamp
+                .checked_add(START_CUTOFF_MARGIN_SECS)
+                .is_some_and(|t| t < settle_until),
             RailcarError::CarPastDeadline
         );
         let ix = {
@@ -989,7 +965,7 @@ pub mod railcar {
             t.tesoro_match = match_key.to_bytes();
             t.rules = RULES_CURRENT;
             t.set_entry(entry);
-            t.set_deadline_abs(deadline_abs);
+            t.set_deadline_abs(settle_until);
             t.seated = seated;
             t.aboard = seated;
             t.phase = PHASE_DRAWING;
@@ -1582,9 +1558,8 @@ pub struct DelegateFuel<'info> {
 pub struct OpenCar<'info> {
     #[account(mut)]
     pub payer: Signer<'info>,
-    /// The opener's wallet. It signs, unless `opener_ticket` and its `seat_signer` stand in for it.
-    /// CHECK: the seed of `opener_account`; tesoro_core checks who signs.
-    pub opener: UncheckedAccount<'info>,
+    /// The opener's wallet; its Account names the car.
+    pub opener: Signer<'info>,
     #[account(mut, seeds = [CONFIG_SEED], bump = config.bump)]
     pub config: Box<Account<'info, RailcarConfig>>,
     #[account(
@@ -1596,15 +1571,13 @@ pub struct OpenCar<'info> {
     /// read by hand in `still_boarding`.
     #[account(address = config.boarding_match @ RailcarError::CarBoarding)]
     pub boarding_match: UncheckedAccount<'info>,
-    /// CHECK: the new core Match, created by tesoro_core at `["match", opener Account, n]`.
+    /// CHECK: the new core Match, created by tesoro_core at `["v2", "match", opener Account, n]`.
     #[account(mut)]
     pub match_state: UncheckedAccount<'info>,
-    #[account(seeds = [CORE_CONFIG_SEED], bump = core_config.bump, seeds::program = tesoro_core::ID)]
+    #[account(seeds = [V2, CORE_CONFIG_SEED], bump = core_config.bump, seeds::program = tesoro_core::ID)]
     pub core_config: Box<Account<'info, CoreConfig>>,
-    #[account(seeds = [ECONOMY_SEED], bump = economy.bump, seeds::program = tesoro_core::ID)]
-    pub economy: Box<Account<'info, EconomyConfig>>,
     #[account(
-        seeds = [GAME_SEED, crate::ID.as_ref()],
+        seeds = [V2, GAME_SEED, crate::ID.as_ref()],
         bump = game_record.bump,
         seeds::program = tesoro_core::ID
     )]
@@ -1615,29 +1588,17 @@ pub struct OpenCar<'info> {
     /// CHECK: this program's ProgramData, checked by tesoro_core.
     pub program_data: UncheckedAccount<'info>,
     #[account(
-        seeds = [ACCOUNT_SEED, opener.key().as_ref()],
+        mut,
+        seeds = [V2, ACCOUNT_SEED, opener.key().as_ref()],
         bump = opener_account.bump,
         seeds::program = tesoro_core::ID
     )]
     pub opener_account: Box<Account<'info, TesoroAccount>>,
-    /// CHECK: the opener's counters, created if needed by tesoro_core.
-    #[account(
-        mut,
-        seeds = [COUNTERS_SEED, opener_account.key().as_ref()],
-        bump,
-        seeds::program = tesoro_core::ID
-    )]
-    pub counters: UncheckedAccount<'info>,
     /// CHECK: Railcar's settle authority PDA; signs core's open.
     #[account(seeds = [AUTHORITY_SEED], bump)]
     pub authority: UncheckedAccount<'info>,
     pub tesoro_program: Program<'info, tesoro_core::program::TesoroCore>,
     pub system_program: Program<'info, System>,
-    /// The Entry Ticket the opener boards this car with, when the wallet does not sign.
-    /// CHECK: checked by tesoro_core.
-    pub opener_ticket: Option<UncheckedAccount<'info>>,
-    /// The seat key `opener_ticket` names, when the wallet does not sign.
-    pub seat_signer: Option<Signer<'info>>,
 }
 
 #[derive(Accounts)]
@@ -1646,8 +1607,10 @@ pub struct CheckDeparture<'info> {
     pub car: Box<Account<'info, Car>>,
     #[account(mut, address = car.tesoro_match @ RailcarError::WrongCar)]
     pub match_state: AccountLoader<'info, ManySeatMatch>,
+    #[account(seeds = [V2, CORE_CONFIG_SEED], bump = core_config.bump, seeds::program = tesoro_core::ID)]
+    pub core_config: Box<Account<'info, CoreConfig>>,
     #[account(
-        seeds = [GAME_SEED, crate::ID.as_ref()],
+        seeds = [V2, GAME_SEED, crate::ID.as_ref()],
         bump = game_record.bump,
         seeds::program = tesoro_core::ID
     )]
@@ -1703,10 +1666,10 @@ pub struct Finalize<'info> {
     /// CHECK: the car's core Match; tesoro_core checks it in the settle.
     #[account(mut, address = car.tesoro_match @ RailcarError::WrongCar)]
     pub match_state: UncheckedAccount<'info>,
-    #[account(seeds = [CORE_CONFIG_SEED], bump = core_config.bump, seeds::program = tesoro_core::ID)]
+    #[account(seeds = [V2, CORE_CONFIG_SEED], bump = core_config.bump, seeds::program = tesoro_core::ID)]
     pub core_config: Box<Account<'info, CoreConfig>>,
     #[account(
-        seeds = [GAME_SEED, crate::ID.as_ref()],
+        seeds = [V2, GAME_SEED, crate::ID.as_ref()],
         bump = game_record.bump,
         seeds::program = tesoro_core::ID
     )]
@@ -1720,7 +1683,7 @@ pub struct Finalize<'info> {
     /// CHECK: this program's ProgramData, checked by tesoro_core.
     pub program_data: UncheckedAccount<'info>,
     /// CHECK: the settlement receipt, created by tesoro_core, which checks its address
-    /// `["settled", match]` (deriving it here too would repeat core's bump search).
+    /// `["v2", "settled", match]` (deriving it here too would repeat core's bump search).
     #[account(mut)]
     pub receipt: UncheckedAccount<'info>,
     pub system_program: Program<'info, System>,

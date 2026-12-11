@@ -1,3 +1,6 @@
+// Anchor 0.31 #[program] expands AccountInfo::realloc (deprecated in solana-account-info 2.3+).
+#![allow(deprecated)]
+
 //! Trading Duel: a head-to-head price grid on a live oracle price, as a Tesoro Game.
 //!
 //! One Match is 2.5 minutes on one asset (SOL, ETH or HYPE). The grid has 12 columns of 10 seconds
@@ -40,7 +43,8 @@ use tesoro_core::{
     ledger::lifecycle::Stage,
     state::{
         Config as CoreConfig, GameRecord, MatchState, TesoroAccount, ACCOUNT_SEED,
-        CONFIG_SEED as CORE_CONFIG_SEED, GAME_SEED, MATCH_SEED as CORE_MATCH_SEED,
+        CONFIG_SEED as CORE_CONFIG_SEED, GAME_SEED, MATCH_SEED as CORE_MATCH_SEED, RECEIPT_SEED,
+        V2,
     },
 };
 
@@ -195,6 +199,34 @@ fn void_in_place(table: &mut Table, now: i64) -> Result<()> {
 
 fn kit<T>(r: core::result::Result<T, KitError>) -> Result<T> {
     r.map_err(|e| error!(DuelError::from(e)))
+}
+
+/// The result `finalize` settles from, read from the committed table. Kept out of `finalize` so
+/// the table's copy does not share its stack frame with the core CPI accounts.
+#[inline(never)]
+fn committed_outcome(table: &AccountInfo, assignment: &Assignment, now: i64) -> Result<u8> {
+    let table: Table = kit(read_table(
+        table,
+        &table_address(assignment.generation, assignment.index),
+        &ID,
+    ))?;
+    require!(
+        table.generation == assignment.generation && table.index == assignment.index,
+        DuelError::BadTable
+    );
+    Ok(
+        match table.ring.find(&assignment.tesoro_match, assignment.epoch) {
+            Some((_, slot)) if slot.state == SLOT_DONE => slot.outcome,
+            Some(_) => return err!(DuelError::MatchNotOver),
+            None => {
+                // The slot is freed only after tesoro_core froze the Match, so an absent slot is
+                // proof of "never ran" only once the table is past that epoch.
+                require!(table.epoch > assignment.epoch, DuelError::NoResult);
+                require!(now > assignment.start_deadline, DuelError::NotTimedOut);
+                OUTCOME_DRAW
+            }
+        },
+    )
 }
 
 /// The asset a Match plays on: carried explicitly in the tesoro_core Match record (`meta.asset`).
@@ -617,7 +649,6 @@ pub mod trading_duel {
                 program_data: ctx.accounts.program_data.to_account_info(),
                 match_state: ctx.accounts.tesoro_match.to_account_info(),
                 receipt: ctx.accounts.receipt.to_account_info(),
-                opener_protections: None,
                 system_program: ctx.accounts.system_program.to_account_info(),
                 event_authority: ctx.accounts.event_authority.to_account_info(),
                 program: ctx.accounts.tesoro_program.to_account_info(),
@@ -644,30 +675,11 @@ pub mod trading_duel {
     /// Base, permissionless. Settles the tesoro_core Match from the result in the committed
     /// table's ring, by CPI signed by this Game's `authority` PDA. Without a result it refunds
     /// only when the table has demonstrably moved past the Assignment's epoch without the Match.
-    /// Only starts the settlement in tesoro_core; its chunks follow.
+    /// Remaining accounts go to tesoro_core as they are: both Players' Accounts and, for a public
+    /// win, the Tournaments, the winner's TXP record and its shard.
     pub fn finalize<'info>(ctx: Context<'_, '_, 'info, 'info, Finalize<'info>>) -> Result<()> {
         let now = Clock::get()?.unix_timestamp;
-        let assignment = &ctx.accounts.assignment;
-        let table: Table = kit(read_table(
-            &ctx.accounts.table,
-            &table_address(assignment.generation, assignment.index),
-            &ID,
-        ))?;
-        require!(
-            table.generation == assignment.generation && table.index == assignment.index,
-            DuelError::BadTable
-        );
-        let outcome = match table.ring.find(&assignment.tesoro_match, assignment.epoch) {
-            Some((_, slot)) if slot.state == SLOT_DONE => slot.outcome,
-            Some(_) => return err!(DuelError::MatchNotOver),
-            None => {
-                // The slot is freed only after tesoro_core froze the Match, so an absent slot is
-                // proof of "never ran" only once the table is past that epoch.
-                require!(table.epoch > assignment.epoch, DuelError::NoResult);
-                require!(now > assignment.start_deadline, DuelError::NotTimedOut);
-                OUTCOME_DRAW
-            }
-        };
+        let outcome = committed_outcome(&ctx.accounts.table, &ctx.accounts.assignment, now)?;
 
         let bump = [ctx.bumps.authority];
         let signer_seeds: &[&[&[u8]]] = &[&[AUTHORITY_SEED, &bump]];
@@ -683,7 +695,6 @@ pub mod trading_duel {
                     program_data: ctx.accounts.program_data.to_account_info(),
                     match_state: ctx.accounts.tesoro_match.to_account_info(),
                     receipt: ctx.accounts.receipt.to_account_info(),
-                    opener_protections: None,
                     system_program: ctx.accounts.system_program.to_account_info(),
                     event_authority: ctx.accounts.event_authority.to_account_info(),
                     program: ctx.accounts.tesoro_program.to_account_info(),
@@ -1292,19 +1303,19 @@ pub struct AssignMatch<'info> {
     pub config: Account<'info, TableConfig>,
     #[account(
         mut,
-        seeds = [CORE_MATCH_SEED, tesoro_match.inner.id.opener.as_ref(), &tesoro_match.inner.id.n.to_le_bytes()],
+        seeds = [V2, CORE_MATCH_SEED, tesoro_match.inner.id.opener.as_ref(), &tesoro_match.inner.id.n.to_le_bytes()],
         bump = tesoro_match.bump,
         seeds::program = tesoro_core::ID
     )]
     pub tesoro_match: Box<Account<'info, MatchState>>,
     #[account(
-        seeds = [ACCOUNT_SEED, account_a.authority.as_ref()],
+        seeds = [V2, ACCOUNT_SEED, account_a.authority.as_ref()],
         bump = account_a.bump,
         seeds::program = tesoro_core::ID
     )]
     pub account_a: Account<'info, TesoroAccount>,
     #[account(
-        seeds = [ACCOUNT_SEED, account_b.authority.as_ref()],
+        seeds = [V2, ACCOUNT_SEED, account_b.authority.as_ref()],
         bump = account_b.bump,
         seeds::program = tesoro_core::ID
     )]
@@ -1351,15 +1362,15 @@ pub struct Finalize<'info> {
     #[account(
         mut,
         address = assignment.tesoro_match,
-        seeds = [CORE_MATCH_SEED, tesoro_match.inner.id.opener.as_ref(), &tesoro_match.inner.id.n.to_le_bytes()],
+        seeds = [V2, CORE_MATCH_SEED, tesoro_match.inner.id.opener.as_ref(), &tesoro_match.inner.id.n.to_le_bytes()],
         bump = tesoro_match.bump,
         seeds::program = tesoro_core::ID
     )]
     pub tesoro_match: Box<Account<'info, MatchState>>,
-    #[account(seeds = [CORE_CONFIG_SEED], bump = config.bump, seeds::program = tesoro_core::ID)]
+    #[account(seeds = [V2, CORE_CONFIG_SEED], bump = config.bump, seeds::program = tesoro_core::ID)]
     pub config: Box<Account<'info, CoreConfig>>,
     #[account(
-        seeds = [GAME_SEED, crate::ID.as_ref()],
+        seeds = [V2, GAME_SEED, crate::ID.as_ref()],
         bump = game_record.bump,
         seeds::program = tesoro_core::ID
     )]
@@ -1372,10 +1383,10 @@ pub struct Finalize<'info> {
     pub game_program: UncheckedAccount<'info>,
     /// CHECK: this program's ProgramData, checked by tesoro_core.
     pub program_data: UncheckedAccount<'info>,
-    /// CHECK: the settlement receipt, created by tesoro_core at `["settled", match]`.
+    /// CHECK: the settlement receipt, created by tesoro_core at `["v2", "settled", match]`.
     #[account(
         mut,
-        seeds = [b"settled", tesoro_match.key().as_ref()],
+        seeds = [V2, RECEIPT_SEED, tesoro_match.key().as_ref()],
         bump,
         seeds::program = tesoro_core::ID
     )]
@@ -1397,13 +1408,13 @@ pub struct RefundUntabled<'info> {
     pub assignment: UncheckedAccount<'info>,
     #[account(
         mut,
-        seeds = [CORE_MATCH_SEED, tesoro_match.inner.id.opener.as_ref(), &tesoro_match.inner.id.n.to_le_bytes()],
+        seeds = [V2, CORE_MATCH_SEED, tesoro_match.inner.id.opener.as_ref(), &tesoro_match.inner.id.n.to_le_bytes()],
         bump = tesoro_match.bump,
         seeds::program = tesoro_core::ID
     )]
     pub tesoro_match: Box<Account<'info, MatchState>>,
     #[account(
-        seeds = [GAME_SEED, crate::ID.as_ref()],
+        seeds = [V2, GAME_SEED, crate::ID.as_ref()],
         bump = game_record.bump,
         seeds::program = tesoro_core::ID
     )]
@@ -1416,10 +1427,10 @@ pub struct RefundUntabled<'info> {
     pub game_program: UncheckedAccount<'info>,
     /// CHECK: this program's ProgramData, checked by tesoro_core.
     pub program_data: UncheckedAccount<'info>,
-    /// CHECK: the settlement receipt, created by tesoro_core at `["settled", match]`.
+    /// CHECK: the settlement receipt, created by tesoro_core at `["v2", "settled", match]`.
     #[account(
         mut,
-        seeds = [b"settled", tesoro_match.key().as_ref()],
+        seeds = [V2, RECEIPT_SEED, tesoro_match.key().as_ref()],
         bump,
         seeds::program = tesoro_core::ID
     )]
@@ -1453,7 +1464,7 @@ pub struct BeginMatch<'info> {
     pub assignment: Account<'info, Assignment>,
     #[account(
         address = assignment.tesoro_match,
-        seeds = [CORE_MATCH_SEED, tesoro_match.inner.id.opener.as_ref(), &tesoro_match.inner.id.n.to_le_bytes()],
+        seeds = [V2, CORE_MATCH_SEED, tesoro_match.inner.id.opener.as_ref(), &tesoro_match.inner.id.n.to_le_bytes()],
         bump = tesoro_match.bump,
         seeds::program = tesoro_core::ID
     )]

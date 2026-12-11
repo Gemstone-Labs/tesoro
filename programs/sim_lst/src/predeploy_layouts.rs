@@ -1,4 +1,6 @@
 //! Account sizes for the required deployment preflight (host tests only).
+// The shared probe also holds `retired`, which sim_lst (no retired records) does not call.
+#[allow(dead_code)]
 mod probe {
     include!("../../../scripts/predeploy-probe.rs");
 }
