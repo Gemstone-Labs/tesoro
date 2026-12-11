@@ -45,6 +45,10 @@ export function partiesOf(s: MatchRunStartedRecord): Party[] {
 /** The payload `ingest_match_event` takes for one record, with a stable id so a record is stored once however often it is read. */
 export function payloadOf(r: MatchRecord, ctx: IngestContext): Record<string, unknown> {
   const base = { opener: r.opener, n: r.n.toString(), signature: ctx.signature ?? null, slot: ctx.slot ?? null, core_event: r.coreEvent ?? null, finalized: ctx.finalized === true };
+  if (r.type === "seat-refund") {
+    // No Match id on this event: the database finds the Match by its car.
+    return { ...base, n: null, type: "seat-refund", event_id: `refund:${r.car}:${r.seat}`, car: r.car, seat: r.seat, player: r.player, gemas: r.gemas };
+  }
   const id = matchKeyOf(r);
   switch (r.type) {
     case "start": {
@@ -90,6 +94,7 @@ export function payloadOf(r: MatchRecord, ctx: IngestContext): Record<string, un
         ts: r.ts,
         // A many-seat start names no parties: ingest_match_event builds them from this, the ride and the chunks.
         many_seat: true,
+        car: r.car,
         places: r.places,
       };
     case "ride":
