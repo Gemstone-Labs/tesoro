@@ -15,6 +15,6 @@ export interface Committed {
  */
 export function closedWhileSeen(known: ChainMatch | null, committed: Committed | null): ChainMatch | null {
   if (!known || known.status !== "active" || !committed || !committed.canFinalize) return null;
-  const winner = committed.outcome === 1 ? "opener" : committed.outcome === 2 ? "joiner" : null;
+  const winner = committed.outcome === 1 ? "opener" : committed.outcome === 2 ? "joiner" : committed.outcome === 3 ? "draw" : null;
   return { ...known, status: committed.outcome === null ? "refunded" : "settled", running: null, winner };
 }

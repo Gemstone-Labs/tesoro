@@ -51,7 +51,7 @@ describe("toChainMatch (a MatchState of the paid-entry core)", () => {
     const read = async (stage: object, kind: object | null = null) => toChainMatch(await state({ a, b, stage, kind }), a, null);
     expect(await read({ active: {} })).toMatchObject({ status: "active", running: null, winner: null });
     expect(await read({ closed: {} }, { win: { winner: 0 } })).toMatchObject({ status: "settled", winner: "opener" });
-    expect(await read({ closed: {} }, { draw: {} })).toMatchObject({ status: "settled", winner: null });
+    expect(await read({ closed: {} }, { draw: {} })).toMatchObject({ status: "settled", winner: "draw" });
     expect(await read({ closed: {} }, { noShow: {} })).toMatchObject({ status: "refunded", winner: null });
     expect(await read({ closed: {} }, { byGame: {} })).toMatchObject({ status: "refunded" });
   });

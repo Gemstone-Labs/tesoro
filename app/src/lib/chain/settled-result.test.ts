@@ -1,6 +1,6 @@
 import { Keypair, PublicKey } from "@solana/web3.js";
 import { describe, expect, it } from "vitest";
-import { matchDelta, matchFee } from "./ledger";
+import { matchDelta, matchFee, settledOutcome } from "./ledger";
 import { chainMatchFromPage } from "./read";
 import type { MatchPage } from "@/server/history/reads";
 
@@ -45,5 +45,10 @@ describe("a closed Match shows what the chain settled, from the history row", ()
   });
   it("a draw moves nothing", () => {
     expect(matchDelta(as(page({ private: false, kind: 2 }), ana))).toBe(0);
+  });
+  it("a draw of a Game with no session (Hold'em, Trading Duel, Vanguard) reads as a draw, so its Result shows", () => {
+    const drawn = as({ ...page({ private: false, kind: 2 }), scores: null } as MatchPage, ana);
+    expect(drawn.winner).toBe("draw");
+    expect(settledOutcome(drawn, false)).toBe("draw");
   });
 });

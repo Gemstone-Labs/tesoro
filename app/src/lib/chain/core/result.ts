@@ -7,7 +7,7 @@ import { TXP_PER_GEMA_ENTERED } from "@/lib/tournament/rules";
 
 export interface MatchResultOf {
   status: "settled" | "refunded";
-  winner: "opener" | "joiner" | null;
+  winner: "opener" | "joiner" | "draw" | null;
   /** The Player's change in Gemas (whole Gemas); 0 for an onlooker. */
   delta: number;
   /** TXP the Player earned. */
@@ -18,7 +18,8 @@ export interface MatchResultOf {
 export function matchResult(m: { kind: object; private: boolean; entry: number; seat: 0 | 1 | null }): MatchResultOf {
   const name = (Object.keys(m.kind)[0] ?? "").toLowerCase();
   const won = (m.kind as Record<string, { winner?: number }>)[Object.keys(m.kind)[0]]?.winner;
-  if (name !== "win" || (won !== 0 && won !== 1)) return { status: name === "draw" ? "settled" : "refunded", winner: null, delta: 0, txp: 0 };
+  if (name === "draw") return { status: "settled", winner: "draw", delta: 0, txp: 0 };
+  if (name !== "win" || (won !== 0 && won !== 1)) return { status: "refunded", winner: null, delta: 0, txp: 0 };
   const winner = won === 0 ? "opener" : "joiner";
   if (m.seat === null) return { status: "settled", winner, delta: 0, txp: 0 };
   const mine = m.seat === won;
