@@ -11,6 +11,7 @@ use anchor_lang::prelude::*;
 pub mod error;
 pub mod instructions;
 pub mod ledger;
+pub mod orao;
 #[cfg(test)]
 mod predeploy_layouts;
 pub mod registry;
@@ -47,6 +48,10 @@ pub mod tesoro_core {
 
     pub fn set_admin(ctx: Context<SetAdmin>, new_admin: Pubkey) -> Result<()> {
         admin::set_admin(ctx, new_admin)
+    }
+
+    pub fn set_backup_vrf(ctx: Context<SetAdmin>, backup: state::BackupVrf) -> Result<()> {
+        admin::set_backup_vrf(ctx, backup)
     }
 
     pub fn set_invite_gate(ctx: Context<SetInviteGate>, required: bool, key: Pubkey) -> Result<()> {
@@ -171,8 +176,20 @@ pub mod tesoro_core {
         draw::request_draw(ctx, n)
     }
 
-    pub fn retry_draw(ctx: Context<RetryDraw>, n: u64) -> Result<()> {
-        draw::retry_draw(ctx, n)
+    pub fn ask_magicblock(ctx: Context<AskMagicblock>, n: u64, max_lamports: u64) -> Result<()> {
+        draw::ask_magicblock(ctx, n, max_lamports)
+    }
+
+    pub fn commit_orao(ctx: Context<CommitOrao>, n: u64) -> Result<()> {
+        draw::commit_orao(ctx, n)
+    }
+
+    pub fn ask_orao(ctx: Context<AskOrao>, n: u64, max_lamports: u64) -> Result<()> {
+        draw::ask_orao(ctx, n, max_lamports)
+    }
+
+    pub fn draw_from_orao(ctx: Context<DrawFromOrao>, n: u64) -> Result<()> {
+        draw::draw_from_orao(ctx, n)
     }
 
     pub fn draw_callback(ctx: Context<DrawCallback>, randomness: [u8; 32]) -> Result<()> {

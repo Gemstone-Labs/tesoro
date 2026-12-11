@@ -343,6 +343,7 @@ impl Env {
     pub fn bare() -> Self {
         let mut svm = LiteSVM::new();
         litesvm_magic_stub::install_at(&mut svm, s(draw::vrf_program()));
+        draw::install_orao(&mut svm);
         let so = concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../target/deploy/tesoro_core.so"

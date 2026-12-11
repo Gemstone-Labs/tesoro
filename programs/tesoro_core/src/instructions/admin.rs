@@ -90,6 +90,7 @@ pub(crate) fn initialize_config(
     c.settings = settings;
     c.kyc_authority = kyc_authority;
     c.latest_tournament = 0;
+    c.backup_vrf = BackupVrf::None;
     Ok(())
 }
 
@@ -134,6 +135,12 @@ pub struct SetAdmin<'info> {
         has_one = admin @ TesoroError::Unauthorized
     )]
     pub config: Box<Account<'info, Config>>,
+}
+
+/// Admin: the draw's backup randomness for Tournaments opened from now on (each snapshots it).
+pub(crate) fn set_backup_vrf(ctx: Context<SetAdmin>, backup: BackupVrf) -> Result<()> {
+    ctx.accounts.config.backup_vrf = backup;
+    Ok(())
 }
 
 pub(crate) fn set_admin(ctx: Context<SetAdmin>, new_admin: Pubkey) -> Result<()> {

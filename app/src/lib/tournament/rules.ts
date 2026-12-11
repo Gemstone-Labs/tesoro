@@ -148,3 +148,40 @@ export function drawnPoint(digest: Uint8Array, totalTxp: bigint): bigint | null 
   for (let i = 15; i >= 0; i--) low = (low << 8n) | BigInt(digest[i]);
   return low % totalTxp;
 }
+
+export type DrawProvider = "magicblock" | "orao";
+
+/** A MagicBlock window (its queue drops a request after 120 s), an ORAO window, and MagicBlock's hour alone. */
+export const MAGICBLOCK_WINDOW_SECS = 150n;
+export const ORAO_WINDOW_SECS = 600n;
+export const MAGICBLOCK_ONLY_SECS = 3_600n;
+
+const I64_MAX = 2n ** 63n - 1n;
+
+/** One answer window of a draw: at most one request, to its provider; `end` is seconds after the draw's start (exclusive). */
+export interface DrawWindow {
+  index: bigint;
+  provider: DrawProvider;
+  end: bigint;
+}
+
+/**
+ * The window `elapsed` seconds after the draw started: MagicBlock's first hour in 150 s windows, then (with a backup)
+ * ORAO 600 s and MagicBlock 150 s in turn; without one, MagicBlock keeps 150 s windows. `null` before the start or past i64.
+ */
+export function drawWindow(elapsed: bigint, backup: boolean): DrawWindow | null {
+  if (elapsed < 0n) return null;
+  const fits = (w: DrawWindow) => (w.end <= I64_MAX ? w : null);
+  if (!backup || elapsed < MAGICBLOCK_ONLY_SECS) {
+    const index = elapsed / MAGICBLOCK_WINDOW_SECS;
+    return fits({ index, provider: "magicblock", end: (index + 1n) * MAGICBLOCK_WINDOW_SECS });
+  }
+  const pair = ORAO_WINDOW_SECS + MAGICBLOCK_WINDOW_SECS;
+  const k = elapsed - MAGICBLOCK_ONLY_SECS;
+  const [j, r] = [k / pair, k % pair];
+  const pairStart = MAGICBLOCK_ONLY_SECS + j * pair;
+  const index = MAGICBLOCK_ONLY_SECS / MAGICBLOCK_WINDOW_SECS + 2n * j;
+  return r < ORAO_WINDOW_SECS
+    ? fits({ index, provider: "orao", end: pairStart + ORAO_WINDOW_SECS })
+    : fits({ index: index + 1n, provider: "magicblock", end: pairStart + pair });
+}

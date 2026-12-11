@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import vectors from "../../../../crates/tournament_rules/tests/vectors.json";
-import { drawnPoint, drawnPointPreimage, frozenPrizeMoney, prizeNumber, prizePlan, publicWinTxp, railcarTxp, USDO, type Prize, type PrizeRules } from "./rules";
+import { drawnPoint, drawnPointPreimage, drawWindow, frozenPrizeMoney, prizeNumber, prizePlan, publicWinTxp, railcarTxp, USDO, type Prize, type PrizeRules } from "./rules";
 
 const bytes = (hex: string) => Uint8Array.from(Buffer.from(hex, "hex"));
 const sha256 = (data: Uint8Array) => Uint8Array.from(createHash("sha256").update(data).digest());
@@ -92,5 +92,14 @@ describe("Rust parity vectors (crates/tournament_rules)", () => {
     expect(Buffer.from(pre).toString("hex")).toBe(v.preimage);
     const point = drawnPoint(sha256(pre), BigInt(v.totalTxp));
     expect(point === null ? null : point.toString()).toBe(v.point);
+  });
+
+  it.each(vectors.drawWindows.map((v) => [v.elapsed, v.backup, v] as const))("draw window at %s s (backup %s)", (_e, _b, v) => {
+    const w = drawWindow(BigInt(v.elapsed), v.backup);
+    expect(w && { index: w.index.toString(), provider: w.provider, end: w.end.toString() }).toEqual(v.window);
+  });
+
+  it("ORAO's 64-byte answer becomes the draw's randomness by sha256", () => {
+    for (const v of vectors.oraoInputs) expect(Buffer.from(sha256(bytes(v.answer))).toString("hex")).toBe(v.randomness);
   });
 });

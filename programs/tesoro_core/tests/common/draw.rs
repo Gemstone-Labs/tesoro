@@ -28,6 +28,81 @@ pub fn usdo_ata(wallet: APk) -> APk {
 }
 pub const ATA_PROGRAM: APk = anchor_spl::associated_token::ID;
 
+/// What the tests let a provider take from the payer per ask (more than either charges).
+pub const MAX_ASK_LAMPORTS: u64 = 5_000_000;
+
+pub fn orao_program() -> APk {
+    tesoro_core::orao::PROGRAM_ID
+}
+pub fn orao_network_state() -> APk {
+    tesoro_core::orao::NETWORK_STATE
+}
+/// The SOL treasury the test network state names.
+pub fn orao_treasury() -> APk {
+    APk::new_from_array([0x7e; 32])
+}
+
+/// ORAO in LiteSVM: a program that accepts any call (its request is checked against ORAO's own
+/// types in `orao.rs` and against its real build in a local run), and its network state.
+pub fn install_orao(svm: &mut LiteSVM) {
+    litesvm_magic_stub::install_at(svm, s(orao_program()));
+    let state = orao_solana_vrf::state::NetworkState {
+        config: orao_solana_vrf::state::NetworkConfiguration {
+            authority: APk::new_unique(),
+            treasury: orao_treasury(),
+            request_fee: 500_000,
+            fulfillment_authorities: vec![APk::new_unique(); 3],
+            token_fee_config: None,
+        },
+        num_received: 0,
+    };
+    let mut data = vec![];
+    anchor_lang::AccountSerialize::try_serialize(&state, &mut data).expect("network state");
+    let lamports = svm.minimum_balance_for_rent_exemption(data.len());
+    svm.set_account(
+        s(orao_network_state()),
+        Account {
+            lamports,
+            data,
+            owner: s(orao_program()),
+            executable: false,
+            rent_epoch: 0,
+        },
+    )
+    .expect("network state");
+}
+
+fn orao_account(request: orao_solana_vrf::state::RequestAccount) -> Vec<u8> {
+    let mut data = vec![];
+    anchor_lang::AccountSerialize::try_serialize(
+        &orao_solana_vrf::state::RandomnessV2 { request },
+        &mut data,
+    )
+    .expect("ORAO request");
+    data
+}
+
+/// A fulfilled ORAO request for `seed`, laid out as ORAO's crate lays it out.
+pub fn orao_fulfilled(seed: [u8; 32], answer: [u8; 64]) -> Vec<u8> {
+    orao_account(orao_solana_vrf::state::RequestAccount::Fulfilled(
+        orao_solana_vrf::state::FulfilledRequest {
+            client: APk::new_unique(),
+            seed,
+            randomness: answer,
+        },
+    ))
+}
+
+pub fn orao_pending_data(seed: [u8; 32]) -> Vec<u8> {
+    orao_account(orao_solana_vrf::state::RequestAccount::Pending(
+        orao_solana_vrf::state::PendingRequest {
+            client: APk::new_unique(),
+            seed,
+            responses: vec![],
+        },
+    ))
+}
+
 /// The settings the draw tests run with: $1 small prizes, so a few Matches fund several, and two
 /// big prizes after the grand one.
 pub fn draw_settings() -> Settings {
@@ -53,8 +128,14 @@ pub fn point_of(n: u64, randomness: &[u8; 32], number: u32, total_txp: u64) -> u
 impl Env {
     /// The Config with `settings`, after setup.
     pub fn with_settings(settings: Settings) -> Self {
+        Self::with_settings_and_backup(settings, BackupVrf::None)
+    }
+
+    /// The Config with `settings` and the draw's `backup`, after setup.
+    pub fn with_settings_and_backup(settings: Settings, backup: BackupVrf) -> Self {
         let mut env = Self::bare();
         env.init_config(settings).expect("initialize_config");
+        env.set_backup_vrf(backup).expect("set_backup_vrf");
         env.register_game();
         env.list_game(LISTED_FOR_EVER);
         env.open_tournament(1).expect("open Tournament 1");
@@ -131,47 +212,55 @@ impl Env {
         self.send(&[i], by, &[])
     }
 
-    pub fn request_draw_ix(&self, n: u64, payer: APk) -> Instruction {
+    pub fn request_draw_ix(&self, n: u64) -> Instruction {
         ix(
             accounts::RequestDraw {
-                payer,
                 config: config_pda(),
                 tournament: tournament_pda(n),
                 previous: (n > 1).then(|| tournament_pda(n - 1)),
                 pool: pool_pda(n),
                 rollover: rollover(),
                 authority: authority_pda(),
-                oracle_queue: vrf_queue(),
                 token_program: TOKEN_PROGRAM_ID,
-                program_identity: pda(&[vrf::IDENTITY]),
-                vrf_program: vrf_program(),
-                slot_hashes: a(solana_sdk::sysvar::slot_hashes::ID),
-                system_program: anchor_lang::system_program::ID,
             },
             instruction::RequestDraw { n },
             vec![],
         )
     }
 
+    /// Freezes the prize money and starts the draw's clock.
     pub fn request_draw(&mut self, n: u64) -> Result<(), FailedTransactionMetadata> {
-        let i = self.request_draw_ix(n, a(self.admin.pubkey()));
+        let i = self.request_draw_ix(n);
         self.send_admin(&[i])
     }
 
-    pub fn retry_draw(&mut self, n: u64) -> Result<(), FailedTransactionMetadata> {
-        let i = ix(
-            accounts::RetryDraw {
+    pub fn ask_magicblock_ix(
+        &self,
+        n: u64,
+        latest_orao: Option<APk>,
+        max_lamports: u64,
+    ) -> Instruction {
+        ix(
+            accounts::AskMagicblock {
                 payer: a(self.admin.pubkey()),
                 tournament: tournament_pda(n),
                 oracle_queue: vrf_queue(),
+                latest_orao,
                 program_identity: pda(&[vrf::IDENTITY]),
                 vrf_program: vrf_program(),
                 slot_hashes: a(solana_sdk::sysvar::slot_hashes::ID),
                 system_program: anchor_lang::system_program::ID,
             },
-            instruction::RetryDraw { n },
+            instruction::AskMagicblock { n, max_lamports },
             vec![],
-        );
+        )
+    }
+
+    /// Asks MagicBlock in the current window (passing the latest ORAO candidate if there is one).
+    pub fn ask_magicblock(&mut self, n: u64) -> Result<(), FailedTransactionMetadata> {
+        let t = self.tournament(n);
+        let latest = (t.req_asked == AskedFrom::Orao).then_some(t.orao_request);
+        let i = self.ask_magicblock_ix(n, latest, MAX_ASK_LAMPORTS);
         self.send_admin(&[i])
     }
 
@@ -216,20 +305,137 @@ impl Env {
         Ok(())
     }
 
-    /// The oracle answers the outstanding request with `randomness`.
+    /// MagicBlock answers the latest request with `randomness`.
     pub fn callback(
         &mut self,
         n: u64,
         randomness: [u8; 32],
     ) -> Result<(), FailedTransactionMetadata> {
-        let nonce = self.tournament(n).req_nonce;
+        let nonce = self.tournament(n).req_window;
         self.callback_as(n, nonce, randomness, vrf_identity())
     }
 
-    /// Requests the draw and answers it with `randomness`.
+    /// Requests the draw, asks MagicBlock and answers with `randomness`.
     pub fn draw(&mut self, n: u64, randomness: [u8; 32]) {
         self.request_draw(n).expect("request_draw");
+        self.ask_magicblock(n).expect("ask_magicblock");
         self.callback(n, randomness).expect("callback");
+    }
+
+    /// The admin sets the backup for Tournaments opened from now on.
+    pub fn set_backup_vrf(&mut self, backup: BackupVrf) -> Result<(), FailedTransactionMetadata> {
+        let i = ix(
+            accounts::SetAdmin {
+                admin: a(self.admin.pubkey()),
+                config: config_pda(),
+            },
+            instruction::SetBackupVrf { backup },
+            vec![],
+        );
+        self.send_admin(&[i])
+    }
+
+    pub fn commit_orao_ix(&self, n: u64, latest_orao: Option<APk>) -> Instruction {
+        ix(
+            accounts::CommitOrao {
+                tournament: tournament_pda(n),
+                slot_hashes: a(solana_sdk::sysvar::slot_hashes::ID),
+                latest_orao,
+            },
+            instruction::CommitOrao { n },
+            vec![],
+        )
+    }
+
+    /// Commits the ORAO window's seed (passing the latest ORAO candidate if there is one).
+    pub fn commit_orao(&mut self, n: u64) -> Result<(), FailedTransactionMetadata> {
+        let t = self.tournament(n);
+        let latest = (t.req_asked == AskedFrom::Orao).then_some(t.orao_request);
+        let i = self.commit_orao_ix(n, latest);
+        self.send_admin(&[i])
+    }
+
+    pub fn ask_orao_ix(
+        &self,
+        n: u64,
+        request: APk,
+        treasury: APk,
+        max_lamports: u64,
+    ) -> Instruction {
+        ix(
+            accounts::AskOrao {
+                payer: a(self.admin.pubkey()),
+                tournament: tournament_pda(n),
+                network_state: orao_network_state(),
+                treasury,
+                request,
+                orao_program: orao_program(),
+                system_program: anchor_lang::system_program::ID,
+            },
+            instruction::AskOrao { n, max_lamports },
+            vec![],
+        )
+    }
+
+    /// Creates ORAO's request for the latest candidate.
+    pub fn ask_orao(&mut self, n: u64) -> Result<(), FailedTransactionMetadata> {
+        let request = self.tournament(n).orao_request;
+        let i = self.ask_orao_ix(n, request, orao_treasury(), MAX_ASK_LAMPORTS);
+        self.send_admin(&[i])
+    }
+
+    /// Anyone draws with ORAO's answer in `request`.
+    pub fn draw_from_orao_with(
+        &mut self,
+        n: u64,
+        request: APk,
+    ) -> Result<(), FailedTransactionMetadata> {
+        let i = ix(
+            accounts::DrawFromOrao {
+                tournament: tournament_pda(n),
+                request,
+            },
+            instruction::DrawFromOrao { n },
+            vec![],
+        );
+        self.send_admin(&[i])
+    }
+
+    pub fn draw_from_orao(&mut self, n: u64) -> Result<(), FailedTransactionMetadata> {
+        let request = self.tournament(n).orao_request;
+        self.draw_from_orao_with(n, request)
+    }
+
+    /// ORAO's three signers answer the latest candidate with `answer` (written as ORAO would).
+    pub fn orao_answers(&mut self, n: u64, answer: [u8; 64]) {
+        let t = self.tournament(n);
+        self.put_orao_request(t.orao_request, orao_fulfilled(t.orao_seed, answer));
+    }
+
+    /// ORAO's request for the latest candidate exists but is still waiting for signatures.
+    pub fn orao_pending(&mut self, n: u64) {
+        let t = self.tournament(n);
+        self.put_orao_request(t.orao_request, orao_pending_data(t.orao_seed));
+    }
+
+    pub fn put_orao_request(&mut self, at: APk, data: Vec<u8>) {
+        self.put_owned(at, data, orao_program());
+    }
+
+    pub fn put_owned(&mut self, at: APk, data: Vec<u8>, owner: APk) {
+        let lamports = self.svm.minimum_balance_for_rent_exemption(data.len());
+        self.svm
+            .set_account(
+                s(at),
+                Account {
+                    lamports,
+                    data,
+                    owner: s(owner),
+                    executable: false,
+                    rent_epoch: 0,
+                },
+            )
+            .expect("set account");
     }
 
     /// The point prize number `number` landed on.

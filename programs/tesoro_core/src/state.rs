@@ -118,10 +118,34 @@ pub struct Config {
     pub kyc_authority: Pubkey,
     /// The highest Tournament number opened (zero: none yet).
     pub latest_tournament: u64,
+    /// The draw's backup randomness for Tournaments opened from now on (ticket 08).
+    pub backup_vrf: BackupVrf,
 }
 
 impl Config {
-    pub const SPACE: usize = DISC + 1 + 32 + 2 + 5 * 32 + 1 + Settings::SPACE + 32 + 8;
+    pub const SPACE: usize = DISC + 1 + 32 + 2 + 5 * 32 + 1 + Settings::SPACE + 32 + 8 + 1;
+}
+
+/// The draw's backup randomness provider. What each value means (program, layouts, windows) is
+/// fixed under [`RULES_VERSION`]: a different meaning is a new value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, AnchorSerialize, AnchorDeserialize)]
+pub enum BackupVrf {
+    /// MagicBlock VRF alone.
+    #[default]
+    None,
+    /// ORAO VRF classic after MagicBlock's first hour (`crate::orao`).
+    Orao,
+}
+
+/// Who the latest draw request went to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, AnchorSerialize, AnchorDeserialize)]
+pub enum AskedFrom {
+    /// No request yet.
+    #[default]
+    Nobody,
+    MagicBlock,
+    /// ORAO: the candidate is `orao_request` for `orao_seed`.
+    Orao,
 }
 
 /// The Invite gate: while `required`, `create_account` needs `key` as an extra signer.
@@ -468,10 +492,19 @@ pub struct Tournament {
     /// The prize money the draw froze (Pool and Rollover under the Payout cap).
     pub frozen: u64,
     pub plan: PlanData,
-    /// The one outstanding VRF request: its nonce, when it was made, and whether it is open.
-    pub req_nonce: u64,
-    pub req_at: i64,
+    /// The backup snapshotted when the Tournament opened.
+    pub backup_vrf: BackupVrf,
+    /// When the draw froze: the answer windows count from here (`tournament_rules::draw`).
+    pub draw_from: i64,
+    /// The latest request: who it went to, its window (MagicBlock's nonce), the unix time its
+    /// window ends (a MagicBlock answer counts only before it), and whether it is unanswered.
+    pub req_asked: AskedFrom,
+    pub req_window: u64,
+    pub req_end: i64,
     pub req_pending: bool,
+    /// The latest ORAO candidate: its seed and ORAO's request account for it.
+    pub orao_seed: [u8; 32],
+    pub orao_request: Pubkey,
     pub randomness: [u8; 32],
     pub drawn_at: i64,
     /// Big prizes resolve in order: the next one to resolve.
@@ -502,9 +535,14 @@ impl Tournament {
         + 8
         + 8
         + PlanData::SPACE
+        + 1
+        + 8
+        + 1
         + 8
         + 8
         + 1
+        + 32
+        + 32
         + 32
         + 8
         + 1
@@ -782,7 +820,14 @@ pub struct DrawRequested {
     pub n: u64,
     pub frozen: u64,
     pub promised: u64,
-    pub nonce: Option<u64>,
+}
+
+/// The draw's request for `window` went to `provider` (ORAO: `orao_request` is its account).
+#[event]
+pub struct DrawAsked {
+    pub n: u64,
+    pub window: u64,
+    pub provider: AskedFrom,
 }
 
 #[event]
