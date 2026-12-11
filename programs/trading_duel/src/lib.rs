@@ -198,6 +198,34 @@ fn kit<T>(r: core::result::Result<T, KitError>) -> Result<T> {
     r.map_err(|e| error!(DuelError::from(e)))
 }
 
+/// The result `finalize` settles from, read from the committed table. Kept out of `finalize` so
+/// the table's copy does not share its stack frame with the core CPI accounts.
+#[inline(never)]
+fn committed_outcome(table: &AccountInfo, assignment: &Assignment, now: i64) -> Result<u8> {
+    let table: Table = kit(read_table(
+        table,
+        &table_address(assignment.generation, assignment.index),
+        &ID,
+    ))?;
+    require!(
+        table.generation == assignment.generation && table.index == assignment.index,
+        DuelError::BadTable
+    );
+    Ok(
+        match table.ring.find(&assignment.tesoro_match, assignment.epoch) {
+            Some((_, slot)) if slot.state == SLOT_DONE => slot.outcome,
+            Some(_) => return err!(DuelError::MatchNotOver),
+            None => {
+                // The slot is freed only after tesoro_core froze the Match, so an absent slot is
+                // proof of "never ran" only once the table is past that epoch.
+                require!(table.epoch > assignment.epoch, DuelError::NoResult);
+                require!(now > assignment.start_deadline, DuelError::NotTimedOut);
+                OUTCOME_DRAW
+            }
+        },
+    )
+}
+
 /// The asset a Match plays on: carried explicitly in the tesoro_core Match record (`meta.asset`).
 /// Only 0 (SOL), 1 (ETH) and 2 (HYPE) are valid.
 pub fn check_asset(asset: u8) -> Result<u8> {
@@ -648,27 +676,7 @@ pub mod trading_duel {
     /// win, the Tournaments, the winner's TXP record and its shard.
     pub fn finalize<'info>(ctx: Context<'_, '_, 'info, 'info, Finalize<'info>>) -> Result<()> {
         let now = Clock::get()?.unix_timestamp;
-        let assignment = &ctx.accounts.assignment;
-        let table: Table = kit(read_table(
-            &ctx.accounts.table,
-            &table_address(assignment.generation, assignment.index),
-            &ID,
-        ))?;
-        require!(
-            table.generation == assignment.generation && table.index == assignment.index,
-            DuelError::BadTable
-        );
-        let outcome = match table.ring.find(&assignment.tesoro_match, assignment.epoch) {
-            Some((_, slot)) if slot.state == SLOT_DONE => slot.outcome,
-            Some(_) => return err!(DuelError::MatchNotOver),
-            None => {
-                // The slot is freed only after tesoro_core froze the Match, so an absent slot is
-                // proof of "never ran" only once the table is past that epoch.
-                require!(table.epoch > assignment.epoch, DuelError::NoResult);
-                require!(now > assignment.start_deadline, DuelError::NotTimedOut);
-                OUTCOME_DRAW
-            }
-        };
+        let outcome = committed_outcome(&ctx.accounts.table, &ctx.accounts.assignment, now)?;
 
         let bump = [ctx.bumps.authority];
         let signer_seeds: &[&[&[u8]]] = &[&[AUTHORITY_SEED, &bump]];

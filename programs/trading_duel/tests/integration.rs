@@ -20,7 +20,6 @@ use solana_sdk::signer::Signer;
 use solana_sdk::transaction::Transaction;
 use std::collections::HashMap;
 use tesoro_core::ledger::lifecycle::Stage;
-use tesoro_core::ledger::SourceChain;
 use tesoro_core::state::*;
 use trading_duel::{Assignment, Book, Table};
 
@@ -32,6 +31,15 @@ mod seat_keys;
 
 const SOL: u64 = 1_000_000_000;
 const T0: i64 = 1_000_000;
+/// The entry of every Match here: one Gema.
+const ENTRY: u64 = flow::ONE_GEMA;
+/// Gemas Alice and Bob each buy at setup.
+const START_GEMAS: u64 = 100 * flow::ONE_GEMA;
+
+/// TXP `p` holds in Tournament 1 (a public win of one Gema gives 100).
+fn txp_of(env: &Env, p: &Person) -> u64 {
+    flow::txp(&env.svm, 1, p.account)
+}
 
 fn a(p: Pk) -> APk {
     APk::new_from_array(p.to_bytes())
@@ -45,7 +53,7 @@ fn tpda(seeds: &[&[u8]]) -> APk {
 
 /// The Game's record in tesoro_core, and the loader accounts `open_match` reads its deploy slot from.
 fn game_record_pda() -> APk {
-    APk::find_program_address(&[GAME_SEED, trading_duel::ID.as_ref()], &tesoro_core::ID).0
+    flow::game_record(trading_duel::ID)
 }
 fn program_data_pda() -> APk {
     APk::find_program_address(
@@ -88,7 +96,7 @@ fn control_program(svm: &mut LiteSVM, program: APk, key: APk) -> [u8; 32] {
 }
 fn pair_pda(opener: APk, joiner: APk) -> APk {
     APk::find_program_address(
-        &[PAIR_SEED, opener.as_ref(), joiner.as_ref()],
+        &[V2, PAIR_SEED, opener.as_ref(), joiner.as_ref()],
         &tesoro_core::ID,
     )
     .0
@@ -97,7 +105,7 @@ fn dpda(seeds: &[&[u8]]) -> APk {
     APk::find_program_address(seeds, &trading_duel::ID).0
 }
 fn account_pda(auth: APk) -> APk {
-    tpda(&[ACCOUNT_SEED, auth.as_ref()])
+    flow::account_of(auth)
 }
 fn authority_pda() -> APk {
     dpda(&[trading_duel::AUTHORITY_SEED])
@@ -164,12 +172,8 @@ struct Env {
     svm: LiteSVM,
     admin: Keypair,
     oracle: Keypair,
-    platform: Person,
-    studio: Person,
     alice: Person,
     bob: Person,
-    a_source: APk,
-    b_source: APk,
     /// The Game's upgrade authority (names the operator).
     ctl: Keypair,
     /// The Game's operator: creates tables, assigns Matches.
@@ -183,10 +187,10 @@ struct Env {
     table: APk,
     /// What base last saw of each table (the committed bytes), by table address.
     committed: HashMap<APk, Vec<u8>>,
-    /// Pot nonces already used by Alice and Bob.
-    nonce: u64,
     now: i64,
     last_cu: u64,
+    /// Serialized size of the last transaction sent.
+    last_size: usize,
     /// The logs of the latest transaction, sent or refused.
     last_logs: Vec<String>,
 }
@@ -207,6 +211,7 @@ impl Env {
             &signers,
             self.svm.latest_blockhash(),
         );
+        self.last_size = tx.message.serialize().len() + 1 + 64 * tx.signatures.len();
         match self.svm.send_transaction(tx) {
             Ok(meta) => {
                 self.last_cu = meta.compute_units_consumed;
@@ -227,25 +232,7 @@ impl Env {
             .airdrop(&kp.pubkey(), 1_000 * SOL)
             .expect("airdrop");
         let key = a(kp.pubkey());
-        let account = account_pda(key);
-        let create = ix(
-            tesoro_core::ID,
-            tesoro_core::accounts::CreateAccount {
-                authority: key,
-                account,
-                basket: tesoro_core::storage::basket_address(&account).0,
-                spill: tesoro_core::storage::spill_address(&account).0,
-                invite_gate: tesoro_core::state::invite_gate_pda(),
-                system_program: anchor_lang::system_program::ID,
-                payer: key,
-                sponsor: None,
-            },
-            tesoro_core::instruction::CreateAccount {
-                evm_address: [0; 20],
-            },
-            vec![],
-        );
-        self.send(&[create], &kp, &[]).expect("create account");
+        let account = flow::create_account(&mut self.svm, &kp);
         Person { kp, key, account }
     }
 
@@ -255,68 +242,6 @@ impl Env {
             unix_timestamp: t,
             ..Clock::default()
         });
-    }
-
-    /// Position + Advance: 75_000 Gemas of the staker's own Source.
-    fn stake(&mut self, p: &Person, id: u8) -> APk {
-        let position = tpda(&[POSITION_SEED, &[0], &[id; 32]]);
-        let asset = APk::new_unique();
-        let open = ix(
-            tesoro_core::ID,
-            tesoro_core::accounts::OpenPosition {
-                oracle: a(self.oracle.pubkey()),
-                config: tpda(&[CONFIG_SEED]),
-                owner_account: p.account,
-                position,
-                system_program: anchor_lang::system_program::ID,
-            },
-            tesoro_core::instruction::OpenPosition {
-                source_chain: SourceChain::Solana,
-                position_id: [id; 32],
-                source_asset: asset,
-                decimals: 9,
-                principal: 100 * SOL,
-                rate_bps: 1_000,
-            },
-            vec![],
-        );
-        let oracle = self.oracle.insecure_clone();
-        self.send(&[open], &oracle, &[]).expect("open position");
-        let source = tpda(&[SOURCE_SEED, position.as_ref(), &0u32.to_le_bytes()]);
-        let advance = ix(
-            tesoro_core::ID,
-            tesoro_core::accounts::TakeAdvance {
-                oracle: a(self.oracle.pubkey()),
-                owner_authority: p.key,
-                config: tpda(&[CONFIG_SEED]),
-                treasury: tesoro_core_treasury(),
-                owner_account: p.account,
-                protections: tpda(&[PROTECTIONS_SEED, p.account.as_ref()]),
-                position,
-                source,
-                book: tesoro_core::storage::book_address(&source).0,
-                basket: tesoro_core::storage::basket_address(&p.account).0,
-                spill: tesoro_core::storage::spill_address(&p.account).0,
-                economy: tpda(&[ECONOMY_SEED]),
-                system_program: anchor_lang::system_program::ID,
-            },
-            tesoro_core::instruction::TakeAdvance {
-                horizon_months: 6,
-                price_micro_usd: 150_000_000,
-                min_gemas: 1,
-            },
-            vec![AccountMeta::new_readonly(
-                s(APk::find_program_address(
-                    &[tesoro_core::state::ONCHAIN_PRICE_SEED, asset.as_ref()],
-                    &tesoro_core::ID,
-                )
-                .0),
-                false,
-            )],
-        );
-        put_core_treasury(&mut self.svm);
-        self.send(&[advance], &oracle, &[&p.kp]).expect("advance");
-        source
     }
 
     fn load<T: AccountDeserialize>(&self, k: APk) -> T {
@@ -412,12 +337,8 @@ impl Env {
             svm,
             admin: Keypair::new(),
             oracle: Keypair::new(),
-            platform: placeholder(Keypair::new()),
-            studio: placeholder(Keypair::new()),
             alice: placeholder(Keypair::new()),
             bob: placeholder(Keypair::new()),
-            a_source: APk::default(),
-            b_source: APk::default(),
             ctl: Keypair::new(),
             operator: Keypair::new(),
             asset: 0,
@@ -425,34 +346,17 @@ impl Env {
             mref: None,
             table: table_addr(0, 0),
             committed: HashMap::new(),
-            nonce: 10,
             now: T0,
             last_cu: 0,
+            last_size: 0,
             last_logs: Vec::new(),
         };
         for k in [&env.admin, &env.oracle, &env.ctl, &env.operator] {
             env.svm.airdrop(&k.pubkey(), 1_000 * SOL).expect("airdrop");
         }
         env.set_time(T0);
-        env.platform = env.person();
-        env.studio = env.person();
-        let init = ix(
-            tesoro_core::ID,
-            tesoro_core::accounts::InitializeConfig {
-                admin: a(env.admin.pubkey()),
-                config: tpda(&[CONFIG_SEED]),
-                platform_recipient: env.platform.account,
-                system_program: anchor_lang::system_program::ID,
-            },
-            tesoro_core::instruction::InitializeConfig {
-                oracle_authority: a(env.oracle.pubkey()),
-                platform_bps: 200,
-            },
-            vec![],
-        );
         let admin = env.admin.insecure_clone();
-        env.send(&[init], &admin, &[]).expect("init config");
-        flow::set_economy(&mut env.svm, &admin);
+        flow::init_core(&mut env.svm, &admin);
         // The Game authority is the trading_duel PDA, not a keypair.
         let ctl = env.ctl_kp();
         let hash = control_program(&mut env.svm, trading_duel::ID, a(ctl.pubkey()));
@@ -461,16 +365,13 @@ impl Env {
             tesoro_core::accounts::RegisterGame {
                 payer: a(admin.pubkey()),
                 control: a(ctl.pubkey()),
-                config: tpda(&[CONFIG_SEED]),
                 game_program: trading_duel::ID,
                 program_data: program_data_pda(),
-                studio_recipient: env.studio.account,
                 game_record: game_record_pda(),
                 system_program: anchor_lang::system_program::ID,
             },
             tesoro_core::instruction::RegisterGame {
                 settle_authority: authority_pda(),
-                studio_bps: 300,
             },
             vec![],
         );
@@ -480,7 +381,7 @@ impl Env {
             tesoro_core::ID,
             tesoro_core::accounts::ListGame {
                 admin: a(admin.pubkey()),
-                config: tpda(&[CONFIG_SEED]),
+                config: tpda(&[V2, CONFIG_SEED]),
                 game_record: game_record_pda(),
                 game_program: trading_duel::ID,
                 program_data: program_data_pda(),
@@ -497,8 +398,8 @@ impl Env {
         env.alice = env.person();
         env.bob = env.person();
         let (alice, bob) = (dup(&env.alice), dup(&env.bob));
-        env.a_source = env.stake(&alice, 1);
-        env.b_source = env.stake(&bob, 2);
+        flow::buy_gemas(&mut env.svm, &alice.kp, START_GEMAS);
+        flow::buy_gemas(&mut env.svm, &bob.kp, START_GEMAS);
 
         env.set_config(a(env.operator.pubkey()), 0, 4)
             .expect("set config");
@@ -619,20 +520,22 @@ impl Env {
     }
 
     fn open_and_join(&mut self, entry: u64) {
+        self.open_and_join_as(entry, false);
+    }
+
+    /// Opens and joins a public Match, or a private one (a Challenge) when `private`.
+    fn open_and_join_as(&mut self, entry: u64, private: bool) {
         let (alice, bob) = (dup(&self.alice), dup(&self.bob));
-        let n = self.nonce;
-        self.nonce += 2;
         let m = flow::open_match(
             &mut self.svm,
             &alice.kp,
             trading_duel::ID,
             entry,
-            n,
-            false,
+            private,
             self.asset,
         )
         .expect("open match");
-        flow::join_match(&mut self.svm, &bob.kp, &m, trading_duel::ID, n + 1).expect("join match");
+        flow::join_match(&mut self.svm, &bob.kp, &m, trading_duel::ID).expect("join match");
         self.tmatch = m.key;
         self.mref = Some(m);
     }
@@ -640,7 +543,7 @@ impl Env {
     /// Opens and joins a Match for the same Players and assigns it to `index` at the table's
     /// current epoch.
     fn next_match_on(&mut self, index: u16) {
-        self.open_and_join(1_000);
+        self.open_and_join(ENTRY);
         let epoch = self.table_at(table_addr(0, index)).epoch;
         self.assign(0, index, epoch).expect("assign");
     }
@@ -651,10 +554,11 @@ impl Env {
         self.table = table;
     }
 
-    fn run_settlement(&mut self) {
-        let m = self.mref.expect("a Match");
-        let caller = self.oracle.insecure_clone();
-        flow::run_chunks(&mut self.svm, &caller, &m);
+    /// What tesoro_core needs to close the Match under test, forwarded by the Game.
+    fn close_remaining(&self) -> Vec<AccountMeta> {
+        self.mref
+            .filter(|m| m.key == self.tmatch)
+            .map_or_else(Vec::new, |m| flow::close_remaining(&self.svm, &m))
     }
 
     /// Runs `f` with base's view of the table: the committed bytes, owned by the delegation
@@ -690,18 +594,18 @@ impl Env {
                 assignment: assign_addr(self.tmatch),
                 table: self.table,
                 tesoro_match: self.tmatch,
-                config: tpda(&[CONFIG_SEED]),
+                config: tpda(&[V2, CONFIG_SEED]),
                 game_record: game_record_pda(),
                 authority: authority_pda(),
                 game_program: trading_duel::ID,
                 program_data: program_data_pda(),
-                receipt: tpda(&[b"settled", self.tmatch.as_ref()]),
+                receipt: tpda(&[V2, RECEIPT_SEED, self.tmatch.as_ref()]),
                 system_program: anchor_lang::system_program::ID,
                 event_authority: tpda(&[b"__event_authority"]),
                 tesoro_program: tesoro_core::ID,
             },
             trading_duel::instruction::Finalize {},
-            vec![],
+            self.close_remaining(),
         )
     }
 
@@ -715,9 +619,7 @@ impl Env {
 
     /// Starts the settlement or refund and runs its chunks.
     fn finalize(&mut self) -> Result<(), Failed> {
-        self.finalize_start()?;
-        self.run_settlement();
-        Ok(())
+        self.finalize_start()
     }
 
     // --- rollup instructions ---------------------------------------------------------------
@@ -765,7 +667,7 @@ impl Env {
         let mut ixn = self.begin_ix();
         for m in matches {
             ixn.accounts.push(AccountMeta {
-                pubkey: s(tpda(&[b"settled", m.as_ref()])),
+                pubkey: s(tpda(&[V2, RECEIPT_SEED, m.as_ref()])),
                 is_signer: false,
                 is_writable: false,
             });
@@ -927,7 +829,7 @@ impl Env {
         trading_duel::accounts::Release {
             caller: a(self.oracle.pubkey()),
             table: self.table,
-            receipt: tpda(&[b"settled", m.as_ref()]),
+            receipt: tpda(&[V2, RECEIPT_SEED, m.as_ref()]),
             match_state: m,
         }
     }
@@ -1287,7 +1189,7 @@ fn the_asset_is_the_one_the_match_was_opened_with_and_three_is_refused() {
     }
     let mut env = Env::new();
     env.asset = 3;
-    env.open_and_join(1_000);
+    env.open_and_join(ENTRY);
     let err = env.assign(0, 0, 0).unwrap_err();
     assert_eq!(
         custom_code(&err),
@@ -1299,7 +1201,7 @@ fn the_asset_is_the_one_the_match_was_opened_with_and_three_is_refused() {
 fn only_the_operator_assigns_once_and_only_to_a_real_table_slot() {
     use trading_duel::DuelError::*;
     let mut env = Env::new();
-    env.open_and_join(1_000);
+    env.open_and_join(ENTRY);
     let stranger = env.alice.kp.insecure_clone();
     let ixn = env.assign_ix(env.tmatch, 0, 0, 0, env.alice.key);
     let err = env.send(&[ixn], &stranger, &[]).unwrap_err();
@@ -1326,16 +1228,8 @@ fn only_the_operator_assigns_once_and_only_to_a_real_table_slot() {
 fn an_open_match_nobody_joined_cannot_be_assigned() {
     let mut env = Env::new();
     let alice = dup(&env.alice);
-    let m = flow::open_match(
-        &mut env.svm,
-        &alice.kp,
-        trading_duel::ID,
-        1_000,
-        5,
-        false,
-        0,
-    )
-    .expect("open");
+    let m =
+        flow::open_match(&mut env.svm, &alice.kp, trading_duel::ID, ENTRY, false, 0).expect("open");
     env.tmatch = m.key;
     let err = env.assign(0, 0, 0).unwrap_err();
     assert_eq!(
@@ -1372,7 +1266,7 @@ fn begin_refuses_a_wrong_table_epoch_or_late_start_and_a_frozen_match() {
     assert_eq!(custom_code(&env.begin().unwrap_err()), dcode(NotAssigned));
     // a future epoch
     let mut env = Env::new();
-    env.open_and_join(1_000);
+    env.open_and_join(ENTRY);
     env.assign(0, 0, 5).expect("assign epoch 5");
     assert_eq!(custom_code(&env.begin().unwrap_err()), dcode(NotAssigned));
     // after the start deadline
@@ -1404,18 +1298,15 @@ fn core_refund(env: &mut Env) -> Result<(), Failed> {
             game_program: trading_duel::ID,
             program_data: program_data_pda(),
             match_state: env.tmatch,
-            receipt: tpda(&[b"settled", env.tmatch.as_ref()]),
-            opener_protections: None,
+            receipt: tpda(&[V2, RECEIPT_SEED, env.tmatch.as_ref()]),
             system_program: anchor_lang::system_program::ID,
             event_authority: tpda(&[b"__event_authority"]),
             program: tesoro_core::ID,
         },
         tesoro_core::instruction::RefundMatch {},
-        vec![],
+        env.close_remaining(),
     );
-    env.send(&[ixn], &caller, &[])?;
-    env.run_settlement();
-    Ok(())
+    env.send(&[ixn], &caller, &[])
 }
 
 #[test]
@@ -1511,9 +1402,35 @@ fn a_late_check_in_is_refused_and_the_player_who_came_wins_when_the_other_never_
     env.finalize().expect("settle from the ring");
     assert_eq!(
         (env.gemas(&env.alice), env.gemas(&env.bob)),
-        (before.0 + 1_900, before.1),
-        "a normal win: the pot less the normal Fees"
+        before,
+        "a public win burns both entries"
     );
+    assert_eq!((txp_of(&env, &env.alice), txp_of(&env, &env.bob)), (100, 0));
+}
+
+#[test]
+fn a_private_win_credits_the_winner_both_entries_and_gives_no_txp() {
+    let mut env = Env::new();
+    env.open_and_join_as(ENTRY, true);
+    let epoch = env.table_at(table_addr(0, 0)).epoch;
+    env.assign(0, 0, epoch).expect("assign");
+    env.begin().unwrap();
+    env.open_seats_standin();
+    env.price(100.0);
+    env.check_in(0).unwrap();
+    env.set_time(env.table().start_deadline + 1);
+    let ixn = env.expire_ix();
+    env.rollup(ixn).expect("expire");
+    env.commit_standin();
+    let before = (env.gemas(&env.alice), env.gemas(&env.bob));
+    env.finalize().expect("settle");
+    assert_eq!(
+        (env.gemas(&env.alice), env.gemas(&env.bob)),
+        (before.0 + 2 * ENTRY, before.1),
+        "a private win credits the winner both entries"
+    );
+    assert_eq!((txp_of(&env, &env.alice), txp_of(&env, &env.bob)), (0, 0));
+    assert_eq!(env.tesoro_status(), Stage::Closed);
 }
 
 #[test]
@@ -1533,7 +1450,8 @@ fn the_second_seat_wins_when_only_it_checked_in_and_nobody_checking_in_is_a_no_s
     env.commit_standin();
     let before = env.gemas(&env.bob);
     env.finalize().expect("settle");
-    assert_eq!(env.gemas(&env.bob), before + 1_900);
+    assert_eq!(env.gemas(&env.bob), before);
+    assert_eq!((txp_of(&env, &env.alice), txp_of(&env, &env.bob)), (0, 100));
 
     let mut env = ready();
     env.begin().unwrap();
@@ -1548,15 +1466,12 @@ fn the_second_seat_wins_when_only_it_checked_in_and_nobody_checking_in_is_a_no_s
     env.commit_standin();
     let before = (env.gemas(&env.alice), env.gemas(&env.bob));
     env.finalize().expect("no-show settlement");
-    let (ga, gb) = (
-        env.gemas(&env.alice) - before.0,
-        env.gemas(&env.bob) - before.1,
+    assert_eq!(
+        (env.gemas(&env.alice), env.gemas(&env.bob)),
+        (before.0 + ENTRY, before.1 + ENTRY),
+        "a no-show gives both entries back"
     );
-    assert_eq!(ga, gb);
-    assert!(
-        ga < 1_000 && ga > 900,
-        "each loses the Platform Fee only, got {ga}"
-    );
+    assert_eq!((txp_of(&env, &env.alice), txp_of(&env, &env.bob)), (0, 0));
 }
 
 // --- Picks, ticks, scoring (the grid rules are unchanged) ------------------------------------
@@ -1804,16 +1719,11 @@ fn the_higher_score_wins_the_result_goes_into_the_ring_and_finalize_pays_the_win
     env.commit_standin();
     let before = (env.gemas(&env.alice), env.gemas(&env.bob));
     env.finalize_start().expect("settle");
-    let finalize_cu = env.last_cu;
-    env.run_settlement();
-    assert_eq!(
-        env.gemas(&env.alice),
-        before.0 + 1_900,
-        "pot of 2000 less 5% fees"
-    );
-    assert_eq!(env.gemas(&env.bob), before.1);
+    let (finalize_cu, finalize_size) = (env.last_cu, env.last_size);
+    assert_eq!((env.gemas(&env.alice), env.gemas(&env.bob)), before);
+    assert_eq!((txp_of(&env, &env.alice), txp_of(&env, &env.bob)), (100, 0));
     assert_eq!(env.tesoro_status(), Stage::Closed);
-    println!("CU begin {begin_cu} check_in {check_in_cu} tick {tick_cu} end {end_cu} finalize {finalize_cu}");
+    println!("CU begin {begin_cu} check_in {check_in_cu} tick {tick_cu} end {end_cu}; public finalize creating a TXP record: {finalize_cu} CU, {finalize_size} B");
     // Budgets: every table instruction fits far inside one transaction.
     for (name, cu) in [
         ("begin", begin_cu),
@@ -1825,7 +1735,8 @@ fn the_higher_score_wins_the_result_goes_into_the_ring_and_finalize_pays_the_win
     // `end_match` also closes the Books and commits: the two CPI calls here are stubs, so the real
     // cost is devnet evidence; the app asks for 400,000.
     assert!(end_cu < 200_000, "end used {end_cu} CU");
-    assert!(finalize_cu < 250_000, "finalize used {finalize_cu} CU");
+    assert!(finalize_cu < 200_000, "finalize used {finalize_cu} CU");
+    assert!(finalize_size <= 1_232, "finalize is {finalize_size} B");
 }
 
 #[test]
@@ -1838,7 +1749,8 @@ fn the_second_seat_can_win() {
     env.commit_standin();
     let before = env.gemas(&env.bob);
     env.finalize().expect("settle");
-    assert_eq!(env.gemas(&env.bob), before + 1_900);
+    assert_eq!(env.gemas(&env.bob), before);
+    assert_eq!(txp_of(&env, &env.bob), 100);
 }
 
 #[test]
@@ -1854,12 +1766,12 @@ fn equal_points_draw_and_refund_both_entries() {
     env.finalize().expect("refund");
     assert_eq!(
         (env.gemas(&env.alice), env.gemas(&env.bob)),
-        (before.0 + 1_000, before.1 + 1_000)
+        (before.0 + ENTRY, before.1 + ENTRY)
     );
 }
 
 #[test]
-fn a_match_in_which_nobody_picked_is_a_no_show_that_costs_each_side_the_platform_fee() {
+fn a_match_in_which_nobody_picked_is_a_no_show_that_refunds_both() {
     let mut env = live();
     play_flat(&mut env);
     let t = env.table();
@@ -1871,15 +1783,12 @@ fn a_match_in_which_nobody_picked_is_a_no_show_that_costs_each_side_the_platform
     env.commit_standin();
     let before = (env.gemas(&env.alice), env.gemas(&env.bob));
     env.finalize().expect("no-show settlement");
-    let (ga, gb) = (
-        env.gemas(&env.alice) - before.0,
-        env.gemas(&env.bob) - before.1,
+    assert_eq!(
+        (env.gemas(&env.alice), env.gemas(&env.bob)),
+        (before.0 + ENTRY, before.1 + ENTRY),
+        "a no-show gives both entries back"
     );
-    assert_eq!(ga, gb, "both sides pay the same");
-    assert!(
-        ga < 1_000 && ga > 900,
-        "each loses the Platform Fee only, got {ga}"
-    );
+    assert_eq!((txp_of(&env, &env.alice), txp_of(&env, &env.bob)), (0, 0));
 }
 
 #[test]
@@ -2011,7 +1920,7 @@ fn a_match_that_never_began_is_refunded_only_once_the_table_has_moved_past_its_e
     env.finalize().expect("refund of a Match that never began");
     assert_eq!(
         (env.gemas(&env.alice), env.gemas(&env.bob)),
-        (before.0 + 1_000, before.1 + 1_000)
+        (before.0 + ENTRY, before.1 + ENTRY)
     );
     // Before the start deadline even a proven epoch does not refund.
     let _ = NotTimedOut;
@@ -2048,10 +1957,12 @@ fn a_table_is_reused_and_every_result_waits_in_the_ring_until_it_is_settled() {
     for (m, table) in played {
         env.use_match(m, table);
         let before = env.gemas(&env.alice);
+        let txp_before = txp_of(&env, &env.alice);
         env.finalize().expect("settle from the ring");
+        assert_eq!(env.gemas(&env.alice), before);
         assert_eq!(
-            env.gemas(&env.alice),
-            before + 1_900,
+            txp_of(&env, &env.alice),
+            txp_before + 100,
             "Alice won every Match"
         );
     }
@@ -2067,7 +1978,7 @@ fn a_match_assigned_to_a_past_epoch_never_begins_and_is_refunded_not_paid_from_a
     env.set_time(env.now + trading_duel::RESET_DELAY_SECS);
     env.reset().unwrap();
     // A second Match is assigned to the epoch that already ran (0). The table is at epoch 1.
-    env.open_and_join(1_000);
+    env.open_and_join(ENTRY);
     env.assign(0, 0, 0).unwrap();
     assert_eq!(custom_code(&env.begin().unwrap_err()), dcode(NotAssigned));
     env.commit_standin();
@@ -2078,7 +1989,7 @@ fn a_match_assigned_to_a_past_epoch_never_begins_and_is_refunded_not_paid_from_a
     env.finalize().expect("refund");
     assert_eq!(
         (env.gemas(&env.alice), env.gemas(&env.bob)),
-        (before.0 + 1_000, before.1 + 1_000)
+        (before.0 + ENTRY, before.1 + ENTRY)
     );
 }
 
@@ -2163,7 +2074,7 @@ fn a_slot_whose_match_account_vanished_is_freed_after_fifteen_days_only() {
         trading_duel::accounts::Release {
             caller: a(env.oracle.pubkey()),
             table: env.table,
-            receipt: tpda(&[b"settled", ghost.as_ref()]),
+            receipt: tpda(&[V2, RECEIPT_SEED, ghost.as_ref()]),
             match_state: ghost,
         },
         trading_duel::instruction::ReleaseSlot { index: slot },
@@ -2279,7 +2190,7 @@ fn a_receipt_of_another_match_cannot_void_the_table() {
         trading_duel::accounts::Release {
             caller: a(env.oracle.pubkey()),
             table: table_1,
-            receipt: tpda(&[b"settled", other.key.as_ref()]),
+            receipt: tpda(&[V2, RECEIPT_SEED, other.key.as_ref()]),
             match_state: other.key,
         },
         trading_duel::instruction::VoidTable {},
@@ -2305,7 +2216,7 @@ fn an_assignment_closes_only_after_the_core_receipt_and_returns_its_rent_to_the_
                 caller: a(env.oracle.pubkey()),
                 assignment: assign_addr(env.tmatch),
                 payer: a(env.operator.pubkey()),
-                receipt: tpda(&[b"settled", env.tmatch.as_ref()]),
+                receipt: tpda(&[V2, RECEIPT_SEED, env.tmatch.as_ref()]),
                 match_state: env.tmatch,
             },
             trading_duel::instruction::CloseAssignment {},
@@ -2530,50 +2441,6 @@ fn seats_open_only_for_a_waiting_or_live_table_and_close_only_when_over() {
     assert_eq!(custom_code(&env.rollup(ixn).unwrap_err()), dcode(SeatsOpen));
 }
 
-/// tesoro_core's Treasury with no Yield Fee: these suites size Advances without it (its rate and
-/// Instant Redeem are covered in tesoro_core's own tests).
-fn put_core_treasury(svm: &mut litesvm::LiteSVM) {
-    let (key, bump) = anchor_lang::prelude::Pubkey::find_program_address(
-        &[tesoro_core::state::TREASURY_SEED],
-        &tesoro_core::ID,
-    );
-    let treasury = tesoro_core::state::Treasury {
-        bump,
-        vault_bump: 0,
-        account_bump: 0,
-        yield_fee_bps: 0,
-        instant_fee_bps: 3_500,
-        account: Default::default(),
-        vault: Default::default(),
-        retired_fee_minted: 0,
-        instant_units: 0,
-        funded_shares: 0,
-        withdrawn_units: 0,
-        company: Default::default(),
-    };
-    let mut data = Vec::new();
-    anchor_lang::AccountSerialize::try_serialize(&treasury, &mut data).expect("serialize");
-    svm.set_account(
-        solana_sdk::pubkey::Pubkey::new_from_array(key.to_bytes()),
-        solana_sdk::account::Account {
-            lamports: 1_000_000_000,
-            data,
-            owner: solana_sdk::pubkey::Pubkey::new_from_array(tesoro_core::ID.to_bytes()),
-            executable: false,
-            rent_epoch: 0,
-        },
-    )
-    .expect("treasury");
-}
-
-fn tesoro_core_treasury() -> anchor_lang::prelude::Pubkey {
-    anchor_lang::prelude::Pubkey::find_program_address(
-        &[tesoro_core::state::TREASURY_SEED],
-        &tesoro_core::ID,
-    )
-    .0
-}
-
 // --- A commit that never reaches base ------------------------------------------------------
 
 impl Env {
@@ -2615,7 +2482,8 @@ fn a_lost_commit_is_repeated_after_a_wait_and_then_finalize_pays_the_winner() {
     env.commit_standin();
     let before_gemas = env.gemas(&env.alice);
     env.finalize().expect("settle from the repeated commit");
-    assert_eq!(env.gemas(&env.alice), before_gemas + 1_900);
+    assert_eq!(env.gemas(&env.alice), before_gemas);
+    assert_eq!(txp_of(&env, &env.alice), 100);
 }
 
 #[test]
@@ -2674,22 +2542,20 @@ impl Env {
                 authority: authority_pda(),
                 game_program: trading_duel::ID,
                 program_data: program_data_pda(),
-                receipt: tpda(&[b"settled", self.tmatch.as_ref()]),
+                receipt: tpda(&[V2, RECEIPT_SEED, self.tmatch.as_ref()]),
                 system_program: anchor_lang::system_program::ID,
                 event_authority: tpda(&[b"__event_authority"]),
                 tesoro_program: tesoro_core::ID,
             },
             trading_duel::instruction::RefundUntabled {},
-            vec![],
+            self.close_remaining(),
         )
     }
 
     fn refund_untabled(&mut self) -> Result<(), Failed> {
         let caller = self.oracle.insecure_clone();
         let ixn = self.refund_untabled_ix(a(caller.pubkey()));
-        self.send(&[ixn], &caller, &[])?;
-        self.run_settlement();
-        Ok(())
+        self.send(&[ixn], &caller, &[])
     }
 
     fn skip_ix(&self) -> Instruction {
@@ -2715,7 +2581,7 @@ impl Env {
 fn a_joined_match_with_no_table_refunds_after_the_table_wait_and_not_before() {
     use trading_duel::DuelError::*;
     let mut env = Env::new();
-    env.open_and_join(1_000);
+    env.open_and_join(ENTRY);
     let before = (env.gemas(&env.alice), env.gemas(&env.bob));
     env.set_time(T0 + table_kit::TABLE_WAIT_SECS - 1);
     assert_eq!(
@@ -2728,7 +2594,7 @@ fn a_joined_match_with_no_table_refunds_after_the_table_wait_and_not_before() {
     assert_eq!(env.tesoro_status(), Stage::Closed);
     assert_eq!(
         (env.gemas(&env.alice), env.gemas(&env.bob)),
-        (before.0 + 1_000, before.1 + 1_000)
+        (before.0 + ENTRY, before.1 + ENTRY)
     );
     // No double refund: the Match is no longer Active.
     assert_eq!(
@@ -2760,17 +2626,8 @@ fn a_match_a_table_took_cannot_use_the_untabled_refund() {
     // A Match nobody joined is not a joined Match.
     let mut env = Env::new();
     let alice = dup(&env.alice);
-    let n = env.nonce;
-    let m = flow::open_match(
-        &mut env.svm,
-        &alice.kp,
-        trading_duel::ID,
-        1_000,
-        n,
-        false,
-        0,
-    )
-    .expect("open");
+    let m =
+        flow::open_match(&mut env.svm, &alice.kp, trading_duel::ID, ENTRY, false, 0).expect("open");
     env.tmatch = m.key;
     env.mref = Some(m);
     env.set_time(T0 + 10 * table_kit::TABLE_WAIT_SECS);
@@ -2783,7 +2640,7 @@ fn a_match_a_table_took_cannot_use_the_untabled_refund() {
 #[test]
 fn a_lamport_sent_to_the_assignment_address_does_not_block_the_untabled_refund() {
     let mut env = Env::new();
-    env.open_and_join(1_000);
+    env.open_and_join(ENTRY);
     env.svm
         .set_account(
             s(assign_addr(env.tmatch)),
@@ -2828,7 +2685,7 @@ fn a_match_that_never_began_is_refunded_promptly_by_skipping_its_epoch() {
     env.finalize().expect("refund from the committed Draw");
     assert_eq!(
         (env.gemas(&env.alice), env.gemas(&env.bob)),
-        (before.0 + 1_000, before.1 + 1_000)
+        (before.0 + ENTRY, before.1 + ENTRY)
     );
     // Once per Match, and once settled it cannot be refunded again.
     assert_eq!(custom_code(&env.skip().unwrap_err()), dcode(RingFull));
@@ -2870,7 +2727,7 @@ fn a_skipped_epoch_can_still_start_another_match_assigned_to_it() {
     env.skip().expect("skip the first");
     assert_eq!(env.table().epoch, 0, "the epoch is untouched");
     // The second Assignment's own window closed too in this timeline, so give it a fresh Match.
-    env.open_and_join(1_000);
+    env.open_and_join(ENTRY);
     env.assign(0, 0, 0).expect("assign at the same epoch");
     env.begin()
         .expect("a later Assignment still begins on the skipped epoch");
@@ -3017,7 +2874,7 @@ fn begin_resets_a_finished_table_that_is_wiped_committed_and_thirty_seconds_old(
     let over = env.table().over_at;
     let first = env.tmatch;
     // The next Match is assigned one epoch ahead of the Over table, as ticket 24's keeper does.
-    env.open_and_join(1_000);
+    env.open_and_join(ENTRY);
     env.assign(0, 0, 1).expect("assign epoch 1");
     let second = env.tmatch;
     env.set_time(over + trading_duel::RESET_DELAY_SECS - 1);
@@ -3058,7 +2915,7 @@ fn begin_resets_only_for_an_assignment_exactly_one_epoch_ahead() {
         env.close_seats_standin();
         env.close_seats_standin();
         env.set_time(env.table().over_at + trading_duel::RESET_DELAY_SECS);
-        env.open_and_join(1_000);
+        env.open_and_join(ENTRY);
         env.assign(0, 0, epoch).expect("assign");
         assert_eq!(custom_code(&env.begin().unwrap_err()), dcode(expected));
         assert_eq!(env.table().epoch, 0, "nothing was reset");
@@ -3074,7 +2931,7 @@ fn begin_frees_a_slot_whose_receipt_is_provable_when_the_ring_is_full() {
     env.set_time(T0 + trading_duel::TABLE_WINDOW_SECS + 1);
     core_refund(&mut env).expect("core refund");
     let refunded_at = env.now;
-    env.open_and_join(1_000);
+    env.open_and_join(ENTRY);
     env.assign(0, 0, 0).expect("assign");
     let slot = fill_ring(&mut env, old);
     assert_eq!(custom_code(&env.begin().unwrap_err()), dcode(RingFull));
@@ -3130,7 +2987,7 @@ fn begin_voids_a_table_stuck_on_a_match_core_already_froze() {
         "the commit"
     );
     // the Over table is then reset by the next begin
-    env.open_and_join(1_000);
+    env.open_and_join(ENTRY);
     env.assign(0, 0, 1).expect("assign epoch 1");
     env.set_time(env.now + trading_duel::RESET_DELAY_SECS);
     env.begin().expect("reset, then begin");
@@ -3157,7 +3014,7 @@ fn book_metas(ixn: &Instruction, env: &Env) -> Vec<bool> {
 fn begin_on_a_fresh_table_names_the_absent_books_read_only() {
     let mut env = Env::new();
     env.next_match_on(0);
-    env.open_and_join(1_000);
+    env.open_and_join(ENTRY);
     env.assign(0, 0, 0).expect("assign");
     assert!(!env.table().seats_open);
     let ixn = env.begin_ix();
@@ -3193,7 +3050,7 @@ fn a_void_with_the_present_books_read_only_fails_and_changes_nothing() {
     env.set_time(env.now + trading_duel::RELEASE_DELAY_SECS);
     let mut ixn = env.begin_ix();
     ixn.accounts.push(AccountMeta {
-        pubkey: s(tpda(&[b"settled", stuck.as_ref()])),
+        pubkey: s(tpda(&[V2, RECEIPT_SEED, stuck.as_ref()])),
         is_signer: false,
         is_writable: false,
     });
