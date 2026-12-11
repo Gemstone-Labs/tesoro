@@ -161,7 +161,7 @@ const winCache = new Map<string, Win[]>();
  */
 export function winsFromInner(inner: Parameters<typeof decodeMatchRecords>[0]): Win[] {
   return decodeMatchRecords(inner).flatMap((r) =>
-    r.type === "won" ? [{ player: r.winner, points: r.points, ts: r.ts, matchId: matchKeyOf({ opener: r.opener, n: r.n }), loser: r.loser === ZERO_KEY ? undefined : r.loser }] : [],
+    r.type === "won" ? [{ player: r.winner, points: r.txp, ts: r.ts, matchId: matchKeyOf({ opener: r.opener, n: r.n }), loser: r.loser === ZERO_KEY ? undefined : r.loser }] : [],
   );
 }
 

@@ -1,0 +1,178 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import { Button, GemaMark, Sheet } from "@/components/ui";
+import { useAccount } from "@/lib/account";
+import { backLink } from "@/lib/deposit/back-link";
+import type { DepositIntent } from "@/lib/deposit/bus";
+import type { PayWith } from "@/lib/chain/core/ix";
+import { walletError } from "@/lib/wallet/errors";
+import { buyPlan, fmtPct, fmtUsd6, parseGemaCount, type BuyPlan } from "@/lib/wallet/plan";
+import { buyGemas } from "@/lib/wallet/send";
+import "./wallet.css";
+
+export type BuyStep = "form" | "working" | "done" | "error";
+
+const QUICK = [10, 20, 50];
+
+export interface BuyViewProps {
+  step: BuyStep;
+  gemasText: string;
+  onGemasText: (text: string) => void;
+  payWith: PayWith;
+  onPayWith: (coin: PayWith) => void;
+  /** USDO is offered only to a Player who has some. */
+  hasUsdo: boolean;
+  plan: BuyPlan;
+  error: string | null;
+  /** Whole Gemas just bought (the done step). */
+  bought: bigint;
+  canSign: boolean;
+  back: { href: string; label: string } | null;
+  onSubmit: () => void;
+  onRetry: () => void;
+  onClose: () => void;
+}
+
+const COIN = { usdc: "USDC", usdo: "USDO" } as const;
+
+/** The Buy Gemas sheet's body: the amount, the Purchase Fee, where the money goes, and what the Player gets. */
+export function BuyGemasView(p: BuyViewProps) {
+  const { plan } = p;
+  if (p.step === "working") {
+    return (
+      <div className="pw-done" role="status">
+        <GemaMark size={48} glint />
+        <p>Buying your Gemas…</p>
+        <p className="pw-fine">Keep this open until it finishes.</p>
+      </div>
+    );
+  }
+  if (p.step === "done") {
+    return (
+      <div className="pw-done">
+        <GemaMark size={48} glint />
+        <b>+{p.bought.toString()} {p.bought === 1n ? "Gema" : "Gemas"}</b>
+        <p>Your Gemas are ready to play.</p>
+        {p.back ? <Button variant="money" block href={p.back.href} onClick={p.onClose}>{p.back.label}</Button> : null}
+        <Button block variant={p.back ? "neutral" : "money"} onClick={p.onClose}>Done</Button>
+      </div>
+    );
+  }
+  if (p.step === "error") {
+    return (
+      <div className="pw-sheet">
+        <p className="pw-problem" role="alert">{p.error ?? "That didn’t go through. Try again in a moment."}</p>
+        <Button block variant="money" onClick={p.onRetry}>Try again</Button>
+        <Button block onClick={p.onClose}>Close</Button>
+      </div>
+    );
+  }
+  const picked = parseGemaCount(p.gemasText);
+  const problem = plan.problem;
+  return (
+    <form className="pw-sheet" onSubmit={(e) => { e.preventDefault(); if (!problem && p.canSign) p.onSubmit(); }}>
+      <div className="pw-panel cut">
+        <div className="pw-panel-head"><span className="label">How many Gemas</span><span className="meta">1 Gema = $1</span></div>
+        <label className="pw-fig">
+          <GemaMark size={30} glint />
+          <input inputMode="numeric" aria-label="Gemas to buy" value={p.gemasText} onChange={(e) => p.onGemasText(e.target.value.replace(/\D/g, "").slice(0, 6))} />
+          <span>Gemas</span>
+        </label>
+        <div className="pw-quick">
+          {QUICK.map((n) => (
+            <button key={n} type="button" className="cut" aria-pressed={picked === BigInt(n)} onClick={() => p.onGemasText(String(n))}>{n}</button>
+          ))}
+        </div>
+        {p.hasUsdo && (
+          <div className="pw-coin" role="radiogroup" aria-label="Pay with">
+            {(["usdc", "usdo"] as const).map((c) => (
+              <button key={c} type="button" role="radio" className="cut" aria-checked={p.payWith === c} onClick={() => p.onPayWith(c)}>
+                Pay with {COIN[c]}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+      {plan.quote && (
+        <dl className="pw-lines">
+          <div><dt>You pay</dt><dd>{fmtUsd6(plan.quote.amount)} {COIN[p.payWith]}</dd></div>
+          <div><dt>Purchase Fee {fmtPct(plan.maxFeeBps)}</dt><dd>{fmtUsd6(plan.quote.fee)}</dd></div>
+          <div><dt>Goes to this Tournament’s Pool</dt><dd>{fmtUsd6(plan.quote.toPool)}</dd></div>
+          <div className="get"><dt>You get</dt><dd>{(plan.quote.amount / 1_000_000n).toString()} {plan.quote.amount === 1_000_000n ? "Gema" : "Gemas"}</dd></div>
+        </dl>
+      )}
+      {problem?.kind === "short" && (
+        <p className="pw-problem" role="alert">
+          You have {fmtUsd6(problem.have)} {problem.coin} and this needs {fmtUsd6(problem.need)}. Add {problem.coin} to your wallet, or pick fewer Gemas.
+        </p>
+      )}
+      {problem?.kind === "amount" && <p className="pw-problem">Pick at least 1 Gema.</p>}
+      {problem?.kind === "not-set-up" && <p className="pw-problem" role="alert">Gemas can’t be bought on this network yet.</p>}
+      <Button type="submit" variant="money" size="lg" block disabled={problem !== null || !p.canSign}>
+        {plan.quote && !problem ? `Buy ${(plan.quote.amount / 1_000_000n).toString()} ${plan.quote.amount === 1_000_000n ? "Gema" : "Gemas"} for ${fmtUsd6(plan.quote.amount)}` : "Buy Gemas"}
+      </Button>
+    </form>
+  );
+}
+
+/** The one Buy Gemas sheet: signs `buy_gemas` with the Purchase Fee shown as the most it will take. */
+export function BuyGemasSheet({ open, onClose, intent }: { open: boolean; onClose: () => void; intent: DepositIntent | null }) {
+  return (
+    <Sheet open={open} onClose={onClose} title="Buy Gemas" className="pw-buy">
+      {open && <BuyGemasForm onClose={onClose} intent={intent} />}
+    </Sheet>
+  );
+}
+
+function BuyGemasForm({ onClose, intent }: { onClose: () => void; intent: DepositIntent | null }) {
+  const { wallet, auth, gemas, refresh } = useAccount();
+  const [step, setStep] = useState<BuyStep>("form");
+  // A game that sent the Player here says how many Gemas its entry needs: start with the ones they are short.
+  const short = intent?.need ? Math.max(1, intent.need - gemas.available) : null;
+  const [gemasText, setGemasText] = useState(String(short ?? 10));
+  const [payWith, setPayWith] = useState<PayWith>("usdc");
+  const [error, setError] = useState<string | null>(null);
+  const [bought, setBought] = useState(0n);
+
+  const balances = useMemo(() => ({ usdc: wallet?.usdc ?? 0n, usdo: wallet?.usdo ?? 0n }), [wallet]);
+  const hasUsdo = balances.usdo > 0n;
+  const coin: PayWith = payWith === "usdo" && !hasUsdo ? "usdc" : payWith;
+  const plan = buyPlan(wallet?.config ?? null, balances, { gemas: parseGemaCount(gemasText) ?? 0n, payWith: coin });
+
+  const submit = async () => {
+    if (!auth.signer || !wallet || plan.problem || !plan.quote) return;
+    setStep("working");
+    setError(null);
+    try {
+      await buyGemas(auth.signer, auth.getAccessToken, wallet, plan);
+      setBought(plan.quote.amount / 1_000_000n);
+      setStep("done");
+      await refresh();
+    } catch (e) {
+      setError(walletError(e));
+      setStep("error");
+      await refresh();
+    }
+  };
+
+  return (
+    <BuyGemasView
+      step={step}
+      gemasText={gemasText}
+      onGemasText={setGemasText}
+      payWith={coin}
+      onPayWith={setPayWith}
+      hasUsdo={hasUsdo}
+      plan={plan}
+      error={error}
+      bought={bought}
+      canSign={Boolean(auth.signer && wallet)}
+      back={backLink(intent)}
+      onSubmit={() => void submit()}
+      onRetry={() => setStep("form")}
+      onClose={onClose}
+    />
+  );
+}
+

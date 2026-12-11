@@ -227,7 +227,7 @@ export class BlockPuzzleChain {
    */
   async refundMatchIx(caller: PublicKey, payer: PublicKey, matchId: string): Promise<TransactionInstruction> {
     const a = BlockPuzzleChain.addresses(matchId);
-    const closing = await closingAccounts(this.base, a.match, payer);
+    const closing = await closingAccounts(this.base, a.match, payer, undefined, { refund: true });
     if (!closing) throw new Error("This Match is already closed.");
     return this.core.methods
       .refundMatch()

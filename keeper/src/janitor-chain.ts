@@ -8,7 +8,7 @@ import { discriminatorOf, type Lister } from "./lists.ts";
 import { solanaFetch } from "./runtime.ts";
 import { ADAPTERS } from "./scheduler-games.ts";
 import { sendIxs } from "./send.ts";
-import { connReader } from "./supply.ts";
+import { connReader } from "./reader.ts";
 import { simulate } from "./tee.ts";
 
 const bs58 = anchor.utils.bytes.bs58;
@@ -69,10 +69,6 @@ export function realJanitorDeps(ctx: Ctx): JanitorDeps {
     read: connReader(ctx.conn),
     send: (ixs, opts) => sendIxs(ctx.conn, ctx.payer, ixs, opts),
     simulate: (ixs) => simulate(ctx.conn, ctx.payer, ixs),
-    offers: async () => {
-      const rows = await scanProgramAccounts(rpc, CORE_ID, { filters: [{ memcmp: { offset: 0, bytes: bs58.encode(discriminatorOf("OfferState")) } }] });
-      return rows.map((r) => ({ publicKey: r.pubkey, account: ctx.core.coder.accounts.decode("offerState", r.account.data) }));
-    },
     assignments: ADAPTERS.map((a) => assignmentSource(a.label, chains[a.label], rpc, (m) => a.closeAssignment(ctx, m))),
     deploySlots: async (games) =>
       Promise.all(
@@ -81,6 +77,5 @@ export function realJanitorDeps(ctx: Ctx): JanitorDeps {
           return info ? info.data.readBigUInt64LE(0) : null;
         }),
       ),
-    publishApy: null,
   };
 }

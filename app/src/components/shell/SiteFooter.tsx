@@ -11,7 +11,7 @@ const CHAINS = [
 
 const COLUMNS: { title: string; links: [label: string, href: string | null][] }[] = [
   { title: "Play", links: [["Play", "/play"], ["Your Matches", "/matches"], ["Friends", "/friends"], ["Leaderboard", "/leaderboard"]] },
-  { title: "Money", links: [["Vault", "/vault"], ["Backing", "/backing"]] },
+  { title: "Money", links: [["Wallet", "/wallet"], ["Backing", "/backing"]] },
   { title: "Learn", links: [["Docs", "/docs"], ["Help", "/help"], ["Terms", "/terms"], ["Privacy", "/privacy"]] },
 ];
 

@@ -2,19 +2,23 @@ import { createHash } from "node:crypto";
 import bs58 from "bs58";
 import { PublicKey, VersionedTransaction, type Connection, type VersionedTransactionResponse, type TransactionInstruction } from "@solana/web3.js";
 import coreIdl from "../../lib/chain/idl/tesoro_core.json";
-import railcarIdl from "../../lib/chain/idl/railcar.json";
 import type { ObservationStore } from "./observed-completion.ts";
 
 const CORE = new PublicKey(coreIdl.address);
-/** Railcar's `open_car` creates the car's core Match by CPI. Both ids come from the IDLs the program builds generate. */
-export const RAILCAR = new PublicKey(railcarIdl.address);
+const coreIx = (name: string) => (coreIdl as { instructions: { name: string; accounts: { name: string }[] }[] }).instructions.find((i) => i.name === name)!;
+/** The position of the account called `account` in tesoro_core's `instruction`, from the IDL. */
+const slotOf = (instruction: string, account: string): number => {
+  const at = coreIx(instruction).accounts.findIndex((a) => a.name === account);
+  if (at < 0) throw new Error(`tesoro_core ${instruction} has no account ${account}`);
+  return at;
+};
 export interface ReservationRef { key: string; generation: string }
 /**
- * Where a held address comes from: a Match is `["match", account, n]` and a Ticket or Pot `["ticket", account, n]`, and the
- * Core program only makes one when `n` is the next value of that Account's counter. So the address is absent while the
- * counter is past `n` only after it was created and closed, and it can never be made again.
+ * Where a held address comes from: a Match is `["v2", "match", opener Account, n]`, and the Core program only makes one when
+ * `n` is the Account's `next_match`, which only goes up. So the address is absent while `next_match` is past `n` only after it
+ * was created and closed, and it can never be made again.
  */
-export interface HoldSeed { kind: "match" | "ticket"; account: string; n: string }
+export interface HoldSeed { kind: "match"; account: string; n: string }
 export interface CompletionInput {
   signature: string;
   raw: string;
@@ -38,25 +42,19 @@ export interface CompletionStore {
   pendingCompletions(limit?: number): Promise<CompletionJournal[]>;
 }
 
-// Account roles in the deployed Core instruction interface; tested against its IDL.
+// Account roles in the deployed Core instruction interface, read from its IDL: the Match an entry makes or ensures, and the one a close ends.
 const ROLES = [
-  { name: "open_match", kind: "creates", slots: [14] },
-  { name: "open_ticket", kind: "creates", slots: [7] },
-  { name: "join_match", kind: "ensures", slots: [9] },
-  { name: "close_match", kind: "closes", slots: [1, 3, 5] },
-  { name: "close_ticket", kind: "closes", slots: [1] },
-  { name: "join_many_seat_match", kind: "ensures", slots: [8] },
-  { name: "close_many_seat_match", kind: "closes", slots: [1] },
+  { name: "open_match", kind: "creates", slots: [slotOf("open_match", "match_state")] },
+  { name: "join_match", kind: "ensures", slots: [slotOf("join_match", "match_state")] },
+  { name: "close_match", kind: "closes", slots: [slotOf("close_match", "match_state")] },
 ] as const;
-const RAILCAR_ROLES = [{ name: "open_car", kind: "creates", slots: [5] }] as const;
 const discriminator = (name: string) => createHash("sha256").update(`global:${name}`).digest().subarray(0, 8);
 
 export function completionEffects(ixs: (Pick<TransactionInstruction, "programId" | "keys"> & { data: Uint8Array })[]) {
   const result: { creates: string[]; ensures: string[]; closes: string[] } = { creates: [], ensures: [], closes: [] };
   for (const ix of ixs) {
-    const roles = ix.programId.equals(CORE) ? ROLES : ix.programId.equals(RAILCAR) ? RAILCAR_ROLES : null;
-    if (!roles) continue;
-    const role = (roles as readonly { name: string; kind: "creates" | "ensures" | "closes"; slots: readonly number[] }[]).find((r) => discriminator(r.name).equals(Buffer.from(ix.data).subarray(0, 8)));
+    if (!ix.programId.equals(CORE)) continue;
+    const role = (ROLES as readonly { name: string; kind: "creates" | "ensures" | "closes"; slots: readonly number[] }[]).find((r) => discriminator(r.name).equals(Buffer.from(ix.data).subarray(0, 8)));
     if (!role) continue;
     for (const slot of role.slots) {
       const key = ix.keys[slot]?.pubkey;
@@ -73,13 +71,8 @@ export function completionInput(tx: VersionedTransaction, effects: ReturnType<ty
 }
 
 const u64At = (data: Uint8Array, at: number) => Buffer.from(data).readBigUInt64LE(at).toString();
-/** Account slots and argument offsets (after the 8-byte discriminator) that name the seed of a created address; tested against the IDL. */
-const SEEDED = [
-  { name: "open_match", kind: "match", address: 14, account: 8, n: 8 + 32 + 8 },
-  { name: "open_ticket", kind: "ticket", address: 7, account: 4, n: 8 },
-] as const;
-/** Railcar's `open_car(n)`: the car's Match is `["match", opener Account, n]`. */
-const RAILCAR_SEEDED = { name: "open_car", kind: "match", address: 5, account: 11, n: 8 } as const;
+/** `open_match(game, entry, n, private, asset)`: after the 8-byte discriminator come the Game (32 bytes) and the entry (8), then `n`. */
+const OPEN_MATCH_N_AT = 8 + 32 + 8;
 
 /** The seeds of what the instructions create. `join_match` only ensures a Match: its seed is read from the Match by `matchSeed`. */
 export async function holdSeeds(
@@ -87,22 +80,17 @@ export async function holdSeeds(
   matchSeed: (match: string) => Promise<HoldSeed | null>,
 ): Promise<Record<string, HoldSeed>> {
   const out: Record<string, HoldSeed> = {};
+  const open = { match: slotOf("open_match", "match_state"), account: slotOf("open_match", "player_account") };
+  const join = slotOf("join_match", "match_state");
   for (const ix of ixs) {
-    const head = Buffer.from(ix.data).subarray(0, 8);
-    if (ix.programId.equals(RAILCAR) && discriminator(RAILCAR_SEEDED.name).equals(head)) {
-      const address = ix.keys[RAILCAR_SEEDED.address]?.pubkey, account = ix.keys[RAILCAR_SEEDED.account]?.pubkey;
-      if (!address || !account) throw new Error("Missing open_car account");
-      out[address.toBase58()] = { kind: "match", account: account.toBase58(), n: u64At(ix.data, RAILCAR_SEEDED.n) };
-      continue;
-    }
     if (!ix.programId.equals(CORE)) continue;
-    const seeded = SEEDED.find((r) => discriminator(r.name).equals(head));
-    if (seeded) {
-      const address = ix.keys[seeded.address]?.pubkey, account = ix.keys[seeded.account]?.pubkey;
-      if (!address || !account) throw new Error(`Missing ${seeded.name} account`);
-      out[address.toBase58()] = { kind: seeded.kind, account: account.toBase58(), n: u64At(ix.data, seeded.n) };
-    } else if (discriminator("join_match").equals(head) || discriminator("join_many_seat_match").equals(head)) {
-      const match = ix.keys[discriminator("join_match").equals(head) ? 9 : 8]?.pubkey.toBase58();
+    const head = Buffer.from(ix.data).subarray(0, 8);
+    if (discriminator("open_match").equals(head)) {
+      const address = ix.keys[open.match]?.pubkey, account = ix.keys[open.account]?.pubkey;
+      if (!address || !account) throw new Error("Missing open_match account");
+      out[address.toBase58()] = { kind: "match", account: account.toBase58(), n: u64At(ix.data, OPEN_MATCH_N_AT) };
+    } else if (discriminator("join_match").equals(head)) {
+      const match = ix.keys[join]?.pubkey.toBase58();
       const seed = match ? await matchSeed(match) : null;
       if (match && seed) out[match] = seed;
     }

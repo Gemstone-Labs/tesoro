@@ -2,9 +2,9 @@ import { readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
 import { AddressLookupTableAccount, Keypair, PublicKey, TransactionInstruction, TransactionMessage, VersionedTransaction, type VersionedTransactionResponse } from "@solana/web3.js";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { RAILCAR, completionEffects, completionInput, completionStore, holdSeeds, recoverCompletions, type CompletionChain, type CompletionStore } from "./completion";
-import railcarIdl from "@/lib/chain/idl/railcar.json";
-import { coreIx, key, openMatchIx } from "./fixtures";
+import { completionEffects, completionInput, completionStore, holdSeeds, recoverCompletions, type CompletionChain, type CompletionStore } from "./completion";
+import { accountPda, closeIx, joinMatchIx, key, openMatchIx } from "./fixtures";
+import { CORE_ID, type Ix } from "./rules";
 import { recoverObservedCompletions, type ObservationStore } from "./observed-completion";
 import { MemoryUsageStore } from "./store";
 import coreIdl from "@/lib/chain/idl/tesoro_core.json";
@@ -12,10 +12,13 @@ import coreIdl from "@/lib/chain/idl/tesoro_core.json";
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 const payer = Keypair.generate();
 const capturedMatch = new PublicKey("ACcQQF3FK7ujjKa8qeu1zRv8gR3U1JSVAAC9qttbdueZ");
-const core = new PublicKey("AR9c426k5531GhYNSvQAz3YhpBvCc5x22YaKCesTAckh");
+
+const MATCH_STATE_AT = coreIdl.instructions.find((i) => i.name === "open_match")!.accounts.findIndex((a) => a.name === "match_state");
 
 async function admission(address: PublicKey) {
-  const open = await openMatchIx(payer.publicKey, payer.publicKey, key(), { matchState: address });
+  const open = openMatchIx(payer.publicKey, payer.publicKey, key());
+  // The completion code reads the Match from its slot in the instruction: any address does for these tests.
+  open.keys[MATCH_STATE_AT] = { ...open.keys[MATCH_STATE_AT], pubkey: address };
   const tx = new VersionedTransaction(new TransactionMessage({ payerKey: payer.publicKey, recentBlockhash: key().toBase58(), instructions: [new TransactionInstruction({ ...open, data: Buffer.from(open.data) })] }).compileToV0Message());
   tx.sign([payer]);
   const input = completionInput(tx, completionEffects([open]), 300_000n);
@@ -25,10 +28,11 @@ async function admission(address: PublicKey) {
   return { input, proof };
 }
 
-async function transaction(kind: "close_match" | "close_ticket" = "close_match", address = capturedMatch, pots = [key(), key()]) {
-  const ix = kind === "close_match"
-    ? await coreIx(kind, [], { caller: payer.publicKey, matchState: address, matchPayer: payer.publicKey, potA: pots[0], potAPayer: payer.publicKey, potB: pots[1], potBPayer: payer.publicKey, sponsor: null })
-    : await coreIx(kind, [], { caller: payer.publicKey, ticket: address, payer: payer.publicKey, sponsor: null });
+async function transaction(address = capturedMatch): Promise<Awaited<ReturnType<typeof transactionOf>>> {
+  return transactionOf(closeIx("close_match", payer.publicKey, address));
+}
+
+async function transactionOf(ix: Ix) {
   const tx = new VersionedTransaction(new TransactionMessage({ payerKey: payer.publicKey, recentBlockhash: key().toBase58(), instructions: [new TransactionInstruction({ ...ix, data: Buffer.from(ix.data) })] }).compileToV0Message());
   tx.sign([payer]);
   const input = completionInput(tx, completionEffects([ix]), 0n);
@@ -63,7 +67,7 @@ describe("persistent sponsor completion", () => {
   it("recovers a self-paid close after restart using its successful originating admission", async () => {
     const address = key();
     const origin = await admission(address);
-    const close = await transaction("close_match", address);
+    const close = await transaction(address);
     const before = await heldSql();
     const history = {
       getTransaction: async (sig: string) => sig === origin.input.signature ? origin.proof : close.proof,
@@ -75,7 +79,7 @@ describe("persistent sponsor completion", () => {
   });
 
   it("orders same-slot closes by finalized block positions and retains ambiguous or old evidence", async () => {
-    const address = key(), origin = await admission(address), close = await transaction("close_match", address);
+    const address = key(), origin = await admission(address), close = await transaction(address);
     close.proof.slot = origin.proof.slot;
     const chain = {
       getTransaction: async (sig: string) => sig === origin.input.signature ? origin.proof : close.proof,
@@ -91,7 +95,7 @@ describe("persistent sponsor completion", () => {
   });
 
   it("never releases a replacement generation or writes an audit when an old observer finishes late", async () => {
-    const address = key(), origin = await admission(address), close = await transaction("close_match", address);
+    const address = key(), origin = await admission(address), close = await transaction(address);
     const old = (await sql.claimReservations(20)).find((r) => r.key === address.toBase58())!;
     expect(await sql.releaseObservedCompletion(old, close.input.signature)).toBe(true);
     const replacement = await admission(address);
@@ -122,7 +126,7 @@ describe("persistent sponsor completion", () => {
   });
 
   it("retains a missing transaction and pages durably past irrelevant signatures", async () => {
-    const address = key(), origin = await admission(address), close = await transaction("close_match", address);
+    const address = key(), origin = await admission(address), close = await transaction(address);
     const noise = Array.from({ length: 20 }, (_, i) => ({ signature: `noise-${i}`, slot: 105, err: null, memo: null, blockTime: null }));
     const before = await heldSql();
     const missing = { getTransaction: async (sig: string) => sig === origin.input.signature ? origin.proof : null, getSignaturesForAddress: async () => noise };
@@ -152,7 +156,7 @@ describe("persistent sponsor completion", () => {
   it("retains failed/uncertain close holds; settlement or account absence is insufficient", async () => {
     const address = key();
     await db.query("insert into sponsor_hold(key,lamports) values ($1,300000)", [address.toBase58()]);
-    const t = await transaction("close_ticket", address);
+    const t = await transaction(address);
     await sql.prepareCompletion(t.input);
     const before = await heldSql();
     expect(await recoverCompletions(sql, { getTransaction: async (_sig, opts) => { expect(opts.commitment).toBe("finalized"); return null; } })).toBe(0);
@@ -165,16 +169,16 @@ describe("persistent sponsor completion", () => {
     expect(await heldSql()).toBe(before);
   });
 
-  it("releases consumed Tickets with their Match and never applies old proof to a reused address", async () => {
-    const address = key(), pots = [key(), key()];
-    for (const p of [address, ...pots]) await db.query("insert into sponsor_hold(key,lamports) values ($1,300000)", [p.toBase58()]);
-    const t = await transaction("close_match", address, pots);
+  it("releases a closed Match and never applies old proof to a reused address", async () => {
+    const address = key();
+    for (const p of [address]) await db.query("insert into sponsor_hold(key,lamports) values ($1,300000)", [p.toBase58()]);
+    const t = await transaction(address);
     await sql.prepareCompletion(t.input);
-    const reuse = { ...t.input, signature: "new-admission", creates: [pots[0].toBase58()], ensures: [], closes: [], reserve: "300000" };
+    const reuse = { ...t.input, signature: "new-admission", creates: [address.toBase58()], ensures: [], closes: [], reserve: "300000" };
     await expect(sql.prepareCompletion(reuse)).rejects.toThrow("Reservation already exists");
     const before = await heldSql();
     await recoverCompletions(sql, t.chain);
-    expect(await heldSql()).toBe(before - 900_000n);
+    expect(await heldSql()).toBe(before - 300_000n);
     await sql.prepareCompletion(reuse);
     const newBalance = await heldSql();
     expect(await sql.prepareCompletion(t.input)).toBe(false);
@@ -274,7 +278,7 @@ describe("persistent sponsor completion", () => {
 
   it("retains durable work when the process dies before or after confirmation", async () => {
     const address = key();
-    const t = await transaction("close_ticket", address);
+    const t = await transaction(address);
     await db.query("insert into sponsor_hold(key,lamports) values ($1,300000)", [address.toBase58()]);
     await sql.prepareCompletion(t.input);
     const before = await heldSql();
@@ -297,9 +301,9 @@ describe("persistent sponsor completion", () => {
 });
 
 describe("closure evidence", () => {
-  it("resolves a consumed Ticket through a v0 lookup table before checking its rent return", async () => {
+  it("resolves a closed Match through a v0 lookup table before checking its rent return", async () => {
     const ticket = key();
-    const ix = await coreIx("close_ticket", [], { caller: payer.publicKey, ticket, payer: payer.publicKey, sponsor: null });
+    const ix = closeIx("close_match", payer.publicKey, ticket);
     const table = new AddressLookupTableAccount({ key: key(), state: { deactivationSlot: 0xffff_ffff_ffff_ffffn, lastExtendedSlot: 0, lastExtendedSlotStartIndex: 0, addresses: [ticket] } });
     const tx = new VersionedTransaction(new TransactionMessage({ payerKey: payer.publicKey, recentBlockhash: key().toBase58(), instructions: [new TransactionInstruction({ ...ix, data: Buffer.from(ix.data) })] }).compileToV0Message([table]));
     tx.sign([payer]);
@@ -316,7 +320,7 @@ describe("closure evidence", () => {
     expect(await store.held()).toBe(0n);
   });
   it("recovers a crash before broadcast by retrying the exact saved signature while its blockhash is valid", async () => {
-    const t = await transaction("close_ticket", key());
+    const t = await transaction(key());
     const store = new MemoryUsageStore();
     await store.hold(t.input.closes[0], 300_000n);
     await store.prepareCompletion(t.input);
@@ -329,7 +333,7 @@ describe("closure evidence", () => {
     expect(await store.held()).toBe(0n);
   });
   it("does not release a different account that happens to reach zero", async () => {
-    const t = await transaction("close_ticket", key());
+    const t = await transaction(key());
     const store = new MemoryUsageStore();
     await store.hold(payer.publicKey.toBase58(), 300_000n);
     await store.prepareCompletion({ ...t.input, closes: [payer.publicKey.toBase58()] });
@@ -338,27 +342,21 @@ describe("closure evidence", () => {
   });
 
   it("the close targets use the deployed IDL's exact account roles", () => {
-    const roles = { close_match: ["match_state", "pot_a", "pot_b"], close_ticket: ["ticket"], close_many_seat_match: ["match_state"] };
-    for (const [name, expected] of Object.entries(roles)) {
-      const ix = coreIdl.instructions.find((i) => i.name === name)!;
-      const keys = ix.accounts.map(() => ({ pubkey: key(), isSigner: false, isWritable: true }));
-      const got = completionEffects([{ programId: core, data: Buffer.from(ix.discriminator), keys }]);
-      expect(got.closes).toEqual(expected.map((n) => keys[ix.accounts.findIndex((a) => a.name === n)].pubkey.toBase58()));
-    }
+    const ix = coreIdl.instructions.find((i) => i.name === "close_match")!;
+    const keys = ix.accounts.map(() => ({ pubkey: key(), isSigner: false, isWritable: true }));
+    const got = completionEffects([{ programId: CORE_ID, data: Buffer.from(ix.discriminator), keys }]);
+    expect(got.closes).toEqual([keys[ix.accounts.findIndex((a) => a.name === "match_state")].pubkey.toBase58()]);
+    expect(got.creates).toEqual([]);
   });
 
-  it("a Railcar car's Match: open_car creates it (seeded by the opener's Account and n), a seat's join ensures it", async () => {
-    expect(RAILCAR.toBase58()).toBe(railcarIdl.address);
-    const open = railcarIdl.instructions.find((i) => i.name === "open_car")!;
-    const keys = open.accounts.map(() => ({ pubkey: key(), isSigner: false, isWritable: true }));
-    const data = Buffer.concat([Buffer.from(open.discriminator), Buffer.from([7, 0, 0, 0, 0, 0, 0, 0])]);
-    const at = (n: string) => keys[open.accounts.findIndex((a) => a.name === n)].pubkey.toBase58();
-    expect(completionEffects([{ programId: RAILCAR, data, keys }]).creates).toEqual([at("match_state")]);
-    const seeds = await holdSeeds([{ programId: RAILCAR, data, keys }], async () => null);
-    expect(seeds[at("match_state")]).toEqual({ kind: "match", account: at("opener_account"), n: "7" });
-    const join = coreIdl.instructions.find((i) => i.name === "join_many_seat_match")!;
-    const jkeys = join.accounts.map(() => ({ pubkey: key(), isSigner: false, isWritable: true }));
-    const match = jkeys[join.accounts.findIndex((a) => a.name === "match_state")].pubkey.toBase58();
-    expect(completionEffects([{ programId: core, data: Buffer.from(join.discriminator), keys: jkeys }]).ensures).toEqual([match]);
+  it("open_match creates its Match (seeded by the opener's Account and n), a join ensures it", async () => {
+    const open = openMatchIx(payer.publicKey, payer.publicKey, key(), { n: 7n });
+    const match = open.keys[MATCH_STATE_AT].pubkey.toBase58();
+    expect(completionEffects([open])).toMatchObject({ creates: [match], ensures: [], closes: [] });
+    const seeds = await holdSeeds([open], async () => null);
+    expect(seeds[match]).toEqual({ kind: "match", account: accountPda(payer.publicKey).toBase58(), n: "7" });
+    const join = joinMatchIx(payer.publicKey, payer.publicKey, key());
+    const joined = join.keys[coreIdl.instructions.find((i) => i.name === "join_match")!.accounts.findIndex((a) => a.name === "match_state")].pubkey.toBase58();
+    expect(completionEffects([join])).toMatchObject({ creates: [], ensures: [joined], closes: [] });
   });
 });

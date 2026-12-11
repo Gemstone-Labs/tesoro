@@ -4,9 +4,8 @@ import { useEffect, useState } from "react";
 import { Radio } from "lucide-react";
 import { useAccount } from "@/lib/account";
 import { ago } from "@/lib/catalogue";
-import { scoreLine } from "@/lib/chain/settled";
+import { scoreLine, wonLine } from "@/lib/chain/settled";
 import { useRecentSettled } from "@/lib/chain/useRecentSettled";
-import { fmtGemas } from "@/lib/format";
 import { historyGameName } from "@/lib/chain/history";
 import { PlayerName } from "@/components/account/Player";
 
@@ -32,7 +31,7 @@ export function Ticker() {
       <Radio aria-hidden="true" />
       {m ? (
         <span key={m.id.toString()} className="ticker-line">
-          <b>{m.winner === me ? "You" : <PlayerName account={m.winner} />}</b> won <b>{fmtGemas(m.payout)}</b> Gemas
+          <b>{m.winner === me ? "You" : <PlayerName account={m.winner} />}</b> won <b>{wonLine(m)}</b>
           <i aria-hidden="true">·</i>
           {historyGameName(m.game)}
           {scoreLine(m.scores) && (

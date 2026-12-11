@@ -1,6 +1,6 @@
 import type { Connection, PublicKey } from "@solana/web3.js";
 import { fmtWhen } from "@/lib/format";
-import { accountPda, protectionsPda } from "./native";
+import { accountPda, protectionsPda } from "./core/pdas";
 
 /** The Entry Limit counts Gemas entered in a 7-day period that starts at the first entry after the last one ended. */
 export const ENTRY_PERIOD_SECS = 7 * 24 * 60 * 60;

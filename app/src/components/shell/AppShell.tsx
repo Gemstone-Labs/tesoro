@@ -16,9 +16,9 @@ import { useAccount } from "@/lib/account";
 import { useFriends } from "@/lib/friends/FriendsProvider";
 import { useShellPress } from "./useShellPress";
 
-/** Screens that exist for one action (play, queue, challenge, a Match, an opening Position): no link directory under them. */
+/** Screens that exist for one action (play, queue, challenge, a Match): no link directory under them. */
 function bareScreen(path: string | null) {
-  return !!path && (/^\/play\/(practice|queue|challenge|match)(\/|$)/.test(path) || path === "/wallet/opening");
+  return !!path && (/^\/play\/(practice|queue|challenge|match)(\/|$)/.test(path));
 }
 
 /**

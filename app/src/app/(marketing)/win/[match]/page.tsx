@@ -45,7 +45,7 @@ export default async function WinPage({ params }: Props) {
   const game = historyGameName(win.game);
   return (
     <main className="win-page">
-      <h1>{win.gemas > 0 ? `${win.name} won ${fmtGemas(win.gemas)} Gemas playing ${game}` : `${win.name} won a ${game} ${win.ride ? "ride" : "Match"}`}</h1>
+      <h1>{win.gemas > 0 ? `${win.name} won ${fmtGemas(win.gemas)} Gemas playing ${game}` : win.txp > 0 ? `${win.name} won ${fmtGemas(win.txp)} TXP playing ${game}` : `${win.name} won a ${game} ${win.ride ? "ride" : "Match"}`}</h1>
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img className="win-card" src={cardUrl(win.id)} width={CARD.width} height={CARD.height} alt={winShareText(win)} />
       <p className="win-explain">Gemas are {BRAND.name}&apos;s in-game currency, advanced from staking yield. Practice is free, no account needed.</p>

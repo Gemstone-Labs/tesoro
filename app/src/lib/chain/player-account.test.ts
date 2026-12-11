@@ -1,14 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { backed, match } from "./fixture";
+import { match } from "./fixture";
 import type { HistoryRow } from "./history";
 import { backingLine, gemasRecord, playedRows, playedRowsFromHistory, playerSummary, runningTotal, signed } from "./player-account";
 import type { ChainMatch } from "./read";
 
-const BACKER_A = "BackerA111111111111111111111111111111111111";
-const BACKER_B = "BackerB111111111111111111111111111111111111";
-
-const win = (mins: number, entry = 1000) => match("block-puzzle", entry, true, mins, [120, 80]);
-const loss = (mins: number, entry = 1000) => match("block-puzzle", entry, false, mins, [120, 80]);
+// $5 public Matches unless a size is given: a public Match burns both entries (the winner earns TXP); a private one moves the
+// loser's entry to the winner.
+const win = (mins: number, entry = 5) => match("block-puzzle", entry, true, mins, [120, 80]);
+const loss = (mins: number, entry = 5) => match("block-puzzle", entry, false, mins, [120, 80]);
+const privateWin = (mins: number, entry = 10): ChainMatch => ({ ...win(mins, entry), challenge: true });
 const draw = (mins: number): ChainMatch => {
   const m = win(mins);
   return { ...m, status: "refunded", session: { ...m.session!, result: "draw" } };
@@ -18,30 +18,15 @@ const refund = (mins: number): ChainMatch => ({ ...win(mins), status: "refunded"
 const unread = (mins: number): ChainMatch => ({ ...win(mins), session: null });
 
 describe("playedRows", () => {
-  it("carries the Backer's result beside the Player's on a backed Match", () => {
-    // Pot 2,000, 5% Fees from the loser's 1,000: surplus 900, Player 40% = 360, Backer 540.
-    const [won] = playedRows([backed(win(5), BACKER_A)]);
-    expect(won).toMatchObject({ result: "won", delta: 360, backerDelta: 540 });
-    expect(backingLine(won)).toBe("Backed by Back…1111 · Backer +540");
-
-    const [lost] = playedRows([backed(loss(5), BACKER_A)]);
-    expect(lost).toMatchObject({ result: "lost", delta: 0, backerDelta: -1000 });
-    expect(backingLine(lost)).toBe("Backer Back…1111 bore the loss · −1,000");
-  });
-
-  it("has no Backer result on an unbacked Match, and 0 on a backed draw", () => {
+  it("has no Backer result on a Match", () => {
     const [own] = playedRows([win(5)]);
-    expect(own.backerDelta).toBeNull();
+    expect(own).toMatchObject({ result: "won", delta: -5, txp: 500, backerDelta: null });
     expect(backingLine(own)).toBeNull();
-    const [d] = playedRows([backed(draw(5), BACKER_A)]);
-    expect(d).toMatchObject({ result: "draw", backerDelta: 0 });
-    expect(backingLine(d)).toBe("Backed by Back…1111");
   });
 
-  it("leaves out Matches the Account only funded, unfinished Matches and unreadable ones", () => {
-    const funded = backed(win(5), "PlayerKey1111111111111111111111111111111111", 4000, true);
+  it("leaves out unfinished Matches and unreadable ones", () => {
     const active: ChainMatch = { ...win(6), status: "active" };
-    expect(playedRows([funded, active, unread(7)])).toEqual([]);
+    expect(playedRows([active, unread(7)])).toEqual([]);
   });
 });
 
@@ -53,35 +38,15 @@ describe("playerSummary", () => {
     expect(s.notRead).toBe(1);
   });
 
-  it("adds up Gemas won and lost after Fees", () => {
-    // Each win pays the loser's 1,000 less 5% of the 2,000 Pot.
-    const s = playerSummary([win(1), win(2), loss(3, 2500)]);
-    expect(s).toMatchObject({ won: 1800, lost: 2500, net: -700 });
-  });
-
-  it("keeps the Backers' Gemas beside the Player's: a backed Player never shows a loss", () => {
-    const s = playerSummary([backed(win(1), BACKER_A), backed(loss(2), BACKER_A), backed(loss(3), BACKER_B), backed(win(4), BACKER_B, 3000), win(5)]);
-    expect(s).toMatchObject({ won: 360 + 270 + 900, lost: 0 });
-    expect(s.backings).toEqual({
-      matches: 4,
-      wins: 2,
-      backers: 2,
-      // A: +540 −1,000. B: −1,000 +630. Neither is ahead.
-      ahead: 0,
-      won: 540 + 630,
-      lost: 2000,
-      net: -830,
-    });
-  });
-
-  it("counts a Backer as ahead over all their Backings of this Player", () => {
-    const s = playerSummary([backed(win(1), BACKER_A), backed(win(2), BACKER_A), backed(loss(3), BACKER_B)]);
-    expect(s.backings).toMatchObject({ backers: 2, ahead: 1 });
+  it("adds up the Gemas each Match moved: both entries burned in a public Match, the loser's entry won in a private one", () => {
+    const s = playerSummary([win(1), privateWin(2), loss(3)]);
+    expect(s).toMatchObject({ won: 10, lost: 10, net: 0 });
+    expect(s.backings.matches).toBe(0);
   });
 
   it("splits the record by game and keeps the best Block Burst score", () => {
-    const holdem = (won: boolean, mins: number) => match("holdem", 500, won, mins, [0, 0]);
-    const s = playerSummary([win(1), loss(2), match("block-puzzle", 1000, true, 3, [171, 55]), holdem(true, 4), draw(5)]);
+    const holdem = (won: boolean, mins: number) => match("holdem", 5, won, mins, [0, 0]);
+    const s = playerSummary([win(1), loss(2), match("block-puzzle", 10, true, 3, [171, 55]), holdem(true, 4), draw(5)]);
     expect(s.byGame).toEqual([
       { game: "block-puzzle", matches: 3, wins: 2 },
       { game: "holdem", matches: 1, wins: 1 },
@@ -100,30 +65,29 @@ describe("playerSummary", () => {
 
 describe("runningTotal", () => {
   it("adds up in the order the Matches were opened, skipping draws and refunds", () => {
-    // Opened 40, 30, 20 and 10 minutes ago: loss, draw, win, win.
-    const series = runningTotal(playedRows([win(10), win(20), draw(30), loss(40)]));
-    expect(series.map((p) => p.total)).toEqual([-1000, -100, 800]);
+    // Opened 40, 30, 20 and 10 minutes ago: a public loss, a draw, a public win, a private $10 win.
+    const series = runningTotal(playedRows([privateWin(10), win(20), draw(30), loss(40)]));
+    expect(series.map((p) => p.total)).toEqual([-5, -10, 0]);
     expect(series.map((p) => p.row.result)).toEqual(["lost", "won", "won"]);
   });
 });
 
 describe("gemasRecord", () => {
-  const duelWin = (mins: number) => match("trading-duel", 1000, true, mins, [0, 0]);
-  const rows = playedRows([win(10), duelWin(20), backed(loss(30), BACKER_A), loss(40), draw(50)]);
+  const duelWin = (mins: number) => match("trading-duel", 5, true, mins, [0, 0]);
+  const rows = playedRows([privateWin(10), duelWin(20), loss(40), draw(50)]);
 
   it("adds up every game with the summary's figures", () => {
     const r = gemasRecord(rows, null);
-    expect(r).toMatchObject({ won: 1800, lost: 1000, net: 800, wins: 2, losses: 2 });
-    expect(r.series.map((p) => p.total)).toEqual([-1000, -1000, -100, 800]);
-    expect(r.net).toBe(playerSummary([win(10), duelWin(20), backed(loss(30), BACKER_A), loss(40), draw(50)]).net);
+    expect(r).toMatchObject({ won: 10, lost: 10, net: 0, wins: 2, losses: 1 });
+    expect(r.series.map((p) => p.total)).toEqual([-5, -10, 0]);
+    expect(r.net).toBe(playerSummary([privateWin(10), duelWin(20), loss(40), draw(50)]).net);
     expect(r.games).toEqual(["block-puzzle", "trading-duel"]);
   });
 
   it("restarts the running total from 0 for one game and keeps every game as a choice", () => {
     const r = gemasRecord(rows, "block-puzzle");
-    // loss, backed loss (costs the Player nothing), win
-    expect(r.series.map((p) => p.total)).toEqual([-1000, -1000, -100]);
-    expect(r).toMatchObject({ won: 900, lost: 1000, net: -100, wins: 1, losses: 2 });
+    expect(r.series.map((p) => p.total)).toEqual([-5, 5]);
+    expect(r).toMatchObject({ won: 10, lost: 5, net: 5, wins: 1, losses: 1 });
     expect(r.games).toEqual(["block-puzzle", "trading-duel"]);
   });
 
@@ -133,6 +97,7 @@ describe("gemasRecord", () => {
   });
 });
 
+
 describe("signed", () => {
   it("writes the sign in the text", () => {
     expect([signed(540), signed(-1000), signed(0)]).toEqual(["+540", "−1,000", "0"]);
@@ -140,8 +105,8 @@ describe("signed", () => {
 });
 
 describe("Trading Duel in a Player's record", () => {
-  const duelWin = (mins: number) => match("trading-duel", 1000, true, mins, [0, 0]);
-  const duelLoss = (mins: number) => match("trading-duel", 1000, false, mins, [0, 0]);
+  const duelWin = (mins: number) => match("trading-duel", 5, true, mins, [0, 0]);
+  const duelLoss = (mins: number) => match("trading-duel", 5, false, mins, [0, 0]);
   const duelDraw = (mins: number): ChainMatch => ({ ...duelWin(mins), status: "refunded", winner: null });
 
   it("counts wins and losses per game and leaves a draw (a refunded Match) undecided", () => {
@@ -152,8 +117,8 @@ describe("Trading Duel in a Player's record", () => {
       { game: "block-puzzle", matches: 1, wins: 1 },
       { game: "trading-duel", matches: 3, wins: 2 },
     ]);
-    // 3 wins of 900 (entry 1,000, Fee 100), 1 loss of 1,000
-    expect(s.net).toBe(900 * 3 - 1000);
+    // Four decided public $5 Matches each burn the entry, won or lost; the draw moves nothing.
+    expect(s.net).toBe(-20);
   });
 
   it("orders Trading Duel rows by their opening time", () => {
@@ -164,7 +129,7 @@ describe("Trading Duel in a Player's record", () => {
 });
 
 describe("playedRowsFromHistory", () => {
-  const row = (o: Partial<HistoryRow>): HistoryRow => ({ id: "o-1", game: "railcar", entry: 500, role: "player", result: "refunded", delta: 0, backing: null, scores: null, opp: null, at: 1, asset: null, ride: { seated: 5, kind: "refund" }, ...o });
+  const row = (o: Partial<HistoryRow>): HistoryRow => ({ id: "o-1", game: "railcar", entry: 1, role: "player", result: "refunded", delta: 0, backing: null, scores: null, opp: null, at: 1, asset: null, ride: { seated: 5, kind: "refund" }, ...o });
   it("leaves out a car refunded before its ride was revealed: whoever paid may have backed it, not ridden", () => {
     expect(playedRowsFromHistory([row({ id: "o-1" }), row({ id: "o-2", role: "funder" }), row({ id: "o-3", role: "backer" })]).map((r) => r.id)).toEqual(["o-1"]);
   });

@@ -592,41 +592,33 @@ function duelOpens(): Frame[] {
 const flow = (title: string, enter: Flow["enter"], build: () => Frame[]): Flow => ({ title, enter, frames: build });
 
 /** Nobody waiting: you open the Match and sit in the Queue until someone joins, then check in, get the Seed and play together. */
-export const BlockPuzzleQueueOpens: Story = { args: { flow: flow("Block Burst · Queue · opens", { kind: "queue", entry: 1000, game: "block-puzzle" }, blockPuzzleOpens) } };
+export const BlockPuzzleQueueOpens: Story = { args: { flow: flow("Block Burst · Queue · opens", { kind: "queue", entry: 5, game: "block-puzzle" }, blockPuzzleOpens) } };
 /** A Match was waiting: you join it, the operator gives it a table, you check in and play at the same time as your opponent. */
-export const BlockPuzzleQueueJoins: Story = { args: { flow: flow("Block Burst · Queue · joins", { kind: "queue", entry: 1000, game: "block-puzzle" }, () => blockPuzzleJoins()) } };
-/** The entry is paid by a Backer's accepted Offer. */
-export const BlockPuzzleBackedQueue: Story = {
-  args: { flow: flow("Block Burst · Backed Queue", { kind: "queue", entry: 1000, game: "block-puzzle", backing: BACKING }, () => blockPuzzleJoins({ backing: true })) },
-};
+export const BlockPuzzleQueueJoins: Story = { args: { flow: flow("Block Burst · Queue · joins", { kind: "queue", entry: 5, game: "block-puzzle" }, () => blockPuzzleJoins()) } };
 /** Opening a friend's Challenge link. */
 export const BlockPuzzleChallengeLink: Story = {
   args: { flow: flow("Block Burst · Challenge link", { kind: "challenge-join", id: "3581887481019" }, blockPuzzleChallengeJoin) },
   parameters: { nextjs: { navigation: { pathname: "/play/challenge/3581887481019" } } },
 };
-export const HoldemQueueJoins: Story = { args: { flow: flow("Hold'em · Queue · joins", { kind: "queue", entry: 1000, game: "holdem" }, holdemJoins) } };
+export const HoldemQueueJoins: Story = { args: { flow: flow("Hold'em · Queue · joins", { kind: "queue", entry: 5, game: "holdem" }, holdemJoins) } };
 /** A new Challenge: waits with its link until a friend joins, then the opener's side of the table setup. */
 export const HoldemChallenge: Story = {
-  args: { flow: flow("Hold'em · new Challenge", { kind: "challenge-new", entry: 1000, game: "holdem" }, holdemChallenge) },
+  args: { flow: flow("Hold'em · new Challenge", { kind: "challenge-new", entry: 5, game: "holdem" }, holdemChallenge) },
   parameters: { nextjs: { navigation: { pathname: "/play/challenge" } } },
 };
-export const TradingDuelQueueJoins: Story = { args: { flow: flow("Trading Duel · Queue · joins", { kind: "queue", entry: 1000, game: "trading-duel", asset: 0 }, duelJoins) } };
-export const TradingDuelQueueOpens: Story = { args: { flow: flow("Trading Duel · Queue · opens", { kind: "queue", entry: 1000, game: "trading-duel", asset: 0 }, duelOpens) } };
+export const TradingDuelQueueJoins: Story = { args: { flow: flow("Trading Duel · Queue · joins", { kind: "queue", entry: 5, game: "trading-duel", asset: 0 }, duelJoins) } };
+export const TradingDuelQueueOpens: Story = { args: { flow: flow("Trading Duel · Queue · opens", { kind: "queue", entry: 5, game: "trading-duel", asset: 0 }, duelOpens) } };
 
 
 /** Nobody joins: Cancel and refund returns the entry. */
-export const BlockPuzzleNobodyJoins: Story = { args: { flow: flow("Block Burst · nobody joins · refund", { kind: "queue", entry: 1000, game: "block-puzzle" }, blockPuzzleNobodyJoins) } };
+export const BlockPuzzleNobodyJoins: Story = { args: { flow: flow("Block Burst · nobody joins · refund", { kind: "queue", entry: 5, game: "block-puzzle" }, blockPuzzleNobodyJoins) } };
 /** The opponent never checks in: you win. */
 export const BlockPuzzleOpponentNeverShows: Story = {
-  args: { flow: flow("Block Burst · opponent never shows", { kind: "queue", entry: 1000, game: "block-puzzle" }, blockPuzzleOpponentNeverShows) },
+  args: { flow: flow("Block Burst · opponent never shows", { kind: "queue", entry: 5, game: "block-puzzle" }, blockPuzzleOpponentNeverShows) },
 };
 /** You already have a Match to play: the Queue page offers Continue instead of a second entry. */
-export const BlockPuzzleContinueExistingMatch: Story = { args: { flow: flow("Block Burst · existing Match · Continue", { kind: "queue", entry: 1000, game: "block-puzzle" }, blockPuzzleContinue) } };
+export const BlockPuzzleContinueExistingMatch: Story = { args: { flow: flow("Block Burst · existing Match · Continue", { kind: "queue", entry: 5, game: "block-puzzle" }, blockPuzzleContinue) } };
 /** Hold'em: the opponent wins the Match. */
-export const HoldemQueueLost: Story = { args: { flow: flow("Hold'em · Queue · lost", { kind: "queue", entry: 1000, game: "holdem" }, () => holdemJoins({ lost: true })) } };
-/** Hold'em entry paid by a Backer's accepted Offer. */
-export const HoldemBackedQueue: Story = {
-  args: { flow: flow("Hold'em · Backed Queue", { kind: "queue", entry: 1000, game: "holdem", backing: BACKING }, () => holdemJoins({ backing: true })) },
-};
+export const HoldemQueueLost: Story = { args: { flow: flow("Hold'em · Queue · lost", { kind: "queue", entry: 5, game: "holdem" }, () => holdemJoins({ lost: true })) } };
 /** Trading Duel: the opponent comes out ahead. */
-export const TradingDuelQueueLost: Story = { args: { flow: flow("Trading Duel · Queue · lost", { kind: "queue", entry: 1000, game: "trading-duel", asset: 0 }, () => duelJoins({ lost: true })) } };
+export const TradingDuelQueueLost: Story = { args: { flow: flow("Trading Duel · Queue · lost", { kind: "queue", entry: 5, game: "trading-duel", asset: 0 }, () => duelJoins({ lost: true })) } };

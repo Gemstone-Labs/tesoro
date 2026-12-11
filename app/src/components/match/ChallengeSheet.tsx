@@ -5,7 +5,9 @@ import { useState } from "react";
 import { AssetPicker, Button, EntryPicker, GamePicker, Sheet } from "@/components/ui";
 import { useAccount } from "@/lib/account";
 import { BRAND } from "@/lib/brand";
-import { fmtGemas } from "@/lib/format";
+import { fmtEntryUsd } from "@/lib/format";
+import { ENTRY_SIZES } from "@/lib/cluster-settings";
+import { PRIVATE_WIN_LINE } from "@/lib/tournament/win";
 import { useFriends } from "@/lib/friends/FriendsProvider";
 import { gameQuery } from "@/lib/game-params";
 import { GAME_LIST } from "@/lib/games";
@@ -20,7 +22,7 @@ export function ChallengeSheet({ open, onClose, player, name }: { open: boolean;
   const friend = useFriends().relation(player) === "friend";
   const router = useRouter();
   const [game, setGame] = useState<GameId>("block-puzzle");
-  const [entry, setEntry] = useState<EntrySize>(500);
+  const [entry, setEntry] = useState<EntrySize>(ENTRY_SIZES[1]);
   const [asset, setAsset] = useState<0 | 1 | 2>(0);
   return (
     <Sheet open={open} onClose={onClose} title={`Challenge ${name}`}>
@@ -32,14 +34,15 @@ export function ChallengeSheet({ open, onClose, player, name }: { open: boolean;
           {friend
             ? `${name} sees your Challenge on their Friends page. You also get a link to send, and whoever opens it first joins. `
             : `${BRAND.name} cannot tell this Player about your Challenge. You get a link to send them yourself, and whoever opens it first joins. `}
-          Your entry goes in the Pot when you open it; if nobody joins, it is refunded.
+          Your entry is taken when you open it; if nobody joins, it is refunded.
         </p>
+        <p className="meta"><b>{PRIVATE_WIN_LINE}.</b></p>
         <Button
           variant="money"
           block
           onClick={() => auth.gate("Challenge a Player", () => router.push(`/play/challenge?${gameQuery(game, asset)}entry=${entry}&opponent=${player}`))}
         >
-          Continue · {fmtGemas(entry)} Gemas
+          Continue · {fmtEntryUsd(entry)}
         </Button>
       </div>
     </Sheet>

@@ -1,7 +1,7 @@
 /**
- * What the relayer is willing to spend, and on whom. Admissions (new Tickets, Matches, growth) are limited per Account,
+ * What the relayer is willing to spend, and on whom. Admissions (new Accounts, Matches, purchases) are limited per Account,
  * per Account pair and per day, and failed transactions and repeated cycles count against the Account. Exits
- * (settle and refund chunks, Ticket cancel and expiry, close, Redeem) are never limited by any of this: they are
+ * (a Game's finalize and refunds, closes, cash-outs) are never limited by any of this: they are
  * authorised by the obligation, and their fees come out of the balance the admissions had to leave untouched.
  *
  * The numbers are starting values; the founder sets the final ones before mainnet (spec "Open", sponsor limits).
@@ -47,12 +47,6 @@ export interface Limits {
   onboardPerDay: number;
   /** The day's count at which the relayer's operators are mailed (once a day). */
   onboardAlertAt: number;
-  /** LayerZero messages the relayer may send in one Account's transactions per day: each costs real SOL, paid back on the EVM side by the Delivery Fee. */
-  bridgeSendsPerDay: number;
-  /** Checkpoint pages the relayer may create in one Account's bridge bundles per day: ~0.012 SOL of rent each, never returned. */
-  checkpointPagesPerDay: number;
-  /** Sponsored `link_evm` per Account, ever: its rent is never returned, and set_evm_address lets an Account link any number of addresses. */
-  linksPerAccount: number;
 }
 
 export const DEFAULT_LIMITS: Limits = {
@@ -71,9 +65,6 @@ export const DEFAULT_LIMITS: Limits = {
   onboardPerUser: 1,
   onboardPerDay: 500,
   onboardAlertAt: 400,
-  linksPerAccount: 1,
-  bridgeSendsPerDay: 20,
-  checkpointPagesPerDay: 12,
 };
 
 export interface Clock {
@@ -91,7 +82,6 @@ const k = {
   onboardUser: (u: string) => `onboard-user:${u}`,
   onboardDay: () => "onboard-day",
   onboardAlert: () => "onboard-alert",
-  link: (a: string) => `link:${a}`,
 };
 
 export interface Admission {
@@ -118,7 +108,6 @@ export async function admit(store: UsageStore, limits: Limits, plan: Plan, playe
   await take(k.account(player), 1, limits.accountPerDay, DAY, "account-limit", "Today's limit for free transactions is used up for this Account.");
   if (plan.pair) await take(k.pair(plan.pair.toBase58()), 1, limits.pairPerDay, DAY, "pair-limit", "These two Accounts have played enough Matches today.");
   await take(k.global(), 1, limits.globalPerDay, DAY, "global-limit", "Free transactions are paused for today.");
-  if (plan.names.includes("link_evm")) await take(k.link(player), 1, limits.linksPerAccount, LIFETIME, "link-limit", "This Account already got a free EVM link. Add some SOL to link another address.");
   const sunk = Number(plan.spend.sunk);
   await take(k.sunk(player), sunk, limits.accountSunkPerDay, DAY, "cost-limit", "This Account's free transactions for today are used up. Try again tomorrow.");
   return { undo };
@@ -159,7 +148,7 @@ export async function exitsBlocked(store: UsageStore, limits: Limits, player: st
 
 /** A transaction of `player` failed after it was admitted. */
 export const recordFailure = (store: UsageStore, player: string, now: number) => store.add(k.fail(player), 1, DAY, now);
-/** `player` undid an admission (a cancelled Ticket, a refunded Match). */
+/** `player` undid an admission (a refunded Match). */
 export const recordCycle = (store: UsageStore, player: string, now: number) => store.add(k.cycle(player), 1, DAY, now);
 
 export interface Balance {

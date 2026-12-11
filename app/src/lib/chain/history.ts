@@ -2,6 +2,7 @@ import { rideLine } from "../../games/railcar/words";
 import { fmtGemas } from "../format";
 import { GAME_NAMES } from "../mock";
 import type { GameId, MatchResult } from "../mock/types";
+import { winTxp } from "../tournament/win";
 import { backerDelta, matchDelta, seatResult } from "./ledger";
 import type { ChainMatch } from "./read";
 import type { RideRole } from "./ride-record";
@@ -26,8 +27,10 @@ export interface HistoryRow {
   role: "player" | "backer" | "funder";
   /** From the result, never from `delta`: a backed Player's loss moves 0 Gemas and is still a loss. */
   result: MatchResult;
-  /** Gemas this Account gained (+) or lost (−) at settlement, after Fees. A backed Player never goes below 0. */
+  /** Gemas this Account gained (+) or lost (−) at settlement: −entry for both sides of a public Match, ±entry in a private one. */
   delta: number;
+  /** TXP this Account's win earned (100 per Gema entered in a public Match); 0 or absent otherwise. */
+  txp?: number;
   /** The other party of a Backing: the Backer when this Account played backed, the Player when it backed. */
   backing: { other: string; shareBps: number } | null;
   /** Block Burst only: [this side's score, the opponent's]. */
@@ -61,6 +64,7 @@ export function historyRow(m: ChainMatch): HistoryRow | null {
         ? matchDelta(m)
         : backerDelta({ ...m, backerSeat: seat, shareBps: m.backing?.shareBps ?? 0 });
   const backing = m.backing ? { other: role === "player" ? m.backing.funder : m.backing.player, shareBps: m.backing.shareBps } : null;
+  const txp = role === "player" && result === "won" && !m.challenge ? (m.settled?.txp ?? winTxp(m.entry)) : 0;
   const s = m.session;
   return {
     id: m.id,
@@ -69,6 +73,7 @@ export function historyRow(m: ChainMatch): HistoryRow | null {
     role,
     result,
     delta,
+    txp,
     backing,
     scores: s && s.settled ? (seat === 0 ? s.scores : [s.scores[1], s.scores[0]]) : null,
     opp: m.sides[1 - seat]?.player ?? null,
@@ -131,6 +136,7 @@ export function amountText(r: HistoryRow): string {
   if (r.result === "draw") return "Entry returned";
   if (r.result === "refunded") return "Entry refunded";
   if (r.result === "no-show") return r.delta === 0 ? "No-show" : `No-show, Platform Fee ${fmtGemas(Math.abs(r.delta))} Gemas`;
+  if (r.result === "won" && r.txp) return `+${r.txp.toLocaleString("en-US")} TXP`;
   const sign = r.delta > 0 ? "+" : r.delta < 0 ? "−" : "";
   return `${sign}${fmtGemas(Math.abs(r.delta))} Gemas`;
 }

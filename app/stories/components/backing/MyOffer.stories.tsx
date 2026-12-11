@@ -26,7 +26,7 @@ const offer = (over: Partial<ChainOffer> = {}): ChainOffer => ({
 const meta = {
   title: "Components/backing/MyOffer",
   component: MyOffer,
-  args: { requests: new Map(), nowMs: Date.now(), busy: null, onCancel: () => {}, onRelease: () => {}, onRefund: () => {} },
+  args: { requests: new Map(), nowMs: Date.now(), busy: null, onRefund: () => {} },
   parameters: { layout: "padded" },
   decorators: [(Story) => <div className="bk" style={{ maxWidth: 420 }}><Story /></div>],
 } satisfies Meta<typeof MyOffer>;

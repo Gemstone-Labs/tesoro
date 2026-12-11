@@ -9,7 +9,7 @@ import { programDataOf } from "./kit.ts";
 import { loadIdl } from "./runtime.ts";
 import { PAIR_WINDOW_SECS, RECEIPT_KEEP_SECS } from "./reclaim.ts";
 import { deploySlotOf, listingJob, listingOutcome, listingStep, sweepJob, type SweepDeps } from "./sweeps.ts";
-import type { Info } from "./supply.ts";
+import type { Info } from "./reader.ts";
 
 const core = new anchor.Program(loadIdl("tesoro_core"), new anchor.AnchorProvider(new Connection("http://127.0.0.1:1"), new anchor.Wallet(Keypair.generate()), {}));
 const k = () => Keypair.generate().publicKey;
@@ -47,7 +47,7 @@ describe("the sweep and listing jobs", () => {
       send: async (ixs) => (sent.push(ixs.map((i) => ixNameOf(core, i)).join("+")), "sig"),
       simulate: async () => simulateWith,
     };
-    const ctx = { core: chainOf(core, accounts), conn: { getBalance: async () => 1e9 }, payer, now: NOW, settings: { dryRun: false }, budget: new Budget(1e15), lz: new Budget(1e15) } as unknown as Ctx;
+    const ctx = { core: chainOf(core, accounts), conn: { getBalance: async () => 1e9 }, payer, now: NOW, settings: { dryRun: false }, budget: new Budget(1e15) } as unknown as Ctx;
     return { d, ctx, sent };
   }
 

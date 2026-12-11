@@ -40,7 +40,8 @@ function Preview() {
       backed={!!m.backing}
       playAgainHref="/play/queue"
       matchId={m.id}
-      points={won ? 5 : 0}
+      isPrivate={false}
+      txp={won ? m.entry * 100 : 0}
       opponent={m.opponent}
       split={m.backing ? <BackingSplit m={m} /> : undefined}
     />

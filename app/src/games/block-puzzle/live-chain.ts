@@ -26,7 +26,7 @@ import { closingAccounts } from "../../lib/chain/core/closing";
 import { decodeMatch, type CoreMatch } from "../../lib/chain/core/state";
 import { openTeeConnection } from "../../lib/chain/tee-auth";
 import { TESORO_CORE, settledPda } from "../../lib/chain/basket";
-import { u64 } from "../../lib/chain/native";
+import { u64 } from "../../lib/chain/bytes";
 import * as anchor from "@coral-xyz/anchor";
 import { ComputeBudgetProgram, Connection, Keypair, PublicKey, Transaction, TransactionInstruction } from "@solana/web3.js";
 import { DELEGATION_PROGRAM_ID, MAGIC_PROGRAM_ID, PERMISSION_PROGRAM_ID, permissionPdaFromAccount } from "@magicblock-labs/ephemeral-rollups-sdk";
@@ -734,7 +734,7 @@ export class BlockBurstChain {
 
   /** The refund_untabled instruction with `caller` paying the receipt's rent (the relayer, or the Player's wallet). */
   async refundUntabledIx(caller: PublicKey, tesoroMatch: PublicKey): Promise<TransactionInstruction> {
-    const closing = await closingAccounts(this.base, tesoroMatch, caller);
+    const closing = await closingAccounts(this.base, tesoroMatch, caller, undefined, { refund: true });
     return await this.program.methods
       .refundUntabled()
       .accountsPartial({

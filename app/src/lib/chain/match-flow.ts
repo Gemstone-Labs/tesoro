@@ -1,21 +1,20 @@
 import "./polyfill";
-import { ComputeBudgetProgram, PublicKey, SystemProgram, type TransactionInstruction } from "@solana/web3.js";
-import { BlockPuzzleChain, isSeatKey, type ChainSigner } from "@/games/block-puzzle/chain";
+import { ComputeBudgetProgram, PublicKey, type TransactionInstruction } from "@solana/web3.js";
+import { isSeatKey, type ChainSigner } from "@/games/block-puzzle/chain";
 import { seatKeys } from "@/lib/seat/seat-key";
 import type { GameId } from "@/lib/mock/types";
-import { sponsorPda } from "./basket";
 import { getChain } from "./client";
 import { SponsorError, sponsorStatus, sponsoredSend } from "./sponsor-client";
 import { sendSponsoredOrOwn } from "./sponsored-or-own";
 import { MIN_SOL_LAMPORTS } from "./config";
 import { ensureSol, type GetToken } from "./demo-client";
-import { DrawError } from "./draw";
 import { openEntry, joinEntry } from "./entry-flow";
-import { readEntryStores, relayerKey, type BackingRef } from "./entry";
+import { relayerKey } from "./entry";
+import { accountPda } from "./core/pdas";
+import { decodeAccount } from "./core/state";
+import { createAccountIx as coreCreateAccountIx } from "./core/ix";
 import { entryError } from "./entry-errors";
-import type { StagedEntry } from "./ticket";
-import { matchAddressOf, matchKeyOf } from "./match-id";
-import { finishMatchFree } from "./finish-match-client";
+import { matchKeyOf } from "./match-id";
 import { queueLockName, recentQueueEntry, rememberQueueEntry, withEntryLock } from "./entry-lock";
 import { mergeQueue, queueEntry, type Entered, type MergeDeps, type Merged, type QueueDeps } from "./queue";
 import { fetchAccountState, fetchMatch, listLiveMatchIds, listQueueMatchIds, type AccountSnapshot, type ChainMatch } from "./read";
@@ -36,15 +35,13 @@ export { GAME_IDS } from "./games";
  * are fields of the Match, not bits of an id.
  */
 export async function nextMatchKey(authority: PublicKey): Promise<string> {
-  const account = BlockPuzzleChain.coreAccount(authority);
-  const stores = await readEntryStores(account);
-  return matchKeyOf({ opener: account.toBase58(), n: stores.nextMatch });
+  const account = accountPda(authority);
+  const info = await getChain().base.getAccountInfo(account, "confirmed");
+  return matchKeyOf({ opener: account.toBase58(), n: info ? decodeAccount(info.data).nextMatch : 0n });
 }
 
 /** What a refused or impossible entry says to the Player (plain words). */
 export const entryFailure = entryError;
-
-export { DrawError as EntryError };
 
 export { QueueUnconfirmedError, type Entered } from "./queue";
 
@@ -52,19 +49,8 @@ export { QueueUnconfirmedError, type Entered } from "./queue";
  * `create_account`: the wallet's TesoroAccount. The wallet pays its rent unless `payer` is the relayer and `sponsored` is set,
  * in which case the sponsor repays the relayer in the same instruction (ticket 18c).
  */
-export const createAccountIx = (authority: PublicKey, opts: { payer?: PublicKey; sponsored?: boolean } = {}): Promise<TransactionInstruction> =>
-  getChain()
-    .core.methods.createAccount(Array(20).fill(0))
-    .accountsPartial({
-      authority,
-      account: BlockPuzzleChain.coreAccount(authority),
-      basket: BlockPuzzleChain.basket(BlockPuzzleChain.coreAccount(authority)),
-      spill: BlockPuzzleChain.spill(BlockPuzzleChain.coreAccount(authority)),
-      systemProgram: SystemProgram.programId,
-      payer: opts.payer ?? authority,
-      sponsor: opts.sponsored ? sponsorPda() : null,
-    })
-    .instruction();
+export const createAccountIx = async (authority: PublicKey, opts: { payer?: PublicKey; sponsored?: boolean } = {}): Promise<TransactionInstruction> =>
+  coreCreateAccountIx(authority, opts.payer ?? authority, !!opts.sponsored);
 
 /**
  * Creates the Account on the sponsor's SOL when the wallet cannot pay its rent. True when it did; false means "carry on the
@@ -96,7 +82,7 @@ export async function accountReady(signer: ChainSigner, getToken: GetToken, exis
  */
 export async function ensureReady(signer: ChainSigner, getToken: GetToken, onStep?: (s: string) => void): Promise<AccountSnapshot> {
   onStep?.("Checking your Account…");
-  // Fresh: an entry draws on the Gemas in the basket, and Gemas opened a moment ago are not in the cached lists yet.
+  // Fresh: Gemas bought a moment ago are not in the cached reads yet.
   let snap = await fetchAccountState(signer.publicKey, { fresh: true });
   if (!snap.exists) {
     onStep?.(`Creating your ${BRAND.name} Account…`);
@@ -122,16 +108,15 @@ export async function unfinishedMatches(me: PublicKey, game: GameId): Promise<Ch
 }
 
 /** The parts of a Queue entry that do not depend on how the entry is funded. */
-/** `funder`: who pays the entry (a Backer's Account, or `me`): seats tesoro_core would refuse to the pair are skipped. */
-export function queueDeps(signer: ChainSigner, me: PublicKey, game: GameId, entry: number, asset: 0 | 1 | 2 = 0, funder: PublicKey = me): Omit<QueueDeps, "join" | "open"> {
+export function queueDeps(signer: ChainSigner, me: PublicKey, game: GameId, entry: number, asset: 0 | 1 | 2 = 0): Omit<QueueDeps, "join" | "open"> {
   const chain = getChain();
   return {
     game,
     entry,
     asset: game === "trading-duel" ? asset : undefined,
-    entrant: { player: me.toBase58(), funder: funder.toBase58() },
+    entrant: { player: me.toBase58(), funder: me.toBase58() },
     listCandidates: async () => {
-      const ids = await listQueueMatchIds(entry, me, game, game === "trading-duel" ? asset : undefined, funder);
+      const ids = await listQueueMatchIds(entry, me, game, game === "trading-duel" ? asset : undefined);
       // Block Burst: a Match whose opener left the Queue page would be a seat nobody sits in (Challenges are not in this list).
       return game === "block-puzzle" ? filterByLease(ids, await freshLeases(ids)) : ids;
     },
@@ -146,43 +131,28 @@ export function queueDeps(signer: ChainSigner, me: PublicKey, game: GameId, entr
 function plainQueueDeps(signer: ChainSigner, me: PublicKey, getToken: GetToken, game: GameId, entry: number, asset: 0 | 1 | 2, onStep?: (s: string) => void): QueueDeps & Pick<MergeDeps, "refund" | "finish"> {
   const common = { signer, getToken, game, entry, onStep };
   return {
-    ...queueDeps(signer, me, game, entry, asset, me),
-    join: (key) => joinEntry({ ...common, key }),
-    open: () => openEntry({ ...common, challenge: false, asset: matchAsset(game, asset) }),
+    ...queueDeps(signer, me, game, entry, asset),
+    join: (key) => joinEntry({ ...common, key, private: false }),
+    open: () => openEntry({ ...common, private: false, asset: matchAsset(game, asset) }),
     refund: (id) => refundMatch(signer, id, getToken),
-    finish: async (id) => {
-      const address = matchAddressOf(id);
-      if (address) await finishMatchFree(signer, getToken, address);
-    },
+    // a refund closes the Match in one instruction: nothing is left to finish
+    finish: async () => undefined,
     onStep,
   };
 }
 
-/** Queue: join the oldest open Match at this entry from another Account, else open one. */
-export async function enterQueue(
-  signer: ChainSigner,
-  entry: number,
-  getToken: GetToken,
-  game: GameId = "block-puzzle",
-  onStep?: (s: string) => void,
-  asset: 0 | 1 | 2 = 0,
-  backing?: BackingRef,
-  /** After a definite failure: false when the entry can no longer be used (a spent Offer). */
-  canRetry?: () => Promise<boolean>,
-  /** Progress of a long entry prepared in steps (an Entry Ticket). */
-  onStaged?: (s: StagedEntry) => void,
-): Promise<Entered> {
+/** Queue: join the oldest open public Match at this entry from another Account, else open one. */
+export async function enterQueue(signer: ChainSigner, entry: number, getToken: GetToken, game: GameId = "block-puzzle", onStep?: (s: string) => void, asset: 0 | 1 | 2 = 0): Promise<Entered> {
   const snap = await ensureReady(signer, getToken);
-  const common = { signer, getToken, game, entry, backing, onStep, onStaged };
+  const common = { signer, getToken, game, entry, onStep };
   // One Queue entry per Account and Game at a time, across tabs and page instances; the next one finds the Match it entered (ticket 63).
   const lock = queueLockName(snap.accountKey.toBase58(), game);
   return withEntryLock(lock, async () => {
     const r = await queueEntry({
-      ...queueDeps(signer, snap.accountKey, game, entry, asset, backing?.backerAccount ?? snap.accountKey),
-      join: (key) => joinEntry({ ...common, key }),
-      open: () => openEntry({ ...common, challenge: false, asset: matchAsset(game, asset) }),
+      ...queueDeps(signer, snap.accountKey, game, entry, asset),
+      join: (key) => joinEntry({ ...common, key, private: false }),
+      open: () => openEntry({ ...common, private: false, asset: matchAsset(game, asset) }),
       recentEntry: () => recentQueueEntry(lock),
-      canRetry,
       onStep,
     });
     rememberQueueEntry(lock, r.id);
@@ -204,11 +174,11 @@ export async function mergeIntoOlderMatch(signer: ChainSigner, getToken: GetToke
   });
 }
 
-/** Challenge: open a Match only reachable through its link. Resolves with the Match key. */
-export async function createChallenge(signer: ChainSigner, entry: number, getToken: GetToken, game: GameId = "block-puzzle", asset: 0 | 1 | 2 = 0, onStep?: (s: string) => void, backing?: BackingRef, onStaged?: (s: StagedEntry) => void): Promise<string> {
+/** Challenge: a private Match only reachable through its link (the winner takes both entries, no TXP). Resolves with the Match key. */
+export async function createChallenge(signer: ChainSigner, entry: number, getToken: GetToken, game: GameId = "block-puzzle", asset: 0 | 1 | 2 = 0, onStep?: (s: string) => void): Promise<string> {
   await ensureReady(signer, getToken, onStep);
   onStep?.("Opening your Challenge…");
-  return (await openEntry({ signer, getToken, game, entry, backing, onStep, onStaged, challenge: true, asset: matchAsset(game, asset) })).key;
+  return (await openEntry({ signer, getToken, game, entry, onStep, private: true, asset: matchAsset(game, asset) })).key;
 }
 
 export class ChallengeError extends Error {
@@ -225,14 +195,14 @@ export class ChallengeError extends Error {
 }
 
 /** Opening a Challenge link joins it. Already-joined participants just continue to the Match. */
-export async function joinChallenge(signer: ChainSigner, key: string, getToken: GetToken, backing?: BackingRef, onStaged?: (s: StagedEntry) => void): Promise<void> {
+export async function joinChallenge(signer: ChainSigner, key: string, getToken: GetToken): Promise<void> {
   const snap = await ensureReady(signer, getToken);
   const m = await fetchMatch(key, snap.accountKey);
   if (!m) throw new ChallengeError("missing");
   if (!m.challenge) throw new ChallengeError("not-challenge");
   if (m.seat !== null) return;
   if (m.status !== "open") throw new ChallengeError("taken");
-  await joinEntry({ signer, getToken, game: m.game, entry: m.entry, backing, key, onStaged });
+  await joinEntry({ signer, getToken, game: m.game, entry: m.entry, key, private: true });
 }
 
 // ---- Match orchestration --------------------------------------------------------------------

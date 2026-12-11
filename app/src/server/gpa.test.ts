@@ -1,20 +1,17 @@
 import { Keypair } from "@solana/web3.js";
 import { AnchorProvider, Program, type Idl, utils } from "@coral-xyz/anchor";
 import { describe, expect, it, vi } from "vitest";
-import { fetchInstantOrders } from "../lib/chain/instant-order";
-import { onlyCurrentLayouts } from "../lib/chain/account-sizes";
-import { findOpenTickets } from "../lib/chain/ticket";
+import { CURRENT_SIZE, onlyCurrentLayouts } from "../lib/chain/account-sizes";
 import { SplitConnection, routeGpa } from "../lib/chain/split-connection";
 import coreIdl from "../lib/chain/idl/tesoro_core.json";
-import { OVERFLOW_DISC, OVERFLOW_OWNER_AT } from "../lib/chain/overflow";
 import { GpaInputError, GpaUpstreamError, createListCache, parseQuery } from "./gpa";
 
 const CORE = coreIdl.address;
 const disc = (name: string) => utils.bytes.bs58.encode(Uint8Array.from(coreIdl.accounts.find((a) => a.name === name)!.discriminator));
 const MATCH = disc("MatchState");
 const HOLDING = disc("TesoroAccount");
-const POSITION = disc("PositionState");
-const OFFER = disc("OfferState");
+const CONFIG = disc("Config");
+const MATCH_SIZE = CURRENT_SIZE.matchState;
 const q = (s: string) => parseQuery(new URLSearchParams(s));
 
 /** A TesoroAccount-shaped row whose owner key sits at offset 9. */
@@ -41,13 +38,8 @@ describe("gpa parseQuery", () => {
     expect(q(`program=${CORE}&filter=m:0:${MATCH}`)).toMatchObject({ disc: MATCH, owner: null });
     const owner = Keypair.generate().publicKey.toBase58();
     expect(q(`program=${CORE}&filter=m:0:${HOLDING}&filter=m:9:${owner}`).owner?.key.toBase58()).toBe(owner);
-    expect(q(`program=${CORE}&filter=m:0:${POSITION}&filter=m:41:${owner}`).owner?.offset).toBe(41);
-    // overflow records are not in the IDL; the owner Account's key sits in the store header
-    const records = utils.bytes.bs58.encode(OVERFLOW_DISC);
-    expect(q(`program=${CORE}&filter=m:0:${records}&filter=m:${OVERFLOW_OWNER_AT}:${owner}`).owner?.offset).toBe(OVERFLOW_OWNER_AT);
-    expect(() => q(`program=${CORE}&filter=m:0:${records}&filter=m:41:${owner}`)).toThrow(GpaInputError);
-    // the Offer layout this IDL decodes: 191 B, after the W3 core's grow_offer
-    expect(q(`program=${CORE}&filter=m:0:${OFFER}&filter=s:191`).size).toBe(191);
+    // the Match layout this IDL decodes
+    expect(q(`program=${CORE}&filter=m:0:${MATCH}&filter=s:${MATCH_SIZE}`).size).toBe(MATCH_SIZE);
   });
 
   it("rejects everything else", () => {
@@ -55,12 +47,11 @@ describe("gpa parseQuery", () => {
     const bad = [
       "program=11111111111111111111111111111111",
       `program=${CORE}`,
-      `program=${CORE}&filter=m:0:${disc("Config")}`,
+      `program=${CORE}&filter=m:0:${CONFIG}`,
       `program=${CORE}&filter=m:0:${MATCH}&slice=0:8`,
       `program=${CORE}&filter=m:0:${MATCH}&filter=s:120`,
       `program=${CORE}&filter=m:0:${MATCH}&filter=s:174`,
-      `program=${CORE}&filter=m:0:${OFFER}&filter=s:174`,
-      `program=${CORE}&filter=m:0:${OFFER}&filter=s:174&filter=s:191`,
+      `program=${CORE}&filter=m:0:${MATCH}&filter=s:${MATCH_SIZE}&filter=s:${MATCH_SIZE}`,
       `program=${CORE}&filter=m:0:${MATCH}&filter=m:9:${owner}`,
       `program=${CORE}&filter=m:0:${HOLDING}&filter=m:41:${owner}`,
       `program=${CORE}&filter=m:0:${HOLDING}&filter=m:9:2222`,
@@ -74,15 +65,15 @@ describe("gpa parseQuery", () => {
 describe("gpa list cache (OC-03)", () => {
   it("keeps old Match layouts out without creating extra upstream queries", async () => {
     const data = (n: number) => ({ pubkey: `size${n}`, account: { data: [Buffer.alloc(n).toString("base64"), "base64"] as [string, string] } });
-    const up = upstream(() => [data(840), data(600)]);
+    const up = upstream(() => [data(MATCH_SIZE), data(600)]);
     const lists = createListCache({ fetch: up.fetch });
-    expect(await lists.getAccounts(q(`program=${CORE}&filter=m:0:${MATCH}&filter=s:840`))).toHaveLength(1);
+    expect(await lists.getAccounts(q(`program=${CORE}&filter=m:0:${MATCH}&filter=s:${MATCH_SIZE}`))).toHaveLength(1);
     expect(await lists.getAccounts(q(`program=${CORE}&filter=m:0:${MATCH}`))).toHaveLength(2);
     expect(up.calls()).toBe(1);
-    expect(() => q(`program=${CORE}&filter=m:0:${MATCH}&filter=s:840&filter=s:840`)).toThrow(GpaInputError);
+    expect(() => q(`program=${CORE}&filter=m:0:${MATCH}&filter=s:${MATCH_SIZE}&filter=s:${MATCH_SIZE}`)).toThrow(GpaInputError);
   });
 
-  it("accepts actual Anchor Match and Offer lists with current layout size filters", async () => {
+  it("accepts the actual Anchor Match list with the current layout size filter", async () => {
     const seen: URLSearchParams[] = [];
     vi.stubGlobal("fetch", async (input: string) => {
       const params = new URL(input, "http://127.0.0.1").searchParams;
@@ -97,49 +88,10 @@ describe("gpa list cache (OC-03)", () => {
       const accounts = program.account as unknown as Record<string, { all(): Promise<unknown[]> }>;
       onlyCurrentLayouts(program);
       await expect(accounts.matchState.all()).resolves.toEqual([]);
-      await expect(accounts.offerState.all()).resolves.toEqual([]);
-      // one Match list and one Offer list, each at its current length
-      expect(seen.map((p) => p.getAll("filter").find((f) => f.startsWith("s:")))).toEqual(["s:840", "s:191"]);
+      expect(seen.map((p) => p.getAll("filter").find((f) => f.startsWith("s:")))).toEqual([`s:${MATCH_SIZE}`]);
     } finally { vi.unstubAllGlobals(); }
   });
 
-  it("accepts the real client's owner-filtered Ticket list used after a reload", async () => {
-    const owner = Keypair.generate().publicKey;
-    const seen: URLSearchParams[] = [];
-    vi.stubGlobal("fetch", async (input: string) => {
-      const params = new URL(input, "http://127.0.0.1").searchParams;
-      const parsed = parseQuery(params);
-      expect(parsed.owner?.key.equals(owner)).toBe(true);
-      expect(parsed.owner?.offset).toBe(16);
-      seen.push(params);
-      return Response.json([]);
-    });
-    try {
-      await expect(findOpenTickets(owner)).resolves.toEqual([]);
-      expect(seen).toHaveLength(1);
-    } finally {
-      vi.unstubAllGlobals();
-    }
-  });
-  it("accepts the real client's owner-filtered Instant Redeem order list", async () => {
-    const owner = Keypair.generate().publicKey;
-    const seen: URLSearchParams[] = [];
-    vi.stubGlobal("fetch", async (input: string) => {
-      const params = new URL(input, "http://127.0.0.1").searchParams;
-      const parsed = parseQuery(params);
-      expect(parsed.owner?.key.equals(owner)).toBe(true);
-      expect(parsed.owner?.offset).toBe(17);
-      seen.push(params);
-      return Response.json([]);
-    });
-    try {
-      const conn = new SplitConnection("http://127.0.0.1:1", routeGpa);
-      await expect(fetchInstantOrders(owner, conn)).resolves.toEqual([]);
-      expect(seen).toHaveLength(1);
-    } finally {
-      vi.unstubAllGlobals();
-    }
-  });
   // The offline repro (docs/reviews/2026-09-30-evidence/oc-gpa-amplification.log): 50 distinct slices
   // made 50 upstream calls, and after one 429 a never-cached legitimate query was refused.
   it("50 distinct queries make no upstream calls; distinct owners share one", async () => {
@@ -176,7 +128,7 @@ describe("gpa list cache (OC-03)", () => {
     status = 500;
     t = 500_000;
     expect(await lists.getAccounts(q(`program=${CORE}&filter=m:0:${MATCH}`))).toHaveLength(1);
-    await expect(lists.getAccounts(q(`program=${CORE}&filter=m:0:${POSITION}`))).rejects.toBeInstanceOf(GpaUpstreamError);
+    await expect(lists.getAccounts(q(`program=${CORE}&filter=m:0:${HOLDING}`))).rejects.toBeInstanceOf(GpaUpstreamError);
   });
 
   it("coalesces concurrent identical requests into one upstream call", async () => {

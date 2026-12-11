@@ -2,7 +2,7 @@ import { Keypair } from "@solana/web3.js";
 import nacl from "tweetnacl";
 import { describe, expect, it } from "vitest";
 import { newNonce, signedMessage, type SignedFields } from "../lib/chain/signed-request";
-import { accountPda } from "../lib/chain/native";
+import { accountPda } from "../lib/chain/core/pdas";
 import { DemoHttpError, NonceStore, verifySignedRequest, type AuthEnv } from "./request-auth";
 
 const STEPS = ["touch", "entry"] as const;

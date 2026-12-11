@@ -14,9 +14,7 @@ describe("Challenge link page", () => {
     expect(await open(key)).toMatchObject({ kind: "challenge-join", id: key });
   });
 
-  it("keeps a Backing key and drops anything that is not one", async () => {
-    const backing = "6qPLGMP5pY9KXQ8PVr8V8cjiWNdy3tzfKnf85e5wQmoZ";
-    expect((await open("x-1", { backing })).backing).toBe(backing);
-    expect((await open("x-1", { backing: "not a key" })).backing).toBeUndefined();
+  it("ignores an old link's Backing key: a paid entry is the Player's own Gemas", async () => {
+    expect(await open("x-1", { backing: "6qPLGMP5pY9KXQ8PVr8V8cjiWNdy3tzfKnf85e5wQmoZ" })).not.toHaveProperty("backing");
   });
 });

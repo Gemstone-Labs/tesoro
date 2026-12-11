@@ -5,8 +5,8 @@ import { unknownFlag } from "./cli-args.ts";
 
 describe("admin command line", () => {
   it("takes the command first, then the flags", () => {
-    assert.deepEqual(parseAdminArgv(["fees", "--cluster", "test", "--dry-run"]), { command: "fees", rest: ["--cluster", "test", "--dry-run"] });
-    assert.deepEqual(ADMIN_COMMANDS, ["tables", "fees", "fill", "refill", "batches"]);
+    assert.deepEqual(parseAdminArgv(["refill", "--cluster", "test", "--dry-run"]), { command: "refill", rest: ["--cluster", "test", "--dry-run"] });
+    assert.deepEqual(ADMIN_COMMANDS, ["tables", "refill"]);
   });
   it("refuses a missing or unknown command", () => {
     assert.throws(() => parseAdminArgv([]), /command/);
@@ -14,7 +14,7 @@ describe("admin command line", () => {
     assert.throws(() => parseAdminArgv(["wipe"]), /unknown command wipe/);
   });
   it("accepts its flags and rejects any other, --help included", () => {
-    assert.equal(unknownFlag(["--cluster", "test", "--dry-run", "--rpc", "https://x", "--max-gemas", "5", "--game", "holdem", "--size", "9", "--history", "f.json"], ADMIN_FLAGS), null);
+    assert.equal(unknownFlag(["--cluster", "test", "--dry-run", "--rpc", "https://x", "--game", "holdem", "--size", "9"], ADMIN_FLAGS), null);
     assert.match(unknownFlag(["--help"], ADMIN_FLAGS)!, /unknown flag/);
     assert.match(unknownFlag(["--new-dev-key"], ADMIN_FLAGS)!, /unknown flag/);
   });
@@ -39,20 +39,12 @@ describe("running a command", () => {
     const steps = Object.fromEntries(ADMIN_COMMANDS.map((c) => [c, async () => (calls.push(c), 1)])) as AdminSteps;
     return { calls, steps };
   };
-  const opts = { dryRun: false, passes: 5, pause: async () => {}, maxGemas: 0n };
+  const opts = { dryRun: false, passes: 5, pause: async () => {} };
 
   it("runs the one step the command names", async () => {
-    for (const c of ["fees", "refill", "batches"] as const) {
-      const f = fake();
-      await runAdmin(c, opts, f.steps);
-      assert.deepEqual(f.calls, [c]);
-    }
-  });
-  it("redeems the Treasury's repaid lines before it fills, and only with a budget", async () => {
     const f = fake();
-    await runAdmin("fill", { ...opts, maxGemas: 100n }, { ...f.steps, redeem: async () => (f.calls.push("redeem"), 1) });
-    assert.deepEqual(f.calls, ["redeem", "fill"]);
-    await assert.rejects(runAdmin("fill", opts, f.steps), /--max-gemas/);
+    await runAdmin("refill", opts, f.steps);
+    assert.deepEqual(f.calls, ["refill"]);
   });
   it("repeats table setup until a pass does nothing, at most --passes times", async () => {
     let n = 0;

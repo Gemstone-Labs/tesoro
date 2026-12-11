@@ -1,21 +1,15 @@
 import "./polyfill";
 import { PublicKey } from "@solana/web3.js";
-import { accountOfSigner, BlockPuzzleChain, type ChainSigner } from "@/games/block-puzzle/chain";
+import { accountOfSigner, type ChainSigner } from "@/games/block-puzzle/chain";
 import { backedGameOf, backedProgram, type BackedGame } from "@/lib/backing/games";
-import type { GameId } from "@/lib/mock/types";
 import { acceptOfferIx, backingNonce, createOfferIx, createRequestIx } from "./backing-ix";
 import { getChain } from "./client";
 import type { GetToken } from "./demo-client";
 import { EntryError } from "./ledger";
-import { ChallengeError, enterQueue, createChallenge, joinChallenge, ensureReady, refundMatch } from "./match-flow";
-import { coreIx } from "./entry";
-import { basketPda, countersPda, spillPda } from "./basket";
-import { protectionsPda } from "./native";
-import { freeOf, readEntryStores, type BackingRef } from "./entry";
+import { ensureReady, refundMatch } from "./match-flow";
+import { freeOf, readEntryStores } from "./entry";
 import { DrawError } from "./draw";
 import { fetchMatch, matchKeyOfState } from "./read";
-import { backingTicketOf, cancelTicket } from "./ticket";
-import type { Entered } from "./queue";
 
 /**
  * Backing on chain (tesoro_core Requests and Offers). Reads are public; writes are signed by the
@@ -258,16 +252,6 @@ export async function postRequest(signer: ChainSigner, game: BackedGame, entry: 
   return { address, sig: await getChain().sendBase(signer, [ix]) };
 }
 
-export const cancelRequestIx = (owner: PublicKey, request: PublicKey) =>
-  getChain().core.methods
-    .cancelRequest()
-    .accountsPartial({ playerAuthority: owner, playerAccount: BlockPuzzleChain.coreAccount(owner), request })
-    .instruction();
-
-export async function cancelRequest(signer: ChainSigner, request: PublicKey) {
-  return getChain().sendBase(signer, [await cancelRequestIx(signer.publicKey, request)]);
-}
-
 /** A Backer answers a Request with an Offer for its game and entry, reserving the entry from their own Gemas. */
 export async function postOffer(
   signer: ChainSigner,
@@ -285,60 +269,6 @@ export async function postOffer(
 /** The Player accepts an Offer made on their Request. */
 export async function acceptOffer(signer: ChainSigner, request: PublicKey, offer: PublicKey) {
   return getChain().sendBase(signer, [acceptOfferIx({ player: signer.publicKey, request, offer })]);
-}
-
-/** The Backer withdraws an Offer that has not started a Match; the reservation is released. */
-export function cancelOfferIx(owner: PublicKey, offer: PublicKey, acceptedRequest: PublicKey | null) {
-  const backerAccount = BlockPuzzleChain.coreAccount(owner);
-  return coreIx("cancel_offer", {
-    backerAuthority: owner,
-    backerAccount,
-    basket: basketPda(backerAccount),
-    spill: spillPda(backerAccount),
-    counters: countersPda(backerAccount),
-    offer,
-    // An accepted Offer hands its Request back to Open, so the Request comes with the call.
-    request: acceptedRequest ?? undefined,
-    // The Offer's Entry Limit count goes back to the Backer.
-    backerProtections: protectionsPda(backerAccount),
-  });
-}
-
-/**
- * Core refuses to withdraw or release an Offer while its Backing Ticket is open (`OfferHasTicket`), as when the Player
- * left an entry half-prepared: the Ticket is cancelled first, its lines going home to the Backer. The Backer cancels it
- * at once; anyone else an hour after it opened, well inside the Offer's life.
- */
-async function cancelOpenTicket(signer: ChainSigner, getToken: GetToken, offer: ChainOffer) {
-  if (!offer.ticketOpen) return;
-  const ticket = await backingTicketOf(getChain().base, offer.address, new PublicKey(offer.backer));
-  if (ticket) await cancelTicket(signer, getToken, ticket, { offer: offer.address });
-}
-
-export async function cancelOffer(signer: ChainSigner, offer: ChainOffer, getToken: GetToken) {
-  await cancelOpenTicket(signer, getToken, offer);
-  return getChain().sendBase(signer, [cancelOfferIx(signer.publicKey, offer.address, offer.status === "accepted" ? new PublicKey(offer.request) : null)]);
-}
-
-/** Anyone releases the reservation of an Offer nobody accepted, or nobody used, within 24h. */
-export function expireOfferIx(caller: PublicKey, offer: ChainOffer) {
-  const backerAccount = new PublicKey(offer.backer);
-  return coreIx("expire_offer", {
-    caller,
-    backerAccount,
-    basket: basketPda(backerAccount),
-    spill: spillPda(backerAccount),
-    counters: countersPda(backerAccount),
-    offer: offer.address,
-    request: offer.status === "accepted" ? new PublicKey(offer.request) : undefined,
-    // The Offer's Entry Limit count goes back to the Backer.
-    backerProtections: protectionsPda(backerAccount),
-  });
-}
-
-export async function expireOffer(signer: ChainSigner, offer: ChainOffer, getToken: GetToken) {
-  await cancelOpenTicket(signer, getToken, offer);
-  return getChain().sendBase(signer, [expireOfferIx(signer.publicKey, offer)]);
 }
 
 // ---- entering a Match under a Backing --------------------------------------------------------
@@ -374,36 +304,6 @@ export async function requireBacking(signer: ChainSigner, address: string, game:
   const problem = backingProblem(offer, { account: accountOfSigner(signer).toBase58(), game, entry, now: now() });
   if (problem) throw new BackingError(problem);
   return offer!;
-}
-
-const backingRefOf = (o: ChainOffer): BackingRef => ({ offer: o.address, backerAccount: new PublicKey(o.backer) });
-
-/** Queue under a Backing: join the oldest open Match at this entry, else open one. The Player is never debited. */
-export async function enterQueueBacked(signer: ChainSigner, backing: string, game: GameId, entry: number, getToken: GetToken, onStep?: (s: string) => void, asset: 0 | 1 | 2 = 0): Promise<Entered> {
-  await ensureReady(signer, getToken);
-  const offer = await requireBacking(signer, backing, game, entry);
-  // Another Player joined first: only move on while the Offer is still ours to use.
-  return enterQueue(signer, entry, getToken, game, onStep, asset, backingRefOf(offer), async () => (await fetchOffer(offer.address))?.status === "accepted");
-}
-
-/** Challenge under a Backing: open a Match only reachable through its link. */
-export async function createChallengeBacked(signer: ChainSigner, backing: string, game: GameId, entry: number, getToken: GetToken, asset: 0 | 1 | 2 = 0) {
-  await ensureReady(signer, getToken);
-  const offer = await requireBacking(signer, backing, game, entry);
-  const id = await createChallenge(signer, entry, getToken, game, asset, undefined, backingRefOf(offer));
-  return { id };
-}
-
-/** Opening a Challenge link under a Backing joins it with the Backer's reserved Gemas. */
-export async function joinChallengeBacked(signer: ChainSigner, backing: string, key: string, getToken: GetToken) {
-  const snap = await ensureReady(signer, getToken);
-  const m = await fetchMatch(key, snap.accountKey);
-  if (!m) throw new ChallengeError("missing");
-  if (!m.challenge) throw new ChallengeError("not-challenge");
-  if (m.seat !== null) return;
-  if (m.status !== "open") throw new ChallengeError("taken");
-  const offer = await requireBacking(signer, backing, m.game, m.entry);
-  await joinChallenge(signer, key, getToken, backingRefOf(offer));
 }
 
 export { EntryError };

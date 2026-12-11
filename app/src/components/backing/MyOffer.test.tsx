@@ -10,7 +10,7 @@ const offer = (over = {}) => ({
   player: "ana", request: "r", lines: [], matchId: "opener-3", refundableMatchId: null, ...over,
 });
 const render = (o: object, busy: string | null = null) =>
-  renderToStaticMarkup(<MyOffer offer={o as never} requests={new Map()} nowMs={0} busy={busy} onCancel={() => {}} onRelease={() => {}} onRefund={() => {}} />);
+  renderToStaticMarkup(<MyOffer offer={o as never} requests={new Map()} nowMs={0} busy={busy} onRefund={() => {}} />);
 
 describe("My Backings: Refund Match", () => {
   it("shows the action on a used Offer whose Match nobody joined", () => {
@@ -31,7 +31,7 @@ describe("My Backings: Refund Match", () => {
 describe("My Backings: a used Railcar Offer", () => {
   const ride = { id: "opener-9", game: "railcar", entry: 500, role: "backer", result: "won", delta: 78, backing: { other: "ana", shareBps: 4_000 }, scores: null, opp: null, at: 0, asset: null, ride: { seated: 5, kind: "place", place: 2, jumpMs: 97_000 } };
   const railcar = (r: object | null) =>
-    renderToStaticMarkup(<MyOffer offer={offer({ game: "railcar", matchId: null }) as never} ride={r as never} requests={new Map()} nowMs={0} busy={null} onCancel={() => {}} onRelease={() => {}} onRefund={() => {}} />);
+    renderToStaticMarkup(<MyOffer offer={offer({ game: "railcar", matchId: null }) as never} ride={r as never} requests={new Map()} nowMs={0} busy={null} onRefund={() => {}} />);
 
   it("links the ride it funded and says what it did with the Backer's Gemas: entry back first, then their share", () => {
     const html = railcar(ride);

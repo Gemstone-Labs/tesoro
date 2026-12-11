@@ -11,6 +11,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /** An open friend Challenge, as read from the chain. */
 export interface OpenChallenge {
   game: GameId;
+  /** Whole Gemas. */
   entry: number;
   /** Account key of the Player who opened it. */
   opener: string;

@@ -39,14 +39,28 @@ describe("source math", () => {
   });
 });
 
-describe("match outcome", () => {
-  const fees = { platformBps: 200, studioBps: 300 };
-  it("takes 5% of the Pot from the loser's side", () => {
+describe("feeGemas", () => {
+  it("takes each fee's basis points of the Pot (both entries)", () => {
     expect(feeGemas(1000n, 200, 300)).toBe(100n);
-    const m = { seat: 0 as const, entry: 1000, fees, session: { settled: true, result: "opener" as const } };
-    expect(matchDelta(m)).toBe(900);
-    expect(matchDelta({ ...m, seat: 1 })).toBe(-1000);
-    expect(matchDelta({ ...m, session: { settled: true, result: "draw" } })).toBe(0);
+    expect(feeGemas(1000n, 200, 300, 100)).toBe(120n);
+  });
+});
+
+describe("match outcome (paid entry)", () => {
+  const fees = { platformBps: 0, studioBps: 0 };
+  it("a public win burns both entries: the winner earns TXP, not Gemas", () => {
+    const m = { seat: 0 as const, entry: 5, fees, challenge: false, session: { settled: true, result: "opener" as const } };
+    expect(matchDelta(m)).toBe(-5);
+    expect(matchDelta({ ...m, seat: 1 })).toBe(-5);
+  });
+  it("a private win moves the loser's entry to the winner", () => {
+    const m = { seat: 0 as const, entry: 5, fees, challenge: true, session: { settled: true, result: "opener" as const } };
+    expect(matchDelta(m)).toBe(5);
+    expect(matchDelta({ ...m, seat: 1 })).toBe(-5);
+  });
+  it("a draw or an unsettled Match moves nothing", () => {
+    const m = { seat: 0 as const, entry: 5, fees, challenge: false, session: { settled: true, result: "draw" as const } };
+    expect(matchDelta(m)).toBe(0);
     expect(matchDelta({ ...m, session: { settled: false, result: "opener" } })).toBe(0);
   });
 });
@@ -71,10 +85,8 @@ describe("backed settlement", () => {
     expect(s.backerNet).toBe(-1000);
     expect(s.playerNet).toBe(0);
   });
-  it("derives each party's delta from the settled result", () => {
+  it("the Backer's side of a settled result", () => {
     const m = { entry: 1000, fees, shareBps: 4000, session: { settled: true, result: "opener" as const } };
-    expect(matchDelta({ ...m, seat: 0, backing: { shareBps: 4000 } })).toBe(360);
-    expect(matchDelta({ ...m, seat: 1, backing: { shareBps: 4000 } })).toBe(0);
     expect(backerDelta({ ...m, backerSeat: 0 })).toBe(540);
     expect(backerDelta({ ...m, backerSeat: 1 })).toBe(-1000);
     expect(backerDelta({ ...m, backerSeat: 1, session: { settled: true, result: "draw" } })).toBe(0);
@@ -108,18 +120,7 @@ describe("returnableGemas", () => {
   });
 });
 
-describe("backed Player's result", () => {
-  const fees = { platformBps: 200, studioBps: 300 };
-  const lost = { seat: 1 as const, entry: 1000, fees, backing: { shareBps: 4000 }, session: { settled: true, result: "opener" as const } };
-  it("a backed loss is a loss that costs the Player 0 Gemas", () => {
-    expect(seatResult(lost, 1)).toBe("lost");
-    expect(matchDelta(lost)).toBe(0);
-  });
-  it("a backed win at a 0% share is still a win", () => {
-    const m = { ...lost, seat: 0 as const, backing: { shareBps: 0 } };
-    expect(seatResult(m, 0)).toBe("won");
-    expect(matchDelta(m)).toBe(0);
-  });
+describe("seatResult", () => {
   it("has no result before settlement, and a draw for either seat", () => {
     expect(seatResult({ session: { settled: false, result: "opener" } }, 0)).toBeNull();
     expect(seatResult({ session: null, winner: null }, 0)).toBeNull();

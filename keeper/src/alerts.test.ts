@@ -14,11 +14,9 @@ describe("alertConfig", () => {
     assert.equal(cfg.jobFails, 5);
     assert.equal(cfg.jobStaleSecs, 1800);
     assert.equal(cfg.reminderMs, 4 * H);
-    const c = alertConfig({ ALERT_COMMIT_PENDING_SECS: "60", ALERT_JOB_FAILS: "2", ALERT_JOB_STALE_SECS: "90", ALERT_REMINDER_SECS: "600", ALERT_MIN_SOL_ORACLE: "1.5", ALERT_MIN_ETH_RELAYER: "0.2", ALERT_MIN_HYPE_KEEPER: "9" });
+    const c = alertConfig({ ALERT_COMMIT_PENDING_SECS: "60", ALERT_JOB_FAILS: "2", ALERT_JOB_STALE_SECS: "90", ALERT_REMINDER_SECS: "600", ALERT_MIN_SOL_ORACLE: "1.5" });
     assert.deepEqual([c.commitPendingSecs, c.jobFails, c.jobStaleSecs, c.reminderMs], [60, 2, 90, 600_000]);
     assert.equal(c.minSol.oracle, 1.5);
-    assert.equal(c.minEth.relayer, 0.2);
-    assert.equal(c.minHype.keeper, 9);
   });
 
   it("ignores junk numbers", () => {
@@ -29,7 +27,7 @@ describe("alertConfig", () => {
 describe("conditionsOf", () => {
   it("is quiet when everything is fine", () => {
     const j = new JobTracker();
-    j.ok("price", 0);
+    j.ok("tournament", 0);
     assert.deepEqual(conditionsOf({ health: none, jobs: j.entries(), balances: [] }, cfg, 1000), []);
   });
 
@@ -43,7 +41,7 @@ describe("conditionsOf", () => {
 
   it("flags a job that throws repeatedly", () => {
     const j = new JobTracker();
-    j.ok("price", 0);
+    j.ok("tournament", 0);
     for (let i = 0; i < 4; i++) j.fail("price", "rpc down", 10 + i);
     assert.deepEqual(conditionsOf({ health: none, jobs: j.entries(), balances: [] }, cfg, 20), []);
     j.fail("price", "rpc down", 20);

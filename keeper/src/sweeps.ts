@@ -6,7 +6,7 @@ import { shortKey } from "./env.ts";
 import { gameRecordOf, keyOf, programDataOf } from "./kit.ts";
 import { connLister, type Lister } from "./lists.ts";
 import { sendIxs, type SendOpts } from "./send.ts";
-import { connReader, type Reader } from "./supply.ts";
+import { connReader, type Reader } from "./reader.ts";
 import { closeOldPairs, closeOldReceipts } from "./reclaim.ts";
 import { simulate } from "./tee.ts";
 
@@ -80,7 +80,7 @@ export async function listingJob(ctx: Ctx, d: SweepDeps = realSweepDeps(ctx)): P
       continue;
     }
     const subject = `game=${shortKey(g.game)}`;
-    const ix = await refreshListingIx(ctx.core, { gameRecord: gameRecordOf(g.game), game: g.game });
+    const ix = await refreshListingIx({ gameRecord: gameRecordOf(g.game), game: g.game });
     const outcome = listingOutcome(await d.simulate([ix]));
     if (outcome === "changed") {
       raise({ key, title: "A listed Game was upgraded", detail: `The program of the listed Game ${g.game.toBase58()} changed since it was approved: it stays unlisted until the admin runs list_game with the new code hash (keeper/scripts/register-game.ts --list).` });

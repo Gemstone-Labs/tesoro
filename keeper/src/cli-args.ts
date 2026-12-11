@@ -2,7 +2,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { Connection, Keypair, PublicKey } from "@solana/web3.js";
 import { CLUSTERS, type ClusterSettings } from "../../app/src/lib/cluster-settings.ts";
-import { PROGRAMS, type ProgramName } from "./mainnet-keys.ts";
+import { PROGRAMS, type ProgramName } from "./programs.ts";
 
 /** The key that leaked on 2026-10-01; no script may sign with it. */
 export const COMPROMISED_KEY = "AXwYStYVryJuZjNJjHHLPp6eVRc2TuESnW1pCMiUYrwV";
@@ -137,5 +137,5 @@ export function exitOnUnknownFlag(argv: string[], spec: FlagSpec, usage: string)
 /** The settings flags every keeper CLI shares (`settings()` reads them). `--new-dev-key` is not among them: only the main keeper takes it. */
 export const KEEPER_CLI_FLAGS: FlagSpec = {
   bare: ["dry-run", "once"],
-  valued: ["rpc", "gpa-rpc", "hoodi-rpc", "hyperevm-rpc", "interval", "fast", "max-sol-per-hour", "max-lz-fee-sol", "max-lz-sol-per-hour"],
+  valued: ["rpc", "gpa-rpc", "interval", "fast", "max-sol-per-hour"],
 };

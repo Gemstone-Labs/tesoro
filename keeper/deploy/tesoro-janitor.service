@@ -1,5 +1,5 @@
 [Unit]
-Description=Tesoro daily janitor (expired Tickets, old receipts and pair counters, spent Assignments, Listings, trailing APY)
+Description=Tesoro daily janitor (old receipts and pair counters, spent Assignments, Listings)
 
 [Service]
 Type=oneshot

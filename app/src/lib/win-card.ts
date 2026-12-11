@@ -19,6 +19,8 @@ export interface WinCardData {
   entry: number;
   /** Gemas the winner gained, net of Fees; 0 when a Backing share leaves the Player nothing. */
   gemas: number;
+  /** TXP the win earned (a public Match); 0 for a private one, which pays Gemas instead. */
+  txp: number;
   /** The winner's Profile name, or their short key when they have none. */
   name: string;
   /** 1-based, like the files in assets/share. */
@@ -46,25 +48,24 @@ export function winCardData(m: ChainMatch, profile: ProfileData | null): WinCard
   if (seat === null) return null;
   const side = m.sides[seat];
   if (!side) return null;
-  const backing = side.funder !== side.player ? { shareBps: side.shareBps } : null;
-  const gemas = Math.max(0, matchDelta({ ...m, seat, backing }));
+  const gemas = Math.max(0, matchDelta({ ...m, seat, challenge: m.challenge }));
   const pick = profile?.avatar;
   const index = pick?.kind === "animal" && pick.index < GEMS.length ? pick.index : avatarIndexFor(side.player);
-  return { id: m.id, game: m.game, entry: m.entry, gemas, name: profile?.name ?? shortKey(side.player), avatar: index + 1, hex: GEMS[index].hex };
+  return { id: m.id, game: m.game, entry: m.entry, gemas, txp: m.challenge ? 0 : m.entry * 100, name: profile?.name ?? shortKey(side.player), avatar: index + 1, hex: GEMS[index].hex };
 }
 
 /**
  * The card of a settled Match with a winner, as the Match history keeps it (`win_card`): the winning Player and what they
  * gained. A Railcar ride's winner is its last Player off; the ride is replayed for when they jumped and when the bomb went off.
  */
-export function winCardFromRow(card: { id: string; game: string; entry: number; winner: string; gemas: number; ride?: StoredRide | null }, profile: ProfileData | null): WinCardData | null {
+export function winCardFromRow(card: { id: string; game: string; entry: number; winner: string; gemas: number; txp?: number; ride?: StoredRide | null }, profile: ProfileData | null): WinCardData | null {
   const railcar = card.game === "railcar";
   if (!GAMES.includes(card.game as GameId) && !railcar) return null;
   const rec = railcar ? rideRecordOf({ entry: card.entry, ride: card.ride }) : null;
   if (railcar && !rec) return null;
   const pick = profile?.avatar;
   const index = pick?.kind === "animal" && pick.index < GEMS.length ? pick.index : avatarIndexFor(card.winner);
-  const base = { id: card.id, game: card.game as HistoryGame, entry: card.entry, gemas: card.gemas, name: profile?.name ?? shortKey(card.winner), avatar: index + 1, hex: GEMS[index].hex };
+  const base = { id: card.id, game: card.game as HistoryGame, entry: card.entry, gemas: card.gemas, txp: card.txp ?? 0, name: profile?.name ?? shortKey(card.winner), avatar: index + 1, hex: GEMS[index].hex };
   if (!rec) return base;
   const r = replayRide(rec);
   const first = r.seats.find((s) => s.place === 1);
@@ -75,8 +76,8 @@ const GAMES: readonly GameId[] = ["block-puzzle", "holdem", "trading-duel", "van
 
 export const winPath = (id: string) => `/win/${id}`;
 
-export function winShareText(w: Pick<WinCardData, "game" | "gemas" | "entry" | "ride">): string {
-  const won = w.gemas > 0 ? `won ${w.gemas.toLocaleString("en-US")} Gemas` : "won";
+export function winShareText(w: Pick<WinCardData, "game" | "gemas" | "entry" | "ride"> & { txp?: number }): string {
+  const won = w.gemas > 0 ? `won ${w.gemas.toLocaleString("en-US")} Gemas` : w.txp ? `won ${w.txp.toLocaleString("en-US")} TXP` : "won";
   if (w.ride) return `I was last off a Railcar ride and ${won} on ${BRAND.handle}. The bomb went off at ${clock(w.ride.wallMs)}.`;
   return `I just ${won} in a ${historyGameName(w.game)} Match on ${BRAND.handle}.`;
 }

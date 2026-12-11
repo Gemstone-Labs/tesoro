@@ -1,6 +1,7 @@
 import type { Asset } from "./mock/types";
 
-export const GEMA_USD_AT_ISSUANCE = 0.01;
+/** 1 Gema = 1 USDO = 1 USDC: Gemas are bought with dollars at par (paid-entry spec). */
+export const GEMA_USD_AT_ISSUANCE = 1;
 
 export function fmtGemas(n: number): string {
   return Math.round(n).toLocaleString("en-US");
@@ -30,17 +31,20 @@ export function gemasToUsd(gemas: number): number {
   return gemas * GEMA_USD_AT_ISSUANCE;
 }
 
-/** Approximate issuance value of a Gema amount: "≈ $19", "≈ $4.50". */
+/** The dollar value of a Gema amount (1 Gema = $1): "$19", "$4.50". */
 export function fmtGemasUsd(gemas: number): string {
   const usd = gemasToUsd(gemas);
   const whole = Math.abs(usd - Math.round(usd)) < 1e-9 || usd >= 100;
-  return `≈ ${usd.toLocaleString("en-US", {
+  return usd.toLocaleString("en-US", {
     style: "currency",
     currency: "USD",
     minimumFractionDigits: whole ? 0 : 2,
     maximumFractionDigits: whole ? 0 : 2,
-  })}`;
+  });
 }
+
+/** An entry size (whole Gemas) as the pickers name it: "$1", "$5", "$10". */
+export const fmtEntryUsd = (entry: number): string => fmtGemasUsd(entry);
 
 const ASSET_DECIMALS: Record<Asset, number> = { SOL: 3, ETH: 4, HYPE: 3 };
 

@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { WinCardData } from "@/lib/win-card";
 
-const WIN: WinCardData = { id: "9A69cBNqH3w2YqW1ZxKtRrQmLyV8bDfE4cNhUjSgPoTa-7", game: "block-puzzle", entry: 1000, gemas: 780, name: "Ana", avatar: 5, hex: "#9CC8F2" };
+const WIN: WinCardData = { id: "9A69cBNqH3w2YqW1ZxKtRrQmLyV8bDfE4cNhUjSgPoTa-7", game: "block-puzzle", entry: 1000, gemas: 780, txp: 0, name: "Ana", avatar: 5, hex: "#9CC8F2" };
 const KEY = "9A69cBNqH3w2YqW1ZxKtRrQmLyV8bDfE4cNhUjSgPoTa-7";
 const loadWin = vi.fn();
 

@@ -53,11 +53,11 @@ describe("a seat key's request to the sponsor", () => {
 
   it("asks for finish steps only: any other instruction needs the wallet and never leaves the page", async () => {
     const seat = await seatKey();
-    for (const ix of [ixOf(disc(coreIdl as never, "open_match")), ixOf(disc(coreIdl as never, "join_match")), ixOf(disc(coreIdl as never, "redeem")), ixOf(Buffer.alloc(8, 7)), ixOf(Buffer.alloc(0))]) {
+    for (const ix of [ixOf(disc(coreIdl as never, "open_match")), ixOf(disc(coreIdl as never, "join_match")), ixOf(disc(coreIdl as never, "cash_out")), ixOf(Buffer.alloc(8, 7)), ixOf(Buffer.alloc(0))]) {
       await expect(sponsorBuild(seat, async () => null, [ix])).rejects.toBeInstanceOf(SeatScopeError);
     }
     expect(calls).toHaveLength(0);
-    for (const [idl, name] of [[coreIdl, "match_chunk"], [coreIdl, "close_match"], [coreIdl, "refund_match"], [holdemIdl, "finalize"], [holdemIdl, "refund_untabled"], [holdemIdl, "close_assignment"]] as const) {
+    for (const [idl, name] of [[coreIdl, "open_tournament"], [coreIdl, "close_match"], [coreIdl, "refund_match"], [holdemIdl, "finalize"], [holdemIdl, "refund_untabled"], [holdemIdl, "close_assignment"]] as const) {
       await sponsorBuild(seat, async () => null, [ixOf(disc(idl as never, name))]);
     }
     expect(calls).toHaveLength(6);

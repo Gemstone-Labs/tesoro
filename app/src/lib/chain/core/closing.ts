@@ -18,15 +18,15 @@ export interface Closing {
 
 /**
  * What closing `match` needs at `now` (unix seconds), with `payer` paying any Tournament it opens. `null` when the
- * Match is gone or already closed.
+ * Match is gone or already closed. A `refund` credits no TXP (core's `refund_match`), so it passes no Tournament.
  */
-export async function closingAccounts(conn: Pick<Connection, "getMultipleAccountsInfo">, match: PublicKey, payer: PublicKey, now = Math.floor(Date.now() / 1000)): Promise<Closing | null> {
+export async function closingAccounts(conn: Pick<Connection, "getMultipleAccountsInfo">, match: PublicKey, payer: PublicKey, now = Math.floor(Date.now() / 1000), opts: { refund?: boolean } = {}): Promise<Closing | null> {
   const [m, c] = await conn.getMultipleAccountsInfo([match, configPda()], "confirmed");
   if (!m || !c) return null;
   const decoded = decodeMatch(m.data);
   if (decoded.stage === "closed") return null;
   const config = decodeConfig(c.data);
-  const joinedPublic = !decoded.private && decoded.b !== null && decoded.tournament > 0n;
+  const joinedPublic = !opts.refund && !decoded.private && decoded.b !== null && decoded.tournament > 0n;
   if (!joinedPublic) {
     return { match: decoded, prefix: [], remaining: closeRemaining({ private: decoded.private, a: decoded.a, b: decoded.b, paired: null, latest: config.latestTournament }, now) };
   }

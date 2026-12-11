@@ -1,13 +1,9 @@
 "use client";
 
-import Link from "next/link";
 import { useState } from "react";
-import { ExtendLimitPanel } from "@/app/(app)/wallet/ExtendLimit";
 import { Button, Select } from "@/components/ui";
 import { fmtWhen } from "@/lib/format";
 import { entryLimitChange, entryLimitOptions, entryLimitSummary, entryPendingNote, type EntryLimitView } from "@/lib/chain/entry-limit";
-import type { ExtendLimitView } from "@/lib/chain/extend-limit";
-import type { StillBoarding } from "@/lib/chain/away-flow";
 import {
   breakEnd,
   breakLabel,
@@ -24,22 +20,16 @@ import "./account.css";
 export interface LimitsViewProps {
   /** Null while the Entry Limit loads. */
   entry: EntryLimitView | null;
-  /** Null while the Extend Limit loads. */
-  extend: ExtendLimitView | null;
   /** Null while the Break and Self-Exclusion load. */
   away: AwayView | null;
   /** The clock in unix seconds, for the end dates the confirm step shows. */
   now: number;
-  /** The action that is running ("entry", "extend", "break" or "self-exclusion"), if any. */
+  /** The action that is running ("entry", "break" or "self-exclusion"), if any. */
   busy: string | null;
   error: string | null;
-  /** A Break or Self-Exclusion just started but the Player could not be stepped off their boarding Railcar car. */
-  stillBoarding?: StillBoarding;
   onSetEntry: (gemas: number) => void;
-  onSetExtend: (months: number) => void;
   onStartBreak: (days: number) => void;
   onStartSelfExclusion: (months: number) => void;
-  onRetry: () => void;
 }
 
 const CHANGE_NOTE = {
@@ -49,30 +39,22 @@ const CHANGE_NOTE = {
   cancel: "This keeps your current limit and cancels the raise.",
 } as const;
 
-/** The Limits screen: the Entry Limit and the Extend Limit together, what is in force and what is waiting. */
-export function LimitsView({ entry, extend, away, now, busy, error, stillBoarding = null, onSetEntry, onSetExtend, onStartBreak, onStartSelfExclusion, onRetry }: LimitsViewProps) {
+/** The Limits screen: the Entry Limit, Break and Self-Exclusion together, what is in force and what is waiting. */
+export function LimitsView({ entry, away, now, busy, error, onSetEntry, onStartBreak, onStartSelfExclusion }: LimitsViewProps) {
   return (
     <div className="stack lim">
       <section className="stack" aria-labelledby="lim-entry-h">
         <h3 id="lim-entry-h" className="label">Entry Limit</h3>
-        <p className="note">The most Gemas you can enter into Matches in any 7 days, including Backings you fund. Matches a Backer funds for you do not count.</p>
+        <p className="note">The most Gemas you can enter into Matches in any 7 days.</p>
         {entry === null ? (
           <p className="meta" role="status">Loading…</p>
         ) : (
           <EntryLimitControl view={entry} busy={busy === "entry"} onSet={onSetEntry} />
         )}
       </section>
-      <section className="stack" aria-labelledby="lim-extend-h">
-        <h3 id="lim-extend-h" className="label">Extend Limit</h3>
-        {extend === null ? (
-          <p className="meta" role="status">Loading…</p>
-        ) : (
-          <ExtendLimitPanel view={extend} busy={busy === "extend"} error={null} onRetry={onRetry} onSet={onSetExtend} showCommitted={false} />
-        )}
-      </section>
       <section className="stack" aria-labelledby="lim-break-h">
         <h3 id="lim-break-h" className="label">Break</h3>
-        <p className="note">Step away for 1 to 42 days. No Matches, Requests, Offers or being backed. It cannot be ended early.</p>
+        <p className="note">Step away for 1 to 42 days. No Matches. It cannot be ended early.</p>
         {away === null ? (
           <p className="meta" role="status">Loading…</p>
         ) : (
@@ -89,7 +71,7 @@ export function LimitsView({ entry, extend, away, now, busy, error, stillBoardin
       </section>
       <section className="stack" aria-labelledby="lim-se-h">
         <h3 id="lim-se-h" className="label">Self-Exclusion</h3>
-        <p className="note">Stop for 6 months or more. A Break&apos;s limits plus no new Advances or Extends. It cannot be ended early. Redeem, Unlock and paying back keep working.</p>
+        <p className="note">Stop for 6 months or more. The same limits as a Break. It cannot be ended early. Cashing out keeps working.</p>
         {away === null ? (
           <p className="meta" role="status">Loading…</p>
         ) : (
@@ -105,11 +87,6 @@ export function LimitsView({ entry, extend, away, now, busy, error, stillBoardin
         )}
       </section>
       {away && awayNotice(away) && <p className="status" role="status">{awayNotice(away)}</p>}
-      {stillBoarding && (
-        <p className="status err" role="alert">
-          {stillBoarding === "yes" ? "You are still in a Railcar car" : "You may still be in a Railcar car"}: <Link href="/play/railcar">Step off</Link>
-        </p>
-      )}
       {error && <p className="status err" role="alert">{error}</p>}
     </div>
   );

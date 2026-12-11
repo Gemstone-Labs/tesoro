@@ -33,7 +33,7 @@ export const TOPICS: { id: string; title: string; qs: { q: string; a: ReactNode 
         q: "Where do my Gemas come from?",
         a: (
           <p>
-            Get Gemas in your <Link href="/vault">Vault</Link> by locking a staking token, then take an Advance: the Lock&apos;s
+            Get Gemas in your <Link href="/wallet">Vault</Link> by locking a staking token, then take an Advance: the Lock&apos;s
             projected yield over a Length of 1 to 12 months, paid upfront as Gemas. {BRAND.name}&apos;s {YIELD_FEE_PCT}% Yield Fee comes out later, when you cash Gemas out.
           </p>
         ),
@@ -257,7 +257,7 @@ export const TOPICS: { id: string; title: string; qs: { q: string; a: ReactNode 
         q: "How do I Redeem?",
         a: (
           <p>
-            From your <Link href="/vault">Vault</Link>. Redeem turns Gemas into the coin they came from, as far as that Lock&apos;s yield has
+            From your <Link href="/wallet">Vault</Link>. Redeem turns Gemas into the coin they came from, as far as that Lock&apos;s yield has
             been earned. Gemas from an ETH or HYPE Lock are paid out on that chain, which takes a few minutes.
           </p>
         ),
@@ -358,7 +358,7 @@ export const TOPICS: { id: string; title: string; qs: { q: string; a: ReactNode 
         a: (
           <p>
             No. {BRAND.name} runs on testnets with simulated staking tokens whose yield runs on a fast clock: 1 month is about 10 minutes. Get test
-            tokens from the Get test buttons in your <Link href="/vault">Vault</Link>. What is and is not simulated is on the{" "}
+            tokens from the Get test buttons in your <Link href="/wallet">Vault</Link>. What is and is not simulated is on the{" "}
             <Link href="/docs/risks">Risks and limits</Link> page of the Docs.
           </p>
         ),

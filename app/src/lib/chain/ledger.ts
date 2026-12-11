@@ -171,26 +171,15 @@ export function settledOutcome(m: Outcome & { seat: 0 | 1 | null }, refunded: bo
 }
 
 /**
- * Gemas won or lost at settlement, net of Fees. Refunds and draws are 0. Block Burst settles from
- * its Session; Hold'em has none, so a settled table's winner comes in as `winner`. A backed Player
- * (`backing`) only ever gains their share of the surplus and loses nothing.
+ * The Player's Gema change from a Match: refunds and draws are 0, a loss is the entry, a public win burns the entry too
+ * (the winner earns TXP instead) and a private win (`challenge`) takes the loser's entry. Block Burst settles from its
+ * Session; the other Games have none, so their winner comes in as `winner`.
  */
-export function matchDelta(
-  m: Outcome & {
-    seat: 0 | 1 | null;
-    entry: number;
-    fees: { platformBps: number; studioBps: number; leaderboardBps?: number };
-    backing?: { shareBps: number } | null;
-    settled?: { delta: number } | null;
-  },
-): number {
+export function matchDelta(m: Outcome & { seat: 0 | 1 | null; entry: number; challenge: boolean; settled?: { delta: number } | null }): number {
   if (m.settled && m.seat !== null) return m.settled.delta;
   const result = m.seat === null ? null : seatResult(m, m.seat);
   if (result === null || result === "draw") return 0;
-  const won = result === "won";
-  if (m.backing) return backedSplit({ entry: m.entry, ...m.fees, shareBps: m.backing.shareBps, won }).playerNet;
-  if (!won) return -m.entry;
-  return m.entry - Number(feeGemas(BigInt(m.entry), m.fees.platformBps, m.fees.studioBps, m.fees.leaderboardBps));
+  return result === "won" && m.challenge ? m.entry : -m.entry;
 }
 
 /** The Backer's result of a Match they funded: the split on a win, the entry on a loss, 0 on a draw or refund. */

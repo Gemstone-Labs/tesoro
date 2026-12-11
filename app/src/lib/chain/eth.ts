@@ -5,10 +5,9 @@ import { HOODI_RPC, HYPEREVM_RPC, hoodi, hyperEvmTestnet } from "@/lib/chains";
 import { CLUSTER } from "@/lib/cluster-settings";
 
 export { HOODI_RPC, HYPEREVM_RPC };
-import { TESORO_CORE_ID, meta, parseSource, pda, rdU32, rdU64, s, sourcePda, u64 } from "./native";
+import { TESORO_CORE_ID, meta, pda, rdU32, rdU64, s, u64 } from "./bytes";
 import { unitsToRepay, type SourceMath } from "./ledger";
 import { basketPda, spillPda, type LineRef } from "./basket";
-import { coreIx } from "./core-ix";
 import { DEFAULT_YIELD_FEE_BPS, accruedYield, advanceUnits, cashOut } from "./yield";
 import { ETH_CORE_DECIMALS, coreUnitsToWei, weiToCoreUnits } from "./eth-units";
 
@@ -341,18 +340,6 @@ export const redeemToEvmIx = (holder: PublicKey, position: PublicKey, source: Pu
   });
 };
 
-/**
- * Debt must be zero. Returns the Principal on the vault's chain once `send_unlock` is delivered. `open` is the Position's open Advance
- * (its Source, then its book and checkpoint pages), closed here.
- */
-export const coreUnlockIx = (owner: PublicKey, position: PublicKey, open: { index: number; accounts: PublicKey[] } | null = null) =>
-  coreIx(
-    "unlock",
-    { owner_authority: owner, owner_account: coreAccountPda(owner), economy: pda([s("economy")]), position },
-    {},
-    open ? [meta(sourcePda(position, open.index), true), ...open.accounts.map((k) => meta(k, true))] : [],
-  );
-
 // ---- Solana readers -----------------------------------------------------------------------------
 
 const rdU128 = (d: Uint8Array, o: number) => rdU64(d, o) + (rdU64(d, o + 8) << 64n);
@@ -436,49 +423,6 @@ export interface EthClaim {
   gemasTotal: bigint;
   unitsTotal: bigint;
   unitsSent: bigint;
-}
-
-export interface EthState {
-  bridge: BridgePositionView | null;
-  core: EthCoreView | null;
-  /** The requested Advance's Source (the latest by default; kept after Debt reaches zero). */
-  source: { key: PublicKey; index: number; horizonMonths: number; math: SourceMath } | null;
-  /** The holder's Claim on `source` (the redemption owed to the holder for that Source). */
-  claim: EthClaim | null;
-  /** The holder's Instant Claim on `source` (what Tesoro's Treasury owes the holder for Gemas sold instantly). */
-  instantClaim: EthClaim | null;
-  /** The EVM address stored on the holder's Account: where redemptions are paid. */
-  holderEvm: string | null;
-  fetchedAt: number;
-}
-
-/** The index of `source` among the Position's Advances, or null when it is not one of them. */
-export function ethSourceIndex(position: PublicKey, source: PublicKey, advances: number): number | null {
-  for (let i = 0; i < advances; i++) if (sourcePda(position, i).equals(source)) return i;
-  return null;
-}
-
-/** One read of an ETH Position on Solana: the bridge's inbox record, the tesoro_core Position, one Advance's Source (the latest unless `sourceIndex` is given) and the holder's Claim on it. */
-export async function fetchEthState(c: Connection, vault: string, id: bigint, holder: PublicKey, sourceIndex?: number): Promise<EthState> {
-  const pid = ethPositionId(vault, id);
-  const corePk = corePositionPda(pid);
-  const holderAccount = coreAccountPda(holder);
-  const [bp, cp, acct] = await c.getMultipleAccountsInfo([bridgePositionPda(pid), corePk, holderAccount], "confirmed");
-  const bridge = bp ? parseBridgePosition(Buffer.from(bp.data)) : null;
-  const core = cp ? parseCorePosition(corePk, Buffer.from(cp.data)) : null;
-  const holderEvm = acct && acct.data.length >= 61 ? `0x${Buffer.from(acct.data.subarray(41, 61)).toString("hex")}` : null;
-  let source: EthState["source"] = null;
-  let claim: EthClaim | null = null;
-  let instantClaim: EthClaim | null = null;
-  const index = sourceIndex ?? (core ? core.advances - 1 : -1);
-  if (core && Number.isInteger(index) && index >= 0 && index < core.advances) {
-    const key = sourcePda(corePk, index);
-    const [src, cl, ic] = await c.getMultipleAccountsInfo([key, claimPda(holderAccount, key), instantClaimPda(holderAccount, key)], "confirmed");
-    if (src) source = parseSource(key, Buffer.from(src.data));
-    if (cl) claim = parseClaim(cl.data);
-    if (ic) instantClaim = parseClaim(ic.data);
-  }
-  return { bridge, core, source, claim, instantClaim, holderEvm, fetchedAt: Date.now() };
 }
 
 /** Underlying wei the vault paid `to` for this Position since block `fromBlock` (`YieldPaid` or, for an Instant Redeem, `InstantPaid` events: per recipient, unlike the Position-wide `paidUnderlying`). */
@@ -666,18 +610,6 @@ export function quoteEthAdvanceUnits(principalUnits: bigint, rateBps: number, mo
 /** The same from the vault's wei principal: the bridge rounds it down to core units first, so this matches what core issues (and `min_gemas`). */
 export const quoteEthAdvance = (principalWei: bigint, rateBps: number, months: number, priceMicroUsd: bigint) =>
   quoteEthAdvanceUnits(weiToCoreUnits(principalWei), rateBps, months, priceMicroUsd);
-
-/** The `min_gemas` argument of a `take_advance` or `take_advance_onchain` instruction: its last eight bytes, little-endian. */
-export function advanceFloorOf(data: Uint8Array): bigint {
-  return new DataView(data.buffer, data.byteOffset, data.byteLength).getBigUint64(data.byteLength - 8, true);
-}
-
-/** Finds the single Advance after optional setup instructions in an oracle-signed transaction. */
-export function advanceFloorIn(ixs: readonly TransactionInstruction[]): bigint {
-  const advances = ixs.filter((ix) => ix.programId.equals(TESORO_CORE_ID) && [DISC.take_advance, DISC.take_advance_onchain].some((d) => d === Buffer.from(ix.data.subarray(0, 8)).toString("hex")));
-  if (advances.length !== 1) throw new Error("The transaction must contain exactly one Advance.");
-  return advanceFloorOf(advances[0].data);
-}
 
 /** Principal in underlying wei for `shares` at `rate` (as `openPosition` computes it). */
 export const underlyingOf = (shares: bigint, rate: bigint) => (shares * rate) / WEI;

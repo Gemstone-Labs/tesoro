@@ -1,6 +1,6 @@
 /**
- * Devnet SOL top-up for fees and rent (`fund`), and the server keys, chain helpers and nonce store shared with
- * /api/eth-bridge. Server only: the oracle and relayer keys are read from env secrets or disk here and never leave
+ * Devnet SOL top-up for fees and rent (`fund`), and the server keys, chain helpers and nonce store.
+ * Server only: the oracle and relayer keys are read from env secrets or disk here and never leave
  * this module.
  */
 import "server-only";
@@ -86,7 +86,7 @@ export async function sendAndConfirm(tx: Transaction, signers: Keypair[]): Promi
 
 // ---- request authentication -----------------------------------------------------------------------
 
-/** Single-use nonces of /api/demo-advance and /api/eth-bridge (one store: both share the 5-min window). */
+/** Single-use nonces of the signed server routes (one store, a 5-min window). */
 export const nonces = new NonceStore();
 
 /** Per-user quota claim: the verified Privy user id, when there is one (always in production). */

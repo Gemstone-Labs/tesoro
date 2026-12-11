@@ -201,3 +201,8 @@ export function createAccountIx(wallet: PublicKey, payer: PublicKey, sponsored: 
     system_program: SystemProgram.programId,
   });
 }
+
+/** Closes a settled or refunded Match's account (anyone may); the rent goes back to `payer`, the key that paid it. */
+export function closeMatchIx(caller: PublicKey, match: PublicKey, payer: PublicKey): TransactionInstruction {
+  return coreIx("close_match", { caller, match_state: match, payer });
+}

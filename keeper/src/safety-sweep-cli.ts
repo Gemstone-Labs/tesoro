@@ -39,7 +39,7 @@ async function run(heartbeat: Heartbeat) {
   const s = settings();
   const conn = newConnection(s.rpc, s.gpaRpc);
   const payer = await loadPayer(conn, s, (m) => log("wallet", "-", m), new Connection(s.gpaRpc, { fetch: solanaFetch }));
-  const ctx: Ctx = { ...buildRuntime(s, conn, payer), budget: new Budget(s.hourlyCapLamports), lz: new Budget(s.lzHourlyCapLamports) };
+  const ctx: Ctx = { ...buildRuntime(s, conn, payer), budget: new Budget(s.hourlyCapLamports) };
   // The machine clock, not the chain's: a sweep decides on minutes, and this saves two RPC calls (getSlot, getBlockTime) a run.
   ctx.now = Math.floor(Date.now() / 1000);
   const store = fileSweepStore(join(stateDir(), "safety-sweep.json"));

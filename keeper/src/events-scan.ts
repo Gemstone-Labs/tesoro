@@ -1,6 +1,5 @@
 import type { ConfirmedSignatureInfo, Connection } from "@solana/web3.js";
-import { decodeMatchRecords, innerInstructionsOf, type MatchRecord, type MatchWonRecord } from "../../app/src/server/history/events.ts";
-import type { Win } from "../../app/src/lib/chain/season.ts";
+import { decodeMatchRecords, innerInstructionsOf, type MatchRecord } from "../../app/src/server/history/events.ts";
 import { eventAuthority } from "./kit.ts";
 
 /** What the scan reads from a connection. */
@@ -75,28 +74,4 @@ export async function pooled<T, R>(items: T[], n: number, fn: (item: T) => Promi
     }),
   );
   return out;
-}
-
-const wonCache = new Map<string, MatchWonRecord[]>();
-
-export const winOf = (r: MatchWonRecord): Win => ({ player: r.winner, points: r.points, ts: r.ts, matchId: `${r.opener}-${r.n}`, ...(r.loser && r.loser !== "11111111111111111111111111111111" ? { loser: r.loser } : {}) });
-
-/**
- * Every Match won in Season `n`, from core's events. `startSecs`..`endSecs` is the Season's time span; transactions up
- * to `slackSecs` after it are read too (a settle at the boundary), and each record's own `season` decides. Records
- * are cached per signature only after finalization.
- */
-export async function seasonWinsFromChain(conn: ScanConn, n: number, startSecs: number, endSecs: number, slackSecs = 2 * 3600, concurrency = 6, scan: CollectOpts = {}): Promise<Win[]> {
-  const sigs = (await collectSignatures(conn, { olderThan: startSecs, maxPages: 200, ...scan })).filter((s) => s.blockTime == null || (s.blockTime >= startSecs && s.blockTime < endSecs + slackSecs));
-  const todo = sigs.filter((s) => !wonCache.has(s.signature));
-  await pooled(todo, concurrency, async (s) => {
-    const tx = await transactionRecords(conn, s);
-    if (tx) wonCache.set(s.signature, tx.records.filter((r): r is MatchWonRecord => r.type === "won"));
-  });
-  // A win we could not read would drop a Player from the ranking: never rank on a partial scan.
-  const unreadable = sigs.filter((s) => !wonCache.has(s.signature)).length;
-  if (unreadable) throw new Error(`season ${n}: ${unreadable} transaction(s) could not be read; not ranking on a partial scan`);
-  const wins: MatchWonRecord[] = [];
-  for (const s of sigs) for (const r of wonCache.get(s.signature) ?? []) if (r.season === n) wins.push(r);
-  return wins.sort((a, b) => a.ts - b.ts).map(winOf);
 }

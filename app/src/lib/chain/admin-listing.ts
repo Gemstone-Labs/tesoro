@@ -7,7 +7,8 @@ import { getChain } from "./client";
 import { coreIx } from "./core-ix";
 import { gameRecordPda, programDataPda } from "./game-record";
 import coreIdl from "./idl/tesoro_core.json";
-import { CONFIG, TESORO_CORE_ID, rdU64 } from "./native";
+import { TESORO_CORE_ID, rdU64 } from "./bytes";
+import { configPda } from "./core/pdas";
 
 /** `list_game` hashes the whole program on chain (about 0.5 CU a byte, ~400k for the largest Game): ask for the most a transaction may use. */
 const LIST_GAME_UNITS = 1_400_000;
@@ -45,7 +46,7 @@ export function listGameIx(admin: PublicKey, program: PublicKey, listedUntil: nu
   if (!/^[0-9a-f]{64}$/.test(approvedHash)) throw new Error("The build hash is 64 hex characters.");
   return coreIx(
     "list_game",
-    { admin, config: CONFIG, game_record: gameRecordPda(program), game_program: program, program_data: programDataPda(program) },
+    { admin, config: configPda(), game_record: gameRecordPda(program), game_program: program, program_data: programDataPda(program) },
     { listed_until: BigInt(listedUntil), approved_hash: [...Buffer.from(approvedHash, "hex")] },
   );
 }

@@ -22,23 +22,6 @@ export async function fetchReview(signer: ChainSigner, getToken: () => Promise<s
   return json as ReviewReply;
 }
 
-/** Client side of /api/admin/orders: the open Instant Redeem orders, signed with the admin's wallet. */
-export async function fetchOrders(signer: ChainSigner, getToken: () => Promise<string | null>): Promise<import("@/server/admin/orders").OrdersReply> {
-  const address = signer.publicKey.toBase58();
-  const ts = Date.now();
-  const nonce = newNonce();
-  const signature = await signAsWallet(signer, signedMessage("tesoro-admin", "orders", address, ts, nonce, {}));
-  const token = await getToken().catch(() => null);
-  const res = await fetch("/api/admin/orders", {
-    method: "POST",
-    headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) },
-    body: JSON.stringify({ step: "orders", address, ts, nonce, signature: b64(signature) }),
-  });
-  const json = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(res.status === 403 ? "This wallet is not on the admin list." : (json.error ?? "That didn’t go through. Try again in a moment."));
-  return json;
-}
-
 /** Client side of /api/admin/listing: one signed call (list, accept or reject, record a payment, feature). */
 export async function callListing(
   signer: ChainSigner,

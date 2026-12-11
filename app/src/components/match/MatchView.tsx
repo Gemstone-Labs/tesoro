@@ -10,7 +10,7 @@ import { stripOf } from "@/games/block-puzzle/opponent";
 import { useBurstMatch } from "@/games/block-puzzle/useBurstMatch";
 import { useAccount } from "@/lib/account";
 import { useMatchSigner } from "@/lib/seat/useMatchSigner";
-import { backerDelta, matchDelta, matchFee, seatResult } from "@/lib/chain/ledger";
+import { backerDelta, matchDelta, matchFee, seatResult, settledOutcome } from "@/lib/chain/ledger";
 import { resultOf } from "@/lib/chain/read";
 import { parseMatchKey } from "@/lib/chain/match-id";
 import { refundMatch } from "@/lib/chain/match-flow";
@@ -95,7 +95,7 @@ export function MatchView({ matchId }: { matchId: string }) {
     const draw = result?.result === "draw";
     const known = result ? (draw ? "draw" : seatResult({ session: result }, mineIdx)) : null;
     const delta = asBacker && m.backing ? backerDelta({ ...m, backerSeat: m.backing.seat, shareBps: m.backing.shareBps }) : matchDelta(m);
-    const outcome = resultOf(m) === "refunded" ? "refunded" : (known ?? (delta > 0 ? "won" : delta < 0 ? "lost" : "draw"));
+    const outcome = resultOf(m) === "refunded" ? "refunded" : (known ?? settledOutcome(m, false) ?? "draw");
     const why = resultLine(view.reason, outcome);
     return (
       <MatchResult
@@ -111,7 +111,8 @@ export function MatchView({ matchId }: { matchId: string }) {
         matchId={m.id.toString()}
         playAgainHref={`/play/queue?entry=${m.entry}`}
         opponent={m.opponent}
-        points={m.settled?.points}
+        isPrivate={m.challenge}
+        txp={m.settled?.txp}
         split={m.backing ? <BackingSplit m={m} /> : undefined}
       >
         {why && <p className="note">{why}</p>}

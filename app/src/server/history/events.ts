@@ -26,22 +26,6 @@ function legacyRevealCoder() {
   return new anchor.BorshEventCoder({ ...idl, events: idl.events?.filter((e) => e.name === "RideRevealed"), types: idl.types?.map((t) => (t === reveal ? { ...reveal, type: { ...reveal.type, fields: named.filter((f) => f.name !== "rules") } } : t)) });
 }
 const legacyReveal = legacyRevealCoder();
-// sha256("event:<name>")[..8], pinned independently of the IDL so a missing IDL event fails closed.
-const CHUNK_DISC = "f9dcbc7080eb500a";
-const LINE_DISCS = new Set(["2c6817949b2b6a55", CHUNK_DISC]);
-function legacyChunkCoder(overflow: boolean) {
-  const idl = coreIdl as anchor.Idl;
-  const chunk = idl.types?.find((t) => t.name === "MatchChunkDone");
-  if (!chunk || chunk.type.kind !== "struct" || !chunk.type.fields) throw new Error("Missing legacy chunk layout");
-  const named = chunk.type.fields;
-  if (!named.every((f): f is IdlField => typeof f === "object" && f !== null && "name" in f)) throw new Error("Legacy chunk requires named fields");
-  const fields = new Set(["opener", "n", "chunk_no", "steps", "done", "blocked", ...(overflow ? ["overflowed"] : [])]);
-  return new anchor.BorshEventCoder({ ...idl, events: idl.events?.filter((e) => e.name === "MatchChunkDone"),
-    types: [{ ...chunk, type: { ...chunk.type, fields: named.filter((f) => fields.has(f.name)) } }] });
-}
-const legacyChunk = legacyChunkCoder(true), olderChunk = legacyChunkCoder(false);
-
-/** An instruction run inside a transaction, as its account keys and data. */
 export interface InnerInstruction {
   programId: string;
   accounts: string[];
@@ -61,10 +45,10 @@ export interface MatchRunStartedRecord {
   /** 0 opened, 1 joined; null when there is none. */
   winnerSide: 0 | 1 | null;
   entry: number;
-  /** Exact wire values for Source-line reconciliation; display values above remain numbers. */
+  /** The entry in base units, exactly (`entry` is whole Gemas). */
   entryExact?: string;
   feesExact?: [string, string, string];
-  /** Gemas taken from the Pot: Platform, Studio, Leaderboard. */
+  /** Gemas taken from the Pot: Platform, Studio, Leaderboard. Always zero on the paid-entry core (a Match takes no fee). */
   fees: [number, number, number];
   aPlayer: string;
   aFunder: string;
@@ -89,9 +73,10 @@ export interface MatchWonRecord {
   winner: string;
   funder: string;
   loser: string;
-  points: number;
-  poolFee: number;
-  season: number;
+  /** TXP the win earned (zero for a private Match). */
+  txp: number;
+  /** The Tournament the TXP counts in (zero for a private Match). */
+  tournament: number;
   ts: number;
   challenge: boolean;
   asset: number;
@@ -115,19 +100,6 @@ export interface MatchSettledRecord {
   kind: number;
   chunks: number;
 }
-export interface MatchLinesStartedRecord {
-  type: "lines-start"; opener: string; n: bigint; version: number; potLines: [number, number];
-  studioOwner: string | null; studioPriority: boolean;
-}
-export interface MatchLineStepRecord {
-  type: "line-step"; opener: string; n: bigint; version: number; chunkNo: number; step: number;
-  potSide: number; potIndex: number; purpose: number; incoming: string; outgoing: string;
-  recipientKind: number; recipient: string; placement: number;
-}
-export interface MatchLinesProgressRecord {
-  type: "lines-progress"; opener: string; n: bigint; version: number; chunkNo: number; cumulativeSteps: number; done: boolean;
-}
-export type MatchLineRecord = MatchLinesStartedRecord | MatchLineStepRecord | MatchLinesProgressRecord;
 /** The start of a many-seat Match's run (`ManySeatRunStarted`) with its paid places, first place first. */
 export interface ManySeatStartRecord {
   type: "seats-start";
@@ -157,72 +129,67 @@ export interface SeatLineRef {
   purpose: number;
   recipient: string;
 }
-export type MatchRecord = (MatchRunStartedRecord | MatchWonRecord | MatchChunkRecord | MatchSettledRecord | MatchLineRecord | ManySeatStartRecord | RideRevealedRecord) & { coreEvent?: string };
+export type MatchRecord = (MatchRunStartedRecord | MatchWonRecord | MatchChunkRecord | MatchSettledRecord | ManySeatStartRecord | RideRevealedRecord) & { coreEvent?: string };
 
 const ZERO = PublicKey.default.toBase58();
 const opt = (k: string) => (k === ZERO ? null : k);
 
-function toRecord(name: string, d: any): MatchRecord | null {
-  if (!["MatchRunStarted", "MatchWon", "MatchChunkDone", "MatchSettled", "MatchLinesStarted", "MatchLineStep", "MatchLinesProgress"].includes(name)) return null;
+/** Whole Gemas of a base-unit amount (entries are whole Gemas: 1, 5, 10). */
+const gemas = (v: unknown) => Number(BigInt((v as { toString(): string }).toString()) / 1_000_000n);
+
+/** The records of one core event: `MatchClosed` (how any Match ended) is the history's start and settled records; `MatchWon` its win. */
+function toRecords(name: string, d: any): MatchRecord[] {
   const id = { opener: key(d.opener), n: BigInt(d.n.toString()) };
-  if (name.startsWith("MatchLine") && d.version !== 1) throw new Error(`Unsupported Match line stream version ${d.version}`);
   switch (name) {
-    case "MatchRunStarted":
-      return {
-        type: "start",
-        ...id,
-        game: key(d.game),
-        kind: d.kind,
-        winnerSide: d.winner === 0 || d.winner === 1 ? d.winner : null,
-        entry: num(d.entry),
-        entryExact: d.entry.toString(),
-        feesExact: d.fees.map((v: { toString(): string }) => v.toString()),
-        fees: [num(d.fees[0]), num(d.fees[1]), num(d.fees[2])],
-        aPlayer: key(d.a_player),
-        aFunder: key(d.a_funder),
-        bPlayer: opt(key(d.b_player)),
-        bFunder: opt(key(d.b_funder)),
-        challenge: d.challenge,
-        asset: d.asset,
-        openedAt: num(d.opened_at),
-        ts: num(d.ts),
-        aShareBps: d.a_share_bps,
-        bShareBps: d.b_share_bps,
-      };
+    case "MatchClosed": {
+      const aPlayer = key(d.a_player);
+      const bPlayer = opt(key(d.b_player));
+      return [
+        {
+          type: "start",
+          ...id,
+          game: key(d.game),
+          kind: d.kind,
+          winnerSide: d.winner === 0 || d.winner === 1 ? d.winner : null,
+          entry: gemas(d.entry),
+          entryExact: d.entry.toString(),
+          feesExact: ["0", "0", "0"],
+          fees: [0, 0, 0],
+          aPlayer,
+          aFunder: aPlayer,
+          bPlayer,
+          bFunder: bPlayer,
+          challenge: d.private,
+          asset: d.asset,
+          openedAt: num(d.opened_at),
+          ts: num(d.ts),
+          aShareBps: 0,
+          bShareBps: 0,
+        },
+        { type: "settled", ...id, kind: d.kind, chunks: 0 },
+      ];
+    }
     case "MatchWon":
-      return {
-        type: "won",
-        ...id,
-        game: key(d.game),
-        entry: num(d.entry),
-        entryExact: d.entry.toString(),
-        poolFeeExact: d.pool_fee.toString(),
-        winner: key(d.player),
-        funder: key(d.funder),
-        loser: key(d.loser),
-        points: num(d.points),
-        poolFee: num(d.pool_fee),
-        season: d.season,
-        ts: num(d.ts),
-        challenge: d.challenge,
-        asset: d.asset,
-        openedAt: num(d.opened_at),
-      };
-    case "MatchChunkDone":
-      return { type: "chunk", ...id, chunkNo: d.chunk_no, steps: d.steps, done: d.done, blocked: d.blocked };
-    case "MatchSettled":
-      return { type: "settled", ...id, kind: d.kind, chunks: d.chunks };
-    case "MatchLinesStarted":
-      return { type: "lines-start", ...id, version: d.version, potLines: d.pot_lines, studioOwner: opt(key(d.studio_owner)), studioPriority: d.studio_priority };
-    case "MatchLineStep":
-      return { type: "line-step", ...id, version: d.version, chunkNo: d.chunk_no, step: d.step,
-        potSide: d.line.pot_side, potIndex: Buffer.from(d.line.pot_index_le).readUInt32LE(0), purpose: d.line.purpose,
-        incoming: Buffer.from(d.line.incoming).toString("base64"), outgoing: Buffer.from(d.line.outgoing).toString("base64"),
-        recipientKind: d.line.recipient_kind, recipient: key(d.line.recipient), placement: d.line.placement };
-    case "MatchLinesProgress":
-      return { type: "lines-progress", ...id, version: d.version, chunkNo: d.chunk_no, cumulativeSteps: d.cumulative_steps, done: d.done };
+      return [
+        {
+          type: "won",
+          ...id,
+          game: key(d.game),
+          entry: gemas(d.entry),
+          entryExact: d.entry.toString(),
+          winner: key(d.player),
+          funder: key(d.player),
+          loser: key(d.loser),
+          txp: num(d.txp),
+          tournament: num(d.tournament),
+          ts: num(d.ts),
+          challenge: d.private,
+          asset: d.asset,
+          openedAt: num(d.opened_at),
+        },
+      ];
     default:
-      return null;
+      return [];
   }
 }
 
@@ -232,7 +199,7 @@ const hex = (b: ArrayLike<number>) => Buffer.from(Uint8Array.from(b)).toString("
 
 /**
  * Railcar's `RideRevealed` records in this transaction: event-CPIs Railcar issued under its own event authority. One of
- * those that does not decode fails the transaction closed (it stays pending), as Source-line events do.
+ * those that does not decode fails the transaction closed (it stays pending).
  */
 function rideRecords(inner: InnerInstruction[]): RideRevealedRecord[] {
   const out: RideRevealedRecord[] = [];
@@ -286,81 +253,17 @@ function rideRecords(inner: InnerInstruction[]): RideRevealedRecord[] {
  */
 export function decodeMatchRecords(inner: InnerInstruction[]): MatchRecord[] {
   const out: MatchRecord[] = [];
-  let run: any = null;
-  let runAt = 0;
-  let wonAt: number | null = null;
-  const placed: any[] = [];
   for (const ix of inner) {
     if (ix.programId !== CORE.toBase58() || ix.accounts[0] !== EVENT_AUTHORITY) continue;
     const data = Buffer.from(ix.data);
     if (data.length <= 8 || !data.subarray(0, 8).equals(EVENT_TAG)) continue;
     let event;
-    const discriminator = data.subarray(8, 16).toString("hex");
-    const lineEvent = LINE_DISCS.has(discriminator);
-    const chunk = discriminator === CHUNK_DISC;
-    const legacy = chunk && (data.length === 66 || data.length === 70);
-    const sourceChunk = chunk && !legacy;
-    if (sourceChunk) {
-      if (data.length < 79) throw new Error("Invalid Source-line chunk length; history cursor must wait");
-      const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
-      const count = view.getUint32(75, true), steps = view.getUint32(60, true), first = view.getUint32(71, true);
-      if (data[70] !== 1 || count > 12 || steps !== count || data.length !== 79 + 328 * count
-        || data[64] > 1 || data[65] > 1 || (data[64] === 1 && data[65] === 1)
-        || (count === 0 ? first !== 0 || data[64] !== 1 : first < 1 || first + count - 1 > 0xffffffff)) {
-        throw new Error("Invalid Source-line chunk; history cursor must wait");
-      }
-    }
     try {
-      event = (legacy ? data.length === 66 ? olderChunk : legacyChunk : coder).decode(data.subarray(8).toString("base64"));
+      event = coder.decode(data.subarray(8).toString("base64"));
     } catch {
-      if (lineEvent) throw new Error("Cannot decode Source-line event; history cursor must wait");
       continue;
     }
-    if (lineEvent && !event) throw new Error("Source-line event missing from core IDL; history cursor must wait");
-    const prefix = event && toRecord(event.name, event.data);
-    if (prefix) out.push({ ...prefix, coreEvent: data.toString("base64") });
-    if (event?.name === "ManySeatRunStarted") {
-      runAt = out.length;
-      run = event.data;
-    } else if (event?.name === "ManySeatPlaced") placed.push(event.data);
-    else if (event?.name === "MatchWon") wonAt = num(event.data.opened_at);
-    else if (event?.name === "ManySeatSettled" || event?.name === "ManySeatChunkDone") {
-      const d = event.data;
-      const id = { opener: key(d.opener), n: BigInt(d.n.toString()) };
-      if (event.name === "ManySeatSettled") out.push({ type: "settled", ...id, kind: d.kind, chunks: d.chunks });
-      else {
-        const seatLines = (d.lines as any[]).filter((l) => l.purpose === 3 || l.purpose === 5).map((l) => ({ seat: l.pot_side, purpose: l.purpose, recipient: key(l.recipient) }));
-        out.push({ type: "chunk", ...id, chunkNo: d.chunk_no, steps: d.steps, done: d.done, blocked: d.blocked, seatLines });
-      }
-    }
-    if (sourceChunk && event?.name === "MatchChunkDone") {
-      const d = event.data;
-      if (d.record_version !== 1 || !Array.isArray(d.lines) || d.lines.length !== d.steps) throw new Error("Source-line chunk missing from core IDL; history cursor must wait");
-      for (let i = 0; i < d.steps; i++) {
-        const record = toRecord("MatchLineStep", { ...d, version: d.record_version, step: d.first_step + i, line: d.lines[i] });
-        if (record) out.push({ ...record, coreEvent: data.toString("base64") });
-      }
-      // A Closed retry carries no new work and must not conflict with the original progress record.
-      if (d.steps > 0) out.push({ type: "lines-progress", opener: key(d.opener), n: BigInt(d.n.toString()), version: d.record_version,
-        chunkNo: d.chunk_no, cumulativeSteps: d.first_step + d.steps - 1, done: d.done, coreEvent: data.toString("base64") });
-    }
-  }
-  if (run) {
-    out.splice(runAt, 0, {
-      type: "seats-start",
-      opener: key(run.opener),
-      n: BigInt(run.n.toString()),
-      game: key(run.game),
-      kind: run.kind,
-      entry: num(run.entry),
-      fees: [num(run.fees[0]), num(run.fees[1]), num(run.fees[2])],
-      seated: run.seated,
-      openedAt: wonAt ?? num(run.ts),
-      ts: num(run.ts),
-      places: placed
-        .sort((a, b) => a.place - b.place)
-        .map((p) => ({ place: p.place, seat: p.seat, player: key(p.player), funder: key(p.funder), shareBps: p.share_bps, won: num(p.won) })),
-    });
+    if (event) for (const r of toRecords(event.name, event.data)) out.push({ ...r, coreEvent: data.toString("base64") });
   }
   return [...out, ...rideRecords(inner)];
 }
