@@ -55,22 +55,9 @@ fn the_worked_example_reports_three_places_and_no_refund_for_ana() {
     assert_eq!(
         result(&t),
         Some(ManySeatResult::Placed {
-            places: vec![
-                SeatPlace {
-                    seat: 3,
-                    share_bps: 6_000
-                },
-                SeatPlace {
-                    seat: 1,
-                    share_bps: 2_500
-                },
-                SeatPlace {
-                    seat: 2,
-                    share_bps: 1_500
-                },
-            ],
-            refunds: vec![],
-        })
+            seats: vec![3, 1, 2]
+        }),
+        "Dee last off, then Ben, then Cy"
     );
     assert_eq!(t.seats[ANA].refund(), 0, "an early Jump loses the entry");
     assert_eq!(
@@ -80,38 +67,22 @@ fn the_worked_example_reports_three_places_and_no_refund_for_ana() {
 }
 
 #[test]
-fn two_and_one_jumpers_split_seventy_thirty_and_all() {
+fn two_and_one_jumpers_are_placed_last_off_first() {
     let v = vault(60_000);
     let mut t = riding(5);
     jump(&mut t, CY, at(30.0)).unwrap();
     jump(&mut t, BEN, at(31.0)).unwrap();
     conclude(&mut t, &v, 60_000, 0);
-    let Some(ManySeatResult::Placed { places, refunds }) = result(&t) else {
-        panic!("placed");
-    };
     assert_eq!(
-        places
-            .iter()
-            .map(|p| (p.seat, p.share_bps))
-            .collect::<Vec<_>>(),
-        vec![(1, 7_000), (2, 3_000)]
+        result(&t),
+        Some(ManySeatResult::Placed { seats: vec![1, 2] })
     );
-    assert!(refunds.is_empty());
 
     let mut t = riding(5);
     jump(&mut t, DEE, at(12.0)).unwrap();
     assert!(advance(&mut t, &v, at(60.0)));
     conclude(&mut t, &v, 60_000, 0);
-    let Some(ManySeatResult::Placed { places, .. }) = result(&t) else {
-        panic!("placed");
-    };
-    assert_eq!(
-        places
-            .iter()
-            .map(|p| (p.seat, p.share_bps))
-            .collect::<Vec<_>>(),
-        vec![(3, 10_000)]
-    );
+    assert_eq!(result(&t), Some(ManySeatResult::Placed { seats: vec![3] }));
 }
 
 #[test]
@@ -235,10 +206,13 @@ fn a_jump_before_the_last_three_refunds_nothing_wherever_it_lands() {
     conclude(&mut t, &v, 102_000, 0);
     let refunds: Vec<u64> = t.seats[..6].iter().map(|s| s.refund()).collect();
     assert_eq!(refunds, vec![0; 6]);
-    let Some(ManySeatResult::Placed { refunds, .. }) = result(&t) else {
-        panic!("placed");
-    };
-    assert!(refunds.is_empty(), "core is sent no refund");
+    assert_eq!(
+        result(&t),
+        Some(ManySeatResult::Placed {
+            seats: vec![5, 4, 3]
+        }),
+        "only the last three off are placed"
+    );
 }
 
 // =========================================================================================

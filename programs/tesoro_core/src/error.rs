@@ -1,4 +1,5 @@
 use crate::ledger::lifecycle::LifecycleError;
+use crate::ledger::many_seat::SeatError;
 use crate::ledger::CoreError;
 use anchor_lang::prelude::*;
 
@@ -87,6 +88,22 @@ pub enum TesoroError {
     ReceiptTooYoung,
     #[msg("the pair record is still in its window")]
     PairWindowOpen,
+    #[msg("a car has 2 to 100 seats, its minimum at most its maximum")]
+    BadSeatBounds,
+    #[msg("boarding has ended")]
+    BoardingOver,
+    #[msg("no free seat")]
+    CarFull,
+    #[msg("too few seats to depart")]
+    BelowMinimum,
+    #[msg("a placed result names one to three distinct taken seats")]
+    BadResult,
+    #[msg("the seat is not taken by this Player")]
+    NotSeated,
+    #[msg("no seat on this page is owed a refund")]
+    NothingToRefund,
+    #[msg("the car is not finished")]
+    CarNotFinished,
 }
 
 pub fn core_err(e: CoreError) -> Error {
@@ -110,5 +127,24 @@ pub fn lc_err(e: LifecycleError) -> Error {
         LifecycleError::SelfMatch => TesoroError::SelfMatch.into(),
         LifecycleError::InvalidDeadline => TesoroError::InvalidDeadline.into(),
         LifecycleError::Math => ProgramError::ArithmeticOverflow.into(),
+    }
+}
+
+pub fn seat_err(e: SeatError) -> Error {
+    match e {
+        SeatError::BadSeatBounds => TesoroError::BadSeatBounds.into(),
+        SeatError::BadEntry => TesoroError::InvalidEntry.into(),
+        SeatError::NotBoarding | SeatError::NotDeparted | SeatError::NotRefunding => {
+            TesoroError::InvalidStage.into()
+        }
+        SeatError::BoardingOver => TesoroError::BoardingOver.into(),
+        SeatError::Full => TesoroError::CarFull.into(),
+        SeatError::BelowMinimum => TesoroError::BelowMinimum.into(),
+        SeatError::NotGame => TesoroError::Unauthorized.into(),
+        SeatError::GameUpgraded => TesoroError::GameUpgraded.into(),
+        SeatError::BadResult => TesoroError::BadResult.into(),
+        SeatError::Expired => TesoroError::Expired.into(),
+        SeatError::NotExpired => TesoroError::NotExpired.into(),
+        SeatError::Math => ProgramError::ArithmeticOverflow.into(),
     }
 }

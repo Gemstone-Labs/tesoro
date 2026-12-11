@@ -206,4 +206,63 @@ pub mod tesoro_core {
     pub fn close_pair(ctx: Context<ClosePair>) -> Result<()> {
         matching::close_pair(ctx)
     }
+
+    // --- Many-seat Matches (Railcar) --------------------------------------------------------
+
+    pub fn open_many_seat_match(
+        ctx: Context<OpenManySeatMatch>,
+        entry: u64,
+        n: u64,
+        min_seats: u8,
+        max_seats: u8,
+        asset: u8,
+    ) -> Result<()> {
+        many_seat::open_many_seat_match(ctx, entry, n, min_seats, max_seats, asset)
+    }
+
+    pub fn join_many_seat_match(
+        ctx: Context<JoinManySeatMatch>,
+        page: u8,
+        entry: u64,
+    ) -> Result<()> {
+        many_seat::join_many_seat_match(ctx, page, entry)
+    }
+
+    pub fn step_off_many_seat_match(ctx: Context<StepOffManySeatMatch>, seat: u8) -> Result<()> {
+        many_seat::step_off_many_seat_match(ctx, seat)
+    }
+
+    pub fn depart_many_seat_match(ctx: Context<DepartManySeatMatch>) -> Result<()> {
+        many_seat::depart_many_seat_match(ctx)
+    }
+
+    pub fn settle_many_seat_match<'info>(
+        ctx: Context<'_, '_, 'info, 'info, SettleManySeatMatch<'info>>,
+        result: ManySeatResult,
+    ) -> Result<()> {
+        many_seat::settle_many_seat_match(ctx, result)
+    }
+
+    pub fn refund_many_seat_match(ctx: Context<RefundManySeatMatch>) -> Result<()> {
+        many_seat::refund_many_seat_match(ctx)
+    }
+
+    pub fn refund_many_seat_page<'info>(
+        ctx: Context<'_, '_, 'info, 'info, RefundManySeatPage<'info>>,
+        page: u8,
+    ) -> Result<()> {
+        many_seat::refund_many_seat_page(ctx, page)
+    }
+
+    pub fn close_many_seat_match(ctx: Context<CloseManySeatMatch>) -> Result<()> {
+        many_seat::close_many_seat_match(ctx)
+    }
+
+    pub fn close_seat_page(ctx: Context<CloseSeatPage>, page: u8) -> Result<()> {
+        many_seat::close_seat_page(ctx, page)
+    }
+
+    pub fn close_seat_mark(ctx: Context<CloseSeatMark>) -> Result<()> {
+        many_seat::close_seat_mark(ctx)
+    }
 }

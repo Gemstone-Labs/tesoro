@@ -34,6 +34,8 @@ pub const TXP_SEED: &[u8] = b"txp";
 /// The PDA an immutable Game program signs registration changes with: `["tesoro-register"]` of the
 /// Game program (not of this program, so not under `v2`).
 pub const REGISTER_SEED: &[u8] = b"tesoro-register";
+pub const SEAT_PAGE_SEED: &[u8] = b"seat_page";
+pub const SEAT_SEED: &[u8] = b"seat";
 
 /// Anchor's discriminator length.
 pub const DISC: usize = 8;
@@ -71,6 +73,16 @@ pub fn txp_record_pda(n: u64, account: &Pubkey) -> (Pubkey, u8) {
 
 pub fn shard_pda(n: u64, k: u8) -> (Pubkey, u8) {
     Pubkey::find_program_address(&[V2, SHARD_SEED, &n.to_le_bytes(), &[k]], &crate::ID)
+}
+
+/// Seat page `page` of the many-seat Match `car`.
+pub fn seat_page_pda(car: &Pubkey, page: u8) -> (Pubkey, u8) {
+    Pubkey::find_program_address(&[V2, SEAT_PAGE_SEED, car.as_ref(), &[page]], &crate::ID)
+}
+
+/// The seat mark of `account` in the many-seat Match `car`.
+pub fn seat_mark_pda(car: &Pubkey, account: &Pubkey) -> (Pubkey, u8) {
+    Pubkey::find_program_address(&[V2, SEAT_SEED, car.as_ref(), account.as_ref()], &crate::ID)
 }
 
 pub fn protections_pda(account: &Pubkey) -> Pubkey {
@@ -229,6 +241,63 @@ impl MatchState {
 
 /// Written when a Match closes: `["v2", "settled", match]`. Games read `receipt.at` before reusing
 /// a table. Refundable to whoever paid it after `RECEIPT_KEEP_SECS`.
+/// A many-seat Match (a Railcar car) at `["v2", "match", opener Account, n]`, the address shape of
+/// a head-to-head Match; its seats are in `SeatPage`s. Read in place (zero-copy) by core and by
+/// the Game.
+#[account(zero_copy)]
+pub struct ManySeatMatch {
+    pub bump: u8,
+    /// `RULES_VERSION` (little endian).
+    pub rules_version: [u8; 2],
+    /// `GameRecord.listing_epoch` when the car opened (little endian).
+    pub listing_epoch: [u8; 4],
+    pub reserved: u8,
+    /// Who paid the rent of this account; it goes back there when the car is closed.
+    pub payer: [u8; 32],
+    pub inner: ledger::many_seat::ManySeatRecord,
+}
+
+impl ManySeatMatch {
+    pub const SPACE: usize = DISC + 1 + 2 + 4 + 1 + 32 + ledger::many_seat::ManySeatRecord::LEN;
+
+    pub fn listing_epoch(&self) -> u32 {
+        u32::from_le_bytes(self.listing_epoch)
+    }
+}
+
+/// Ten seats of a many-seat Match: `["v2", "seat_page", match, page]`. Created by the join that
+/// needs it, in order; closed once the car is finished, the rent back to `payer`.
+#[account(zero_copy)]
+pub struct SeatPage {
+    pub match_key: [u8; 32],
+    pub payer: [u8; 32],
+    pub bump: u8,
+    pub index: u8,
+    pub reserved: [u8; 6],
+    pub seats: [ledger::many_seat::Seat; ledger::many_seat::SEATS_PER_PAGE],
+}
+
+impl SeatPage {
+    pub const SPACE: usize =
+        DISC + 72 + ledger::many_seat::Seat::LEN * ledger::many_seat::SEATS_PER_PAGE;
+}
+
+/// An Account's seat in a many-seat Match: `["v2", "seat", match, account]`. Its existence keeps
+/// an Account to one seat per car, so a car's TXP budget counts distinct Players. Closed at a
+/// step-off, or by anyone once the car is finished; the rent goes back to `payer`.
+#[account]
+pub struct SeatMark {
+    pub bump: u8,
+    pub match_key: Pubkey,
+    pub account: Pubkey,
+    pub seat: u8,
+    pub payer: Pubkey,
+}
+
+impl SeatMark {
+    pub const SPACE: usize = DISC + 1 + 32 + 32 + 1 + 32;
+}
+
 #[account]
 pub struct SettlementReceipt {
     pub bump: u8,
@@ -494,6 +563,72 @@ pub struct MatchWon {
     pub asset: u8,
     pub opened_at: i64,
     pub ts: i64,
+}
+
+#[event]
+pub struct ManySeatOpened {
+    pub car: Pubkey,
+    pub opener: Pubkey,
+    pub n: u64,
+    pub game: Pubkey,
+    pub entry: u64,
+    pub min_seats: u8,
+    pub max_seats: u8,
+}
+
+#[event]
+pub struct SeatTaken {
+    pub car: Pubkey,
+    pub seat: u8,
+    pub player: Pubkey,
+    pub signer: Pubkey,
+}
+
+#[event]
+pub struct SeatSteppedOff {
+    pub car: Pubkey,
+    pub seat: u8,
+    pub player: Pubkey,
+    pub gemas: u64,
+}
+
+#[event]
+pub struct ManySeatDeparted {
+    pub car: Pubkey,
+    pub aboard: u8,
+    pub tournament: u64,
+}
+
+/// One placed seat of a ride and the TXP it earned.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, AnchorSerialize, AnchorDeserialize)]
+pub struct PlacedSeat {
+    pub seat: u8,
+    pub player: Pubkey,
+    pub txp: u64,
+}
+
+/// A car's outcome is final: `places` (last off first) for a placed ride, empty for a refund
+/// (`kind`, as `MatchClosed.kind`), whose seats are then paid back page by page.
+#[event]
+pub struct ManySeatSettled {
+    pub car: Pubkey,
+    pub opener: Pubkey,
+    pub n: u64,
+    pub game: Pubkey,
+    pub entry: u64,
+    pub aboard: u8,
+    pub kind: u8,
+    pub tournament: u64,
+    pub places: Vec<PlacedSeat>,
+    pub ts: i64,
+}
+
+#[event]
+pub struct SeatRefunded {
+    pub car: Pubkey,
+    pub seat: u8,
+    pub player: Pubkey,
+    pub gemas: u64,
 }
 
 #[event]

@@ -16,8 +16,9 @@ pub const VRF_REQUEST_SEED: &[u8] = b"vrfreq";
 /// The PDA registered in tesoro_core as Railcar's settle authority.
 pub const AUTHORITY_SEED: &[u8] = b"authority";
 
-/// Every car's entry (decision Q3b: one entry, one Queue; 100 since rules round 2, Q40).
-pub const ENTRY_GEMAS: u64 = 100;
+/// Every car's entry, in Gema base units: the 1-Gema ladder size (decision Q3b: one entry, one
+/// Queue; paid entry: a ride costs $1).
+pub const ENTRY_GEMAS: u64 = tesoro_core::ledger::RAILCAR_ENTRY;
 pub const MIN_SEATS: u8 = 5;
 pub const MAX_SEATS: u8 = 100;
 /// The countdown from the first time the car holds `MIN_SEATS` (decision Q30).
@@ -100,7 +101,10 @@ pub const RULES_ROUND1: u8 = 1;
 pub const RULES_Q39: u8 = 2;
 /// Rules round 2 (decisions Q40): the Bomb's smooth rising odds, entry 100, no Early-jump refund.
 pub const RULES_Q40: u8 = 3;
-pub const RULES_CURRENT: u8 = RULES_Q40;
+/// Paid entry (ADR 0017): Q40's ride at a 1-Gema entry; every entry aboard burned and the last
+/// three off share 50 TXP per Gema aboard.
+pub const RULES_PAID_ENTRY: u8 = 4;
+pub const RULES_CURRENT: u8 = RULES_PAID_ENTRY;
 
 /// Railcar's settings and its one boarding line. The upgrade authority names the operator and
 /// the number of Tables (fixed once the first car opened, since a car's Table is
