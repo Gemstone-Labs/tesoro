@@ -33,6 +33,7 @@ import { resumeState } from "./resume";
 import { BurstSubmitter } from "./burst-submitter";
 import { acquireSubmitterLock, type SubmitterLock } from "./submitter-lock";
 import type { MatchRun } from "./BlockPuzzleGame";
+import { winOf } from "@/lib/tournament/win";
 
 /** Where a Block Burst Match is in its life, read from the chain and the rollup's clock. */
 export type Stage =
@@ -348,6 +349,7 @@ export class BurstDriver {
       const run: MatchRun = {
         seed: board.seed,
         entry: this.matchRef?.entry ?? 0,
+        win: winOf(this.matchRef?.entry ?? 0, this.matchRef?.challenge ?? false),
         resume: startCount > 0 ? resume : undefined,
         remainingMs: () => (this.tableRef && this.clockRef ? runRemainingMs(this.tableRef, this.clockRef, performance.now()) : 0),
         onMove: (m) => sub.push(m),

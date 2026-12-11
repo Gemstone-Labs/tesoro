@@ -7,6 +7,7 @@ import { shownIdentity } from "@/lib/identity/display";
 import { useAccount } from "@/lib/account";
 import { useMatchSigner } from "@/lib/seat/useMatchSigner";
 import { matchDelta, matchFee, settledOutcome } from "@/lib/chain/ledger";
+import { winOf } from "@/lib/tournament/win";
 import { refundMatch } from "@/lib/chain/match-flow";
 import { BackingSplit } from "@/components/match/BackingSplit";
 import { MatchResult } from "@/components/match/MatchResult";
@@ -97,7 +98,7 @@ export function TradingDuelMatchView({ matchId }: { matchId: string }) {
         matchId={matchId}
         kind={cancelSent ? "setup" : kind}
         entry={m.entry}
-        pot={m.entry * 2 - matchFee(m)}
+        win={winOf(m.entry, m.challenge)}
         me={snapshot?.accountKey.toBase58() ?? null}
         opponent={m.opponent}
         asset={asset.symbol}

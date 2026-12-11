@@ -10,7 +10,8 @@ import { stripOf } from "@/games/block-puzzle/opponent";
 import { useBurstMatch } from "@/games/block-puzzle/useBurstMatch";
 import { useAccount } from "@/lib/account";
 import { useMatchSigner } from "@/lib/seat/useMatchSigner";
-import { backerDelta, matchDelta, matchFee, seatResult, settledOutcome } from "@/lib/chain/ledger";
+import { backerDelta, matchDelta, seatResult, settledOutcome } from "@/lib/chain/ledger";
+import { winOf } from "@/lib/tournament/win";
 import { resultOf } from "@/lib/chain/read";
 import { parseMatchKey } from "@/lib/chain/match-id";
 import { refundMatch } from "@/lib/chain/match-flow";
@@ -182,7 +183,7 @@ export function MatchView({ matchId }: { matchId: string }) {
       matchId={matchId}
       kind={kind}
       entry={m.entry}
-      pot={m.entry * 2 - matchFee(m)}
+      win={winOf(m.entry, m.challenge)}
       me={asBacker ? (m.backing?.player ?? null) : me}
       opponent={m.opponent}
       step={step}

@@ -4,6 +4,7 @@ import { useState } from "react";
 import { notFound } from "next/navigation";
 import { BlockPuzzleGame, type MatchRun } from "@/games/block-puzzle/BlockPuzzleGame";
 import { DEV_WALLET } from "@/lib/chain/config";
+import { winOf } from "@/lib/tournament/win";
 
 /** DEV ONLY (NEXT_PUBLIC_DEV_WALLET=1): the Block Burst Match screen on a local Seed with no chain, for screenshots. */
 export default function PlayPreview() {
@@ -13,7 +14,8 @@ export default function PlayPreview() {
     return {
       seed: 0x5eed1234abcdn,
       remainingMs: () => Math.max(0, 90_000 - (performance.now() - t0)),
-      entry: 1000,
+      entry: 5,
+      win: winOf(5, false),
       onMove: () => undefined,
       onEnd: () => undefined,
     };

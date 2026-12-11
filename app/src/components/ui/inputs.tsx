@@ -156,7 +156,7 @@ export function EntryPicker({
       <span className="pick-thumb" aria-hidden="true" />
       {ENTRY_SIZES.map((size) => (
         <label key={size} className="entry">
-          <input type="radio" name={group} value={size} checked={value === size} disabled={off(size)} onChange={() => onChange(size)} />
+          <input type="radio" name={group} value={size} checked={value === size} disabled={off(size)} onChange={() => onChange(size)} aria-label={`${fmtEntryUsd(size)}, ${fmtGemas(size)} ${size === 1 ? "Gema" : "Gemas"}`} />
           <span className="cut">
             <span className="entry-fig">
               {fmtEntryUsd(size)}

@@ -3,6 +3,7 @@ import type { ComponentProps } from "react";
 import { Button } from "@/components/ui";
 import { MatchStage, StageAction, type StageKind } from "@/components/match/MatchStage";
 import type { GameId } from "@/lib/mock";
+import { winOf } from "@/lib/tournament/win";
 
 const ME = "B6AeTq3rNbHkzG4mJdP7wq8vXsY2cLf5eRuKa9hFRPm";
 const OPP = "D1gtWm5xQ8pLr2nVb7kZs4yHc6jTe3uAo9fGi1d5uHP";
@@ -17,13 +18,13 @@ function stage(game: GameId, kind: StageKind, o: Partial<Props> = {}): Props {
   return {
     game,
     kind,
-    entry: 1000,
-    pot: 1880,
+    entry: 5,
+    win: winOf(5, !!o.challengeLink),
     me: ME,
     opponent: waiting ? null : OPP,
     asset: game === "trading-duel" ? "SOL" : undefined,
     score: kind === "waiting-run" || kind === "awaiting" || kind === "saving-run" ? 171 : null,
-    step: kind === "setup" ? "Creating your session" : kind === "saving-run" ? "Saving your last moves" : kind === "closing" ? "Paying out the Pot" : undefined,
+    step: kind === "setup" ? "Creating your session" : kind === "saving-run" ? "Saving your last moves" : kind === "closing" ? "Saving the result" : undefined,
     deadline: waiting ? Math.floor(Date.now() / 1000) + 47 * 60 + 12 : undefined,
     start: kind === "ready" && (
       <Button variant="money" size="lg" block onClick={noop}>
@@ -47,6 +48,8 @@ type Story = StoryObj<typeof meta>;
 /** Block Burst: your run is in, nobody has joined yet. Gemas flow into the Pot, the empty seat scans. */
 export const RunInWaiting: Story = {};
 export const ChallengeLink: Story = { args: stage("block-puzzle", "waiting-run", { challengeLink: LINK }) };
+/** A private Challenge: the winner takes both entries (10 Gemas), no TXP. */
+export const PrivateWaiting: Story = { args: stage("block-puzzle", "waiting", { challengeLink: LINK }) };
 /** Pieces are dealt out to both seats. */
 export const GettingReady: Story = { args: stage("block-puzzle", "setup") };
 export const Ready: Story = { args: stage("block-puzzle", "ready") };

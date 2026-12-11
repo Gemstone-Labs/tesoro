@@ -7,9 +7,9 @@ import { PlayerAvatar } from "@/components/account/Player";
 import { commitCopy, type CommitState } from "@/lib/chain/commit-pending";
 import { CANCELLING_NOTE, NO_TABLE_NOTE, UNBEGUN_NOTE, refundByText, tableWaitLine, unbegunLine } from "@/lib/chain/match-status";
 import { enteredHint } from "@/lib/chain/entered-hint";
-import { estimatedWin } from "@/lib/chain/ledger";
 import { fmtGemas } from "@/lib/format";
 import { GAME_NAMES, type GameId } from "@/lib/mock";
+import { winOf, type WinOf } from "@/lib/tournament/win";
 import { markPotCounted, potCountFrom } from "./pot-count";
 import "./match-stage.css";
 
@@ -18,12 +18,12 @@ export type StageKind = "waiting" | "waiting-run" | "setup" | "ready" | "saving-
 
 export interface StageInfo {
   game: GameId;
-  /** The Match id: the Pot counts up once per Match, not at every stage. */
+  /** The Match id: the win counts up once per Match, not at every stage. */
   matchId?: string;
   kind: StageKind;
   entry: number;
-  /** What the winner takes: both entries minus Fees. */
-  pot: number;
+  /** What a win gives: TXP in a public Match, both entries in a private one (`winOf`). */
+  win: WinOf;
   /** The Player on the left: you, or the Player you back. */
   me: string | null;
   opponent: string | null;
@@ -103,7 +103,7 @@ function stock(m: StageInfo): { kicker: string; title: string; line: string } {
       return { kicker: `${g} · score in`, title: `Waiting for ${opp}`, line: "Both scores are revealed when they finish. The winner is paid at once." };
     case "closing":
       if (m.commit) return { kicker: `${g} · Match over`, ...commitCopy(m.commit) };
-      return { kicker: `${g} · Match over`, title: "Paying out the Pot", line: "Saving the result. A few seconds." };
+      return { kicker: `${g} · Match over`, title: m.win.kind === "txp" ? "Recording the result" : "Paying the winner", line: "Saving the result. A few seconds." };
     case "backer-watch":
       return { kicker: `${g} · you back this Player`, title: "Your Player is in", line: "You can watch, not play. The result pays out on its own." };
   }
@@ -116,12 +116,12 @@ function details(m: StageInfo): { icon: LucideIcon; title: string; text: string 
   const out = [
     m.backedShareBps != null
       ? { icon: Lock, title: "Your entry", text: `Your Backer's ${fmtGemas(m.entry)} Gemas are your entry. Win and you keep ${m.backedShareBps / 100}% of what is won above it; lose and it costs you nothing.` }
-      : { icon: Lock, title: "Your entry", text: `Your ${fmtGemas(m.entry)} Gemas are held for the Match. The winner takes ${fmtGemas(m.pot)}.` },
+      : { icon: Lock, title: "Your entry", text: m.win.kind === "txp" ? `Your ${fmtGemas(m.entry)} Gemas are held for the Match. Both entries go into this Tournament's prize draw, and the winner earns ${winText(m.win)}.` : `Your ${fmtGemas(m.entry)} Gemas are held for the Match. The winner takes both entries, ${winText(m.win)}.` },
   ];
   const play = {
     "block-puzzle": "You and your opponent play the same pieces at the same time for 90 seconds. You see their last score until the final 10 seconds, when both scores are hidden. Higher score wins.",
     holdem: "1,500 Chips each, blinds rise every hand, 30 seconds per action. Your cards stay hidden from your opponent, and from us.",
-    "trading-duel": "Pick a box in each of 12 columns; the live line passing through it scores 100 points. More points takes the Pot. Your picks stay hidden until each column locks.",
+    "trading-duel": "Pick a box in each of 12 columns; the live line passing through it scores 100 points. More points wins. Your picks stay hidden until each column locks.",
     vanguard: "Blitz Stratego: 20 pieces each, 10 seconds a move, every rank has a power, capture the enemy Supply Truck to win. Only you can see your pieces' ranks; an enemy piece shows its rank only once it has fought.",
   }[m.game];
   out.push({ icon: GAME_ICON[m.game], title: "The game", text: play });
@@ -129,6 +129,9 @@ function details(m: StageInfo): { icon: LucideIcon; title: string; text: string 
     out.push({ icon: RotateCcw, title: "If nobody joins", text: `By ${new Date(m.deadline * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })} your entry is refunded. You can leave this page and come back from the Lobby.` });
   return out;
 }
+
+/** "500 TXP" or "10 Gemas". */
+const winText = (w: WinOf) => (w.kind === "txp" ? `${w.txp.toLocaleString("en-US")} TXP` : `${fmtGemas(w.gemas)} Gemas`);
 
 function PotCount({ value, matchId }: { value: number; matchId?: string }) {
   const [from] = useState(() => potCountFrom(matchId, value));
@@ -159,7 +162,7 @@ function Facts({ m, now }: { m: StageInfo; now: number }) {
     <ul className="stage-facts">
       <li>
         <GemaMark size={14} />
-        <b>{fmtGemas(m.pot)}</b> to the winner
+        <b>{winText(m.win)}</b> to the winner
       </li>
       <li>
         <EyeOff aria-hidden="true" />
@@ -362,17 +365,31 @@ export function MatchStage({
         <div className="stage-pot">
           <div className="cut cut-card stage-plaque">
             <span className="stage-sheen" aria-hidden="true" />
-            <span className="stage-label">Winner takes</span>
-            <span className="gema-amount lg">
-              <GemaMark size={20} glint />
-              <span>
-                <PotCount value={m.pot} matchId={m.matchId} />
-                <span className="sr-only"> Gemas</span>
-              </span>
-            </span>
-            <small>{fmtGemas(m.entry)} each · after Fees</small>
+            {m.win.kind === "gemas" ? (
+              <>
+                <span className="stage-label">Winner takes</span>
+                <span className="gema-amount lg">
+                  <GemaMark size={20} glint />
+                  <span>
+                    <PotCount value={m.win.gemas} matchId={m.matchId} />
+                    <span className="sr-only"> Gemas</span>
+                  </span>
+                </span>
+                <small>{fmtGemas(m.entry)} each · private</small>
+              </>
+            ) : (
+              <>
+                <span className="stage-label">Winner earns</span>
+                <span className="gema-amount lg">
+                  <span>
+                    <PotCount value={m.win.txp} matchId={m.matchId} /> TXP
+                  </span>
+                </span>
+                <small>{fmtGemas(m.entry)} each · into the prize draw</small>
+              </>
+            )}
           </div>
-          {mo.fountain && (
+          {mo.fountain && m.win.kind === "gemas" && (
             <span className="stage-fountain" aria-hidden="true">
               {[0, 1, 2, 3, 4, 5].map((i) => (
                 <i key={i} style={{ "--x": `${(i - 2.5) * 22}px`, animationDelay: `${i * 0.28}s` } as CSSProperties}>
@@ -416,7 +433,7 @@ export function stageLoading(p: { game: GameId; me: string | null; matchId: stri
   const hint = enteredHint(p.matchId);
   if (!hint) return <MatchStageLoading game={p.game} me={p.me} step={p.step} />;
   const link = typeof window === "undefined" ? null : `${window.location.origin}/play/challenge/${p.matchId}`;
-  return <MatchStage game={hint.game} matchId={p.matchId} kind="waiting" entry={hint.entry} pot={estimatedWin(hint.entry)} me={p.me} opponent={null} challengeLink={hint.challenge ? link : null} />;
+  return <MatchStage game={hint.game} matchId={p.matchId} kind="waiting" entry={hint.entry} win={winOf(hint.entry, !!hint.challenge)} me={p.me} opponent={null} challengeLink={hint.challenge ? link : null} />;
 }
 
 export function MatchStageLoading({ game, me, step = "Loading the Match" }: { game?: GameId; me: string | null; step?: string }) {
@@ -432,12 +449,11 @@ export function MatchStageLoading({ game, me, step = "Loading the Match" }: { ga
         <Rail flow="off" side="l" game={game ?? "block-puzzle"} />
         <div className="stage-pot">
           <div className="cut cut-card stage-plaque">
-            <span className="stage-label">Winner takes</span>
+            <span className="stage-label">On a win</span>
             <span className="gema-amount lg">
               <GemaMark size={20} />
               <span className="stage-wait" />
             </span>
-            <small>after Fees</small>
           </div>
         </div>
         <Rail flow="off" side="r" game={game ?? "block-puzzle"} />
