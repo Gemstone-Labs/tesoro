@@ -404,30 +404,36 @@ describe("a Table the websocket pushes shows at once (ticket 41)", () => {
   });
 });
 
-describe("the Result of a car the page closed stays for its linger (local-stack proof: it vanished 1-3 s after the ride)", () => {
+describe("the Result of a car the page closed stays for its linger (local-stack proof: it vanished after the ride)", () => {
   const match = Keypair.generate().publicKey;
-  type Snap = { car: { carNo: bigint; table: number; match: PublicKey } | null; loaded: { car: { stage: string } } | null; forgot: boolean };
-  const shown = (stage: string, m = match): Snap => ({ car: { carNo: 4n, table: 0, match: m }, loaded: { car: { stage } }, forgot: false });
-  const gone: Snap = { car: null, loaded: null, forgot: true };
+  type Snap = { car: { carNo: bigint; table: number; match: PublicKey } | null; loaded: { car: { stage: string } } | null; mine: boolean };
+  const shown = (stage: string, m = match, mine = true): Snap => ({ car: { carNo: 4n, table: 0, match: m }, loaded: { car: { stage } }, mine });
+  const gone: Snap = { car: null, loaded: null, mine: false };
+  // After a ride the next car is always boarding: once the page forgets its closed car, the read shows that one.
+  const nextBoarding = shown("boarding", Keypair.generate().publicKey, false);
 
-  it("keeps the finished car's last snapshot while the Result lingers, then lets it go", () => {
-    const first = heldResult(shown("departed"), gone, null, 1_000);
+  it("keeps the finished car's Result over the car boarding next while it lingers, then lets it go", () => {
+    const first = heldResult(shown("departed"), nextBoarding, null, 1_000);
     expect(first.snap).toEqual(shown("departed"));
     expect(first.goneSince).toBe(1_000);
-    expect(heldResult(first.snap, gone, first.goneSince, 1_000 + RESULT_LINGER_SECS * 1000 - 1).snap).toEqual(shown("departed"));
-    expect(heldResult(first.snap, gone, first.goneSince, 1_000 + RESULT_LINGER_SECS * 1000).snap).toBe(gone);
+    expect(heldResult(first.snap, nextBoarding, first.goneSince, 1_000 + RESULT_LINGER_SECS * 1000 - 1).snap).toEqual(shown("departed"));
+    expect(heldResult(first.snap, nextBoarding, first.goneSince, 1_000 + RESULT_LINGER_SECS * 1000).snap).toBe(nextBoarding);
   });
 
-  it("holds a refunded car too", () => {
-    expect(heldResult(shown("refunding"), gone, null, 5).snap).toEqual(shown("refunding"));
+  it("holds when no car is boarding too, and holds a refunded car", () => {
+    expect(heldResult(shown("departed"), gone, null, 5).snap).toEqual(shown("departed"));
+    expect(heldResult(shown("refunding"), nextBoarding, null, 5).snap).toEqual(shown("refunding"));
   });
 
   it("never holds a car that was still boarding: stepping off must show the car boarding now", () => {
     expect(heldResult(shown("boarding"), gone, null, 5).snap).toBe(gone);
+    expect(heldResult(shown("boarding"), nextBoarding, null, 5).snap).toBe(nextBoarding);
   });
 
-  it("a fresh snapshot of a live car replaces the held one at once", () => {
-    const fresh = shown("boarding", Keypair.generate().publicKey);
-    expect(heldResult(shown("departed"), fresh, 1_000, 2_000)).toEqual({ snap: fresh, goneSince: null });
+  it("a new read of the same car, or a car the Player boarded (Play again), replaces the held Result at once", () => {
+    const same = shown("closed");
+    expect(heldResult(shown("departed"), same, 1_000, 2_000)).toEqual({ snap: same, goneSince: null });
+    const boarded = shown("boarding", Keypair.generate().publicKey, true);
+    expect(heldResult(shown("departed"), boarded, 1_000, 2_000)).toEqual({ snap: boarded, goneSince: null });
   });
 });

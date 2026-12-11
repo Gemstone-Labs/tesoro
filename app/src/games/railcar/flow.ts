@@ -286,18 +286,20 @@ export function withPushedTable<S extends { car: { carNo: bigint; table: number 
 }
 
 /**
- * The page closes its car once the ride is paid, and a closed car's accounts are gone, so the next read forgets it. A finished
- * car (departed or refunding) keeps its last snapshot on screen for the Result's linger after it is gone; a car still boarding
- * is never held, and any read that shows a car replaces the held one. `goneSince` is when the held car was first seen gone (ms).
+ * The page closes its car once the ride is paid, and a closed car's accounts are gone: the next read forgets it and shows the
+ * car boarding next (or none). A finished car (departed or refunding) keeps its last snapshot on screen for the Result's linger,
+ * until a read shows that same car again or a car the Player holds a seat in (Play again). A car still boarding is never held.
+ * `goneSince` is when the held car was first replaced on screen (ms).
  */
-export function heldResult<S extends { car: unknown; loaded: { car: { stage: string } } | null; forgot: boolean }>(
+export function heldResult<S extends { car: { match: PublicKey } | null; loaded: { car: { stage: string } } | null; mine: boolean }>(
   prev: S | null,
   next: S,
   goneSince: number | null,
   nowMs: number,
 ): { snap: S; goneSince: number | null } {
   const finished = !!prev?.car && !!prev.loaded && prev.loaded.car.stage !== "boarding";
-  if (!next.forgot || next.car || !finished) return { snap: next, goneSince: null };
+  const sameCar = !!prev?.car && !!next.car && next.car.match.equals(prev.car.match);
+  if (!finished || sameCar || next.mine) return { snap: next, goneSince: null };
   const since = goneSince ?? nowMs;
   return nowMs - since < RESULT_LINGER_SECS * 1000 ? { snap: prev!, goneSince: since } : { snap: next, goneSince: null };
 }
