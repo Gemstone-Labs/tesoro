@@ -9,6 +9,7 @@ import { match } from "@/lib/chain/fixture";
 import { backerDelta, matchDelta } from "@/lib/chain/ledger";
 import type { ChainMatch } from "@/lib/chain/read";
 import type { GameId } from "@/lib/mock";
+import { winTxp } from "@/lib/tournament/win";
 
 /** DEV ONLY (NEXT_PUBLIC_DEV_WALLET=1): every Match result variant on fixtures. `?case=won|lost|draw|refunded|backed-player|backed-lost|backer-won|backer-lost|holdem-won|holdem-lost|trading-duel-won|vanguard-won`. */
 function Preview() {
@@ -41,7 +42,7 @@ function Preview() {
       playAgainHref="/play/queue"
       matchId={m.id}
       isPrivate={false}
-      txp={won ? m.entry * 100 : 0}
+      txp={won ? winTxp(m.entry) : 0}
       opponent={m.opponent}
       split={m.backing ? <BackingSplit m={m} /> : undefined}
     />

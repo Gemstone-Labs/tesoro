@@ -107,6 +107,9 @@ function RecordTile({ opponent, game, asset, entry, matchId, outcome, delay }: {
  * the poster itself, in colour over the drained art: no overlay, nothing between the Player and Play again. Won Gemas are claims on the loser's Source, so a
  * win always says so and links to the Wallet: never implies cash in hand. Reduced motion shows the finished screen.
  */
+/** The post a winner shares: the Gemas a private win took, or the TXP a public one earned. */
+export const resultShareText = (game: GameId, entry: number, delta: number, txp: number) => winShareText({ game, gemas: Math.max(delta, 0), entry, txp });
+
 export function MatchResult(p: MatchResultProps) {
   const { outcome, role, backed, delta } = p;
   const friends = useFriends();
@@ -132,7 +135,6 @@ export function MatchResult(p: MatchResultProps) {
   const amountLabel = backed ? (role === "backer" ? "Your return" : "Your share") : null;
 
   // Only a public Match earns TXP; a refund or a private Match has none to show.
-  const showSeason = txpWin;
   const record = outcome !== "refunded" && role === "player" && p.opponent && p.matchId ? { opponent: p.opponent, matchId: p.matchId, outcome } : null;
 
   return (
@@ -170,7 +172,7 @@ export function MatchResult(p: MatchResultProps) {
               {backed && role === "player" ? (
                 <p className="mr-copy strong">You never owe anything, win or lose: your Backer&apos;s Gemas funded this entry.</p>
               ) : txpWin ? (
-                <p className="mr-copy">Your entry went into this Tournament&apos;s prize draw: every TXP is a chance at a prize.</p>
+                <p className="mr-copy">Your TXP are your chances in this Tournament&apos;s prize draw.</p>
               ) : won && p.isPrivate ? (
                 <p className="mr-copy">Private Match: you took both entries.</p>
               ) : outcome === "draw" ? (
@@ -186,7 +188,7 @@ export function MatchResult(p: MatchResultProps) {
                   icon={<Share2 aria-hidden="true" />}
                   onClick={() => {
                     const url = `${window.location.origin}${winPath(p.matchId!)}`;
-                    window.open(postUrl(winShareText({ game: p.game, gemas: Math.max(delta, 0), entry: p.entry }), url), "_blank", "noopener,noreferrer");
+                    window.open(postUrl(resultShareText(p.game, p.entry, delta, txp), url), "_blank", "noopener,noreferrer");
                   }}
                 >
                   Share your win
@@ -196,9 +198,9 @@ export function MatchResult(p: MatchResultProps) {
           </div>
         </section>
 
-        {(showSeason || record) && (
+        {(txpWin || record) && (
           <div className="mr-tiles">
-            {showSeason && <TxpTile txp={txp} delay="1100ms" />}
+            {txpWin && <TxpTile txp={txp} delay="1100ms" />}
             {record && <RecordTile {...record} game={p.game} asset={p.asset} entry={p.entry} delay="1190ms" />}
           </div>
         )}

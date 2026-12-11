@@ -2,6 +2,7 @@ import { matchKeyOf } from "./match-key";
 import type { MatchRecord, MatchRunStartedRecord } from "./events";
 import type { Rpc } from "./rpc";
 import railcarIdl from "../../lib/chain/idl/railcar.json";
+import { GEMA } from "../../lib/chain/core/money";
 
 const RAILCAR_GAME = (railcarIdl as { address: string }).address;
 
@@ -37,7 +38,7 @@ export function partiesOf(s: MatchRunStartedRecord): Party[] {
     const seat = i as 0 | 1;
     const result: Party["result"] = s.kind === 0 ? (s.winnerSide === seat ? "won" : "lost") : s.kind === 2 ? "draw" : s.kind === 1 ? "no-show" : "refunded";
     const delta = result === "lost" ? -entry : result === "won" ? (s.challenge ? entry : -entry) : 0n;
-    return { account, role: "player", side: seat, result, delta: Number(delta) / 1_000_000, delta_exact: delta.toString(), backing_other: null, share_bps: null };
+    return { account, role: "player", side: seat, result, delta: Number(delta) / Number(GEMA), delta_exact: delta.toString(), backing_other: null, share_bps: null };
   });
 }
 

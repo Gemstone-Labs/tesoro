@@ -5,6 +5,7 @@ import bs58 from "bs58";
 import coreIdl from "../../lib/chain/idl/tesoro_core.json";
 import railcarIdl from "../../lib/chain/idl/railcar.json";
 import type { StoredRide } from "../../lib/chain/ride-record";
+import { GEMA } from "../../lib/chain/core/money";
 
 const CORE = new PublicKey((coreIdl as { address: string }).address);
 const EVENT_AUTHORITY = PublicKey.findProgramAddressSync([Buffer.from("__event_authority")], CORE)[0].toBase58();
@@ -135,7 +136,7 @@ const ZERO = PublicKey.default.toBase58();
 const opt = (k: string) => (k === ZERO ? null : k);
 
 /** Whole Gemas of a base-unit amount (entries are whole Gemas: 1, 5, 10). */
-const gemas = (v: unknown) => Number(BigInt((v as { toString(): string }).toString()) / 1_000_000n);
+const gemas = (v: unknown) => Number(BigInt((v as { toString(): string }).toString()) / GEMA);
 
 /** The records of one core event: `MatchClosed` (how any Match ended) is the history's start and settled records; `MatchWon` its win. */
 function toRecords(name: string, d: any): MatchRecord[] {

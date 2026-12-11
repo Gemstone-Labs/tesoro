@@ -100,7 +100,7 @@ describe("what a win is worth, as a spectator sees it", () => {
     const page = text(view(won, true));
     expect(page).toMatch(/\S+ won/);
     expect(page).toContain("Winner gains +500 TXP");
-    expect(page).toContain("Both entries went into this Tournament's prize draw");
+    expect(page).toContain("Both entries burned; the TXP counts in this Tournament's prize draw");
     expect(page).not.toMatch(/Fee|Pot/);
   });
 

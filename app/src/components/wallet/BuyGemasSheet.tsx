@@ -7,9 +7,10 @@ import { backLink } from "@/lib/deposit/back-link";
 import type { DepositIntent } from "@/lib/deposit/bus";
 import type { PayWith } from "@/lib/chain/core/ix";
 import { walletError } from "@/lib/wallet/errors";
-import { buyPlan, fmtPct, fmtUsd6, parseGemaCount, type BuyPlan } from "@/lib/wallet/plan";
+import { buyPlan, fmtGemasBase, fmtPct, fmtUsd6, parseGemaCount, type BuyPlan } from "@/lib/wallet/plan";
 import { buyGemas } from "@/lib/wallet/send";
 import "./wallet.css";
+import { GEMA } from "@/lib/chain/core/money";
 
 export type BuyStep = "form" | "working" | "done" | "error";
 
@@ -99,7 +100,7 @@ export function BuyGemasView(p: BuyViewProps) {
           <div><dt>You pay</dt><dd>{fmtUsd6(plan.quote.amount)} {COIN[p.payWith]}</dd></div>
           <div><dt>Purchase Fee {fmtPct(plan.maxFeeBps)}</dt><dd>{fmtUsd6(plan.quote.fee)}</dd></div>
           <div><dt>Goes to this Tournament’s Pool</dt><dd>{fmtUsd6(plan.quote.toPool)}</dd></div>
-          <div className="get"><dt>You get</dt><dd>{(plan.quote.amount / 1_000_000n).toString()} {plan.quote.amount === 1_000_000n ? "Gema" : "Gemas"}</dd></div>
+          <div className="get"><dt>You get</dt><dd>{fmtGemasBase(plan.quote.amount)} {plan.quote.amount === GEMA ? "Gema" : "Gemas"}</dd></div>
         </dl>
       )}
       {problem?.kind === "short" && (
@@ -110,7 +111,7 @@ export function BuyGemasView(p: BuyViewProps) {
       {problem?.kind === "amount" && <p className="pw-problem">Pick at least 1 Gema.</p>}
       {problem?.kind === "not-set-up" && <p className="pw-problem" role="alert">Gemas can’t be bought on this network yet.</p>}
       <Button type="submit" variant="money" size="lg" block disabled={problem !== null || !p.canSign}>
-        {plan.quote && !problem ? `Buy ${(plan.quote.amount / 1_000_000n).toString()} ${plan.quote.amount === 1_000_000n ? "Gema" : "Gemas"} for ${fmtUsd6(plan.quote.amount)}` : "Buy Gemas"}
+        {plan.quote && !problem ? `Buy ${fmtGemasBase(plan.quote.amount)} ${plan.quote.amount === GEMA ? "Gema" : "Gemas"} for ${fmtUsd6(plan.quote.amount)}` : "Buy Gemas"}
       </Button>
     </form>
   );
@@ -146,7 +147,7 @@ function BuyGemasForm({ onClose, intent }: { onClose: () => void; intent: Deposi
     setError(null);
     try {
       await buyGemas(auth.signer, auth.getAccessToken, wallet, plan);
-      setBought(plan.quote.amount / 1_000_000n);
+      setBought(plan.quote.amount / GEMA);
       setStep("done");
       await refresh();
     } catch (e) {

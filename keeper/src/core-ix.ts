@@ -15,7 +15,7 @@ import { eventAuthority, gameRecordOf, programDataOf } from "./kit.ts";
  * Match is gone or already closed.
  */
 export async function refundMatchIx(conn: Pick<Connection, "getMultipleAccountsInfo">, o: { caller: PublicKey; payer: PublicKey; matchState: PublicKey }): Promise<TransactionInstruction | null> {
-  const closing = await closingAccounts(conn, o.matchState, o.payer);
+  const closing = await closingAccounts(conn, o.matchState, o.payer, undefined, { refund: true });
   if (!closing) return null;
   const game = closing.match.game;
   return coreIx(

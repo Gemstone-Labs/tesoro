@@ -12,6 +12,8 @@ describe("what the stage says a win gives (ticket 06 result table)", () => {
       expect(t, kind).toContain("500 TXP");
       expect(t, kind).not.toMatch(/Winner takes|Gemas to the winner|after Fees|\bPot\b/);
     }
+    const facts = renderToStaticMarkup(<MatchStage game="block-puzzle" kind="waiting" entry={5} win={winOf(5, false)} me="Me" opponent={null} />).split('class="stage-facts"')[1];
+    expect(facts.split("</li>")[0], "no Gema mark beside TXP").not.toContain("gema-mark");
   });
 
   it("a private $5 Challenge: the winner takes both entries, 10 Gemas, with no Fees", () => {

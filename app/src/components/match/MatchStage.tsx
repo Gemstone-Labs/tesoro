@@ -116,7 +116,7 @@ function details(m: StageInfo): { icon: LucideIcon; title: string; text: string 
   const out = [
     m.backedShareBps != null
       ? { icon: Lock, title: "Your entry", text: `Your Backer's ${fmtGemas(m.entry)} Gemas are your entry. Win and you keep ${m.backedShareBps / 100}% of what is won above it; lose and it costs you nothing.` }
-      : { icon: Lock, title: "Your entry", text: m.win.kind === "txp" ? `Your ${fmtGemas(m.entry)} Gemas are held for the Match. Both entries go into this Tournament's prize draw, and the winner earns ${winText(m.win)}.` : `Your ${fmtGemas(m.entry)} Gemas are held for the Match. The winner takes both entries, ${winText(m.win)}.` },
+      : { icon: Lock, title: "Your entry", text: m.win.kind === "txp" ? `Your ${fmtGemas(m.entry)} Gemas are held for the Match. A decided public Match burns both entries, and the winner earns ${winText(m.win)}: chances in this Tournament's prize draw. A draw refunds both.` : `Your ${fmtGemas(m.entry)} Gemas are held for the Match. The winner takes both entries, ${winText(m.win)}.` },
   ];
   const play = {
     "block-puzzle": "You and your opponent play the same pieces at the same time for 90 seconds. You see their last score until the final 10 seconds, when both scores are hidden. Higher score wins.",
@@ -161,7 +161,7 @@ function Facts({ m, now }: { m: StageInfo; now: number }) {
   return (
     <ul className="stage-facts">
       <li>
-        <GemaMark size={14} />
+        {m.win.kind === "gemas" && <GemaMark size={14} />}
         <b>{winText(m.win)}</b> to the winner
       </li>
       <li>
@@ -385,7 +385,7 @@ export function MatchStage({
                     <PotCount value={m.win.txp} matchId={m.matchId} /> TXP
                   </span>
                 </span>
-                <small>{fmtGemas(m.entry)} each · into the prize draw</small>
+                <small>{fmtGemas(m.entry)} each · for the prize draw</small>
               </>
             )}
           </div>

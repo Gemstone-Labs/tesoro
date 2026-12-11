@@ -134,7 +134,7 @@ function SpectateCard({ seen, m, onSignIn }: { seen: Spectated; m: ChainMatch; o
               ) : (
                 <>
                   <span className="mr-neutral-amt">+{spectatePrize(m)}</span>
-                  <span className="mr-sum">Both entries went into this Tournament&apos;s prize draw</span>
+                  <span className="mr-sum">Both entries burned; the TXP counts in this Tournament&apos;s prize draw</span>
                 </>
               )}
             </div>

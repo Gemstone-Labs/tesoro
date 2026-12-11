@@ -4,6 +4,7 @@ import type { ChainSigner } from "@/games/block-puzzle/chain";
 import { getChain } from "./client";
 import { MIN_SOL_LAMPORTS } from "./config";
 import { coreIx } from "./core-ix";
+import { GEMA } from "./core/money";
 import { accountPda, protectionsPda } from "./core/pdas";
 import { ensureSol as ensureDevnetSol, type GetToken } from "./demo-client";
 import { CLUSTER } from "../cluster-settings";
@@ -23,7 +24,8 @@ function protectionsIx(setter: Setter, owner: PublicKey, args: Record<string, un
   );
 }
 
-export const setEntryLimitIx = (owner: PublicKey, gemas: number | bigint) => protectionsIx("set_entry_limit", owner, { gemas: BigInt(gemas) });
+/** `gemas`: the limit in whole Gemas (0 = none); the program counts it, like every entry, in base units. */
+export const setEntryLimitIx = (owner: PublicKey, gemas: number | bigint) => protectionsIx("set_entry_limit", owner, { gemas: BigInt(gemas) * GEMA });
 export const setBreakIx = (owner: PublicKey, days: number) => protectionsIx("set_break", owner, { days });
 export const setSelfExclusionIx = (owner: PublicKey, months: number) => protectionsIx("set_self_exclusion", owner, { months });
 

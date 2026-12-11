@@ -6,7 +6,7 @@
 import type { AccountMeta, Connection, PublicKey, TransactionInstruction } from "@solana/web3.js";
 import { tournamentOpens } from "./ix";
 import { configPda, tournamentPda } from "./pdas";
-import { closeRemaining } from "./settle";
+import { GRACE_MARGIN_SECS, closeRemaining } from "./settle";
 import { decodeConfig, decodeMatch, decodeTournament, type CoreMatch } from "./state";
 
 export interface Closing {
@@ -34,7 +34,12 @@ export async function closingAccounts(conn: Pick<Connection, "getMultipleAccount
   if (!paired || !latest) throw new Error("A Tournament of this Match is missing.");
   const pairedWindow = decodeTournament(paired.data);
   // The settle credits the pairing Tournament while it takes TXP; otherwise the latest, opened first if it no longer does.
-  const opens = pairedWindow.end + pairedWindow.sealGraceSecs > now ? { ixs: [], latest: config.latestTournament } : tournamentOpens({ config, tournament: decodeTournament(latest.data) }, "takesTxp", payer, now);
+  // Within GRACE_MARGIN_SECS of the grace's end the transaction may land on either side of it, so the next one opens already
+  // (its predecessor has ended long before: the grace is an hour) and both are passed.
+  const opens =
+    pairedWindow.end + pairedWindow.sealGraceSecs - GRACE_MARGIN_SECS > now
+      ? { ixs: [], latest: config.latestTournament }
+      : tournamentOpens({ config, tournament: decodeTournament(latest.data) }, "takesTxp", payer, now + GRACE_MARGIN_SECS);
   return {
     match: decoded,
     prefix: opens.ixs,

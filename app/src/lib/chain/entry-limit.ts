@@ -1,5 +1,6 @@
 import type { Connection, PublicKey } from "@solana/web3.js";
 import { fmtWhen } from "@/lib/format";
+import { GEMA } from "./core/money";
 import { accountPda, protectionsPda } from "./core/pdas";
 
 /** The Entry Limit counts Gemas entered in a 7-day period that starts at the first entry after the last one ended. */
@@ -25,15 +26,16 @@ export const NO_ENTRY_LIMIT: EntryLimitData = { gemas: 0, pendingGemas: 0, pendi
 const AT = 8 + 1 + 32;
 const ENTRY_BYTES = 8 * 5;
 
-/** From the raw account bytes (the browser Buffer polyfill has no bigint accessors: DataView). */
+/** From the raw account bytes (the browser Buffer polyfill has no bigint accessors: DataView); the amounts are base units on chain, whole Gemas here. */
 export function decodeEntryLimit(data: Uint8Array): EntryLimitData {
   const d = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const gemas = (at: number) => Number(d.getBigUint64(at, true) / GEMA);
   return {
-    gemas: Number(d.getBigUint64(AT, true)),
-    pendingGemas: Number(d.getBigUint64(AT + 8, true)),
+    gemas: gemas(AT),
+    pendingGemas: gemas(AT + 8),
     pendingAt: Number(d.getBigInt64(AT + 16, true)),
     windowStart: Number(d.getBigInt64(AT + 24, true)),
-    windowUsed: Number(d.getBigUint64(AT + 32, true)),
+    windowUsed: gemas(AT + 32),
   };
 }
 

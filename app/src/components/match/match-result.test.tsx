@@ -5,7 +5,7 @@ vi.mock("@/lib/account", async (orig) => ({ ...(await orig<typeof import("@/lib/
 vi.mock("@/lib/friends/useRecordRows", () => ({ useRecordRows: () => (acct.snapshot ? acct.rows : null) }));
 const fr = vi.hoisted(() => ({ status: "ready" as string, relation: "none" as string }));
 vi.mock("@/lib/friends/FriendsProvider", async (orig) => ({ ...(await orig<typeof import("@/lib/friends/FriendsProvider")>()), useFriends: () => ({ status: fr.status, relation: () => fr.relation, act: async () => ({}) }) }));
-import { MatchResult, type MatchResultProps } from "./MatchResult";
+import { MatchResult, resultShareText, type MatchResultProps } from "./MatchResult";
 
 const SNAP = { matches: [], accountKey: { toBase58: () => "me" } };
 const OPP = "6qPLGMP5pY9KXQ8PVr8V8cjiWNdy3tzfKnf85e5wQmoZ";
@@ -112,5 +112,12 @@ describe("the result screen", () => {
   });
   it("has no Add friend without a known opponent", () => {
     expect(html({ opponent: null, outcome: "refunded", delta: 0, txp: 0 })).not.toContain("Add friend");
+  });
+});
+
+describe("Share your win", () => {
+  it("a public win shares the TXP it earned; a private win the Gemas it took", () => {
+    expect(resultShareText("block-puzzle", 5, -5, 500)).toContain("won 500 TXP");
+    expect(resultShareText("block-puzzle", 5, 5, 0)).toContain("won 5 Gemas");
   });
 });

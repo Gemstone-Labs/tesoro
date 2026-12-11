@@ -11,6 +11,7 @@ import type { GameId } from "@/lib/mock";
 import { GEMS } from "@/lib/waitlist-spot";
 import { BRAND } from "./brand";
 import { parseMatchKey } from "./chain/match-id";
+import { winTxp } from "@/lib/tournament/win";
 
 /** What the win card shows: one won, settled Match. */
 export interface WinCardData {
@@ -51,7 +52,7 @@ export function winCardData(m: ChainMatch, profile: ProfileData | null): WinCard
   const gemas = Math.max(0, matchDelta({ ...m, seat, challenge: m.challenge }));
   const pick = profile?.avatar;
   const index = pick?.kind === "animal" && pick.index < GEMS.length ? pick.index : avatarIndexFor(side.player);
-  return { id: m.id, game: m.game, entry: m.entry, gemas, txp: m.challenge ? 0 : m.entry * 100, name: profile?.name ?? shortKey(side.player), avatar: index + 1, hex: GEMS[index].hex };
+  return { id: m.id, game: m.game, entry: m.entry, gemas, txp: m.challenge ? 0 : winTxp(m.entry), name: profile?.name ?? shortKey(side.player), avatar: index + 1, hex: GEMS[index].hex };
 }
 
 /**

@@ -15,13 +15,13 @@ const writable = (i: { keys: { pubkey: PublicKey; isWritable: boolean }[] }, key
 
 const bytes = (key: PublicKey) => [...key.toBytes()];
 const party = (player: PublicKey, limitFrom = 0) => ({ player: bytes(player), signer: bytes(player), limit_from: new BN(limitFrom) });
-async function matchAccount(o: { opener: PublicKey; game: PublicKey; a: PublicKey; b?: PublicKey; stage?: "Open" | "Active" | "Closed"; limitFrom?: number; payer: PublicKey }) {
+async function matchAccount(o: { opener: PublicKey; game: PublicKey; a: PublicKey; b?: PublicKey; stage?: "Open" | "Active" | "Closed"; limitFrom?: number; payer: PublicKey; publicIn?: number }) {
   return coder.encode("MatchState", {
     bump: 255,
     rules_version: 2,
     inner: {
       id: { opener: bytes(o.opener), n: new BN(4) },
-      meta: { private: true, asset: 0 },
+      meta: { private: o.publicIn === undefined, asset: 0 },
       game: bytes(o.game),
       settle_authority: bytes(k()),
       deploy_slot: new BN(1),
@@ -32,7 +32,7 @@ async function matchAccount(o: { opener: PublicKey; game: PublicKey; a: PublicKe
       a: party(o.a, o.limitFrom ?? 0),
       b: o.b ? party(o.b) : null,
       paired_at: new BN(o.b ? 1_100 : 0),
-      tournament: new BN(0),
+      tournament: new BN(o.publicIn ?? 0),
       stage: { [o.stage ?? "Open"]: {} },
       kind: null,
     },
@@ -71,6 +71,20 @@ describe("core instruction builders", () => {
     assert.ok(has(i, eventAuthority) && has(i, receiptAddress(matchState)));
     assert.equal(writable(i, account), true, "the opener's Account is credited");
     assert.equal(writable(i, protectionsPda(account)), true, "a counted entry goes back to the Entry Limit");
+  });
+  it("refund_match of a joined public Match reads no Tournament: a refund credits no TXP", async () => {
+    const [opener, caller, game, ana, ben] = [k(), k(), k(), k(), k()];
+    const config = await coder.encode("Config", {
+      bump: 1, admin: k(), rules_version: 2, usdc_mint: k(), usdo_mint: k(), reserve: k(), rollover: k(), fee_account: k(), authority_bump: 255,
+      settings: { purchase_fee_bps: 1_500, cashout_fee_bps: 500, prize_rules: { grand_bps: 2_500, big_count: 10, big_bps: 250, small_bps: 5_000, small_prize: new BN(100_000_000), max_small: 4_096 }, max_payout_per_txp: new BN(19_000), tournament_secs: new BN(604_800), seal_grace_secs: new BN(3_600), review_secs: new BN(86_400), claim_secs: new BN(2_592_000) },
+      kyc_authority: k(), latest_tournament: new BN(1),
+    });
+    const data = await matchAccount({ opener, game, a: accountPda(ana), b: accountPda(ben), stage: "Active", payer: caller, publicIn: 1 });
+    // Only the Match and Config exist: a refund that asked for its Tournaments would throw.
+    const conn = { getMultipleAccountsInfo: async (keys: PublicKey[]) => keys.map((_, n) => (n === 0 ? { data } : n === 1 ? { data: config } : null)) } as never;
+    const i = (await ix.refundMatchIx(conn, { caller, payer: caller, matchState: matchPda(opener, 4n) }))!;
+    assert.equal(writable(i, accountPda(ana)), true);
+    assert.equal(writable(i, accountPda(ben)), true);
   });
   it("refund_match of a Match that is already closed is nothing to send", async () => {
     const [opener, game, a, payer] = [k(), k(), k(), k()];

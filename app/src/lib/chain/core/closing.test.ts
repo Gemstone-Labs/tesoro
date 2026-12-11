@@ -51,6 +51,21 @@ describe("closingAccounts", () => {
     expect(c.remaining.some((a) => a.pubkey.equals(tournamentPda(2n)))).toBe(true);
   });
 
+  it("a settle sent in the last two minutes of the seal grace opens Tournament 2 already, in case it lands after the grace", async () => {
+    const { conn, match } = await chain();
+    const c = (await closingAccounts(conn, match, k(), T1_END + GRACE - 60))!;
+    expect(c.prefix).toHaveLength(1);
+    const remaining = c.remaining.map((a) => a.pubkey.toBase58());
+    expect(remaining).toContain(tournamentPda(1n).toBase58());
+    expect(remaining).toContain(tournamentPda(2n).toBase58());
+  });
+
+  it("a settle well inside the seal grace opens nothing", async () => {
+    const { conn, match } = await chain();
+    const c = (await closingAccounts(conn, match, k(), T1_END + GRACE - 600))!;
+    expect(c.prefix).toEqual([]);
+  });
+
   it("a refund credits no TXP: no Tournament opened, only the Accounts passed", async () => {
     const { conn, match, ana, ben } = await chain();
     const c = (await closingAccounts(conn, match, k(), T1_END + GRACE + 10, { refund: true }))!;
