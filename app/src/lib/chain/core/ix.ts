@@ -9,15 +9,17 @@ import {
   authorityPda,
   configPda,
   gameRecordPda,
+  inviteGatePda,
   matchPda,
   pairPda,
   poolPda,
   protectionsPda,
+  sponsorPda,
   tournamentPda,
 } from "./pdas";
 import type { CoreConfig, WalletState } from "./state";
 import { TOKEN_PROGRAM_ID, ataOf, createAtaIdempotentIx } from "./token";
-import { tournamentsToOpen, type TournamentNeed } from "./tournament";
+import { tournamentsToOpen, type TournamentNeed, type TournamentWindow } from "./tournament";
 
 const UPGRADEABLE_LOADER = new PublicKey("BPFLoaderUpgradeab1e11111111111111111111111");
 const programDataOf = (game: PublicKey) => PublicKey.findProgramAddressSync([game.toBuffer()], UPGRADEABLE_LOADER)[0];
@@ -48,7 +50,7 @@ export const MAX_OPENS_PER_TX = 3;
  * The `open_tournament` instructions to prepend so the latest Tournament `need`s at `now`, and the number that is then
  * the latest. Throws when more Tournaments were missed than one transaction opens (someone must catch them up first).
  */
-export function tournamentOpens(core: Pick<WalletState, "config" | "tournament">, need: TournamentNeed, payer: PublicKey, now: number): { ixs: TransactionInstruction[]; latest: bigint } {
+export function tournamentOpens(core: { config: CoreConfig | null; tournament: TournamentWindow | null }, need: TournamentNeed, payer: PublicKey, now: number): { ixs: TransactionInstruction[]; latest: bigint } {
   const config = core.config;
   if (!config) throw new Error("Tesoro isn't set up on this network yet.");
   const ns = tournamentsToOpen(core.tournament, config, now, need);
@@ -183,4 +185,19 @@ export function joinMatchIx(a: EntryArgs & { opener: PublicKey; n: bigint }): Tr
     },
     { game: a.game, entry: a.entry, private: a.private },
   );
+}
+
+/**
+ * Creates the wallet's Account. `sponsored`: the relayer `payer` pays the rent and the program repays it from the Sponsor.
+ * While the Invite gate is on, the server's Invite key must co-sign (it adds itself).
+ */
+export function createAccountIx(wallet: PublicKey, payer: PublicKey, sponsored: boolean): TransactionInstruction {
+  return coreIx("create_account", {
+    authority: wallet,
+    account: accountPda(wallet),
+    invite_gate: inviteGatePda(),
+    payer,
+    sponsor: sponsored ? sponsorPda() : null,
+    system_program: SystemProgram.programId,
+  });
 }

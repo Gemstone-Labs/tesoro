@@ -1,3 +1,4 @@
+import * as coreV2 from "./core/pdas";
 import "./polyfill";
 import {
   Connection,
@@ -98,7 +99,7 @@ export const economyPda = () => pda([s("economy")]);
 export const treasuryVaultPda = () => pda([s("treasury_vault")]);
 export const treasuryAccountPda = () => pda([s("account"), treasuryPda().toBuffer()]);
 
-export const accountPda = (authority: PublicKey) => pda([s("account"), authority.toBuffer()]);
+export const accountPda = (authority: PublicKey) => coreV2.accountPda(authority);
 /** Same derivation as `native_position_id` on chain: sha256("native" || owner || nonce_le). */
 export async function positionId(owner: PublicKey, nonce: bigint | number): Promise<Buffer> {
   const input = Buffer.concat([s("native"), owner.toBuffer(), u64(nonce)]);
@@ -312,7 +313,7 @@ export const setExtendLimitIx = (owner: PublicKey, months: number) =>
     Buffer.from([months]),
   );
 
-export const protectionsPda = (account: PublicKey) => pda([s("protections"), account.toBuffer()]);
+export const protectionsPda = (account: PublicKey) => coreV2.protectionsPda(account);
 
 /** Sets the owner's Entry Limit in Gemas (0 = none): a lower limit applies at once, a higher one 24 hours later. The owner pays for their Protections account on first use. */
 export const setEntryLimitIx = (owner: PublicKey, gemas: number | bigint) =>

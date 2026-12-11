@@ -142,9 +142,9 @@ async function oneMatch(i: number): Promise<Row> {
     const tm = await obs.readTesoroMatch(mk).catch(() => undefined);
     if (tm === undefined) continue;
     if (tm) {
-      const stage = Object.keys(tm.inner.stage)[0];
+      const stage = tm.stage;
       if (stage === "active") sawActive = true;
-      if (FIXTURES && (stage === "settling" || stage === "refunding") && !captured) {
+      if (FIXTURES && stage === "closed" && !captured) {
         captured = true;
         writeFileSync(join(FIXTURES, `settling-${key}.json`), JSON.stringify(tm, function (this: Record<string, { words?: unknown; toString(): string }>, k: string, v: unknown) {
           // BN has a toJSON (hex); the decimal string is what a reader of this file needs.

@@ -8,6 +8,7 @@
  * order (side, due_at, source, class, tranche); the draw takes from the front.
  */
 
+import * as coreV2 from "./core/pdas";
 import { PublicKey } from "@solana/web3.js";
 import coreIdl from "./idl/tesoro_core.json";
 
@@ -64,15 +65,15 @@ const le32 = (n: number) => {
 
 export const basketPda = (account: PublicKey) => pda([utf("basket"), account.toBuffer()]);
 export const spillPda = (account: PublicKey) => pda([utf("spill"), account.toBuffer()]);
-export const sponsorPda = () => pda([utf("sponsor")]);
+export const sponsorPda = () => coreV2.sponsorPda();
 export const bookPda = (source: PublicKey) => pda([utf("book"), source.toBuffer()]);
 export const ckptPda = (source: PublicKey, classId: number, pageNo: number) => pda([utf("ckpt"), source.toBuffer(), Buffer.from([classId]), le32(pageNo)]);
 export const countersPda = (account: PublicKey) => pda([utf("counters"), account.toBuffer()]);
 /** The Match `n` the Account `opener` opened. */
-export const matchPda = (opener: PublicKey, n: bigint | number) => pda([utf("match"), opener.toBuffer(), le64(n)]);
+export const matchPda = (opener: PublicKey, n: bigint | number) => coreV2.matchPda(opener, BigInt(n));
 /** A Ticket, and the Pot it becomes: `["ticket", account, nonce]`. */
 export const ticketPda = (account: PublicKey, nonce: bigint | number) => pda([utf("ticket"), account.toBuffer(), le64(nonce)]);
-export const settledPda = (match: PublicKey) => pda([utf("settled"), match.toBuffer()]);
+export const settledPda = (match: PublicKey) => coreV2.receiptPda(match);
 
 const rd64 = (d: Uint8Array, at: number) => new DataView(d.buffer, d.byteOffset, d.byteLength).getBigUint64(at, true);
 const rdI64 = (d: Uint8Array, at: number) => new DataView(d.buffer, d.byteOffset, d.byteLength).getBigInt64(at, true);
