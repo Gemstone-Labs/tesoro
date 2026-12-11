@@ -8,6 +8,7 @@ import { SeatScopeError } from "./seat-scope-error";
 import type { TransactionInstruction } from "@solana/web3.js";
 import coreIdl from "@/lib/chain/idl/tesoro_core.json";
 import holdemIdl from "@/lib/chain/idl/holdem.json";
+import { RIDE_STEP_KEYS } from "@/games/railcar/finish-steps";
 
 type IdlLike = { instructions: { name: string; discriminator: number[] }[] };
 
@@ -22,8 +23,8 @@ const SEAT_STEPS = new Set<string>([...["open_tournament", "close_match", "refun
 
 const discOf = (ix: Pick<TransactionInstruction, "data">) => Array.from(ix.data.subarray(0, 8)).join(",");
 
-/** A finish step of a head-to-head Match. */
-export const isSeatStep = (ix: Pick<TransactionInstruction, "data" | "programId">): boolean => SEAT_STEPS.has(discOf(ix));
+/** A finish step: a head-to-head one, or one a Railcar page sends after boarding (`finish-steps.ts`, by program). */
+export const isSeatStep = (ix: Pick<TransactionInstruction, "data" | "programId">): boolean => SEAT_STEPS.has(discOf(ix)) || RIDE_STEP_KEYS.has(`${ix.programId.toBase58()}:${discOf(ix)}`);
 
 /** Throws unless every instruction is a finish step a seat key may ask for. */
 export function assertSeatMay(ixs: Pick<TransactionInstruction, "data" | "programId">[]): void {

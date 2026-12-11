@@ -3,7 +3,7 @@ import { Keypair, PublicKey } from "@solana/web3.js";
 import { describe, expect, it } from "vitest";
 import railcarIdl from "@/lib/chain/idl/railcar.json";
 import { settledPda } from "../../lib/chain/basket";
-import type { Info, Reader } from "../../lib/chain/settle-plan";
+import type { Info, Reader } from "../../lib/chain/tx-fit";
 import { carPda, configPda, tablePda } from "./chain";
 import { findCarRide, finishCar, reconcileTables, type SweepEnv, type SweepSend } from "./sweep";
 
@@ -32,7 +32,6 @@ const reader = (accounts: Map<string, Info>): Reader => ({ many: async (keys) =>
 const env = (base: Reader, rollup: Reader, match: PublicKey, sent: string[], landed: (what: string) => void = () => {}): SweepEnv => ({
   base,
   rollup,
-  core: {} as SweepEnv["core"],
   caller: key(),
   match,
   now: 1_800_000_000,

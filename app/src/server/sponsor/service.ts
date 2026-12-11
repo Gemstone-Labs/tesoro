@@ -72,7 +72,6 @@ export const SEAT_STEP_NAMES: ReadonlySet<string> = new Set([
   "close_seat_mark",
   "close_seat_page",
   "close_many_seat_match",
-  "close_car",
 ]);
 const JOIN_SEAT_AT = (coreIdl as unknown as { instructions: { name: string; accounts: { name: string }[] }[] }).instructions.find((i) => i.name === "join_match")!.accounts.findIndex((a) => a.name === "seat_signer");
 
