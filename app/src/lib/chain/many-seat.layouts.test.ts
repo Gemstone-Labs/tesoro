@@ -1,6 +1,5 @@
 // Many-seat accounts as the app's decoders and the sponsor's seat-key check read them. The byte layouts follow
-// programs/tesoro_core/src/state.rs (`SeatPage`, `SeatMark`) and ledger/many_seat.rs (`Seat`, 80 bytes). The keeper's Rust
-// fixture file (keeper/fixtures/core-layouts.json) does not hold the v2 accounts yet; the bytes here are built by hand.
+// programs/tesoro_core/src/state.rs (`SeatPage`, `SeatMark`) and ledger/many_seat.rs (`Seat`, 80 bytes); the bytes are built by hand.
 import { Keypair, PublicKey } from "@solana/web3.js";
 import { describe, expect, it } from "vitest";
 import { carNamesSeatKey } from "../../server/seat-keys";
