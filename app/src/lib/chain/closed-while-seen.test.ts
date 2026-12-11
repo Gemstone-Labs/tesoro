@@ -10,13 +10,13 @@ describe("a Match page whose account closed before the history row exists", () =
     expect(closedWhileSeen(seen, { canFinalize: true, outcome: 1 })).toMatchObject({ status: "settled", running: null, seat: 1, winner: "opener" });
     expect(closedWhileSeen(seen, { canFinalize: true, outcome: 2 })).toMatchObject({ status: "settled", winner: "joiner" });
   });
-  it("a draw is a draw at once: the page shows its Result, not a blank stage (local-stack proof, shot 38)", () => {
-    const drawn = closedWhileSeen(seen, { canFinalize: true, outcome: 3 })!;
-    expect(drawn).toMatchObject({ status: "settled", winner: "draw" });
-    expect(settledOutcome({ ...drawn, session: null }, false)).toBe("draw");
-  });
-  it("names no winner for a no-show (the history row says how it settled)", () => {
-    expect(closedWhileSeen(seen, { canFinalize: true, outcome: 4 })).toMatchObject({ status: "settled", winner: null });
+  it("a played draw or a no-show is refunded, as core records it (these Games finalize both with refund_match / NoShow), so both Players see the same Result", () => {
+    // The local-stack proof: Ana's page said Draw from the ring while Ben's said Refunded from the closed account; a no-show stayed blank.
+    for (const outcome of [3, 4]) {
+      const m = closedWhileSeen(seen, { canFinalize: true, outcome })!;
+      expect(m).toMatchObject({ status: "refunded", running: null, winner: null });
+      expect(settledOutcome({ ...m, session: null }, m.status === "refunded")).toBe("refunded");
+    }
   });
   it("is refunded when the table moved past the Match without running it", () => {
     expect(closedWhileSeen(seen, { canFinalize: true, outcome: null })?.status).toBe("refunded");

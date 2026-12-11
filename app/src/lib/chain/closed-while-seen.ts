@@ -10,11 +10,13 @@ export interface Committed {
 /**
  * The Match page's answer when the core Match account is gone, the history has no row yet (it is written after the webhook finalizes
  * the transaction) and the page last saw the Match active. The committed table on base then says how it ended: a result in the ring is
- * a settled Match (with its winner), a table that moved past the epoch without running it is a refund. Null when base does not say yet.
+ * a settled Match when it is a win; a draw, a no-show, or a table that moved past the epoch without running it is a refund. Null when base does not say yet.
  * The same rule for Hold'em, Trading Duel and Vanguard; each Game passes what its own table says.
  */
 export function closedWhileSeen(known: ChainMatch | null, committed: Committed | null): ChainMatch | null {
   if (!known || known.status !== "active" || !committed || !committed.canFinalize) return null;
-  const winner = committed.outcome === 1 ? "opener" : committed.outcome === 2 ? "joiner" : committed.outcome === 3 ? "draw" : null;
-  return { ...known, status: committed.outcome === null ? "refunded" : "settled", running: null, winner };
+  // Only a win settles: Hold'em, Trading Duel and Vanguard finalize a played draw with core's refund_match and a no-show as NoShow,
+  // so the page says what the closed account and the history row will say.
+  const winner = committed.outcome === 1 ? "opener" : committed.outcome === 2 ? "joiner" : null;
+  return { ...known, status: winner ? "settled" : "refunded", running: null, winner };
 }
