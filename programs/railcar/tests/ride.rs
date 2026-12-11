@@ -1,7 +1,7 @@
 //! LiteSVM: the real railcar and tesoro_core programs (`pnpm build:programs` first), driven the
 //! way Players' pages drive a ride: board through core, `check_departure`, `start_ride`, the VRF
-//! callback, signals and Jumps, `finalize`, then core's chunks. Checks what Accounts end up
-//! holding, the public Table and what is refused.
+//! callback, signals and Jumps, `finalize`, then (for a refund) core's paid pages. Checks what
+//! Accounts end up holding, the public Table and what is refused.
 //!
 //! LiteSVM has no delegation, permission, ephemeral-account or VRF programs. A stub accepting
 //! any instruction stands at the magic, permission and VRF program addresses (so the commit and
@@ -13,12 +13,13 @@
 
 use anchor_lang::prelude::Pubkey as APk;
 use anchor_lang::{
-    AccountDeserialize, AccountSerialize, Discriminator, InstructionData, ToAccountMetas,
+    AccountDeserialize, AccountSerialize, AnchorDeserialize, Discriminator, InstructionData,
+    ToAccountMetas,
 };
 use litesvm::LiteSVM;
 use railcar::state::{
-    BrakeSeat, Table, Vault, AUTHORITY_SEED, COUNTDOWN_SECS, OUTCOME_PLACED, OUTCOME_REFUND,
-    PHASE_DRAWING, PHASE_OVER, PHASE_RIDING, SPONSOR_SEED, TELL_BOLT, TELL_SPARKS,
+    BrakeSeat, Table, Vault, AUTHORITY_SEED, COUNTDOWN_SECS, NO_SEAT, OUTCOME_PLACED,
+    OUTCOME_REFUND, PHASE_DRAWING, PHASE_OVER, PHASE_RIDING, SPONSOR_SEED, TELL_BOLT, TELL_SPARKS,
 };
 use solana_sdk::account::Account;
 use solana_sdk::clock::Clock;
@@ -28,10 +29,9 @@ use solana_sdk::signature::Keypair;
 use solana_sdk::signer::Signer;
 use solana_sdk::transaction::Transaction;
 use std::collections::HashMap;
-use tesoro_core::ledger::draw::PotPages;
-use tesoro_core::ledger::many_seat::{ManyStage, Seat, SeatState, SEATS_PER_PAGE};
+use tesoro_core::ledger::many_seat::{ManyStage, SeatState, SEATS_PER_PAGE};
+use tesoro_core::ledger::RAILCAR_ENTRY;
 use tesoro_core::state::*;
-use tesoro_core::storage::*;
 
 #[path = "../../tesoro_core/tests/common/flow.rs"]
 mod flow;
@@ -77,14 +77,17 @@ fn sponsor_addr() -> APk {
 fn vault_addr(table: APk) -> APk {
     railcar::vault_address(&table).0
 }
+/// What every rider starts with.
+const START_GEMAS: u64 = 20 * flow::ONE_GEMA;
+
 fn receipt(m: APk) -> APk {
-    tpda(&[b"settled", m.as_ref()])
+    flow::receipt_of(m)
 }
 fn page_pda(m: APk, page: u8) -> APk {
-    tpda(&[SEAT_PAGE_SEED, m.as_ref(), &[page]])
+    seat_page_pda(&m, page).0
 }
 fn mark_pda(m: APk, account: APk) -> APk {
-    tpda(&[SEAT_SEED, m.as_ref(), account.as_ref()])
+    seat_mark_pda(&m, &account).0
 }
 fn dlp() -> APk {
     sdk_key(ephemeral_rollups_sdk::id())
@@ -156,56 +159,10 @@ fn control_program(svm: &mut LiteSVM, key: APk) -> [u8; 32] {
     hash
 }
 
-/// tesoro_core's Treasury with no Yield Fee: Advances are sized without it here.
-fn put_core_treasury(svm: &mut LiteSVM) {
-    let (key, bump) = APk::find_program_address(&[TREASURY_SEED], &tesoro_core::ID);
-    let treasury = Treasury {
-        bump,
-        vault_bump: 0,
-        account_bump: 0,
-        yield_fee_bps: 0,
-        instant_fee_bps: 3_500,
-        account: Default::default(),
-        vault: Default::default(),
-        retired_fee_minted: 0,
-        instant_units: 0,
-        funded_shares: 0,
-        withdrawn_units: 0,
-        company: Default::default(),
-    };
-    let mut data = Vec::new();
-    treasury.try_serialize(&mut data).expect("serialize");
-    svm.set_account(
-        s(key),
-        Account {
-            lamports: SOL,
-            data,
-            owner: s(tesoro_core::ID),
-            executable: false,
-            rent_epoch: 0,
-        },
-    )
-    .expect("treasury");
-}
-
-fn book_metas(svm: &LiteSVM, source: APk) -> Vec<AccountMeta> {
-    let mut v = vec![AccountMeta::new(s(book_address(&source).0), false)];
-    for class in 0..15u8 {
-        for page_no in 0..4u32 {
-            let k = ckpt_address(&source, class, page_no).0;
-            if svm.get_account(&s(k)).is_some() {
-                v.push(AccountMeta::new(s(k), false));
-            }
-        }
-    }
-    v
-}
-
 struct Person {
     kp: Keypair,
     key: APk,
     account: APk,
-    source: APk,
 }
 
 fn dup(p: &Person) -> Person {
@@ -213,7 +170,6 @@ fn dup(p: &Person) -> Person {
         kp: p.kp.insecure_clone(),
         key: p.key,
         account: p.account,
-        source: p.source,
     }
 }
 
@@ -232,10 +188,8 @@ struct Env {
     oracle: Keypair,
     ctl: Keypair,
     operator: Keypair,
-    studio: Person,
     /// What base last saw of each Table (the committed bytes).
     committed: HashMap<APk, Vec<u8>>,
-    stakes: u8,
     /// Keys come from fixed seeds, so PDA bump searches (and compute units) repeat run to run.
     keys: u8,
     /// Seat keys Players board with (by core Account); a Player not here boards with the wallet.
@@ -243,15 +197,13 @@ struct Env {
     now: i64,
     slot: u64,
     last_cu: u64,
+    /// Bytes of the last transaction sent (signatures included).
+    last_size: usize,
     last_logs: Vec<String>,
     /// Inner instruction data of the last transaction that landed (the event CPIs among them).
     last_events: Vec<Vec<u8>>,
-    /// Every event CPI since the last `take_events`.
+    /// Every event CPI since the last `clear`.
     all_events: Vec<Vec<u8>>,
-    /// Cases for the TypeScript port of core's `ahead` (see `record_ahead`), when recording.
-    ahead_cases: Option<Vec<String>>,
-    /// Chunks seen while recording (the case's number).
-    ahead_seen: u32,
 }
 
 impl Env {
@@ -270,6 +222,7 @@ impl Env {
             &signers,
             self.svm.latest_blockhash(),
         );
+        self.last_size = tx.message.serialize().len() + 1 + 64 * tx.signatures.len();
         let r = self.svm.send_transaction(tx);
         self.finish(r)
     }
@@ -341,6 +294,7 @@ impl Env {
                 .expect("compile v0");
         let tx =
             VersionedTransaction::try_new(VersionedMessage::V0(msg), &[payer]).expect("sign v0");
+        self.last_size = tx.message.serialize().len() + 1 + 64 * tx.signatures.len();
         let r = self.svm.send_transaction(tx);
         self.finish(r)
     }
@@ -395,7 +349,7 @@ impl Env {
         Keypair::new_from_array([self.keys; 32])
     }
 
-    /// A Player with a Tesoro Account and 75,000 Gemas of a Source of their own.
+    /// A Player with a Tesoro Account and 20 Gemas.
     fn rider(&mut self) -> Person {
         let kp = self.next_key();
         self.rider_from(kp)
@@ -404,116 +358,26 @@ impl Env {
     /// A rider with this wallet.
     fn rider_from(&mut self, kp: Keypair) -> Person {
         self.svm.airdrop(&kp.pubkey(), 100 * SOL).expect("airdrop");
-        let key = a(kp.pubkey());
-        let account = flow::account_of(key);
-        let create = ix(
-            tesoro_core::ID,
-            tesoro_core::accounts::CreateAccount {
-                authority: key,
-                account,
-                basket: basket_address(&account).0,
-                spill: spill_address(&account).0,
-                invite_gate: invite_gate_pda(),
-                system_program: anchor_lang::system_program::ID,
-                payer: key,
-                sponsor: None,
-            },
-            tesoro_core::instruction::CreateAccount {
-                evm_address: [0; 20],
-            },
-            vec![],
-        );
-        self.send(&[create], &kp, &[]).expect("create account");
-        let mut p = Person {
+        let account = flow::create_account(&mut self.svm, &kp);
+        flow::buy_gemas(&mut self.svm, &kp, START_GEMAS);
+        Person {
+            key: a(kp.pubkey()),
             kp,
-            key,
             account,
-            source: APk::default(),
-        };
-        p.source = self.stake(&p);
-        flow::ensure_spill(&mut self.svm, &p.kp, account, 24);
-        p
+        }
     }
 
-    /// Position + Advance: 75,000 Gemas of the staker's own Source.
-    fn stake(&mut self, p: &Person) -> APk {
-        self.stakes = self.stakes.checked_add(1).expect("fewer than 255 stakes");
-        let id = [self.stakes; 32];
-        let position = tpda(&[POSITION_SEED, &[0], &id]);
-        let asset = APk::new_unique();
-        let open = ix(
-            tesoro_core::ID,
-            tesoro_core::accounts::OpenPosition {
-                oracle: a(self.oracle.pubkey()),
-                config: tpda(&[CONFIG_SEED]),
-                owner_account: p.account,
-                position,
-                system_program: anchor_lang::system_program::ID,
-            },
-            tesoro_core::instruction::OpenPosition {
-                source_chain: tesoro_core::ledger::SourceChain::Solana,
-                position_id: id,
-                source_asset: asset,
-                decimals: 9,
-                principal: 100 * SOL,
-                rate_bps: 1_000,
-            },
-            vec![],
-        );
-        let oracle = self.oracle.insecure_clone();
-        self.send(&[open], &oracle, &[]).expect("open position");
-        let source = tpda(&[SOURCE_SEED, position.as_ref(), &0u32.to_le_bytes()]);
-        let advance = ix(
-            tesoro_core::ID,
-            tesoro_core::accounts::TakeAdvance {
-                oracle: a(self.oracle.pubkey()),
-                owner_authority: p.key,
-                config: tpda(&[CONFIG_SEED]),
-                treasury: tpda(&[TREASURY_SEED]),
-                owner_account: p.account,
-                protections: tpda(&[PROTECTIONS_SEED, p.account.as_ref()]),
-                position,
-                source,
-                book: book_address(&source).0,
-                basket: basket_address(&p.account).0,
-                spill: spill_address(&p.account).0,
-                economy: tpda(&[ECONOMY_SEED]),
-                system_program: anchor_lang::system_program::ID,
-            },
-            tesoro_core::instruction::TakeAdvance {
-                horizon_months: 6,
-                price_micro_usd: 150_000_000,
-                min_gemas: 1,
-            },
-            vec![AccountMeta::new_readonly(
-                s(tpda(&[ONCHAIN_PRICE_SEED, asset.as_ref()])),
-                false,
-            )],
-        );
-        self.send(&[advance], &oracle, &[&p.kp]).expect("advance");
-        source
-    }
-
-    /// Playable Gemas (own and won).
+    /// Playable Gemas.
     fn gemas(&self, p: &Person) -> u64 {
         flow::gemas(&self.svm, p.account)
     }
 
-    /// Fee-class Gemas (Studio Fee lines) in the Account's stores.
-    fn fee_gemas(&self, p: &Person) -> u64 {
-        [basket_address(&p.account).0, spill_address(&p.account).0]
-            .into_iter()
-            .map(|st| {
-                let d = self.svm.get_account(&s(st)).expect("store").data;
-                tesoro_core::ledger::line_store::LineStore::new(&d[DISC..])
-                    .expect("store")
-                    .fee_total()
-            })
-            .sum()
+    /// The TXP `p` holds in Tournament 1 (0 without a record).
+    fn txp(&self, p: &Person) -> u64 {
+        flow::txp(&self.svm, 1, p.account)
     }
 
-    /// Core with a 2% Platform Fee and a 1% Leaderboard Fee; Railcar registered with its
-    /// authority PDA, a 3% Studio Fee to an outside studio, and Listed; Railcar configured with
+    /// Core with Railcar registered with its authority PDA and Listed; Railcar configured with
     /// `tables` Tables, a Sponsor, and every Table created, "delegated" and given its Vault.
     fn new(tables: u16) -> Self {
         let mut svm = LiteSVM::new().with_sigverify(false);
@@ -535,72 +399,29 @@ impl Env {
             svm.add_program_from_file(s(id), path)
                 .expect("load program");
         }
-        let placeholder = Person {
-            kp: Keypair::new(),
-            key: APk::default(),
-            account: APk::default(),
-            source: APk::default(),
-        };
         let mut env = Self {
             svm,
             admin: Keypair::new_from_array([251; 32]),
             oracle: Keypair::new_from_array([252; 32]),
             ctl: Keypair::new_from_array([253; 32]),
             operator: Keypair::new_from_array([254; 32]),
-            studio: placeholder,
             committed: HashMap::new(),
-            stakes: 0,
             keys: 0,
             seat_keys: HashMap::new(),
             now: T0,
             slot: SLOT0,
             last_cu: 0,
+            last_size: 0,
             last_logs: vec![],
             last_events: vec![],
             all_events: vec![],
-            ahead_cases: std::env::var("TESORO_RAILCAR_FIXTURE").ok().map(|_| vec![]),
-            ahead_seen: 0,
         };
         for k in [&env.admin, &env.oracle, &env.ctl, &env.operator] {
             env.svm.airdrop(&k.pubkey(), 1_000 * SOL).expect("airdrop");
         }
         env.set_time(T0);
-        let platform = env.bare_person();
-        env.studio = env.bare_person();
         let admin = env.admin.insecure_clone();
-        let init = ix(
-            tesoro_core::ID,
-            tesoro_core::accounts::InitializeConfig {
-                admin: a(admin.pubkey()),
-                config: tpda(&[CONFIG_SEED]),
-                platform_recipient: platform.account,
-                system_program: anchor_lang::system_program::ID,
-            },
-            tesoro_core::instruction::InitializeConfig {
-                oracle_authority: a(env.oracle.pubkey()),
-                platform_bps: 200,
-            },
-            vec![],
-        );
-        env.send(&[init], &admin, &[]).expect("init config");
-        flow::set_economy(&mut env.svm, &admin);
-        put_core_treasury(&mut env.svm);
-        let leaderboard = ix(
-            tesoro_core::ID,
-            tesoro_core::accounts::InitLeaderboard {
-                admin: a(admin.pubkey()),
-                config: tpda(&[CONFIG_SEED]),
-                pool_authority: tpda(&[LEADERBOARD_SEED]),
-                pool_account: tpda(&[ACCOUNT_SEED, tpda(&[LEADERBOARD_SEED]).as_ref()]),
-                treasury: tpda(&[TREASURY_SEED]),
-                system_program: anchor_lang::system_program::ID,
-            },
-            tesoro_core::instruction::InitLeaderboard {
-                leaderboard_bps: 100,
-            },
-            vec![],
-        );
-        env.send(&[leaderboard], &admin, &[]).expect("leaderboard");
+        flow::init_core(&mut env.svm, &admin);
         let ctl = env.ctl.insecure_clone();
         let hash = control_program(&mut env.svm, a(ctl.pubkey()));
         let register = ix(
@@ -608,16 +429,13 @@ impl Env {
             tesoro_core::accounts::RegisterGame {
                 payer: a(admin.pubkey()),
                 control: a(ctl.pubkey()),
-                config: tpda(&[CONFIG_SEED]),
                 game_program: railcar::ID,
                 program_data: program_data(),
-                studio_recipient: env.studio.account,
                 game_record: game_record(),
                 system_program: anchor_lang::system_program::ID,
             },
             tesoro_core::instruction::RegisterGame {
                 settle_authority: authority(),
-                studio_bps: 300,
             },
             vec![],
         );
@@ -627,7 +445,7 @@ impl Env {
             tesoro_core::ID,
             tesoro_core::accounts::ListGame {
                 admin: a(admin.pubkey()),
-                config: tpda(&[CONFIG_SEED]),
+                config: tpda(&[V2, CONFIG_SEED]),
                 game_record: game_record(),
                 game_program: railcar::ID,
                 program_data: program_data(),
@@ -640,8 +458,6 @@ impl Env {
         );
         env.send(&[cu_limit(1_400_000), list], &admin, &[])
             .expect("list game");
-        let studio = dup(&env.studio);
-        flow::ensure_spill(&mut env.svm, &studio.kp, studio.account, 64);
 
         env.set_config(a(env.operator.pubkey()), tables)
             .expect("set config");
@@ -664,38 +480,6 @@ impl Env {
             env.delegate_standin(railcar::table_address(index));
         }
         env
-    }
-
-    /// A Tesoro Account with no Gemas.
-    fn bare_person(&mut self) -> Person {
-        let kp = self.next_key();
-        self.svm.airdrop(&kp.pubkey(), 100 * SOL).expect("airdrop");
-        let key = a(kp.pubkey());
-        let account = flow::account_of(key);
-        let create = ix(
-            tesoro_core::ID,
-            tesoro_core::accounts::CreateAccount {
-                authority: key,
-                account,
-                basket: basket_address(&account).0,
-                spill: spill_address(&account).0,
-                invite_gate: invite_gate_pda(),
-                system_program: anchor_lang::system_program::ID,
-                payer: key,
-                sponsor: None,
-            },
-            tesoro_core::instruction::CreateAccount {
-                evm_address: [0; 20],
-            },
-            vec![],
-        );
-        self.send(&[create], &kp, &[]).expect("create account");
-        Person {
-            kp,
-            key,
-            account,
-            source: APk::default(),
-        }
     }
 
     fn set_config(&mut self, operator: APk, tables: u16) -> Result<(), Failed> {
@@ -824,6 +608,7 @@ impl Env {
             railcar::accounts::CheckDeparture {
                 car: car.key,
                 match_state: car.tesoro,
+                core_config: tpda(&[V2, CONFIG_SEED]),
                 game_record: game_record(),
                 game_program: railcar::ID,
                 program_data: program_data(),
@@ -841,48 +626,32 @@ impl Env {
     }
 
     fn join_page_ix(&self, p: &Person, car: &Car, page: u8) -> Instruction {
-        let counters: Option<AccountCounters> = self
-            .svm
-            .get_account(&s(tpda(&[COUNTERS_SEED, p.account.as_ref()])))
-            .map(|acc| {
-                AccountCounters::try_deserialize(&mut acc.data.as_slice()).expect("counters")
-            });
-        let nonce = counters.map_or(0, |c| c.next_ticket);
         ix(
             tesoro_core::ID,
             tesoro_core::accounts::JoinManySeatMatch {
                 payer: p.key,
                 player_authority: p.key,
-                player_account: p.account,
-                counters: tpda(&[COUNTERS_SEED, p.account.as_ref()]),
-                protections: tpda(&[PROTECTIONS_SEED, p.account.as_ref()]),
-                basket: basket_address(&p.account).0,
-                spill: spill_address(&p.account).0,
-                pot: tpda(&[TICKET_SEED, p.account.as_ref(), &nonce.to_le_bytes()]),
-                match_state: car.tesoro,
-                game_record: game_record(),
-                game_program: railcar::ID,
-                program_data: program_data(),
-                seat_page: page_pda(car.tesoro, page),
-                seat_mark: mark_pda(car.tesoro, p.account),
-                system_program: anchor_lang::system_program::ID,
-                offer: None,
-                backer_counters: None,
-                backer_protections: None,
-                backer_basket: None,
-                backer_spill: None,
-                funder_mark: None,
                 seat_signer: self
                     .seat_keys
                     .get(&p.account)
                     .map_or(p.key, |k| a(k.pubkey())),
+                game_record: game_record(),
+                game_program: railcar::ID,
+                program_data: program_data(),
+                player_account: p.account,
+                protections: protections_pda(&p.account),
+                match_state: car.tesoro,
+                seat_page: page_pda(car.tesoro, page),
+                seat_mark: mark_pda(car.tesoro, p.account),
+                system_program: anchor_lang::system_program::ID,
+                event_authority: tpda(&[b"__event_authority"]),
+                program: tesoro_core::ID,
             },
             tesoro_core::instruction::JoinManySeatMatch {
-                pot_nonce: nonce,
-                pot_lines: 4,
                 page,
+                entry: RAILCAR_ENTRY,
             },
-            book_metas(&self.svm, p.source),
+            vec![],
         )
     }
 
@@ -903,13 +672,7 @@ impl Env {
     }
 
     fn open_car_ix(&self, p: &Person) -> Instruction {
-        let counters: Option<AccountCounters> = self
-            .svm
-            .get_account(&s(tpda(&[COUNTERS_SEED, p.account.as_ref()])))
-            .map(|acc| {
-                AccountCounters::try_deserialize(&mut acc.data.as_slice()).expect("counters")
-            });
-        let n = counters.map_or(0, |c| c.next_match);
+        let n = flow::load::<TesoroAccount>(&self.svm, p.account).next_match;
         let config = self.config();
         ix(
             railcar::ID,
@@ -919,19 +682,15 @@ impl Env {
                 config: config_addr(),
                 car: railcar::car_address(config.next_car),
                 boarding_match: config.boarding_match,
-                match_state: tpda(&[MATCH_SEED, p.account.as_ref(), &n.to_le_bytes()]),
-                core_config: tpda(&[CONFIG_SEED]),
-                economy: tpda(&[ECONOMY_SEED]),
+                match_state: tpda(&[V2, MATCH_SEED, p.account.as_ref(), &n.to_le_bytes()]),
+                core_config: tpda(&[V2, CONFIG_SEED]),
                 game_record: game_record(),
                 game_program: railcar::ID,
                 program_data: program_data(),
                 opener_account: p.account,
-                counters: tpda(&[COUNTERS_SEED, p.account.as_ref()]),
                 authority: authority(),
                 tesoro_program: tesoro_core::ID,
                 system_program: anchor_lang::system_program::ID,
-                opener_ticket: None,
-                seat_signer: None,
             },
             railcar::instruction::OpenCar { n },
             vec![],
@@ -980,46 +739,22 @@ impl Env {
     }
 
     fn step_off(&mut self, p: &Person, car: &Car) -> Result<(), Failed> {
-        let d = self
-            .svm
-            .get_account(&s(mark_pda(car.tesoro, p.account)))
-            .expect("mark")
-            .data;
-        let mark = *bytemuck::from_bytes::<SeatMark>(&d[8..SeatMark::SPACE]);
-        let seat_page = mark.seat / SEATS_PER_PAGE as u8;
-        let seat = self.page(car, seat_page).seats[mark.seat as usize % SEATS_PER_PAGE];
-        let pot = APk::new_from_array(seat.pot());
-        let pd = self.svm.get_account(&s(pot)).expect("pot").data;
-        let pot_payer = APk::new_from_array(pd[8 + 72..8 + 104].try_into().expect("payer"));
-        let mut remaining = vec![
-            rem(basket_address(&p.account).0),
-            rem(spill_address(&p.account).0),
-        ];
-        remaining.extend(book_metas(&self.svm, p.source));
+        let mark: SeatMark = self.load(mark_pda(car.tesoro, p.account));
         let i = ix(
             tesoro_core::ID,
             tesoro_core::accounts::StepOffManySeatMatch {
                 caller: p.key,
                 match_state: car.tesoro,
-                seat_page: page_pda(car.tesoro, seat_page),
+                seat_page: page_pda(car.tesoro, mark.seat / SEATS_PER_PAGE as u8),
+                player_account: p.account,
+                protections: protections_pda(&p.account),
                 seat_mark: mark_pda(car.tesoro, p.account),
-                mark_payer: APk::new_from_array(mark.payer),
-                player_counters: tpda(&[COUNTERS_SEED, p.account.as_ref()]),
-                player_protections: tpda(&[PROTECTIONS_SEED, p.account.as_ref()]),
-                pot,
-                pot_payer,
-                sponsor: None,
-                game_record: None,
-                game_program: None,
-                program_data: None,
-                funder_mark: None,
-                funder_protections: None,
+                mark_payer: mark.payer,
+                event_authority: tpda(&[b"__event_authority"]),
+                program: tesoro_core::ID,
             },
-            tesoro_core::instruction::StepOffManySeatMatch {
-                seat: mark.seat,
-                max_lines: tesoro_core::MAX_RETURN_LINES,
-            },
-            remaining,
+            tesoro_core::instruction::StepOffManySeatMatch { seat: mark.seat },
+            vec![],
         );
         let kp = p.kp.insecure_clone();
         self.send(&[i], &kp, &[])
@@ -1353,7 +1088,7 @@ impl Env {
                 car_payer: c.payer,
                 table: car.table,
                 match_state: car.tesoro,
-                core_config: tpda(&[CONFIG_SEED]),
+                core_config: tpda(&[V2, CONFIG_SEED]),
                 game_record: game_record(),
                 authority: authority(),
                 game_program: railcar::ID,
@@ -1366,6 +1101,38 @@ impl Env {
             railcar::instruction::Finalize {},
             pages,
         )
+    }
+
+    /// What `finalize` takes after its fixed accounts for base's copy of the Table: the car's
+    /// pages and, when that copy is a finished placed ride, the departure Tournament and each
+    /// placed Player's TXP record and shard (core finds them by address).
+    fn finalize_remaining(&self, car: &Car) -> Vec<AccountMeta> {
+        let mut metas = self.page_metas(car);
+        let Some(bytes) = self.committed.get(&car.table) else {
+            return metas;
+        };
+        let t = *bytemuck::from_bytes::<Table>(&bytes[8..Table::SPACE]);
+        if t.phase != PHASE_OVER || t.outcome != OUTCOME_PLACED {
+            return metas;
+        }
+        let tournament = self.core_car(car).inner.tournament();
+        metas.push(AccountMeta::new_readonly(
+            s(tournament_pda(tournament)),
+            false,
+        ));
+        for place in t.places.iter().filter(|p| **p != NO_SEAT) {
+            let player = APk::new_from_array(t.seats[usize::from(*place)].account);
+            let shard = tesoro_core::ledger::shard_of(&player.to_bytes());
+            for key in [
+                txp_record_pda(tournament, &player).0,
+                shard_pda(tournament, shard).0,
+            ] {
+                if !metas.iter().any(|m| m.pubkey == s(key)) {
+                    metas.push(rem(key));
+                }
+            }
+        }
+        metas
     }
 
     fn finalize_with(&mut self, car: &Car, pages: Vec<AccountMeta>) -> Result<(), Failed> {
@@ -1381,8 +1148,8 @@ impl Env {
         if !c.revealed {
             self.reveal(car)?;
         }
-        let pages = self.page_metas(car);
-        self.finalize_with(car, pages)
+        let remaining = self.finalize_remaining(car);
+        self.finalize_with(car, remaining)
     }
 
     fn reveal_ix(&self, car: &Car, pages: Vec<AccountMeta>) -> Instruction {
@@ -1413,7 +1180,6 @@ impl Env {
 
     /// The `RideRevealed` the last transaction emitted, and its event-CPI data length.
     fn revealed(&self) -> (railcar::RideRevealed, usize) {
-        use anchor_lang::{AnchorDeserialize, Discriminator};
         let d = self
             .last_events
             .iter()
@@ -1425,114 +1191,51 @@ impl Env {
         )
     }
 
-    /// Every seat of the car and its Pot's lines.
-    fn seats_and_lines(
-        &self,
-        car: &Car,
-    ) -> (Vec<Seat>, Vec<Vec<tesoro_core::ledger::line_store::Line>>) {
-        let st = self.core_car(car);
-        let mut seats = vec![];
-        let mut lines = vec![];
-        for p in 0..st.inner.pages {
-            for seat in self.page(car, p).seats {
-                let l = if seat.state() == SeatState::Seated {
-                    self.svm
-                        .get_account(&s(APk::new_from_array(seat.pot())))
-                        .filter(|acc| acc.data.len() > tesoro_core::pots::POT_AT)
-                        .map(|acc| {
-                            PotPages::open(acc.data[tesoro_core::pots::POT_AT..].to_vec())
-                                .expect("pot")
-                                .lines()
-                        })
-                        .unwrap_or_default()
-                } else {
-                    vec![]
-                };
-                seats.push(seat);
-                lines.push(l);
-            }
-        }
-        (seats, lines)
-    }
-
-    /// One settle chunk with the accounts core's `ahead` names.
-    fn chunk_ix(&self, car: &Car, steps: u8) -> Instruction {
-        let st = self.core_car(car);
-        let (seats, lines) = self.seats_and_lines(car);
-        let plan = st.inner.ahead(&seats, &lines, steps as usize);
-        let mut out: Vec<AccountMeta> = plan
-            .pages
+    /// One seat page's refund, as core's `refund_many_seat_page` takes it.
+    fn refund_page_ix(&self, car: &Car, page: u8, caller: APk) -> Instruction {
+        let mut remaining = Vec::new();
+        for seat in self
+            .page(car, page)
+            .seats
             .iter()
-            .map(|p| rem(page_pda(car.tesoro, *p)))
-            .collect();
-        for i in &plan.seats {
-            out.push(rem(APk::new_from_array(seats[*i as usize].pot())));
-        }
-        let id = st.inner.id();
-        for o in &plan.owners {
-            let o = APk::new_from_array(*o);
-            out.push(rem(basket_address(&o).0));
-            out.push(rem(spill_address(&o).0));
-            let record = overflow_address(&o, OVERFLOW_MATCH, &id.seed()).0;
-            if self
-                .svm
-                .get_account(&s(record))
-                .is_some_and(|r| !r.data.is_empty())
-            {
-                out.push(rem(record));
+            .filter(|x| x.state() == SeatState::Seated)
+        {
+            let player = APk::new_from_array(seat.player());
+            remaining.push(rem(player));
+            if seat.limit_from() != 0 {
+                remaining.push(rem(protections_pda(&player)));
             }
-        }
-        let mut books: Vec<APk> = vec![];
-        for src in plan.sources.iter().chain(&plan.cut_sources) {
-            let src = APk::new_from_array(*src);
-            if !books.contains(&src) {
-                books.push(src);
-                out.extend(book_metas(&self.svm, src));
-            }
-        }
-        for src in &plan.cut_sources {
-            let src = APk::new_from_array(*src);
-            out.push(AccountMeta::new_readonly(s(src), false));
-            let source: SourceState = self.load(src);
-            out.push(rem(APk::new_from_array(source.inner.position)));
         }
         ix(
             tesoro_core::ID,
-            tesoro_core::accounts::ManySeatChunk {
-                caller: a(self.admin.pubkey()),
+            tesoro_core::accounts::RefundManySeatPage {
+                caller,
                 match_state: car.tesoro,
+                seat_page: page_pda(car.tesoro, page),
                 event_authority: tpda(&[b"__event_authority"]),
                 program: tesoro_core::ID,
             },
-            tesoro_core::instruction::ManySeatChunk { max_steps: steps },
-            out,
+            tesoro_core::instruction::RefundManySeatPage { page },
+            remaining,
         )
     }
 
-    /// Core's chunks until the car is paid.
-    fn run_car(&mut self, car: &Car) {
+    /// Pays every page of a refunding car, one transaction each.
+    fn pay_pages(&mut self, car: &Car) {
         let payer = self.admin.insecure_clone();
-        for _ in 0..1_000 {
-            if self.stage(car) == ManyStage::Paid {
-                return;
-            }
-            let mut steps = tesoro_core::MAX_SEAT_CHUNK_STEPS;
-            let mut i = self.chunk_ix(car, steps);
-            while i.accounts.len() > 60 && steps > 1 {
-                steps -= 1;
-                i = self.chunk_ix(car, steps);
-            }
-            self.record_ahead(car, steps);
-            self.send_v0(&[cu_limit(1_400_000), i], &payer)
-                .expect("chunk");
+        for page in 0..self.core_car(car).inner.pages {
+            let i = self.refund_page_ix(car, page, a(payer.pubkey()));
+            self.send(&[i], &payer, &[]).expect("refund page");
         }
-        panic!("the run did not finish");
     }
 
-    /// `finalize` and every chunk: the car is paid.
+    /// `finalize`, and for a refund every page paid: the car is finished.
     fn settle(&mut self, car: &Car) {
         self.finalize(car).expect("finalize");
-        self.run_car(car);
+        if self.stage(car) == ManyStage::Refunding {
+            self.pay_pages(car);
+        }
+        assert_eq!(self.stage(car), ManyStage::Closed);
     }
 }
 
@@ -1588,11 +1291,9 @@ const EVE: usize = 4;
 // =========================================================================================
 
 #[test]
-fn the_worked_example_pays_to_the_gema() {
+fn the_worked_example_gives_txp_to_the_point() {
     let draw = draw_where(|r| r.crash_ms >= 30_000);
     let (mut env, car, riders) = riding(draw);
-    let before: Vec<u64> = riders.iter().map(|p| env.gemas(p)).collect();
-    let studio_before = env.fee_gemas(&env.studio);
     for (who, secs) in [(ANA, 8.0), (CY, 27.0), (BEN, 28.0), (DEE, 29.0)] {
         env.at_ride(car.table, secs);
         env.jump(car.table, &riders[who]).expect("jump");
@@ -1620,21 +1321,10 @@ fn the_worked_example_pays_to_the_gema() {
     );
     env.finalize(&car).expect("finalize");
     env.write_events_fixture("worked-example", &riders);
-    env.run_car(&car);
-    env.write_ahead_fixture("worked-example");
-    let delta: Vec<i64> = riders
-        .iter()
-        .zip(&before)
-        .map(|(p, b)| env.gemas(p) as i64 - *b as i64)
-        .collect();
-    // what each gets back for the 100 they boarded with: Dee 203, Ben 142, Cy 125, Ana 0, Eve 0
-    assert_eq!(delta, vec![0, 142, 125, 203, 0]);
-    assert_eq!(
-        env.fee_gemas(&env.studio) - studio_before,
-        15,
-        "Studio Fee 3%"
-    );
-    assert_eq!(env.stage(&car), ManyStage::Paid);
+    // 5 Gemas aboard: 250 TXP. Dee last off 151, Ben 62, Cy 37, Ana (early) and Eve (aboard) 0
+    assert_eq!(txps(&env, &riders), vec![0, 62, 37, 151, 0]);
+    assert_burned(&env, &riders);
+    assert_eq!(env.stage(&car), ManyStage::Closed);
     assert!(
         env.svm
             .get_account(&s(car.key))
@@ -1647,14 +1337,35 @@ fn the_worked_example_pays_to_the_gema() {
 // Who gets what
 // =========================================================================================
 
-/// What each rider got back: Gemas after the car settled, against after boarding.
-fn settle_deltas(env: &mut Env, car: &Car, riders: &[Person], before: &[u64]) -> Vec<i64> {
+/// The car settled, then each rider's TXP in Tournament 1.
+fn settle_txp(env: &mut Env, car: &Car, riders: &[Person]) -> Vec<u64> {
     env.settle(car);
-    riders
-        .iter()
-        .zip(before)
-        .map(|(p, b)| env.gemas(p) as i64 - *b as i64)
-        .collect()
+    txps(env, riders)
+}
+
+fn txps(env: &Env, riders: &[Person]) -> Vec<u64> {
+    riders.iter().map(|p| env.txp(p)).collect()
+}
+
+/// A placed ride burns every entry aboard: each rider is 1 Gema down.
+fn assert_burned(env: &Env, riders: &[Person]) {
+    for p in riders {
+        assert_eq!(env.gemas(p), START_GEMAS - flow::ONE_GEMA);
+    }
+}
+
+/// A refund gives every entry back: each rider has what they started with and no TXP.
+fn assert_refunded(env: &Env, riders: &[Person]) {
+    for p in riders {
+        assert_eq!(env.gemas(p), START_GEMAS);
+        assert_eq!(env.txp(p), 0);
+        assert!(
+            env.svm
+                .get_account(&s(txp_record_pda(1, &p.account).0))
+                .is_none_or(|acc| acc.lamports == 0),
+            "no TXP record"
+        );
+    }
 }
 
 fn end_by_signal(env: &mut Env, car: &Car) {
@@ -1665,63 +1376,47 @@ fn end_by_signal(env: &mut Env, car: &Car) {
 }
 
 #[test]
-fn nobody_jumping_refunds_every_entry_with_no_fee() {
+fn nobody_jumping_refunds_every_entry_with_no_txp() {
     let (mut env, car, riders) = riding(draw_where(|r| r.crash_ms < 40_000));
-    let before: Vec<u64> = riders.iter().map(|p| env.gemas(p)).collect();
-    let studio_before = env.fee_gemas(&env.studio);
     end_by_signal(&mut env, &car);
     assert_eq!(env.table(car.table).outcome, OUTCOME_REFUND);
-    assert_eq!(
-        settle_deltas(&mut env, &car, &riders, &before),
-        vec![100; 5]
-    );
-    assert_eq!(env.fee_gemas(&env.studio), studio_before);
-    env.write_ahead_fixture("refund");
+    env.settle(&car);
+    assert_refunded(&env, &riders);
 }
 
 #[test]
-fn one_jumper_takes_the_rest_and_two_split_seventy_thirty() {
+fn one_jumper_takes_all_the_txp_and_two_split_seventy_thirty() {
     let draw = draw_where(|r| r.crash_ms >= 40_000);
-    // one: Dee off at 12 s takes everything after fees (500 - 30 - her 100 = 370)
+    // one: Dee off at 12 s takes the whole 250 TXP
     let (mut env, car, riders) = riding(draw);
-    let before: Vec<u64> = riders.iter().map(|p| env.gemas(p)).collect();
     env.at_ride(car.table, 12.0);
     env.jump(car.table, &riders[DEE]).expect("jump");
     end_by_signal(&mut env, &car);
-    assert_eq!(
-        settle_deltas(&mut env, &car, &riders, &before),
-        vec![0, 0, 0, 470, 0]
-    );
-    // two: Cy at 30 s, Ben at 31 s; the 270 after fees and entries splits 189 / 81
+    assert_eq!(settle_txp(&mut env, &car, &riders), vec![0, 0, 0, 250, 0]);
+    assert_burned(&env, &riders);
+    // two: Cy at 30 s, Ben at 31 s; Ben, last off, gets 70% of 250 and Cy 30%
     let (mut env, car, riders) = riding(draw);
-    let before: Vec<u64> = riders.iter().map(|p| env.gemas(p)).collect();
     env.at_ride(car.table, 30.0);
     env.jump(car.table, &riders[CY]).expect("jump");
     env.at_ride(car.table, 31.0);
     env.jump(car.table, &riders[BEN]).expect("jump");
     end_by_signal(&mut env, &car);
-    assert_eq!(
-        settle_deltas(&mut env, &car, &riders, &before),
-        vec![0, 289, 181, 0, 0]
-    );
+    assert_eq!(settle_txp(&mut env, &car, &riders), vec![0, 175, 75, 0, 0]);
+    assert_burned(&env, &riders);
 }
 
 #[test]
 fn when_everyone_jumps_the_ride_ends_at_the_last_jump() {
     let (mut env, car, riders) = riding(draw_where(|r| r.crash_ms >= 30_000));
-    let before: Vec<u64> = riders.iter().map(|p| env.gemas(p)).collect();
     for (i, p) in riders.iter().enumerate() {
         env.at_ride(car.table, 5.0 + i as f64);
         env.jump(car.table, p).expect("jump");
     }
     let t = env.table(car.table);
     assert_eq!((t.phase, t.aboard, t.over_ms()), (PHASE_OVER, 0, 9_000));
-    // Ana and Ben, off first, get nothing back (no Early-jump refund); the 6% fees 30 come from
-    // their 200 forfeited; the 170 left split 60/25/15 with the rounding to Eve: 103, 42, 25
-    assert_eq!(
-        settle_deltas(&mut env, &car, &riders, &before),
-        vec![0, 0, 125, 142, 203]
-    );
+    // Ana and Ben, off first, get nothing; Eve, last off, gets 151, Dee 62, Cy 37
+    assert_eq!(settle_txp(&mut env, &car, &riders), vec![0, 0, 37, 62, 151]);
+    assert_burned(&env, &riders);
 }
 
 #[test]
@@ -1748,7 +1443,6 @@ fn a_jump_at_or_after_the_impact_slot_ends_the_ride_with_the_player_aboard() {
 #[test]
 fn jumps_are_ordered_as_they_arrive_even_in_the_same_slot() {
     let (mut env, car, riders) = riding(draw_where(|r| r.crash_ms >= 30_000));
-    let before: Vec<u64> = riders.iter().map(|p| env.gemas(p)).collect();
     env.at_ride(car.table, 20.0);
     env.jump(car.table, &riders[BEN]).expect("Ben first");
     env.jump(car.table, &riders[ANA])
@@ -1757,11 +1451,9 @@ fn jumps_are_ordered_as_they_arrive_even_in_the_same_slot() {
     let order = |p: &Person| t.seats[usize::from(env.seat_of(car.table, p))].order;
     assert_eq!((order(&riders[BEN]), order(&riders[ANA])), (1, 2));
     end_by_signal(&mut env, &car);
-    // Ana was last off: 70% of the 270 left, Ben 30%
-    assert_eq!(
-        settle_deltas(&mut env, &car, &riders, &before),
-        vec![289, 181, 0, 0, 0]
-    );
+    // Ana was last off: 70% of 250 TXP, Ben 30%
+    assert_eq!(settle_txp(&mut env, &car, &riders), vec![175, 75, 0, 0, 0]);
+    assert_burned(&env, &riders);
 }
 
 #[test]
@@ -1849,7 +1541,6 @@ fn a_tell_the_ride_does_not_show_never_reaches_the_public_table() {
 fn a_draw_that_never_comes_refunds_the_car() {
     let mut env = Env::new(2);
     let (car, riders) = boarded(&mut env, 5);
-    let before: Vec<u64> = riders.iter().map(|p| env.gemas(p)).collect();
     env.set_time(env.now + COUNTDOWN_SECS);
     env.check(&car).expect("depart");
     env.start_ride(&car).expect("start");
@@ -1867,10 +1558,8 @@ fn a_draw_that_never_comes_refunds_the_car() {
         (t.outcome, t.reason),
         (OUTCOME_REFUND, railcar::state::REASON_NO_DRAW)
     );
-    assert_eq!(
-        settle_deltas(&mut env, &car, &riders, &before),
-        vec![100; 5]
-    );
+    env.settle(&car);
+    assert_refunded(&env, &riders);
 }
 
 // =========================================================================================
@@ -1946,12 +1635,43 @@ fn a_car_short_of_five_at_its_end_time_leaves_the_moment_a_fifth_boards() {
     );
 }
 
-/// What `finalize` may use at its worst (Railcar tickets 19 and 31): a 100-seat car, whatever its
-/// Jumps, inside the planner's chunk target (measured 104,795 CU under rules round 2).
-const FINALIZE_CU_BUDGET: u64 = 125_000;
+/// What `finalize` may use at its worst: a 100-seat car, whatever its Jumps, in one transaction
+/// with no compute-budget instruction (the default 200,000 units). `finalize` now carries core's
+/// whole settle (the burn, three TXP records and shards, the receipt), so the 125,000-unit chunk
+/// target of the paid-out design (measured 104,795 CU then) no longer applies.
+const FINALIZE_CU_BUDGET: u64 = 200_000;
 
-#[test]
-fn a_hundred_players_ride_one_car_and_the_hundred_and_first_boards_the_next() {
+/// Bytes of the legacy transaction `ixs` would be (signatures included).
+fn legacy_size(env: &mut Env, ixs: &[Instruction], payer: &Keypair) -> usize {
+    env.svm.expire_blockhash();
+    let tx = Transaction::new_signed_with_payer(
+        ixs,
+        Some(&payer.pubkey()),
+        &[payer],
+        env.svm.latest_blockhash(),
+    );
+    tx.message.serialize().len() + 1 + 64 * tx.signatures.len()
+}
+
+/// Bytes of the v0 transaction `ixs` would be, with a lookup table holding `table` (signatures
+/// included).
+fn v0_size(env: &mut Env, ixs: &[Instruction], payer: &Keypair, table: Vec<Pk>) -> usize {
+    use solana_sdk::message::{v0, AddressLookupTableAccount, VersionedMessage};
+    use solana_sdk::transaction::VersionedTransaction;
+    let alt = AddressLookupTableAccount {
+        key: Keypair::new().pubkey(),
+        addresses: table,
+    };
+    env.svm.expire_blockhash();
+    let msg = v0::Message::try_compile(&payer.pubkey(), ixs, &[alt], env.svm.latest_blockhash())
+        .expect("compile v0");
+    let tx = VersionedTransaction::try_new(VersionedMessage::V0(msg), &[payer]).expect("sign v0");
+    tx.message.serialize().len() + 1 + 64 * tx.signatures.len()
+}
+
+/// A full car of 100 riders, the first `jumpers` of them Jumping at 5 s, 6 s, ... (so the last of
+/// them is last off), the ride over and revealed, base holding the committed Table.
+fn hundred_riders_jumped(jumpers: usize) -> (Env, Car, Vec<Person>) {
     let mut env = Env::new(2);
     let (car, riders) = boarded(&mut env, 100);
     assert_eq!(
@@ -1959,22 +1679,14 @@ fn a_hundred_players_ride_one_car_and_the_hundred_and_first_boards_the_next() {
         ManyStage::Departed,
         "a full car leaves in the transaction that fills it"
     );
-    let late = env.rider();
-    let next = env.queue(&late).expect("next car");
-    assert_eq!((next.no, env.stage(&next)), (1, ManyStage::Boarding));
-    assert_eq!(next.table, railcar::table_address(1));
-    // the ride: 10 Jump early, then the last three; everyone else is aboard at Impact
-    let before: Vec<u64> = riders.iter().map(|p| env.gemas(p)).collect();
-    let studio_before = env.fee_gemas(&env.studio);
     env.start_ride(&car).expect("start");
     println!("start_ride, 100 seats: {} CU", env.last_cu);
     env.callback(car.table, draw_where(|r| r.crash_ms >= 60_000))
         .expect("draw");
     assert_eq!(env.table(car.table).seated, 100);
-    for (k, p) in riders.iter().take(13).enumerate() {
-        env.at_ride(car.table, 2.0 + 4.0 * k as f64);
+    for (k, p) in riders.iter().take(jumpers).enumerate() {
+        env.at_ride(car.table, 5.0 + k as f64);
         env.jump(car.table, p).expect("jump");
-        println!("jump {k}: {} CU", env.last_cu);
     }
     end_by_signal(&mut env, &car);
     println!("impact signal, 100 seats: {} CU", env.last_cu);
@@ -1985,59 +1697,177 @@ fn a_hundred_players_ride_one_car_and_the_hundred_and_first_boards_the_next() {
         env.last_cu
     );
     assert_eq!((event.seats.len(), event.brakes.len()), (100, 0));
-    let pages = env.page_metas(&car);
-    let finalize = env.finalize_ix(&car, pages);
+    (env, car, riders)
+}
+
+#[test]
+fn a_hundred_players_ride_one_car_and_the_hundred_and_first_boards_the_next() {
+    let (mut env, car, riders) = hundred_riders_jumped(13);
+    let late = env.rider();
+    let next = env.queue(&late).expect("next car");
+    assert_eq!((next.no, env.stage(&next)), (1, ManyStage::Boarding));
+    assert_eq!(next.table, railcar::table_address(1));
+    // 10 Jump early, then the last three; everyone else is aboard at Impact
+    let remaining = env.finalize_remaining(&car);
+    let finalize = env.finalize_ix(&car, remaining);
     let payer = env.admin.insecure_clone();
     let table = car.table;
     env.on_base(table, |e| {
         e.send_v0(&[cu_limit(1_400_000), finalize], &payer)
     })
     .expect("finalize");
-    let (_, receipt_bump) =
-        APk::find_program_address(&[b"settled", car.tesoro.as_ref()], &tesoro_core::ID);
-    println!(
-        "finalize, 100 seats: {} CU (receipt bump {receipt_bump}: {} tries in core's search)",
-        env.last_cu,
-        256 - u32::from(receipt_bump)
-    );
+    println!("finalize, 100 seats, 13 Jumps: {} CU", env.last_cu);
     // ticket 19 case A: 13 Jumps (10 early, 3 places), no Brake
     assert!(
         env.last_cu < FINALIZE_CU_BUDGET,
         "finalize, 100 seats, 13 Jumps: {} CU",
         env.last_cu
     );
-    // a placed seat takes a line from each forfeited Source and the outside studio a fee line:
-    // the client grows their stores first (core reserves no room for winnings)
-    let grow: Vec<Person> = riders[10..13]
-        .iter()
-        .chain(std::iter::once(&env.studio))
-        .map(dup)
-        .collect();
-    for p in &grow {
-        flow::ensure_spill(&mut env.svm, &p.kp, p.account, 200);
-    }
-    env.run_car(&car);
-    env.write_ahead_fixture("hundred");
-    let delta: Vec<i64> = riders
-        .iter()
-        .zip(&before)
-        .map(|(p, b)| env.gemas(p) as i64 - *b as i64)
-        .collect();
-    // early Jumpers every 4 s from 2 s to 38 s get nothing back, like the seats aboard at Impact
-    assert!(delta[..10].iter().all(|d| *d == 0), "early Jumpers");
-    assert!(delta[13..].iter().all(|d| *d == 0), "aboard at Impact");
-    // no refunds: the Pot is 10,000 and its 6% fees 600
-    let fees: i64 = 600;
-    assert_eq!(delta.iter().sum::<i64>(), 10_000 - fees);
-    assert!(
-        delta[12] > delta[11] && delta[11] > delta[10] && delta[10] > 100,
-        "last off first"
-    );
+    // 100 Gemas aboard: 5,000 TXP; the last three off (riders 12, 11, 10) get 3,000 / 1,250 / 750
+    let txp = txps(&env, &riders);
+    assert_eq!((txp[12], txp[11], txp[10]), (3_000, 1_250, 750));
+    assert_eq!(txp.iter().sum::<u64>(), 5_000);
+    assert_burned(&env, &riders);
     assert_eq!(
-        env.fee_gemas(&env.studio) - studio_before,
-        300,
-        "Studio Fee: 3% of 10,000"
+        env.gemas(&late),
+        START_GEMAS - flow::ONE_GEMA,
+        "boarded car 1"
     );
+}
+
+#[test]
+fn a_hundred_riders_three_jump_and_finalize_fits_one_transaction() {
+    let (mut env, car, riders) = hundred_riders_jumped(3);
+    let late = env.rider();
+    let next = env.queue(&late).expect("the 101st boards the next car");
+    assert_eq!((next.no, env.stage(&next)), (1, ManyStage::Boarding));
+    let remaining = env.finalize_remaining(&car);
+    // 10 pages, the departure Tournament, and a record and a shard for each of the three placed
+    assert_eq!(remaining.len(), 10 + 1 + 3 + 3);
+    let finalize = env.finalize_ix(&car, remaining);
+    let payer = env.admin.insecure_clone();
+    let ixs = [cu_limit(1_400_000), finalize];
+    let legacy = legacy_size(&mut env, &ixs, &payer);
+    // the lookup table every rider's client can share: the accounts that do not vary
+    let fixed: Vec<Pk> = ixs[1].accounts[..14]
+        .iter()
+        .filter(|m| !m.is_signer)
+        .map(|m| m.pubkey)
+        .collect();
+    let v0_fixed = v0_size(&mut env, &ixs, &payer, fixed);
+    let table = car.table;
+    env.on_base(table, |e| e.send_v0(&ixs, &payer))
+        .expect("finalize in one transaction");
+    println!(
+        "finalize, 100 riders, 3 Jump: {} CU; legacy {legacy} B, v0 with the fixed accounts in a \
+         lookup table {v0_fixed} B, v0 with every account in one {} B",
+        env.last_cu, env.last_size
+    );
+    assert!(env.last_cu < 200_000, "fits the default budget");
+    assert!(
+        env.last_size <= 1_232,
+        "one transaction: {} B",
+        env.last_size
+    );
+    assert!(v0_fixed <= 1_232, "one transaction: {v0_fixed} B");
+    assert!(legacy <= 1_232, "even a legacy transaction: {legacy} B");
+    // 5,000 TXP: riders 2, 1, 0 (last off first) get 3,000 / 1,250 / 750
+    let txp = txps(&env, &riders);
+    assert_eq!((txp[2], txp[1], txp[0]), (3_000, 1_250, 750));
+    assert_eq!(txp.iter().sum::<u64>(), 5_000);
+    assert_burned(&env, &riders);
+}
+
+#[test]
+fn finalize_twice_fails_and_changes_nothing() {
+    let (mut env, car, riders) = riding(draw_where(|r| r.crash_ms >= 30_000));
+    env.at_ride(car.table, 12.0);
+    env.jump(car.table, &riders[CY]).expect("jump");
+    end_by_signal(&mut env, &car);
+    env.reveal(&car).expect("reveal");
+    let remaining = env.finalize_remaining(&car);
+    let finalize = env.finalize_ix(&car, remaining);
+    let payer = env.admin.insecure_clone();
+    let table = car.table;
+    let send = |e: &mut Env| {
+        e.on_base(table, |e| {
+            e.send_v0(&[cu_limit(1_400_000), finalize.clone()], &payer)
+        })
+    };
+    send(&mut env).expect("finalize");
+    let gemas: Vec<u64> = riders.iter().map(|p| env.gemas(p)).collect();
+    let txp = txps(&env, &riders);
+    assert_eq!(txp, vec![0, 0, 250, 0, 0]);
+    assert!(send(&mut env).is_err(), "the receipt and the car are gone");
+    assert_eq!(
+        riders.iter().map(|p| env.gemas(p)).collect::<Vec<_>>(),
+        gemas
+    );
+    assert_eq!(txps(&env, &riders), txp);
+    assert_eq!(env.stage(&car), ManyStage::Closed);
+}
+
+#[test]
+fn a_step_off_before_departure_gives_the_gema_back_and_the_budget_counts_the_seats_aboard() {
+    let mut env = Env::new(2);
+    let (car, riders) = boarded(&mut env, 6);
+    let first = env.core_car(&car).inner.first_min_at();
+    env.step_off(&riders[BEN], &car).expect("step off");
+    assert_eq!(
+        env.gemas(&riders[BEN]),
+        START_GEMAS,
+        "the Gema is back at once"
+    );
+    assert_eq!(env.core_car(&car).inner.seated, 5);
+    env.set_time(first + COUNTDOWN_SECS);
+    env.check(&car).expect("depart");
+    assert_eq!(env.stage(&car), ManyStage::Departed);
+    assert_eq!(env.core_car(&car).inner.aboard, 5);
+    env.start_ride(&car).expect("start");
+    env.callback(car.table, draw_where(|r| r.crash_ms >= 30_000))
+        .expect("draw");
+    env.at_ride(car.table, 12.0);
+    env.jump(car.table, &riders[DEE]).expect("jump");
+    end_by_signal(&mut env, &car);
+    // five Gemas aboard: 250 TXP for Dee alone, not 300 as six would give
+    let txp = settle_txp(&mut env, &car, &riders);
+    assert_eq!(txp[DEE], 250);
+    assert_eq!(txp.iter().sum::<u64>(), 250);
+    assert_eq!(env.gemas(&riders[BEN]), START_GEMAS, "Ben was never aboard");
+    for (i, p) in riders.iter().enumerate().filter(|(i, _)| *i != BEN) {
+        assert_eq!(env.gemas(p), START_GEMAS - flow::ONE_GEMA, "rider {i}");
+    }
+}
+
+#[test]
+fn nobody_jumping_refunds_every_page_and_gives_no_txp() {
+    let (mut env, car, riders) = riding(draw_where(|r| r.crash_ms < 40_000));
+    end_by_signal(&mut env, &car);
+    assert_eq!(env.table(car.table).outcome, OUTCOME_REFUND);
+    env.finalize(&car).expect("finalize");
+    assert_eq!(env.stage(&car), ManyStage::Refunding);
+    for p in &riders {
+        assert_eq!(env.gemas(p), START_GEMAS - flow::ONE_GEMA, "not paid yet");
+    }
+    env.pay_pages(&car);
+    assert_eq!(env.stage(&car), ManyStage::Closed);
+    assert_refunded(&env, &riders);
+}
+
+#[test]
+fn start_ride_is_refused_from_the_cars_refund_time() {
+    let mut env = Env::new(2);
+    let (car, _) = boarded(&mut env, 5);
+    env.set_time(env.now + COUNTDOWN_SECS);
+    env.check(&car).expect("depart");
+    let after = env.core_car(&car).inner.refund_after();
+    env.set_time(after);
+    let err = env.start_ride(&car).unwrap_err();
+    assert_eq!(code(&err), rcode(railcar::RailcarError::CarPastDeadline));
+    // a second before, it still rides
+    env.set_time(after - 1);
+    env.start_ride(&car)
+        .expect("a second before the refund time");
 }
 
 // =========================================================================================
@@ -2100,24 +1930,25 @@ fn over_unsettled() -> (Env, Car, Vec<Person>) {
     (env, car0, riders)
 }
 
+/// The time from which core refuses the car's result (and its Table's next car needs no receipt).
 fn deadline_of(env: &Env, car: &Car) -> i64 {
-    env.core_car(car).inner.deadline_abs()
+    env.core_car(car).inner.refund_after()
 }
 
 #[test]
 fn a_table_whose_receipt_core_reclaimed_takes_its_next_car() {
     let (mut env, car0, _) = over_unsettled();
     env.settle(&car0);
-    assert_eq!(env.stage(&car0), ManyStage::Paid);
+    assert_eq!(env.stage(&car0), ManyStage::Closed);
     assert_eq!(
         env.table(car0.table).deadline_abs(),
         deadline_of(&env, &car0),
-        "the Table keeps its car's core deadline"
+        "the Table keeps its car's core settle cutoff"
     );
     let err = env.close_receipt(&car0).unwrap_err();
     assert_eq!(
         code(&err),
-        u32::from(tesoro_core::error::MatchError::ReceiptTooNew)
+        6000 + tesoro_core::error::TesoroError::ReceiptTooYoung as u32
     );
     env.set_time(env.now + 14 * DAY + 1);
     env.close_receipt(&car0).expect("core reclaims the receipt");
@@ -2141,7 +1972,7 @@ fn a_table_whose_receipt_core_reclaimed_takes_its_next_car() {
     env.jump(car2.table, &riders2[0]).expect("jump");
     end_by_signal(&mut env, &car2);
     env.settle(&car2);
-    assert_eq!(env.stage(&car2), ManyStage::Paid);
+    assert_eq!(env.stage(&car2), ManyStage::Closed);
     env.start_ride(&car1).expect("Table 1 takes car 1");
 }
 
@@ -2149,8 +1980,8 @@ fn a_table_whose_receipt_core_reclaimed_takes_its_next_car() {
 fn a_table_with_no_receipt_waits_for_a_car_that_left_past_its_last_cars_deadline() {
     let (mut env, car0, riders) = over_unsettled();
     let d0 = deadline_of(&env, &car0);
-    // cars 1 and 2 leave two days before car 0's deadline
-    env.set_time(d0 - 2 * DAY);
+    // cars 1 and 2 leave two hours before car 0's settle cutoff
+    env.set_time(d0 - 2 * 3_600);
     let car1 = next_departed(&mut env);
     let (car2, riders2) = next_departed_with_riders(&mut env);
     assert_eq!(
@@ -2159,8 +1990,7 @@ fn a_table_with_no_receipt_waits_for_a_car_that_left_past_its_last_cars_deadline
     );
     let err = env.start_ride(&car2).unwrap_err();
     assert_eq!(code(&err), rcode(railcar::RailcarError::PreviousNotFrozen));
-    // the rollup clock running five days ahead of base changes nothing: car 2 left (base time)
-    // before car 0's deadline, and that is what counts
+    // car 2 left (base time) before car 0's cutoff, and that is what counts
     let d2 = deadline_of(&env, &car2);
     env.set_time(d2 - 60);
     let err = env.start_ride(&car2).unwrap_err();
@@ -2170,15 +2000,9 @@ fn a_table_with_no_receipt_waits_for_a_car_that_left_past_its_last_cars_deadline
     let err = env.start_ride(&car2).unwrap_err();
     assert_eq!(code(&err), rcode(railcar::RailcarError::CarPastDeadline));
     for (car, people) in [(&car2, &riders2), (&car0, &riders)] {
-        let before: Vec<u64> = people.iter().map(|p| env.gemas(p)).collect();
         env.refund_car(car).expect("core's anyone-refund");
-        env.run_car(car);
-        let after: Vec<u64> = people.iter().map(|p| env.gemas(p)).collect();
-        assert_eq!(
-            after,
-            before.iter().map(|g| g + 100).collect::<Vec<_>>(),
-            "the 100-Gema entry back"
-        );
+        env.pay_pages(car);
+        assert_refunded(&env, people);
     }
     // car 1 left with car 2 and is as old: its Table is free, and still it never rides
     let err = env.start_ride(&car1).unwrap_err();
@@ -2189,15 +2013,19 @@ fn a_table_with_no_receipt_waits_for_a_car_that_left_past_its_last_cars_deadline
 fn a_legacy_table_frees_on_the_cars_departure_time_not_on_the_rollup_clock() {
     let (mut env, car0, _) = over_unsettled();
     let d0 = deadline_of(&env, &car0);
-    let over_at = env.table(car0.table).over_at();
     // a Table from before the deadline was recorded
     env.patch_table(car0.table, |t| t.set_deadline_abs(0));
     env.set_time(d0 + DAY / 2);
     let car1 = next_departed(&mut env);
     let car2 = next_departed(&mut env);
-    // the rollup clock far ahead (two weeks past the ride) frees nothing by itself: car 2 left
-    // seven and a half days after the ride, short of the two weeks the legacy rule asks
-    env.set_time(over_at + TABLE_REUSE_SECS + 1);
+    // a rollup clock that read two weeks past the ride by the time car 2 starts frees nothing by
+    // itself: car 2 left a day and a half after the ride, short of the two weeks the legacy rule
+    // asks of its departure
+    let departed2 = env.core_car(&car2).inner.departed_at();
+    env.patch_table(car0.table, |t| {
+        t.set_over_at(departed2 - TABLE_REUSE_SECS + 100)
+    });
+    env.set_time(departed2 + 200);
     let err = env.start_ride(&car2).unwrap_err();
     assert_eq!(code(&err), rcode(railcar::RailcarError::PreviousNotFrozen));
     // with car 0's deadline known, car 2's departure after it is proof enough
@@ -2220,17 +2048,16 @@ fn a_legacy_table_frees_two_weeks_after_its_ride_by_the_next_cars_departure() {
     assert_eq!(code(&err), rcode(railcar::RailcarError::PreviousNotFrozen));
     // a Table that never recorded when its ride ended shows no age either
     env.patch_table(car0.table, |t| t.set_over_at(0));
-    env.set_time(over_at + 20 * DAY);
     let err = env.start_ride(&car2).unwrap_err();
     assert_eq!(code(&err), rcode(railcar::RailcarError::PreviousNotFrozen));
     env.patch_table(car0.table, |t| t.set_over_at(over_at));
+    env.start_ride(&car1).expect("Table 1 takes car 1");
     // car 2 left a second too early: core refunds it a day after it left; car 3 (Table 1) and
     // car 4 (Table 0) leave in time
     env.set_time(over_at + TABLE_REUSE_SECS + DAY);
     env.refund_car(&car2)
         .expect("core refunds the car that left too early");
-    env.run_car(&car2);
-    env.start_ride(&car1).expect("Table 1 takes car 1");
+    env.pay_pages(&car2);
     env.skip_car(&car2).expect("Table 0 passes car 2 over");
     let _car3 = next_departed(&mut env);
     let car4 = next_departed(&mut env);
@@ -2247,11 +2074,9 @@ fn a_refund_receipt_from_before_the_rides_end_does_not_hold_the_table_once_recla
     // the ride stalls on the rollup; a day after departure core refunds the car
     let departed = env.core_car(&car0).inner.departed_at();
     env.set_time(departed + DAY);
-    let before: Vec<u64> = riders.iter().map(|p| env.gemas(p)).collect();
     env.refund_car(&car0).expect("core's anyone-refund");
-    env.run_car(&car0);
-    let after: Vec<u64> = riders.iter().map(|p| env.gemas(p)).collect();
-    assert_eq!(after, before.iter().map(|g| g + 100).collect::<Vec<_>>());
+    env.pay_pages(&car0);
+    assert_refunded(&env, &riders);
     // two weeks later a late signal ends the ride on the Table; the day after, the receipt goes
     env.set_time(departed + 14 * DAY);
     env.signal(car0.table).expect("late signal");
@@ -2285,7 +2110,7 @@ fn finalize_needs_the_cars_own_finished_table_and_all_its_pages() {
     let err = env.finalize_with(&car, vec![]).unwrap_err();
     assert_eq!(code(&err), rcode(railcar::RailcarError::PagesMissing));
     env.finalize(&car).expect("finalize");
-    assert_eq!(env.stage(&car), ManyStage::Settling);
+    assert_eq!(env.stage(&car), ManyStage::Closed);
 }
 
 #[test]
@@ -2321,23 +2146,10 @@ fn the_ride_is_revealed_once_after_impact_and_finalize_waits_for_it() {
     assert_eq!(e.seats.len(), 5);
     for (s, ts) in e.seats.iter().zip(&t.seats[..5]) {
         assert_eq!(
-            (
-                s.seat,
-                s.order,
-                s.jump_ms,
-                s.refund,
-                s.player.to_bytes(),
-                s.backer
-            ),
-            (
-                ts.seat,
-                ts.order,
-                ts.jump_ms(),
-                ts.refund(),
-                ts.account,
-                None
-            )
+            (s.seat, s.order, s.jump_ms, s.player.to_bytes()),
+            (ts.seat, ts.order, ts.jump_ms(), ts.account)
         );
+        assert_eq!(ts.refund(), 0, "no Early-jump refund");
     }
     assert_eq!(
         e.brakes.iter().map(|b| (b.seat, b.ms)).collect::<Vec<_>>(),
@@ -2350,25 +2162,30 @@ fn the_ride_is_revealed_once_after_impact_and_finalize_waits_for_it() {
     let err = env.reveal(&car).unwrap_err();
     assert_eq!(code(&err), rcode(railcar::RailcarError::AlreadyRevealed));
     env.finalize(&car).expect("finalize");
-    assert_eq!(env.stage(&car), ManyStage::Settling);
+    assert_eq!(env.stage(&car), ManyStage::Closed);
 }
 
 #[test]
 fn a_table_passes_over_a_car_that_will_never_ride() {
     let mut env = Env::new(2);
-    // car 0 (Table 0): its only rider steps off and anyone closes the empty car
+    // car 0 (Table 0): its only rider steps off; once boarding ends anyone refunds the empty car
+    // (nobody to pay back, so it closes) and then closes its account
     let ana = env.rider();
     let car0 = env.queue(&ana).expect("open");
     env.step_off(&ana, &car0).expect("step off");
+    let ends = env.core_car(&car0).inner.boarding_ends();
+    env.set_time(ends);
+    env.refund_car(&car0).expect("refund the empty car");
+    assert_eq!(env.stage(&car0), ManyStage::Closed);
     let close = ix(
         tesoro_core::ID,
         tesoro_core::accounts::CloseManySeatMatch {
             caller: a(env.admin.pubkey()),
             match_state: car0.tesoro,
-            match_payer: ana.key,
+            payer: ana.key,
         },
         tesoro_core::instruction::CloseManySeatMatch {},
-        vec![rem(page_pda(car0.tesoro, 0)), rem(ana.key)],
+        vec![],
     );
     let admin = env.admin.insecure_clone();
     env.send(&[close], &admin, &[]).expect("close empty car");
@@ -2458,7 +2275,6 @@ fn a_seat_key_jumps_for_its_seat_and_no_other_key_does() {
         kp: key.insecure_clone(),
         key: a(key.pubkey()),
         account: riders[ANA].account,
-        source: riders[ANA].source,
     };
     // the key acts for Ana's seat only
     let wrong = env.jump_ix(car.table, &as_key, car.no, bens);
@@ -2495,8 +2311,8 @@ fn a_seat_key_jumps_for_its_seat_and_no_other_key_does() {
 /// The canonical bump of the receipt of the first car `wallet` opens.
 fn receipt_bump_of_first_car(wallet: &Keypair) -> u8 {
     let account = flow::account_of(a(wallet.pubkey()));
-    let car = tpda(&[MATCH_SEED, account.as_ref(), &0u64.to_le_bytes()]);
-    APk::find_program_address(&[b"settled", car.as_ref()], &tesoro_core::ID).1
+    let car = tpda(&[V2, MATCH_SEED, account.as_ref(), &0u64.to_le_bytes()]);
+    APk::find_program_address(&[V2, RECEIPT_SEED, car.as_ref()], &tesoro_core::ID).1
 }
 
 /// A wallet whose first car's receipt has a bump at most `max` (256 - max tries to find).
@@ -2525,12 +2341,8 @@ fn hundred_seat_finalize(opener: Keypair) -> (u64, u8) {
     }
     let car = car.expect("a car");
     assert_eq!(env.stage(&car), ManyStage::Departed);
-    let (_, bump) = APk::find_program_address(&[b"settled", car.tesoro.as_ref()], &tesoro_core::ID);
-    assert_eq!(
-        env.core_car(&car).inner.receipt_bump(),
-        bump,
-        "core stored the canonical bump"
-    );
+    let (_, bump) =
+        APk::find_program_address(&[V2, RECEIPT_SEED, car.tesoro.as_ref()], &tesoro_core::ID);
     env.start_ride(&car).expect("start");
     env.callback(car.table, draw_where(|r| r.crash_ms >= 60_000))
         .expect("draw");
@@ -2543,8 +2355,11 @@ fn hundred_seat_finalize(opener: Keypair) -> (u64, u8) {
     (env.last_cu, bump)
 }
 
+/// Core's settle derives the receipt's bump itself (the car no longer stores it), about 1,050
+/// compute units a try; a try succeeds one time in two, so an unlucky receipt (11 tries here) costs
+/// about 10,500 more and still sits well inside the default budget.
 #[test]
-fn finalize_costs_the_same_whatever_the_receipt_bump() {
+fn finalize_with_an_unlucky_receipt_bump_still_fits_the_default_budget() {
     let easy = (0u32..)
         .map(|i| {
             let mut seed = [8u8; 32];
@@ -2561,10 +2376,11 @@ fn finalize_costs_the_same_whatever_the_receipt_bump() {
         256 - u32::from(bump_hard)
     );
     assert!(bump_hard <= 245);
-    // the same work but for one rider's keys: well under one bump try (about 1,500 CU)
+    assert!(cu_easy < FINALIZE_CU_BUDGET && cu_hard < FINALIZE_CU_BUDGET);
+    let extra_tries = u64::from(bump_easy - bump_hard);
     assert!(
-        cu_easy.abs_diff(cu_hard) < 500,
-        "finalize depends on the receipt bump: {cu_easy} vs {cu_hard}"
+        cu_hard.abs_diff(cu_easy) < extra_tries * 1_100,
+        "each extra bump try costs about 1,050 CU: {cu_easy} vs {cu_hard}"
     );
 }
 
@@ -2605,7 +2421,6 @@ fn braking(draw: [u8; 32]) -> (Env, Car, Vec<Person>) {
 #[test]
 fn the_spec_brake_example_moves_the_wall_and_orders_the_jumps() {
     let (mut env, car, riders) = braking(draw_with_crash(52_000));
-    let before: Vec<u64> = riders.iter().map(|p| env.gemas(p)).collect();
     env.at_ride(car.table, 48.0);
     env.brake(car.table, &riders[ANA]).expect("Ana Brakes");
     env.at_ride(car.table, 50.0);
@@ -2626,11 +2441,9 @@ fn the_spec_brake_example_moves_the_wall_and_orders_the_jumps() {
     assert_eq!((t.phase, t.over_ms()), (PHASE_OVER, 54_500));
     let order = |p: &Person| t.seats[usize::from(env.seat_of(car.table, p))].order;
     assert_eq!((order(&riders[BEN]), order(&riders[ANA])), (1, 2));
-    // two off: Ana last, 70% of 500 - 30 fees - 200 entries; Ben 30%
-    assert_eq!(
-        settle_deltas(&mut env, &car, &riders, &before),
-        vec![289, 181, 0, 0, 0]
-    );
+    // two off: Ana last, 70% of 250 TXP; Ben 30%
+    assert_eq!(settle_txp(&mut env, &car, &riders), vec![175, 75, 0, 0, 0]);
+    assert_burned(&env, &riders);
 }
 
 #[test]
@@ -2650,9 +2463,8 @@ fn overlapping_brakes_extend_the_slow_period() {
 }
 
 #[test]
-fn an_early_jump_after_a_brake_still_pays_nothing() {
+fn an_early_jump_after_a_brake_still_gives_no_txp() {
     let (mut env, car, riders) = braking(draw_with_crash(80_000));
-    let before: Vec<u64> = riders.iter().map(|p| env.gemas(p)).collect();
     env.at_ride(car.table, 15.0);
     env.brake(car.table, &riders[ANA]).expect("brake");
     // 21 s on the clock, 18.5 s of track: wherever the Jump lands, nothing comes back
@@ -2663,10 +2475,9 @@ fn an_early_jump_after_a_brake_still_pays_nothing() {
         env.jump(car.table, &riders[who]).expect("jump");
     }
     end_by_signal(&mut env, &car);
-    let delta = settle_deltas(&mut env, &car, &riders, &before);
-    assert_eq!((delta[ANA], delta[BEN]), (0, 0));
-    // the three placed share the 500 - 30 - 300 = 170: 103, 42, 25
-    assert_eq!((delta[EVE], delta[DEE], delta[CY]), (203, 142, 125));
+    // Ana and Ben, off early, get nothing; Eve, last off, 151, Dee 62, Cy 37
+    assert_eq!(settle_txp(&mut env, &car, &riders), vec![0, 0, 37, 62, 151]);
+    assert_burned(&env, &riders);
 }
 
 #[test]
@@ -2768,7 +2579,7 @@ fn the_revealed_table_lets_the_engine_recompute_the_whole_ride() {
     assert!(t.seats[..5].iter().all(|s| s.refund() == 0));
     assert_eq!(
         t.rules,
-        railcar::state::RULES_Q40,
+        railcar::state::RULES_PAID_ENTRY,
         "the rules the car left under"
     );
     env.settle(&car);
@@ -3067,8 +2878,8 @@ fn a_hundred_brakes_and_ninety_nine_jumps_end_inside_one_default_transaction() {
     assert_eq!(event.seats.iter().filter(|s| s.order != 0).count(), 99);
     assert!(bytes <= 10_240);
     assert!(env.last_cu < 140_000);
-    let pages = env.page_metas(&car);
-    let finalize = env.finalize_ix(&car, pages);
+    let remaining = env.finalize_remaining(&car);
+    let finalize = env.finalize_ix(&car, remaining);
     let payer = env.admin.insecure_clone();
     env.on_base(car.table, |e| {
         e.send_v0(&[cu_limit(1_400_000), finalize], &payer)
@@ -3084,11 +2895,9 @@ fn a_hundred_brakes_and_ninety_nine_jumps_end_inside_one_default_transaction() {
 }
 
 #[test]
-fn a_void_ride_after_brakes_reveals_them_refunds_in_full_with_no_fee_and_no_points() {
+fn a_void_ride_after_brakes_reveals_them_and_refunds_in_full_with_no_txp() {
     let draw = draw_where(|r| r.crash_ms >= 60_000);
     let (mut env, car, riders) = braking(draw);
-    let before: Vec<u64> = riders.iter().map(|p| env.gemas(p)).collect();
-    let studio_before = env.fee_gemas(&env.studio);
     for (who, secs) in [(ANA, 10.0), (CY, 12.0)] {
         env.at_ride(car.table, secs);
         env.brake(car.table, &riders[who]).expect("brake");
@@ -3117,18 +2926,14 @@ fn a_void_ride_after_brakes_reveals_them_refunds_in_full_with_no_fee_and_no_poin
         vec![Some(10_000), None, Some(12_000), None, None]
     );
     env.all_events.clear();
+    env.settle(&car);
+    assert_refunded(&env, &riders);
+    let settled = env.all_events_of::<ManySeatSettled>();
+    assert_eq!(settled.len(), 1);
     assert_eq!(
-        settle_deltas(&mut env, &car, &riders, &before),
-        vec![100; 5],
-        "every entry back in full"
-    );
-    assert_eq!(env.fee_gemas(&env.studio), studio_before, "no Studio Fee");
-    let won = tesoro_core::state::MatchWon::DISCRIMINATOR;
-    assert!(
-        !env.all_events
-            .iter()
-            .any(|e| e.len() >= 16 && &e[8..16] == won),
-        "no win event, so no Points"
+        (settled[0].kind, settled[0].places.len()),
+        (tesoro_core::ledger::lifecycle::RunKind::ByGame.code(), 0),
+        "a refund names no place, so no TXP"
     );
 }
 
@@ -3303,76 +3108,13 @@ impl Env {
             .expect("drain");
     }
 
-    /// One case for the TypeScript `ahead` port, before a chunk: the car's and its pages' raw
-    /// bytes, each seat's lines (source, amount) and what core's `ahead` names for `steps`. A long
-    /// run keeps its first three chunks and every 5th.
-    fn record_ahead(&mut self, car: &Car, steps: u8) {
-        if self.ahead_cases.is_none() {
-            return;
-        }
-        let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
-        let key = |k: &[u8; 32]| format!("\"{}\"", APk::new_from_array(*k));
-        let keys = |v: &[[u8; 32]]| v.iter().map(key).collect::<Vec<_>>().join(",");
-        let nums = |v: &[u8]| v.iter().map(u8::to_string).collect::<Vec<_>>().join(",");
-        let st = self.core_car(car);
-        let (seats, lines) = self.seats_and_lines(car);
-        let plan = st.inner.ahead(&seats, &lines, steps as usize);
-        let chunk_no = self.ahead_seen;
-        self.ahead_seen += 1;
-        if chunk_no >= 3 && !chunk_no.is_multiple_of(5) {
-            return;
-        }
-        let raw = self.svm.get_account(&s(car.tesoro)).expect("car").data;
-        let pages: Vec<String> = (0..st.inner.pages)
-            .map(|p| {
-                let d = self
-                    .svm
-                    .get_account(&s(page_pda(car.tesoro, p)))
-                    .expect("page")
-                    .data;
-                format!("\"{}\"", hex(&d))
-            })
-            .collect();
-        let seat_lines: Vec<String> = lines
+    /// Every event of type `E` the transactions since `all_events` was cleared emitted by CPI.
+    fn all_events_of<E: AnchorDeserialize + Discriminator>(&self) -> Vec<E> {
+        self.all_events
             .iter()
-            .map(|ls| {
-                let l: Vec<String> = ls
-                    .iter()
-                    .map(|x| format!("[{},\"{}\"]", key(&x.source), x.amount))
-                    .collect();
-                format!("[{}]", l.join(","))
-            })
-            .collect();
-        let case = format!(
-            "{{\"chunk\":{chunk_no},\"steps\":{steps},\"match\":\"{}\",\"pages\":[{}],\"lines\":[{}],\"ahead\":{{\"pages\":[{}],\"seats\":[{}],\"owners\":[{}],\"sources\":[{}],\"cutSources\":[{}]}}}}",
-            hex(&raw),
-            pages.join(","),
-            seat_lines.join(","),
-            nums(&plan.pages),
-            nums(&plan.seats),
-            keys(&plan.owners),
-            keys(&plan.sources),
-            keys(&plan.cut_sources),
-        );
-        if let Some(c) = self.ahead_cases.as_mut() {
-            c.push(case);
-        }
-    }
-
-    /// Writes the recorded `ahead` cases to `<dir>/ahead-<name>.json`.
-    fn write_ahead_fixture(&mut self, name: &str) {
-        let (Ok(dir), Some(cases)) = (
-            std::env::var("TESORO_RAILCAR_FIXTURE"),
-            self.ahead_cases.take(),
-        ) else {
-            return;
-        };
-        std::fs::create_dir_all(&dir).expect("fixture dir");
-        std::fs::write(
-            format!("{dir}/ahead-{name}.json"),
-            format!("{{\"cases\":[\n{}\n]}}\n", cases.join(",\n")),
-        )
-        .expect("ahead fixture");
+            .filter(|d| d.len() > 16 && d[8..16] == *E::DISCRIMINATOR)
+            .map(|d| E::deserialize(&mut &d[16..]).expect("event"))
+            .collect()
     }
 
     /// With `TESORO_RAILCAR_FIXTURE=<dir>` set, writes the riders and the event CPIs of the last
@@ -3408,11 +3150,9 @@ impl Env {
 }
 
 #[test]
-fn an_outage_voids_the_ride_and_refunds_every_entry_with_no_fee() {
+fn an_outage_voids_the_ride_and_refunds_every_entry_with_no_txp() {
     let draw = draw_where(|r| r.crash_ms >= 60_000);
     let (mut env, car, riders) = riding(draw);
-    let before: Vec<u64> = riders.iter().map(|p| env.gemas(p)).collect();
-    let studio_before = env.fee_gemas(&env.studio);
     env.at_ride(car.table, 25.0);
     env.jump(car.table, &riders[ANA]).expect("jump");
     // the validator stops for 8 s: Ben's Jump is the first transaction after, 10 slots later
@@ -3436,12 +3176,8 @@ fn an_outage_voids_the_ride_and_refunds_every_entry_with_no_fee() {
         t.seats[usize::from(ben)].aboard(),
         "Ben's Jump is not recorded"
     );
-    assert_eq!(
-        settle_deltas(&mut env, &car, &riders, &before),
-        vec![100; 5],
-        "Ana jumped before the outage and still gets her whole entry"
-    );
-    assert_eq!(env.fee_gemas(&env.studio), studio_before, "no Studio Fee");
+    env.settle(&car);
+    assert_refunded(&env, &riders);
     env.write_events_fixture("outage", &riders);
 }
 
@@ -3498,7 +3234,6 @@ fn a_rollup_with_jitter_rides_to_the_impact_as_usual() {
 fn a_ride_every_page_left_ends_at_its_impact_from_anyones_late_signal() {
     let draw = draw_where(|r| (30_000..60_000).contains(&r.crash_ms));
     let (mut env, car, riders) = riding(draw);
-    let before: Vec<u64> = riders.iter().map(|p| env.gemas(p)).collect();
     env.at_ride(car.table, 12.0);
     env.jump(car.table, &riders[ANA]).expect("jump");
     // every page closed; the keeper's safety sweep signals 15 minutes later (healthy rollup)
@@ -3516,14 +3251,9 @@ fn a_ride_every_page_left_ends_at_its_impact_from_anyones_late_signal() {
     );
     env.finalize(&car).expect("finalize");
     env.write_events_fixture("one-jumper", &riders);
-    env.run_car(&car);
-    let deltas: Vec<i64> = riders
-        .iter()
-        .zip(&before)
-        .map(|(p, b)| env.gemas(p) as i64 - *b as i64)
-        .collect();
-    // Ana, the one Jumper, takes everything after fees (as in one_jumper)
-    assert_eq!(deltas, vec![470, 0, 0, 0, 0]);
+    // Ana, the one Jumper, takes the whole 250 TXP (as in one_jumper)
+    assert_eq!(txps(&env, &riders), vec![250, 0, 0, 0, 0]);
+    assert_burned(&env, &riders);
 }
 
 #[test]
@@ -3666,18 +3396,16 @@ fn a_car_closes_only_once_core_froze_it_and_its_rent_goes_back() {
     env.close_car(&car).expect("close car");
     assert_eq!(env.lamports(car.key), 0);
     assert_eq!(env.lamports(c.payer), payer_before + rent);
-    let before: Vec<u64> = riders.iter().map(|p| env.gemas(p)).collect();
-    env.run_car(&car);
-    let after: Vec<u64> = riders.iter().map(|p| env.gemas(p)).collect();
-    assert!(after.iter().zip(&before).all(|(a, b)| a - b == 100));
+    assert_eq!(env.stage(&car), ManyStage::Refunding);
+    env.pay_pages(&car);
+    assert_refunded(&env, &riders);
 }
 
-/// Seat-keys ticket 14: core's `opener_authority` is unchecked now, so Railcar's open passes on the
-/// wallet's own signature as the transaction carries it. The relayer pays and the opener's wallet
-/// signs: the car opens; with no wallet signature and no Ticket: refused.
+/// A relayer-paid open: the opener's wallet is a `Signer` of Railcar's `open_car`, so the relayer
+/// pays and the wallet signs: the car opens; with no wallet signature it is refused.
 #[test]
 fn a_relayer_paid_open_carries_the_openers_wallet_signature_and_refuses_without_it() {
-    const WALLET_MUST_SIGN: u32 = 6400 + tesoro_core::error::MatchError::WalletMustSign as u32;
+    const ACCOUNT_NOT_SIGNER: u32 = 3010;
     let mut env = Env::new(2);
     let ana = env.rider();
     let relayer = Keypair::new();
@@ -3689,13 +3417,7 @@ fn a_relayer_paid_open_carries_the_openers_wallet_signature_and_refuses_without_
     // without the wallet's signature
     open.accounts[1].is_signer = false;
     let err = env.send(&[open.clone()], &relayer, &[]).unwrap_err();
-    // today's core (before ticket 14) refuses it as Anchor's AccountNotSigner: the deploy-order run
-    const ACCOUNT_NOT_SIGNER: u32 = 3010;
-    assert!(
-        [WALLET_MUST_SIGN, ACCOUNT_NOT_SIGNER].contains(&code(&err)),
-        "{}",
-        code(&err)
-    );
+    assert_eq!(code(&err), ACCOUNT_NOT_SIGNER);
     // with it
     open.accounts[1].is_signer = true;
     let kp = ana.kp.insecure_clone();
