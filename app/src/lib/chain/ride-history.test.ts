@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { HistoryRow } from "./history";
 import { backerRideLine, rideOfOffer, rideRecordOf, rulesOf } from "./ride-history";
 import { storedWorkedRide } from "@/games/railcar/fixtures";
+import { RULES_CURRENT } from "@/games/railcar/engine";
 
 const BEN = "BenPlayer1111111111111111111111111111111111";
 const EVE = "EvePlayer1111111111111111111111111111111111";
@@ -25,6 +26,8 @@ describe("the rules a stored ride replays under", () => {
     expect(rulesOf({ carNo: "40", entry: 500 }, 15n)).toBe(2);
     expect(rulesOf({ carNo: "7", entry: 500 }, 15n)).toBe(1);
     expect(rulesOf({ carNo: "7", entry: 500 }, 0n)).toBe(2);
+    // a 1 Gema ride (paid entry) is always the current rules
+    expect(rulesOf({ carNo: "7", entry: 1 }, 15n)).toBe(RULES_CURRENT);
   });
   it("a round 2 ride the sidecar stored without the byte still replays under round 2", () => {
     const page = storedWorkedRide();

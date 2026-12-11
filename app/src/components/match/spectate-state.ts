@@ -101,7 +101,7 @@ export function spectateLine(m: Pick<ChainMatch, "deadline" | "sides" | "winner"
     case "refunding":
       return m.sides[1] ? "This Match ended without a winner. Both entries are on their way back." : "Nobody joined. The entry is on its way back.";
     case "settling":
-      return m.winner ? "You are viewing a Match you were not part of. The result is final and is being recorded." : "You are viewing a Match you were not part of. The result is final and both entries are on their way back.";
+      return m.winner && m.winner !== "draw" ? "You are viewing a Match you were not part of. The result is final and is being recorded." : "You are viewing a Match you were not part of. The result is final and both entries are on their way back.";
     default:
       return "You are viewing a Match you were not part of. The result is final.";
   }

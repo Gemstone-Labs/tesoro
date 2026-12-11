@@ -1,10 +1,26 @@
-import { ENTRY_GEMAS } from "@/games/railcar/chain";
 import { placeSharesBps } from "@/games/railcar/engine";
-import { planPayout } from "@/games/railcar/payout";
-import { seatSplit } from "@/games/railcar/view";
 import type { BackedGame } from "./games";
 
-const ENTRY = BigInt(ENTRY_GEMAS);
+const ENTRY = 100n;
+
+// The Backing page's example still uses the pre-paid-entry Pot rules (Backing leaves with ticket 06; the car itself no longer pays Gemas).
+function planPayout(a: { entry: bigint; seated: number; shares: number[]; refunded: bigint; platformBps: number; studioBps: number; leaderboardBps: number }): { won: bigint[] } {
+  const forfeited = BigInt(a.seated - a.shares.length) * a.entry - a.refunded;
+  const pot = BigInt(a.seated) * a.entry - a.refunded;
+  const fee = (bps: number) => (pot * BigInt(bps)) / 10_000n;
+  const total = fee(a.platformBps + a.studioBps + a.leaderboardBps);
+  const room = forfeited - total > 0n ? forfeited - total : 0n;
+  const won = a.shares.map((x) => (room * BigInt(x)) / 10_000n);
+  if (won.length) won[0] += room - won.reduce((x, y) => x + y, 0n);
+  return { won };
+}
+
+function seatSplit(a: { gets: bigint; entry: bigint; placed: boolean; shareBps: number }): { backerGets: bigint; playerGets: bigint } {
+  if (!a.placed) return { backerGets: a.gets, playerGets: 0n };
+  const won = a.gets > a.entry ? a.gets - a.entry : 0n;
+  const playerGets = (won * BigInt(a.shareBps)) / 10_000n;
+  return { backerGets: a.gets - playerGets, playerGets };
+}
 
 /**
  * What a Railcar Offer means for each side, by the spec's worked example (5 Players, Ana Jumps early at 8 s): last off

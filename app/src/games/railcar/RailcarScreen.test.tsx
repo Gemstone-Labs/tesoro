@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { PLAYERS, DELAYED_REFUND_AT, boardingCountdown, boardingNotAboard, boardingWaiting, nobodyJumped, rideDelayed, rideStarting, riding, workedResult, ANA, BEN, BOB, EVE } from "./fixtures";
+import { PLAYERS, DELAYED_REFUND_AT, boardingCountdown, boardingNotAboard, boardingWaiting, nobodyJumped, rideDelayed, rideStarting, riding, workedResult, ANA, EVE } from "./fixtures";
 import { brakeState, type BrakeFacts } from "./brake";
 import { RailcarScreen, type RailcarBrake } from "./RailcarScreen";
 import type { RailcarView } from "./view";
@@ -11,13 +11,15 @@ const html = (view: RailcarView, brake: RailcarBrake | null = null) => renderToS
 const text = (h: string) => h.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
 
 describe("Boarding", () => {
-  it("below 5: waiting, how many aboard, my seat, Step off with the full entry back", () => {
+  it("below 5: waiting, how many aboard, my seat, Step off with the entry back, and what the places earn", () => {
     const t = text(html(boardingWaiting()));
     expect(t).toContain("Waiting for 5 Players");
     expect(t).toContain("3 aboard of 100 seats");
     expect(t).toContain("Your seat 3");
     expect(t).toContain("Step off");
-    expect(t).toMatch(/Full .*100 back/);
+    expect(t).toMatch(/Your .*1 back/);
+    // five seats at the 1 Gema entry: 250 TXP split 60 / 25 / 15
+    expect(t).toMatch(/Last three off earn.*Last off 151 TXP.*Second-last off 62 TXP.*Third-last off 37 TXP/);
     expect(t).not.toContain("Jump");
   });
 
@@ -47,27 +49,26 @@ describe("the Ride, in the same screen", () => {
     expect(html(boardingCountdown())).not.toContain("rc-stage moving");
   });
 
-  it("shows the clock, the Tells, who is aboard, the Prize and its pile, and Jump; never speed, distance or a refund percentage", () => {
+  it("shows the clock, the Tells, who is aboard, the TXP of the places and the pile, and Jump; never speed, distance or a refund percentage", () => {
     const t = text(html(riding()));
     expect(t).toContain("1:12");
     expect(t).toMatch(/Glow.*Hot seams.*White-hot/);
     expect(t).toContain("Aboard 29");
-    // 40 entries of 100 less 6% fees: fixed when the car left.
-    expect(t).toMatch(/Prize .*3,760/);
+    // 40 Players at 1 Gema: 2,000 TXP, 1,200 / 500 / 300 for the last three off, fixed when the car left.
+    expect(t).toMatch(/Last off 1,?200 TXP.*Second-last off 500 TXP.*Third-last off 300 TXP/);
     expect(t).toContain("11 on the pile");
     expect(t).toContain("Jump");
     expect(t).toContain("last three off paid");
     expect(t).not.toMatch(/%|km|speed|distance|refund/i);
   });
 
-  it("the pile never suggests the Prize grows: the Prize is the same before and after a Jump, and no +100 shows", () => {
+  it("the pile never suggests the TXP grow: they are the same before and after a Jump, and no +1 shows", () => {
     const before = html(riding());
     const after = html(riding(PLAYERS[0], { jumpedMe: true }));
-    const prize = (h: string) => text(h).match(/Prize (\S+)/)?.[1];
-    expect(prize(before)).toBe("3,760");
-    expect(prize(after)).toBe("3,760");
+    const txp = (h: string) => text(h).match(/Last off ([\d,]+) TXP/)?.[1];
+    expect(txp(before)).toBe(txp(after));
     expect(text(after)).toContain("12 on the pile");
-    expect(text(before + after)).not.toMatch(/\+\s*100|grows|growing/i);
+    expect(text(before + after)).not.toMatch(/\+\s*1\b|grows|growing/i);
     expect(before).toContain("Fixed when the car left");
   });
 
@@ -97,17 +98,13 @@ describe("staging round 1: what the screen no longer says", () => {
     expect(text(html(boardingWaiting()))).not.toMatch(/\bAboard\b[^a-z]/);
   });
 
-  it("the ride keeps its count and the Prize, but not 'Names leave when they Jump' or 'At stake'", () => {
+  it("the ride keeps its count and the TXP of the places, but not 'Names leave when they Jump' or 'At stake'", () => {
     const t = text(html(riding()));
     expect(t).toContain("Aboard 29");
-    expect(t).toContain("Prize");
+    expect(t).toContain("TXP");
+    expect(t).not.toContain("Prize");
     expect(t).not.toContain("At stake");
     expect(t).not.toContain("Names leave");
-  });
-
-  it("Practice shows no Prize row: nothing is staked", () => {
-    const t = text(renderToStaticMarkup(<RailcarScreen view={riding()} practice />));
-    expect(t).not.toContain("Prize");
   });
 
   it("the Result rows are all the same width: no indent on places 2 and 3", () => {
@@ -177,47 +174,54 @@ describe("my secret Brake", () => {
     const at = (after: number) => text(html({ ...v, me: { ...v.me, aboard: false, jumpMs: 25_000, after } }));
     expect(at(1)).toContain("You jumped at 0:25 · Second-last off so far");
     expect(at(2)).toContain("You jumped at 0:25 · Third-last off so far");
-    expect(at(3)).toMatch(/You jumped at 0:25 · 3 jumped after you: 0 Gemas/);
+    expect(at(3)).toMatch(/You jumped at 0:25 · 3 jumped after you: no TXP/);
   });
 });
 
 describe("the Result", () => {
-  it("the worked example: 203 / 142 / 125 / 0 / 0, fees 30, the bomb at 0:30", () => {
+  it("the worked example: 151 / 62 / 37 TXP, then the early Jumper and the Player aboard with none, the bomb at 0:30", () => {
     const t = text(html(workedResult()));
     expect(t).toContain("Last off");
-    expect(t).toMatch(/You get .*203/);
-    expect(t.indexOf("203")).toBeLessThan(t.indexOf("142"));
-    expect(t.indexOf("142")).toBeLessThan(t.indexOf("125"));
-    expect(t).toMatch(/jumped early .*0 Gemas/);
-    expect(t).toMatch(/aboard .*0/);
-    expect(t).toMatch(/Fees .*30/);
+    expect(t).toMatch(/You earn .*151 TXP/);
+    expect(t.indexOf("151 TXP")).toBeLessThan(t.indexOf("62 TXP"));
+    expect(t.indexOf("62 TXP")).toBeLessThan(t.indexOf("37 TXP"));
+    expect(t).toMatch(/jumped early/i);
+    expect(t).toMatch(/aboard/i);
+    expect(t).toContain("5 Players");
+    expect(t).toMatch(/Entry 1 Gemas burned/);
+    expect(t).not.toMatch(/Fees|Prize|You get/);
     expect(t).toContain("Bomb 0:30");
     expect(t).toContain("Play again");
     expect(t).toContain("Share");
   });
 
-  it("the early jumper and the Player left aboard read their own headline", () => {
-    expect(text(html(workedResult(ANA)))).toContain("Jumped early");
+  it("the early jumper and the Player left aboard read their own headline and earn 0 TXP", () => {
+    const ana = text(html(workedResult(ANA)));
+    expect(ana).toContain("Jumped early");
+    expect(ana).toMatch(/You earn .*0 TXP/);
     expect(text(html(workedResult(EVE)))).toContain("Aboard at the blast");
   });
 
-  it("nobody jumped: every entry back and no fees line", () => {
+  it("nobody jumped: every entry back and no TXP", () => {
     const t = text(html(nobodyJumped()));
     expect(t).toContain("Nobody jumped");
     expect(t).not.toContain("Fees");
+    // The local-stack proof saw "1 burned" on a refunded car: nothing is burned when nobody Jumps.
+    expect(t).toMatch(/Entry 1 Gemas returned/);
+    expect(t).not.toMatch(/burned|You earn/);
   });
 });
 
 describe("Spectators", () => {
   const watch = (signedIn: boolean, nextSeated: number | null = 12) => renderToStaticMarkup(<RailcarScreen view={riding(null)} watch={{ signedIn, nextSeated }} actions={{ onBoard: () => undefined, onSignIn: () => undefined }} />);
 
-  it("watch the live ride as a Player who has not Braked: clock, Tells, aboard, the Prize; no Jump, no Brake", () => {
+  it("watch the live ride as a Player who has not Braked: clock, Tells, aboard, the TXP of the places; no Jump, no Brake", () => {
     const h = watch(false);
     const t = text(h);
     expect(t).toContain("Live");
     expect(t).toContain("1:12");
     expect(t).toContain("Aboard 29");
-    expect(t).toMatch(/Prize .*3,760/);
+    expect(t).toMatch(/Last off .*TXP/);
     expect(h).not.toMatch(/<button[^>]*>(Jump|Brake)/);
   });
 
@@ -239,41 +243,6 @@ describe("Spectators", () => {
     expect(t).toContain("Ride over");
     expect(t).toContain("Play the next ride");
     expect(t).not.toContain("Play again");
-  });
-});
-
-describe("Backing: a Player boards with a Backer's Gemas", () => {
-  const offer = { backer: BOB.toBase58(), sharePct: 40 };
-  const backed = { seat: 1, backer: BOB, shareBps: 4_000 };
-  const board = (o = offer) => renderToStaticMarkup(<RailcarScreen view={boardingCountdown(null)} offer={o} actions={{ onBoard: () => undefined }} />);
-
-  it("before boarding: whose Gemas board, the Player's share, and a step-off that goes back to the Backer", () => {
-    const t = text(board());
-    expect(t).toContain("funds your entry");
-    expect(t).toMatch(/Their .*100 board for you\. Place and you keep 40% of the winnings; you never owe anything\./);
-    expect(t).toContain("the full entry goes back to your Backer");
-  });
-
-  it("the Backer already in this car: Board waits and says why", () => {
-    const h = board({ ...offer, blocked: "Your Backer is in this car: board the next one" } as typeof offer);
-    expect(text(h)).toContain("Your Backer is in this car: board the next one");
-    expect(h).toMatch(/<button[^>]*disabled[^>]*>[^<]*Board/);
-  });
-
-  it("aboard with the Backer's Gemas: Step off sends the full 100 back to them", () => {
-    expect(text(html(boardingCountdown(BEN, backed)))).toMatch(/Full .*100 back to /);
-  });
-
-  it("the result as Ben: he gets 16, Bob 126 with his entry back first, and Ben's plate shows the split", () => {
-    const t = text(html(workedResult(BEN, backed)));
-    expect(t).toMatch(/You get .*16/);
-    expect(t).toMatch(/gets .*126/);
-    expect(t).toContain("entry comes back first");
-    expect(t).toMatch(/126[^·]*· you[^·]*16/);
-  });
-
-  it("aboard at Impact backed: the Backer bears the loss", () => {
-    expect(text(html(workedResult(EVE, { ...backed, seat: 4 })))).toContain("Your Backer bears the loss");
   });
 });
 

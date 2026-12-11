@@ -12,9 +12,7 @@ export type QueueChoice =
   /** No car takes seats: open the next one (`departFirst`: a full car that has not left yet leaves in the same transaction). */
   | { kind: "open"; carNo: bigint; departFirst: { car: PublicKey; carNo: bigint } | null }
   /** The Player already has a seat in the boarding car. */
-  | { kind: "seated"; car: PublicKey; carNo: bigint }
-  /** The Offer's Backer already has a seat in this car: the Offer boards the next one. */
-  | { kind: "backer-seated" };
+  | { kind: "seated"; car: PublicKey; carNo: bigint };
 
 export interface QueueFacts {
   config: RailcarConfigView;
@@ -23,23 +21,17 @@ export interface QueueFacts {
   now: number;
   /** The Player has a seat mark in the boarding car. */
   mine: boolean;
-  /** Boarding with an Offer whose Backer has a mark in the boarding car. */
-  backerSeated?: boolean;
 }
 
-/** One Railcar Queue at 100 Gemas: board the car that is boarding, or open the next one. */
+/** One Railcar Queue at 1 Gema: board the car that is boarding, or open the next one. */
 export function queueChoice(f: QueueFacts): QueueChoice {
   const b = f.boarding;
   const open = b !== null && b.car.stage === "boarding" && f.now < boardingEnds(b.car);
   if (!open) return { kind: "open", carNo: f.config.nextCar, departFirst: null };
   if (f.mine) return { kind: "seated", car: b.car.address, carNo: b.carNo };
-  if (f.backerSeated) return { kind: "backer-seated" };
   if (b.car.seated >= b.car.maxSeats) return { kind: "open", carNo: f.config.nextCar, departFirst: { car: b.car.address, carNo: b.carNo } };
   return { kind: "join", car: b.car.address, carNo: b.carNo, page: joinPage(b.car, b.pages) };
 }
-
-/** Boarding steps: an entry of more lines than one transaction draws goes through an Entry Ticket first. */
-export const boardingSteps = (needsTicket: boolean): ("stage-ticket" | "board")[] => (needsTicket ? ["stage-ticket", "board"] : ["board"]);
 
 /** `check_departure`'s rule (decision Q30): at once when full; else 30 s after the first time 5 boarded, with 5 or more aboard. */
 export function departureDue(car: Pick<CarView, "stage" | "seated" | "maxSeats" | "minSeats" | "firstMinAt" | "deadlineAbs">, now: number): boolean {
@@ -94,8 +86,9 @@ export type RideStep =
   /** The ride is over on the rollup but base has not got it: commit the Table again. */
   | { kind: "commit" }
   | { kind: "finalize" }
-  /** Core pays the result: room for the winners, then the chunks. */
-  | { kind: "settle" }
+  /** Core is refunding the car: one refund per page of seats. */
+  | { kind: "refund-pages" }
+  /** The car is Closed: its marks, pages and the car close, rent back to their payers. */
   | { kind: "close" }
   | { kind: "done" };
 
@@ -139,13 +132,22 @@ export interface RideFacts {
   now: number;
 }
 
+/**
+ * Railcar's `start_ride` refuses a car this close to its refund time (`START_CUTOFF_MARGIN_SECS` in the program: the ride
+ * cap and 10 minutes): a ride that started could not settle before core refunds the car.
+ */
+export const START_CUTOFF_MARGIN_SECS = 10 * 60 + 10 * 60;
+
+/** A departed car too close to its refund time to start a ride: it waits for core's refund. */
+export const startPastCutoff = (core: Pick<CarView, "refundAfter">, now: number): boolean => now + START_CUTOFF_MARGIN_SECS >= core.refundAfter;
+
 /** The next step a page takes for its car, from boarding to the last close. */
 export function nextRideStep(f: RideFacts): RideStep {
   const core = f.core;
-  if (!core || core.stage === "closed") return { kind: "done" };
+  if (!core) return { kind: "done" };
+  if (core.stage === "closed") return { kind: "close" };
   if (core.stage === "boarding") return departureDue(core, f.now) ? { kind: "depart" } : { kind: "wait" };
-  if (core.stage === "settling" || core.stage === "refunding") return { kind: "settle" };
-  if (core.stage === "paid") return { kind: "close" };
+  if (core.stage === "refunding") return { kind: "refund-pages" };
   if (core.stage === "departed" && f.now >= core.refundAfter) return { kind: "refund" };
   const t = f.rollup;
   if (!t) return { kind: "wait" };
@@ -154,17 +156,19 @@ export function nextRideStep(f: RideFacts): RideStep {
     return { kind: "signal" };
   }
   if (t.nextCar !== f.mine.carNo) return { kind: "wait" };
+  // A start the program would refuse is not sent: the car waits for core's refund (the step above, from `refundAfter`).
+  if (startPastCutoff(core, f.now)) return { kind: "wait" };
   if (t.phase === "idle") return { kind: "start-ride" };
   if (t.phase === "over") return previousDone(t, f.previousReceipt, core) ? { kind: "start-ride" } : { kind: "finalize-previous", carNo: t.carNo };
   return { kind: "wait" };
 }
 
-/** The Players a ride's result pays send its finish (finalize, chunks, closes): a place, an early refund, or a full refund. */
+/** The Players a ride's result serves send its finish (finalize, refunds, closes): a place (its TXP), or a full refund. */
 export function mayFinish(t: TableView, me: PublicKey): boolean {
   const s = t.seats.find((x) => x.account.equals(me));
   if (!s) return false;
   if (t.outcome === "refund") return true;
-  return s.refund > 0n || t.places.some((p) => p !== NO_SEAT && p === s.tableSeat);
+  return t.places.some((p) => p !== NO_SEAT && p === s.tableSeat);
 }
 
 /** How long after the wall a Spectator still sees the ride's Result. */
@@ -183,10 +187,10 @@ export function watchedRide(tables: TableView[], now: number): TableView | null 
  * A page remembers the car its Player boarded (so the Result stays after the seat closes). The memory is gone, and must never
  * hide the car now boarding, when that car no longer exists or is closed, or is still boarding and the Player holds no seat in
  * it (stepped off, refunded and closed, or boarded from another device and left). A car in any later stage stays: it is the
- * Player's ride, settling or paid, whose Result they still see.
+ * Player's ride, refunding or closed, whose Result they still see.
  */
 export function rememberedCarGone(core: CarView | null, seats: SeatView[], me: PublicKey | null): boolean {
-  if (!core || core.stage === "closed") return true;
+  if (!core) return true;
   if (core.stage === "boarding") return !me || !seats.some((s) => s.seated && s.player.equals(me));
   return false;
 }
@@ -279,4 +283,24 @@ export async function sendJump(f: JumpFacts): Promise<string | null> {
 export function withPushedTable<S extends { car: { carNo: bigint; table: number } | null; rollup: TableView | null }>(s: S | null, table: number, view: TableView): S | null {
   if (!s?.car || s.car.table !== table || view.carNo !== s.car.carNo) return null;
   return { ...s, rollup: view };
+}
+
+/**
+ * The page closes its car once the ride is paid, and a closed car's accounts are gone: the next read forgets it and shows the
+ * car boarding next (or none). A finished car (departed or refunding) keeps its last snapshot on screen for the Result's linger,
+ * until a read shows that same car again or a car the Player holds a seat in (Play again). A car still boarding is never held.
+ * `goneSince` is when the held car was first replaced on screen (ms).
+ */
+export function heldResult<S extends { car: { match: PublicKey } | null; loaded: { car: { stage: string } } | null; mine: boolean }>(
+  prev: S | null,
+  next: S,
+  goneSince: number | null,
+  nowMs: number,
+): { snap: S; goneSince: number | null } {
+  const finished = !!prev?.car && !!prev.loaded && prev.loaded.car.stage !== "boarding";
+  // A read of the same car counts only while core still has it: once the page closed it, its Railcar account names a Match that is gone.
+  const sameCar = !!prev?.car && !!next.car && !!next.loaded && next.car.match.equals(prev.car.match);
+  if (!finished || sameCar || next.mine) return { snap: next, goneSince: null };
+  const since = goneSince ?? nowMs;
+  return nowMs - since < RESULT_LINGER_SECS * 1000 ? { snap: prev!, goneSince: since } : { snap: next, goneSince: null };
 }

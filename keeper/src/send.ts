@@ -1,7 +1,7 @@
 import { AddressLookupTableAccount, ComputeBudgetProgram, PublicKey, TransactionMessage, VersionedTransaction, type Connection, type Keypair, type TransactionInstruction } from "@solana/web3.js";
 import { pollConfirm } from "./runtime.ts";
 import { completionEffects, completionInput, recoverCompletions, type CompletionStore } from "../../app/src/server/sponsor/completion.ts";
-import { MAX_ACCOUNTS, MAX_TX_BYTES, accountCount, compileTx, fits, wireSize } from "../../app/src/lib/chain/settle-plan.ts";
+import { MAX_ACCOUNTS, MAX_TX_BYTES, accountCount, compileTx, fits, wireSize } from "../../app/src/lib/chain/tx-fit.ts";
 import { keeperCompletionStore } from "./sponsor-completion.ts";
 
 export { MAX_ACCOUNTS, MAX_TX_BYTES, accountCount, fits, wireSize };

@@ -20,17 +20,15 @@ vi.mock("./chain", async (orig) => ({
 // readSnapshot touches none of the wallet, signing, sponsor or Entry code useRailcar imports; stubbing them keeps the import of
 // the hook cheap (importing the hook cost ~1.5 s inside the first test, which timed out on a loaded machine; the heaviest were the block-puzzle chain client, boarding and the Tell sounds).
 vi.mock("@/games/block-puzzle/chain", () => ({ accountOfSigner: () => null, keypairSigner: () => ({}) }));
-vi.mock("./boarding", () => ({ backerSeatedIn: () => false, boardingEntry: () => ({}) }));
+vi.mock("./boarding", () => ({ boardingEntry: () => ({}) }));
 vi.mock("./tells", () => ({ playTells: () => undefined }));
 vi.mock("@/lib/account", () => ({ useAccount: () => ({}) }));
 vi.mock("@/lib/chain/client", () => ({ getChain: () => ({}) }));
 vi.mock("@/lib/chain/entry", () => ({}));
-vi.mock("@/lib/chain/backing", () => ({ BackingError: class extends Error {}, backingProblem: () => null, fetchOffer: async () => null }));
-vi.mock("@/lib/chain/ticket", () => ({}));
 vi.mock("@/lib/chain/sponsor-client", () => ({}));
 vi.mock("@/lib/seat/seat-key", () => ({ seatKeys: {} }));
 vi.mock("@/lib/seat/signature-counter", () => ({ countingFor: () => ({}) }));
-vi.mock("@/lib/chain/settle-plan", () => ({ connReader: () => ({}), fits: () => true, simulatedUnits: async () => 0 }));
+vi.mock("@/lib/chain/tx-fit", () => ({ connReader: () => ({}), fits: () => true }));
 vi.mock("./flow", async (orig) => ({ ...(await orig<typeof import("./flow")>()), watchedRide: () => table }));
 
 /** The rollup requests one read of a page's snapshot makes. */
@@ -50,21 +48,21 @@ describe("readSnapshot rollup requests while a ride runs", () => {
 
   it("a Player's page asks the rollup once per read without a feed (before), and not at all with one", async () => {
     const a = rig();
-    await readSnapshot(a.read, a.tee, ME, mine, null);
+    await readSnapshot(a.read, a.tee, ME, mine);
     expect(a.calls()).toBe(1);
     const b = rig();
-    const s = await readSnapshot(b.read, b.tee, ME, mine, null, { fed: () => table });
+    const s = await readSnapshot(b.read, b.tee, ME, mine, { fed: () => table });
     expect(b.calls()).toBe(0);
     expect(s.rollup).toBe(table);
   });
 
   it("a watcher's page reads every Table only on a scan; between scans it follows the ride it found through the feed", async () => {
     const a = rig();
-    const first = await readSnapshot(a.read, a.tee, null, null, null, { scan: true, fed: () => table });
+    const first = await readSnapshot(a.read, a.tee, null, null, { scan: true, fed: () => table });
     expect(a.rollup.getMultipleAccountsInfo).toHaveBeenCalledTimes(1);
     expect(first.watching).toBe(true);
     const b = rig();
-    const next = await readSnapshot(b.read, b.tee, null, null, null, { scan: false, watching: { carNo: 9n, table: 0, match: riding.address }, fed: () => table });
+    const next = await readSnapshot(b.read, b.tee, null, null, { scan: false, watching: { carNo: 9n, table: 0, match: riding.address }, fed: () => table });
     expect(b.calls()).toBe(0);
     expect(next.watching).toBe(true);
     expect(next.rollup).toBe(table);

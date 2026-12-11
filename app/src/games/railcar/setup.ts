@@ -13,10 +13,11 @@ import { PublicKey, SystemProgram, TransactionInstruction, type AccountInfo } fr
 import { createHash } from "node:crypto";
 import { TESORO_CORE } from "../../lib/chain/basket";
 import { coreIx, coreIxName, idlIxBuilder } from "../../lib/chain/core-ix";
+import { configPda as coreConfigPda, gameRecordPda as coreGameRecordPda } from "../../lib/chain/core/pdas";
+import { rdU64, u64 } from "../../lib/chain/bytes";
 import coreIdl from "../../lib/chain/idl/tesoro_core.json";
-import { rdU64, u64 } from "../../lib/chain/native";
 import railcarIdl from "../../lib/chain/idl/railcar.json";
-import { ENTRY_GEMAS, RAILCAR_PROGRAM_ID, authorityPda, configPda, decodeConfig, railcarIx, sponsorPda, tablePda, vaultPda } from "./chain";
+import { RAILCAR_PROGRAM_ID, authorityPda, configPda, decodeConfig, railcarIx, sponsorPda, tablePda, vaultPda } from "./chain";
 
 const UPGRADEABLE_LOADER = new PublicKey("BPFLoaderUpgradeab1e11111111111111111111111");
 
@@ -32,7 +33,7 @@ const CONFIG_SPACE = 8 + 1 + 32 + 2 + 8 + 32;
 const SPONSOR_SPACE = 8 + 1;
 const FUEL_SPACE = 8 + 2;
 /** tesoro_core `GameRecord::SPACE`. */
-const GAME_RECORD_SPACE = 265;
+const GAME_RECORD_SPACE = 197;
 /** The delegation program's `p-conf` account with one approved validator. */
 const PROGRAM_CONFIG_SPACE = 8 + 4 + 32;
 /** What the delegation program keeps per delegated account: its record (96 B) and metadata (53 B + the seeds). */
@@ -50,10 +51,7 @@ const le = (n: number, len: number) => {
   b.writeUIntLE(n, 0, len);
   return b;
 };
-const corePda = (...seeds: Uint8Array[]) => PublicKey.findProgramAddressSync(seeds, TESORO_CORE)[0];
-export const gameRecordPda = () => corePda(Buffer.from("game"), RAILCAR_PROGRAM_ID.toBuffer());
-export const coreConfigPda = () => corePda(Buffer.from("config"));
-export const economyPda = () => corePda(Buffer.from("economy"));
+export const gameRecordPda = () => coreGameRecordPda(RAILCAR_PROGRAM_ID);
 export const programDataPda = (program = RAILCAR_PROGRAM_ID) => PublicKey.findProgramAddressSync([program.toBuffer()], UPGRADEABLE_LOADER)[0];
 export const fuelPda = (n: number) => PublicKey.findProgramAddressSync([Buffer.from("fuel"), Uint8Array.of(n)], RAILCAR_PROGRAM_ID)[0];
 /** The delegation program's per-program config (`approved_validators`). */
@@ -109,12 +107,8 @@ export function programDataView(data: Uint8Array): { slot: bigint; authority: Pu
   return { slot: rdU64(b, 4), authority: b[12] === 1 ? new PublicKey(b.subarray(13, 45)) : null };
 }
 
-export const registerGameIx = (payer: PublicKey, control: PublicKey, studioAccount: PublicKey, studioBps: number) =>
-  coreIx(
-    "register_game",
-    { payer, control, config: coreConfigPda(), game_program: RAILCAR_PROGRAM_ID, program_data: programDataPda(), studio_recipient: studioAccount, game_record: gameRecordPda() },
-    { settle_authority: authorityPda(), studio_bps: studioBps },
-  );
+export const registerGameIx = (payer: PublicKey, control: PublicKey) =>
+  coreIx("register_game", { payer, control, game_program: RAILCAR_PROGRAM_ID, program_data: programDataPda(), game_record: gameRecordPda() }, { settle_authority: authorityPda() });
 
 export const listGameIx = (admin: PublicKey, listedUntil: number, hash: Uint8Array) =>
   coreIx("list_game", { admin, config: coreConfigPda(), game_record: gameRecordPda(), game_program: RAILCAR_PROGRAM_ID, program_data: programDataPda() }, { listed_until: BigInt(listedUntil), approved_hash: Array.from(hash) });
@@ -149,12 +143,9 @@ export function initVaultIx(caller: PublicKey, index: number): TransactionInstru
 export type Held = "missing" | "program" | "delegated";
 
 export interface SetupFacts {
-  coreConfig: { admin: PublicKey; entries: bigint[] } | null;
-  /** tesoro_core's `EconomyConfig.tesoro_studio`: the Account that takes the Studio Fee of Tesoro's own Games. */
-  tesoroStudio: PublicKey | null;
-  studioAccountExists: boolean;
+  coreConfig: { admin: PublicKey } | null;
   program: { slot: bigint; authority: PublicKey | null; hash: Buffer } | null;
-  game: { settleAuthority: PublicKey; studioBps: number; studioRecipient: PublicKey; listedUntil: number; approvedSlot: bigint; approvedHash: Buffer } | null;
+  game: { settleAuthority: PublicKey; listedUntil: number; approvedSlot: bigint; approvedHash: Buffer } | null;
   approvedValidators: PublicKey[] | null;
   config: { operator: PublicKey; tables: number; nextCar: bigint } | null;
   sponsor: Held;
@@ -174,9 +165,6 @@ export interface SetupInput {
   /** Railcar's operator: creates and delegates the Sponsor, Fuel and Tables, refills the Sponsor. */
   operator: PublicKey;
   validator: PublicKey;
-  /** The Studio's core Account (not its wallet). */
-  studioAccount: PublicKey;
-  studioBps: number;
   tables: number;
   sponsorLamports: bigint;
   fuelLamports: bigint;
@@ -191,27 +179,21 @@ const coreCoder = new BorshAccountsCoder(coreIdl as unknown as Idl);
 const num = (v: { toString(): string }) => BigInt(v.toString());
 
 /** Reads everything the plan decides on: base in one call, the Tables' Vault flag from the rollup when `rollup` is given. */
-export async function readSetupFacts(base: AccountReader, rollup: AccountReader | null, input: Pick<SetupInput, "tables" | "fuel" | "studioAccount">): Promise<SetupFacts> {
+export async function readSetupFacts(base: AccountReader, rollup: AccountReader | null, input: Pick<SetupInput, "tables" | "fuel">): Promise<SetupFacts> {
   const tables = Array.from({ length: input.tables }, (_, i) => tablePda(i));
-  const keys = [coreConfigPda(), economyPda(), input.studioAccount, programDataPda(), gameRecordPda(), programConfigPda(), configPda(), sponsorPda(), fuelPda(input.fuel), ...tables];
-  const [coreConfig, economy, studio, programData, game, pconf, config, sponsor, fuel, ...tableInfos] = await base.getMultipleAccountsInfo(keys);
+  const keys = [coreConfigPda(), programDataPda(), gameRecordPda(), programConfigPda(), configPda(), sponsorPda(), fuelPda(input.fuel), ...tables];
+  const [coreConfig, programData, game, pconf, config, sponsor, fuel, ...tableInfos] = await base.getMultipleAccountsInfo(keys);
   const held = (i: AccountInfo<Buffer> | null): Held => (!i ? "missing" : i.owner.equals(DELEGATION_PROGRAM_ID) ? "delegated" : "program");
   const onRollup = rollup ? await rollup.getMultipleAccountsInfo(tables) : null;
-  const cc = coreConfig ? (coreCoder.decode("Config", coreConfig.data) as { admin: PublicKey; entry_sizes: { toString(): string }[] }) : null;
-  const eco = economy ? (coreCoder.decode("EconomyConfig", economy.data) as { tesoro_studio: PublicKey }) : null;
-  const rec = game
-    ? (coreCoder.decode("GameRecord", game.data) as { settle_authority: PublicKey; studio_bps: number; studio_recipient: PublicKey; listed_until: { toString(): string }; approved_slot: { toString(): string }; approved_hash: number[] })
-    : null;
+  const cc = coreConfig ? (coreCoder.decode("Config", coreConfig.data) as { admin: PublicKey }) : null;
+  const rec = game ? (coreCoder.decode("GameRecord", game.data) as { settle_authority: PublicKey; listed_until: { toString(): string }; approved_slot: { toString(): string }; approved_hash: number[] }) : null;
   const pd = programData ? programDataView(programData.data) : null;
   const rc = config ? decodeConfig(config.data) : null;
-  const entries = cc ? cc.entry_sizes.map(num).filter((e) => e !== 0n) : [];
   return {
-    coreConfig: cc ? { admin: cc.admin, entries: entries.length ? entries : [100n, 500n, 1_000n] } : null,
-    tesoroStudio: eco && !eco.tesoro_studio.equals(PublicKey.default) ? eco.tesoro_studio : null,
-    studioAccountExists: !!studio && studio.owner.equals(TESORO_CORE),
+    coreConfig: cc ? { admin: cc.admin } : null,
     program: pd && programData ? { ...pd, hash: codeHash(programData.data) } : null,
     game: rec
-      ? { settleAuthority: rec.settle_authority, studioBps: rec.studio_bps, studioRecipient: rec.studio_recipient, listedUntil: Number(num(rec.listed_until)), approvedSlot: num(rec.approved_slot), approvedHash: Buffer.from(rec.approved_hash) }
+      ? { settleAuthority: rec.settle_authority, listedUntil: Number(num(rec.listed_until)), approvedSlot: num(rec.approved_slot), approvedHash: Buffer.from(rec.approved_hash) }
       : null,
     approvedValidators: pconf ? approvedValidators(pconf.data) : null,
     config: rc ? { operator: rc.operator, tables: rc.tables, nextCar: rc.nextCar } : null,
@@ -251,13 +233,9 @@ export interface SetupStep {
 export function setupProblems(input: SetupInput, facts: SetupFacts): string[] {
   const out: string[] = [];
   if (!facts.coreConfig) out.push("tesoro_core has no Config on this cluster");
-  else {
-    if (!facts.coreConfig.admin.equals(input.admin)) out.push(`tesoro_core's admin is ${facts.coreConfig.admin.toBase58()}, not ${input.admin.toBase58()}`);
-    if (!facts.coreConfig.entries.includes(BigInt(ENTRY_GEMAS))) out.push(`tesoro_core's entry sizes (${facts.coreConfig.entries.join(", ")}) leave out Railcar's ${ENTRY_GEMAS}`);
-  }
+  else if (!facts.coreConfig.admin.equals(input.admin)) out.push(`tesoro_core's admin is ${facts.coreConfig.admin.toBase58()}, not ${input.admin.toBase58()}`);
   if (!facts.program) out.push(`Railcar ${RAILCAR_PROGRAM_ID.toBase58()} is not deployed here`);
   else if (!facts.program.authority?.equals(input.upgradeAuthority)) out.push(`Railcar's upgrade authority is ${facts.program.authority?.toBase58() ?? "none"}, not ${input.upgradeAuthority.toBase58()}`);
-  if (!facts.studioAccountExists) out.push(`the Studio Account ${input.studioAccount.toBase58()} does not exist`);
   if (!Number.isInteger(input.tables) || input.tables < MIN_TABLES || input.tables > MAX_TABLES) out.push(`--tables must be ${MIN_TABLES} to ${MAX_TABLES}`);
   if (input.operator.equals(PublicKey.default)) out.push("the operator may not be the default key");
   return out;
@@ -267,7 +245,7 @@ export function setupProblems(input: SetupInput, facts: SetupFacts): string[] {
  * The release check after a Railcar upgrade (`railcar-setup.ts --check`): every step is on chain as asked, or the ids still to
  * send or blocked. A listing names the deployed build by slot and hash, so after every upgrade `list-game` is left until the
  * admin re-lists it; two upgrades (2026-11-11, 2026-11-24) shipped without it and Railcar earned no Points for 13 days. A
- * GameRecord with other terms than asked (settle authority, Studio Fee, recipient) is left too: `propose_game_change` fixes it.
+ * GameRecord with another settle authority than asked is left too: `propose_game_change` fixes it.
  */
 export function setupCheck(steps: SetupStep[]): { ok: boolean; left: string[] } {
   const left = steps.filter((s) => s.status !== "done").map((s) => s.id);
@@ -284,19 +262,19 @@ export function railcarSetupPlan(input: SetupInput, facts: SetupFacts): SetupSte
 
   // 1. The Game in tesoro_core.
   const g = facts.game;
-  const registeredAsAsked = !!g && g.settleAuthority.equals(authorityPda()) && g.studioBps === input.studioBps && g.studioRecipient.equals(input.studioAccount);
+  const registeredAsAsked = !!g && g.settleAuthority.equals(authorityPda());
   add({
     id: "register-game",
-    title: `tesoro_core register_game: Railcar, settle authority ${short(authorityPda())}, Studio Fee ${input.studioBps} bps to ${short(input.studioAccount)}`,
-    why: "core settles a Railcar car only for the Game it knows, signed by Railcar's authority PDA; the Studio Fee goes to Tesoro's Studio Account like the other four Games",
+    title: `tesoro_core register_game: Railcar, settle authority ${short(authorityPda())}`,
+    why: "core settles a Railcar car only for the Game it knows, signed by Railcar's authority PDA",
     signer: "upgrade authority",
     layer: "base",
-    ixs: [registerGameIx(input.upgradeAuthority, input.upgradeAuthority, input.studioAccount, input.studioBps)],
+    ixs: [registerGameIx(input.upgradeAuthority, input.upgradeAuthority)],
     status: g ? (registeredAsAsked ? "done" : "blocked") : "to do",
     note: g
       ? registeredAsAsked
         ? "registered"
-        : `registered with other terms (settle ${short(g.settleAuthority)}, ${g.studioBps} bps to ${short(g.studioRecipient)}): change them with propose_game_change (7 days)`
+        : `registered with another settle authority (${short(g.settleAuthority)}): change it with propose_game_change`
       : "no GameRecord",
     after: [],
     creates: [GAME_RECORD_SPACE],
@@ -307,7 +285,7 @@ export function railcarSetupPlan(input: SetupInput, facts: SetupFacts): SetupSte
   add({
     id: "list-game",
     title: `tesoro_core list_game: the build deployed now (hash ${hash.toString("hex").slice(0, 16)}…) until ${new Date(until * 1000).toISOString().slice(0, 10)}`,
-    why: "an unlisted Game's cars earn no Points, get no sponsored SOL and cannot be Backed; 365 days as the other four Games",
+    why: "an unlisted Game's cars cannot open, board or settle (core checks the listing at every join); 365 days as the other Games",
     signer: "admin",
     layer: "base",
     // list_game hashes the whole deployed program (about 1.1M CU for a 900 KB build).
@@ -339,7 +317,7 @@ export function railcarSetupPlan(input: SetupInput, facts: SetupFacts): SetupSte
   add({
     id: "set-config",
     title: `railcar set_config: operator ${short(operator)}, ${input.tables} Tables`,
-    why: "names who runs the Tables and how many there are (a car rides on Table car_no % tables). Entry 100, 5-100 seats, the 30 s countdown, the rising Bomb odds and the 60/25/15 split are program constants, and VRF and the TEE validator are pinned in the program",
+    why: "names who runs the Tables and how many there are (a car rides on Table car_no % tables). The 1-Gema entry, 5-100 seats, the 30 s countdown and the rising Bomb odds are program constants (the TXP split is core's), and VRF and the TEE validator are pinned in the program",
     signer: "upgrade authority",
     layer: "base",
     ixs: [setConfigIx(input.upgradeAuthority, operator, input.tables)],

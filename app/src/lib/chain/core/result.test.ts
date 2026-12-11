@@ -14,7 +14,7 @@ describe("matchResult", () => {
   });
 
   it("a draw gives both entries back", () => {
-    expect(matchResult({ kind: { Draw: {} }, private: false, entry: 10, seat: 0 })).toEqual({ status: "settled", winner: null, delta: 0, txp: 0 });
+    expect(matchResult({ kind: { Draw: {} }, private: false, entry: 10, seat: 0 })).toEqual({ status: "settled", winner: "draw", delta: 0, txp: 0 });
   });
 
   it("every outcome with no winner is a refund", () => {

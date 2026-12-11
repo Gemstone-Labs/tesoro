@@ -7,6 +7,7 @@ import coreIdl from "../../lib/chain/idl/tesoro_core.json";
 import duelIdl from "../../lib/chain/idl/trading_duel.json";
 import { ASSETS, TRADING_DUEL_PROGRAM_ID, TradingDuelChain, assignmentPda, bookPda, keypairSigner, magicFeeVaultPda, sponsorPda, tablePda, type Assignment } from "./chain";
 import { NO_PICK } from "./grid";
+import { world } from "../../lib/chain/core/match-fixture";
 
 /** The instructions the client would send, captured instead of sent. */
 function capture() {
@@ -16,11 +17,10 @@ function capture() {
     sent.push({ step, ix: ixs[ixs.length - 1] });
     return "sig";
   };
-  const hack = chain as unknown as { sendTee: typeof grab; sendBase: typeof grab; readTesoroMatch: () => Promise<unknown> };
+  const hack = chain as unknown as { sendTee: typeof grab; sendBase: typeof grab; base: unknown };
   hack.sendTee = grab;
   hack.sendBase = grab;
-  hack.readTesoroMatch = async () => ({ inner: { stage: { active: {} } } });
-  return { chain, sent, player: keypairSigner(Keypair.generate()) };
+  return { chain, sent, player: keypairSigner(Keypair.generate()), settle: async (open: boolean) => { hack.base = open ? (await world(false, ID)).base : { getMultipleAccountsInfo: async (keys: unknown[]) => keys.map(() => null) }; } };
 }
 
 const keys = (ix: TransactionInstruction) => ix.keys.map((k) => k.pubkey.toBase58());
@@ -150,11 +150,12 @@ describe("rollup instructions", () => {
 
 describe("base layer instructions", () => {
   it("finalize names the Assignment and the table, and sends nothing for a Match that is already settled", async () => {
-    const { chain, sent, player } = capture();
+    const { chain, sent, player, settle } = capture();
+    await settle(true);
     await chain.finalize(player, assignment);
     const k = keys(sent[0].ix);
     expect(k.slice(0, 4)).toEqual([player.publicKey, assignment.address, table, ID].map((x) => x.toBase58()));
-    (chain as unknown as { readTesoroMatch: () => Promise<unknown> }).readTesoroMatch = async () => ({ inner: { stage: { closed: {} } } });
+    await settle(false);
     expect(await chain.finalize(player, assignment)).toBe("");
     expect(sent).toHaveLength(1);
   });

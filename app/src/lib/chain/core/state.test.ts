@@ -2,6 +2,7 @@ import { BN, BorshAccountsCoder, type Idl } from "@coral-xyz/anchor";
 import { Keypair } from "@solana/web3.js";
 import { describe, expect, it } from "vitest";
 import coreIdl from "../idl/tesoro_core.json";
+import { encodeWith } from "./idl-fixture";
 import { decodeAccount, decodeConfig, decodeMatch, decodeTournament, txpOf } from "./state";
 
 const coder = new BorshAccountsCoder(coreIdl as unknown as Idl);
@@ -52,7 +53,7 @@ describe("core account decoders", () => {
   });
 
   it("read a Tournament's window", async () => {
-    const data = await coder.encode("Tournament", {
+    const data = await encodeWith("Tournament", {
       bump: 1,
       rules_version: 2,
       n: new BN(7),

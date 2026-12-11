@@ -65,7 +65,8 @@ export interface ChainMatch {
    */
   settled?: { fee: number; delta: number; txp: number | null } | null;
   /** The winning seat of a finished Match (null for a draw, a refund or while unsettled). */
-  winner: "opener" | "joiner" | null;
+  /** Who won; "draw" when nobody did (Games with no session say a draw only here). Null until there is a result, or for a refund. */
+  winner: "opener" | "joiner" | "draw" | null;
   /** Block Burst: the result and Seed of a finished Match, read from the table's result ring while it still holds them (null otherwise, and for refunds). */
   session: BurstSession | null;
 }
@@ -380,7 +381,7 @@ export function chainMatchFromPage(p: MatchPage, me: PublicKey | null): ChainMat
     backing: backedSeat !== null && backedSide ? { seat: backedSeat, player: backedSide.player, funder: backedSide.funder, shareBps: backedSide.shareBps } : null,
     fees: { platformBps: 0, studioBps: 0, leaderboardBps: 0 },
     settled: settledOf(p, mine, seat),
-    winner: p.winnerSide === 0 ? "opener" : p.winnerSide === 1 ? "joiner" : null,
+    winner: p.winnerSide === 0 ? "opener" : p.winnerSide === 1 ? "joiner" : draw ? "draw" : null,
     session: scores
       ? { settled: settled || draw, result: p.winnerSide === 0 ? "opener" : p.winnerSide === 1 ? "joiner" : "draw", scores, seed: 0n }
       : null,

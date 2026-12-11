@@ -28,10 +28,13 @@ import { GAME_IDS, gameOfProgram } from "@/lib/chain/games";
 import { HIDDEN_GAMES } from "@/lib/games";
 import type { GameId } from "@/lib/mock/types";
 import { DemoHttpError } from "../request-auth";
-import { matchNamesSeatKey, matchSides } from "../seat-keys";
+import { carNamesSeatKey, isManySeat, matchNamesSeatKey, matchSides } from "../seat-keys";
 import { TxTooLarge, checkedV0 } from "@/lib/chain/tx-size";
 import { admissionFits, admit, checkOnboarding, exitFits, exitsBlocked, rentExitFits, onboardingAlertDue, onboardUserOf, recordCycle, recordFailure, takeOnboarding, type Balance, type Limits } from "./policy";
-import { CORE_ID, PRIORITY_MICROLAMPORTS, RECEIPT_RENT, SETTLEMENT_RECEIPT_BYTES, TOKEN_ACCOUNT_RENT, RuleError, SIGNATURE_LAMPORTS, planTransaction, type Ix, type Plan } from "./rules";
+import { CORE_ID, PRIORITY_MICROLAMPORTS, RECEIPT_RENT, SETTLEMENT_RECEIPT_BYTES, TOKEN_ACCOUNT_RENT, RuleError, SIGNATURE_LAMPORTS, coreName, planTransaction, type Ix, type Plan } from "./rules";
+import { decodeSeatMark, joinPage, seatMarkPda } from "@/lib/chain/many-seat";
+import { loadCar } from "@/lib/chain/many-seat-plan";
+import type { Reader } from "@/lib/chain/tx-fit";
 import type { UsageStore } from "./store";
 import { ChainTransactionFailed } from "./chain-send";
 import { completionEffects, completionInput, holdSeeds, recoverCompletions, type CompletionChain, type HoldSeed } from "./completion";
@@ -53,10 +56,29 @@ export const BUILD_TTL_MS = 75_000;
  */
 export type BuildAuth = { kind: "wallet" } | { kind: "token" } | { kind: "seat"; signer: PublicKey; match: PublicKey };
 
-/** What a token-only request may build: the entry. */
-const ENTRY_NAMES = new Set(["open_match", "join_match"]);
+/** What a token-only request may build: the entry (and, around a Railcar join, the car's own open and departure check). */
+/** The steps that only move a seat's own refund or rent: a seat key keeps vouching for them after its seat was refunded. */
+const SEAT_CLEANUP_NAMES = new Set(["refund_many_seat_page", "close_seat_mark", "close_seat_page", "close_many_seat_match"]);
+const JOIN_CAR_AT = (coreIdl.instructions.find((i) => i.name === "join_many_seat_match")!.accounts as { name: string }[]).findIndex((a) => a.name === "match_state");
+const ENTRY_NAMES = new Set(["open_match", "join_match", "join_many_seat_match", "open_car", "check_departure"]);
 /** What a seat key may ask the sponsor for (by instruction name): a Game's finish steps and the Match's own finish, never a move of value. */
-export const SEAT_STEP_NAMES: ReadonlySet<string> = new Set(["finalize", "refund_untabled", "close_assignment", "close_match", "refund_match", "open_tournament"]);
+export const SEAT_STEP_NAMES: ReadonlySet<string> = new Set([
+  "finalize",
+  "refund_untabled",
+  "close_assignment",
+  "close_match",
+  "refund_match",
+  "open_tournament",
+  // a many-seat car (Railcar): the step-off of the seat, the departure check, the ride's reveal and the refund and close steps
+  "step_off_many_seat_match",
+  "check_departure",
+  "reveal_ride",
+  "refund_many_seat_match",
+  "refund_many_seat_page",
+  "close_seat_mark",
+  "close_seat_page",
+  "close_many_seat_match",
+]);
 const JOIN_SEAT_AT = (coreIdl as unknown as { instructions: { name: string; accounts: { name: string }[] }[] }).instructions.find((i) => i.name === "join_match")!.accounts.findIndex((a) => a.name === "seat_signer");
 
 /** Compute budget `assign_match` adds to a join (measured 28k to 36k CU). */
@@ -245,6 +267,18 @@ const isPartyOf = (data: Uint8Array, player: PublicKey): boolean => {
   return !!m && [m.a, m.b].some((p) => p && p.player.equals(accountPda(player)));
 };
 
+/** Whether the Player is in the car: their seat mark names this car and their Account. */
+async function isRiderOf(read: (k: PublicKey) => Promise<{ owner: PublicKey; data: Uint8Array } | null>, car: PublicKey, player: PublicKey): Promise<boolean> {
+  const info = await read(seatMarkPda(car, accountPda(player)));
+  if (!info || !info.owner.equals(CORE_ID)) return false;
+  try {
+    const mark = decodeSeatMark(info.data);
+    return mark.matchKey.equals(car) && mark.account.equals(accountPda(player));
+  } catch {
+    return false;
+  }
+}
+
 /** The token account grants are once per wallet and mint, ever: closing and reopening the account must not drain the relayer. */
 const ATA_GRANT_WINDOW_MS = 100 * 365 * DAY;
 const ataGrantKey = (player: PublicKey, mint: PublicKey) => `exit-ata:${player.toBase58()}:${mint.toBase58()}`;
@@ -310,7 +344,7 @@ export class Sponsor {
 
   /** An obligation (a Match) must exist before it is continued or exited; an admission creates its own, a join needs the one it enters. */
   private async requireObligations(plan: Plan) {
-    const joins = plan.names.includes("join_match");
+    const joins = plan.names.includes("join_match") || plan.names.includes("join_many_seat_match");
     const mustExist = plan.class === "admission" ? (joins ? plan.obligations.slice(0, 1) : []) : plan.obligations;
     for (const key of mustExist) {
       const a = await this.d.chain.account(key);
@@ -345,7 +379,8 @@ export class Sponsor {
   private async admitGameStep(plan: Plan, player: PublicKey, now: number): Promise<() => Promise<void>> {
     const match = plan.obligations[0];
     const a = await this.d.chain.account(match);
-    if (!a || !a.owner.equals(CORE_ID) || !isPartyOf(a.data, player)) throw new DemoHttpError(403, "not-your-match", "Free transactions are for the Players of a Match.");
+    const party = !!a && a.owner.equals(CORE_ID) && (isManySeat(a) ? await isRiderOf((k) => this.d.chain.account(k), match, player) : isPartyOf(a.data, player));
+    if (!party) throw new DemoHttpError(403, "not-your-match", "Free transactions are for the Players of a Match.");
     const perMatch = `gstep:${match.toBase58()}:${plan.names[plan.names.length - 1]}`;
     if (!(await this.d.store.take(perMatch, 1, this.d.limits.gameStepsPerMatch, 10 * 60_000, now))) throw new DemoHttpError(429, "match-limit", "That step was already sent for this Match.");
     const rent = plan.spend.refundable > 0n;
@@ -488,18 +523,50 @@ export class Sponsor {
     return { ataGrant, rent };
   }
 
+  /**
+   * The relayer pays the rent of a new seat page, so a join of a many-seat car may name only the page the app would: the
+   * lowest page with a free seat, or the next new page when every page is full. A join of another page would let one Player
+   * make the relayer pay for empty pages (join, step off, join again on the next page).
+   */
+  private async requireJoinPage(ixs: Ix[]) {
+    for (const ix of ixs) {
+      if (coreName(ix) !== "join_many_seat_match") continue;
+      const car = ix.keys[JOIN_CAR_AT].pubkey;
+      const read: Reader = {
+        many: async (keys) =>
+          Promise.all(
+            keys.map(async (k) => {
+              const a = await this.d.chain.account(k);
+              return a ? { data: Buffer.from(a.data), owner: a.owner, lamports: 0, executable: false, rentEpoch: 0 } : null;
+            }),
+          ),
+      };
+      const loaded = await loadCar(read, car).catch(() => null);
+      const page = ix.data[8];
+      const expected = loaded ? joinPage(loaded.car, loaded.pages) : 0;
+      if (page !== expected) throw new DemoHttpError(409, "bad-page", "The car's seats moved. Try boarding again.");
+    }
+  }
+
   /** Refuses what the way the request was vouched for does not allow (see `BuildAuth`). */
   private async checkAuth(auth: BuildAuth, plan: Plan, ixs: Ix[], player: PublicKey) {
     if (auth.kind === "token") {
       if (plan.kind !== "core" || plan.onboarding || plan.playerSigns || !plan.names.every((n) => ENTRY_NAMES.has(n))) {
         throw new DemoHttpError(403, "wallet-only", "This needs your wallet.");
       }
+      // Railcar's departure check is an entry step only inside a boarding transaction.
+      if (plan.names.includes("check_departure") && !plan.names.includes("join_many_seat_match")) throw new DemoHttpError(403, "wallet-only", "This needs your wallet.");
     } else if (auth.kind === "seat") {
       if (!plan.names.every((n) => SEAT_STEP_NAMES.has(n))) throw new DemoHttpError(403, "wallet-only", "This needs your wallet.");
       if (!ixs.some((i) => i.keys.some((k) => k.pubkey.equals(auth.match)))) throw new DemoHttpError(400, "bad-request", "The request names another Match than the transaction.");
       const match = await this.d.chain.account(auth.match);
+      // A many-seat car names each seat's key in the seat (read through the Player's seat mark); a head-to-head Match on its sides.
       // A cancel is the opener's, and only while the Match is Open; the seat key of the other side cannot send it.
-      if (!matchNamesSeatKey(match, accountPda(player), auth.signer, plan.names.includes("refund_match"))) throw new DemoHttpError(403, "not-your-seat-key", "That key is not this Player's key for the Match.");
+      const named =
+        match && isManySeat(match)
+          ? await carNamesSeatKey((k) => this.d.chain.account(k), auth.match, accountPda(player), auth.signer, plan.names.every((n) => SEAT_CLEANUP_NAMES.has(n)))
+          : matchNamesSeatKey(match, accountPda(player), auth.signer, plan.names.includes("refund_match"));
+      if (!named) throw new DemoHttpError(403, "not-your-seat-key", "That key is not this Player's key for the Match.");
     }
   }
 
@@ -542,6 +609,7 @@ export class Sponsor {
     if (plan.kind === "game" && plan.spend.refundable > 0n) plan.spend.refundable += (await this.receiptRent()) - RECEIPT_RENT;
     const facts = await this.requireChainFacts(plan, player);
     if (facts.rent > 0n) plan.spend.sunk += facts.rent - TOKEN_ACCOUNT_RENT;
+    await this.requireJoinPage(ixs);
     await this.requireParty(plan, player);
     if (facts.ataGrant && (await this.d.store.used(facts.ataGrant, ATA_GRANT_WINDOW_MS, now)) >= 1) throw new DemoHttpError(409, "setup-already-funded", "This token account was already funded. Restore it using the SOL returned when it was closed.");
     // Every admission is the Player's own: their wallet signs it, and with it the seat key an entry names.

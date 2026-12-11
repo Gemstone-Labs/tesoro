@@ -7,7 +7,7 @@ import { chainMatchFromPage, outcomeOfKind, toChainMatch, type ChainMatch, type 
 import type { MatchPage } from "@/server/history/reads";
 import { BLOCK_PUZZLE_PROGRAM_ID } from "@/games/block-puzzle/chain";
 import { SpectateView } from "./MatchSpectate";
-import { keepsReading, laterRead, readSpectated, spectateHeadline, spectatePrize, spectateState, stateOf, winSeatOf, type Spectated } from "./spectate-state";
+import { keepsReading, laterRead, readSpectated, spectateHeadline, spectateLine, spectatePrize, spectateState, stateOf, winSeatOf, type Spectated } from "./spectate-state";
 
 /**
  * A $5 public Block Burst Match on the paid-entry core, seen by someone who is in neither seat: Ana opened it, Ben joined at
@@ -247,5 +247,13 @@ describe("a spectator who keeps the page open", () => {
     const at = (m: ChainMatch, tabled = true): Spectated => ({ m, tabled, at: 0 });
     expect([undefined, at(open, false), at(waiting, false), at(waiting), at(lagging)].map(keepsReading)).toEqual([true, true, true, true, true]);
     expect([null, at(refunded), at(won)].map(keepsReading)).toEqual([false, false, false]);
+  });
+});
+
+describe("a draw as a spectator reads it while it settles", () => {
+  it("says both entries are on their way back, not that a result is being recorded", () => {
+    const sides = [{ player: "a", funder: "a", shareBps: 0 }, { player: "b", funder: "b", shareBps: 0 }] as ChainMatch["sides"];
+    expect(spectateLine({ deadline: 0, sides, winner: "draw" }, "settling", 0, "")).toContain("both entries are on their way back");
+    expect(spectateLine({ deadline: 0, sides, winner: "opener" }, "settling", 0, "")).toContain("is being recorded");
   });
 });

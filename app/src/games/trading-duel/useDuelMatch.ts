@@ -277,7 +277,7 @@ export function useDuelMatch(id: string | null, signer: ChainSigner | null, onSe
     }
     if (!d) {
       // The table has been wiped for its next Match: the result lives in the committed ring.
-      setStage("closing", "Paying out the Pot");
+      setStage("closing", "Saving the result");
       return settle(a, seat, null);
     }
     applyDuel(d);

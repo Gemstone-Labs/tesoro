@@ -41,6 +41,8 @@ import {
 } from "@magicblock-labs/ephemeral-rollups-sdk";
 import nacl from "tweetnacl";
 import { gameAccounts } from "../../lib/chain/game-record";
+import { closingAccounts } from "../../lib/chain/core/closing";
+import { accountPda as coreAccountPda, configPda as coreConfigPda } from "../../lib/chain/core/pdas";
 import { MAGICBLOCK } from "../../lib/cluster-settings";
 import { baseRpc } from "../../lib/chain/rpc-config";
 import { beginSettled, receiptMetas } from "../../lib/chain/table-clean";
@@ -99,8 +101,9 @@ export function keypairSigner(kp: Keypair): PlayerSigner {
 }
 
 const tesoroPda = (seeds: Buffer[]) => PublicKey.findProgramAddressSync(seeds, TESORO_CORE_PROGRAM_ID)[0];
-export const tesoroAccountPda = (authority: PublicKey) => tesoroPda([Buffer.from("account"), authority.toBuffer()]);
-export const tesoroConfigPda = () => tesoroPda([Buffer.from("config")]);
+/** A Player's core Account and core's Config: core's own v2 addresses, never derived here. */
+export const tesoroAccountPda = coreAccountPda;
+export const tesoroConfigPda = coreConfigPda;
 export { settledPda };
 export const eventAuthorityPda = () => tesoroPda([Buffer.from("__event_authority")]);
 
@@ -467,10 +470,6 @@ export class HoldemChain {
     return info ? this.tesoro.coder.accounts.decode("matchState", info.data) : null;
   }
 
-  /** A tesoro_core Match that can still be settled (Active); false once settled, refunded or gone. */
-  private isLive(tesoroMatch: any | null): boolean {
-    return !!tesoroMatch && "active" in tesoroMatch.inner.stage;
-  }
 
   /** The table in the rollup, through a Player's (or the keeper's) token; the table itself is public. */
   async readTable(viewer: PlayerSigner, a: TableRef): Promise<Table | null> {
@@ -533,15 +532,20 @@ export class HoldemChain {
         authority: authorityPda(),
         assignment: assignmentPda(match),
         tesoroProgram: TESORO_CORE_PROGRAM_ID,
-      } as any)
+      })
       .instruction();
     return this.sendBase("assign_match", [ComputeBudgetProgram.setComputeUnitLimit({ units: 300_000 }), ix], [operator]);
   }
 
-  /** The finalize instruction with `caller` paying the receipt's rent (the relayer, or the Player's wallet); null when the Match is already settled. */
-  async finalizeIx(caller: PublicKey, a: Assignment): Promise<TransactionInstruction | null> {
-    if (!this.isLive(await this.readTesoroMatch(a.tesoroMatch))) return null;
-    return this.program.methods
+  /**
+   * The finalize transaction's instructions with `caller` paying the receipt's rent (the relayer, or the Player's wallet): any
+   * `open_tournament` a public settle needs first, then `finalize` carrying the accounts tesoro_core settles or refunds with.
+   * Null when the Match is already settled.
+   */
+  async finalizeIx(caller: PublicKey, a: Assignment): Promise<TransactionInstruction[] | null> {
+    const closing = await closingAccounts(this.base, a.tesoroMatch, caller);
+    if (!closing || closing.match.stage !== "active") return null;
+    const ix = await this.program.methods
       .finalize()
       .accountsPartial({
         caller,
@@ -554,8 +558,10 @@ export class HoldemChain {
         receipt: settledPda(a.tesoroMatch),
         eventAuthority: eventAuthorityPda(),
         tesoroProgram: TESORO_CORE_PROGRAM_ID,
-      } as any)
+      })
+      .remainingAccounts(closing.remaining)
       .instruction();
+    return [...closing.prefix, ix];
   }
 
   /**
@@ -564,13 +570,14 @@ export class HoldemChain {
    * already settled. Fails with `NoResult` / `MatchNotOver` until the commit has landed.
    */
   async finalize(payer: PlayerSigner, a: Assignment): Promise<string> {
-    const ix = await this.finalizeIx(payer.publicKey, a);
-    if (!ix) return "";
-    return this.sendBase("finalize", [ComputeBudgetProgram.setComputeUnitLimit({ units: 400_000 }), ix], [payer]);
+    const ixs = await this.finalizeIx(payer.publicKey, a);
+    if (!ixs) return "";
+    return this.sendBase("finalize", [ComputeBudgetProgram.setComputeUnitLimit({ units: 400_000 }), ...ixs], [payer]);
   }
 
   /** The refund_untabled instruction with `caller` paying the receipt's rent (the relayer, or the Player's wallet). */
   async refundUntabledIx(caller: PublicKey, tesoroMatch: PublicKey): Promise<TransactionInstruction> {
+    const closing = await closingAccounts(this.base, tesoroMatch, caller, undefined, { refund: true });
     return await this.program.methods
       .refundUntabled()
       .accountsPartial({
@@ -582,7 +589,8 @@ export class HoldemChain {
         receipt: settledPda(tesoroMatch),
         eventAuthority: eventAuthorityPda(),
         tesoroProgram: TESORO_CORE_PROGRAM_ID,
-      } as any)
+      })
+      .remainingAccounts(closing?.remaining ?? [])
       .instruction();
   }
 

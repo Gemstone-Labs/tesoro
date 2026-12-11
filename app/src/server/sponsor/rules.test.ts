@@ -27,7 +27,23 @@ describe("the table matches the program", () => {
     }
   });
   it("the sponsored set is exactly what a Player's transaction needs, and nothing the core dropped", () => {
-    expect(Object.keys(ROWS).sort()).toEqual(["buy_gemas", "cash_out", "close_match", "create_account", "join_match", "open_match", "open_tournament", "refund_match"]);
+    expect(Object.keys(ROWS).sort()).toEqual([
+      "buy_gemas",
+      "cash_out",
+      "close_many_seat_match",
+      "close_match",
+      "close_seat_mark",
+      "close_seat_page",
+      "create_account",
+      "join_many_seat_match",
+      "join_match",
+      "open_match",
+      "open_tournament",
+      "refund_many_seat_match",
+      "refund_many_seat_page",
+      "refund_match",
+      "step_off_many_seat_match",
+    ]);
   });
   it("sponsoring never covers admin, treasury or Game-owned instructions", () => {
     for (const n of ["set_sponsor", "init_sponsor", "sweep_surplus", "set_admin", "register_game", "list_game", "update_config", "settle_match", "extend_match_deadline", "initialize_config"]) expect(ROWS[n], n).toBeUndefined();
@@ -424,7 +440,7 @@ describe("refused", () => {
   });
   it("the instructions the old economy had are not instructions of the core any more", () => {
     const names = (coreIdl as unknown as { instructions: { name: string }[] }).instructions.map((i) => i.name);
-    for (const gone of ["open_ticket", "stage_entry", "match_chunk", "redeem", "unlock", "create_offer", "grow_store_sponsored", "join_many_seat_match", "request_instant_redeem"]) expect(names).not.toContain(gone);
+    for (const gone of ["open_ticket", "stage_entry", "match_chunk", "redeem", "unlock", "create_offer", "grow_store_sponsored", "request_instant_redeem"]) expect(names).not.toContain(gone);
   });
   it("empty and oversized transactions", () => {
     refused([], "bad-shape");

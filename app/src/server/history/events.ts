@@ -106,16 +106,31 @@ export interface ManySeatStartRecord {
   type: "seats-start";
   opener: string;
   n: bigint;
+  /** The car's account: a `SeatRefunded` names only this, so the history stores it with the start. */
+  car: string;
   game: string;
   /** 0 win, 4 abandoned, 5 Game upgraded, 6 refunded by the Game. */
   kind: number;
   entry: number;
-  fees: [number, number, number];
   seated: number;
-  /** MatchWon's open time when the transaction has one, else the run's start. */
+  /** The settle time (a car records no open time on this event). */
   openedAt: number;
   ts: number;
   places: StoredRide["places"];
+}
+/**
+ * One seat paid back (`SeatRefunded`). The event names the car, not the Match id: the history resolves `car` to the Match
+ * its start record stored, so `opener` and `n` are unknown here (empty and 0).
+ */
+export interface SeatRefundedRecord {
+  type: "seat-refund";
+  opener: "";
+  n: 0n;
+  car: string;
+  seat: number;
+  player: string;
+  /** Base units returned. */
+  gemas: string;
 }
 /** A finished Railcar ride as `reveal_ride` published it (`RideRevealed`, Railcar's own event authority). */
 export interface RideRevealedRecord {
@@ -130,7 +145,7 @@ export interface SeatLineRef {
   purpose: number;
   recipient: string;
 }
-export type MatchRecord = (MatchRunStartedRecord | MatchWonRecord | MatchChunkRecord | MatchSettledRecord | ManySeatStartRecord | RideRevealedRecord) & { coreEvent?: string };
+export type MatchRecord = (MatchRunStartedRecord | MatchWonRecord | MatchChunkRecord | MatchSettledRecord | ManySeatStartRecord | RideRevealedRecord | SeatRefundedRecord) & { coreEvent?: string };
 
 const ZERO = PublicKey.default.toBase58();
 const opt = (k: string) => (k === ZERO ? null : k);
@@ -140,6 +155,9 @@ const gemas = (v: unknown) => Number(BigInt((v as { toString(): string }).toStri
 
 /** The records of one core event: `MatchClosed` (how any Match ended) is the history's start and settled records; `MatchWon` its win. */
 function toRecords(name: string, d: any): MatchRecord[] {
+  if (name === "SeatRefunded") return [{ type: "seat-refund", opener: "", n: 0n, car: key(d.car), seat: d.seat, player: key(d.player), gemas: d.gemas.toString() }];
+  // Only the events below name a Match; a car's boarding events (SeatTaken, SeatSteppedOff, ...) have no opener and no record.
+  if (name !== "MatchClosed" && name !== "MatchWon" && name !== "ManySeatSettled") return [];
   const id = { opener: key(d.opener), n: BigInt(d.n.toString()) };
   switch (name) {
     case "MatchClosed": {
@@ -189,6 +207,26 @@ function toRecords(name: string, d: any): MatchRecord[] {
           openedAt: num(d.opened_at),
         },
       ];
+    case "ManySeatSettled": {
+      // core's `RunKind::Placed` (7) is the history's win (0): the Match with places and their TXP.
+      const kind = d.kind === 7 ? 0 : d.kind;
+      const places = (d.places as any[]).map((p, i) => ({ place: i + 1, seat: p.seat as number, player: key(p.player), txp: num(p.txp) }));
+      return [
+        {
+          type: "seats-start",
+          ...id,
+          car: key(d.car),
+          game: key(d.game),
+          kind,
+          entry: gemas(d.entry),
+          seated: d.aboard,
+          openedAt: num(d.ts),
+          ts: num(d.ts),
+          places,
+        },
+        { type: "settled", ...id, kind, chunks: 0 },
+      ];
+    }
     default:
       return [];
   }
@@ -238,7 +276,7 @@ function rideRecords(inner: InnerInstruction[]): RideRevealedRecord[] {
         reason: RIDE_REASONS[d.reason] ?? "none",
         draw: draw.some((b) => b !== 0) ? hex(draw) : null,
         brakes: d.brakes.map((b: any) => ({ seat: b.seat, ms: b.ms })),
-        seats: d.seats.map((s: any) => ({ seat: s.seat, player: key(s.player), funder: key(s.backer ?? s.player), shareBps: s.share_bps, order: s.order, jumpMs: s.jump_ms, refund: num(s.refund) })),
+        seats: d.seats.map((s: any) => ({ seat: s.seat, player: key(s.player), order: s.order, jumpMs: s.jump_ms })),
         ...(typeof d.rules === "number" && d.rules > 0 ? { rules: d.rules as 1 | 2 | 3 } : {}),
       },
     });

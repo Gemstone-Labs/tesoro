@@ -2,22 +2,16 @@
  * The keeper safety sweep's Railcar half, as one function the keeper sends through and the LiteSVM rides drive: for a car
  * whose pages are all gone, the steps a page would have taken (`nextRideStep`), plus what only a late sender weighs: core's
  * refund once the car's refund time has passed, a ride still inside its time, a commit on its way, and a car still
- * Boarding when core's boarding has ended (nobody can join or depart it any more, so every seat steps off home and the
- * car closes), and a seat in a car still Boarding whose Player has since started a Break or Self-Exclusion (core lets anyone
- * step that seat off; the Player's own page steps them off as they start it, so this is the backstop). The finish goes
- * through `finishRide`, as a page's does. Reads only; `send` sends.
+ * Boarding when core's boarding has ended (nobody can join or depart it any more: core's refund, then every seat is paid back
+ * page by page and the car closes). The finish goes through `finishRide`, as a page's does. Reads only; `send` sends.
  */
 import { PublicKey, type TransactionInstruction } from "@solana/web3.js";
 import { settledPda } from "../../lib/chain/basket";
-import { isAwayAt } from "../../lib/chain/away-plan";
-import { boardingEnds, closeCarIx, decodeCar, type CarView, type SeatView } from "../../lib/chain/many-seat";
-import { loadCar, type LoadedCar } from "../../lib/chain/many-seat-plan";
-import { protectionsPda } from "../../lib/chain/native";
-import type { Core, Reader } from "../../lib/chain/settle-plan";
-import { returnLinesFor, stepOffFor } from "./step-off";
+import { boardingEnds, decodeCar, type CarView } from "../../lib/chain/many-seat";
+import type { Reader } from "../../lib/chain/tx-fit";
 import { carPda, checkDepartureIx, closeRailcarCarIx, commitTableIx, configPda, decodeCarAccount, decodeConfig, decodeTable, signalIx, skipCarIx, startRideIx, tablePda, type CarAccountView, type TableView } from "./chain";
 import { finishRide } from "./finish";
-import { nextRideStep, type RideStep } from "./flow";
+import { nextRideStep, startPastCutoff, type RideStep } from "./flow";
 
 /** The longest a ride runs once its draw is in (the 10-minute cap with Brakes). */
 export const RIDE_CAP_SECS = 10 * 60;
@@ -25,22 +19,25 @@ export const RIDE_CAP_SECS = 10 * 60;
 export const COMMIT_RETRY_SECS = 120;
 
 export type SweepRideAction =
-  | { send: "depart" | "start-ride" | "commit" | "finish" | "step-off" }
+  | { send: "depart" | "start-ride" | "commit" | "finish" }
   /** `signal`; `untilOver`: a signal that leaves the Table short of over found nothing due yet (not a try). */
   | { send: "signal"; untilOver: boolean }
   | { wait: string };
 
 /** What the sweep weighs on top of a page's step. Pure. */
 export function sweepRideAction(step: RideStep, f: { core: CarView; rollup: TableView | null; now: number }): SweepRideAction {
-  if (f.core.stage === "boarding" && f.now >= boardingEnds(f.core)) return { send: "step-off" };
+  if (f.core.stage === "boarding" && f.now >= boardingEnds(f.core)) return { send: "finish" };
   // From the refund time on anyone may refund a car core holds no result for, whatever its ride is doing (finishRide).
   if (f.core.stage === "departed" && f.now >= f.core.refundAfter) return { send: "finish" };
   switch (step.kind) {
     case "depart":
-    case "start-ride":
       return { send: step.kind };
+    case "start-ride":
+      return startPastCutoff(f.core, f.now) ? { wait: "the car is too close to its refund time to start a ride" } : { send: step.kind };
     case "finalize":
     case "refund":
+    case "refund-pages":
+    case "close":
       return { send: "finish" };
     case "signal": {
       const t = f.rollup;
@@ -235,28 +232,18 @@ export interface SweepEnv {
   base: CarReader;
   /** The rollup the Tables live on (the TEE). */
   rollup: Reader;
-  core: Core;
   /** Calls and pays every step: the keeper's key. */
   caller: PublicKey;
   match: PublicKey;
   /** Unix seconds. */
   now: number;
-  /** Whether one chunk instruction fits a transaction as `send` compiles it. */
-  fits(ix: TransactionInstruction): boolean;
-  simulate?(ix: TransactionInstruction): Promise<number | null>;
+  /** Whether these instructions fit one transaction as `send` compiles it. */
+  fitsTx(ixs: TransactionInstruction[]): boolean;
   /** Sends and waits for confirmation; throws when it fails. */
   send(s: SweepSend): Promise<void>;
 }
 
 export type SweepResult = { sent: string[] } | { wait: string };
-
-/** The seated seats whose Player is on a Break or Self-Excluded at `now` (their Protections accounts read from `read`). */
-export async function awaySeats(read: Reader, seats: SeatView[], now: number): Promise<SeatView[]> {
-  const seated = seats.filter((s) => s.seated);
-  if (!seated.length) return [];
-  const protections = await read.many(seated.map((s) => protectionsPda(s.player)));
-  return seated.filter((_, i) => isAwayAt(protections[i]?.data, now));
-}
 
 /** The steps a car whose pages are gone needs now, sent through `env.send`; `wait` when nothing is due yet. */
 export async function rideSweepStep(e: SweepEnv): Promise<SweepResult> {
@@ -268,21 +255,11 @@ export async function rideSweepStep(e: SweepEnv): Promise<SweepResult> {
     await e.send(s);
     sent.push(s.what);
   };
-  // A car still taking seats: whoever has started a Break or Self-Exclusion since boarding steps off first, before it can leave.
-  if (core.stage === "boarding" && e.now < boardingEnds(core)) {
-    const loaded = await loadCar(e.base, e.match);
-    const away = loaded ? await awaySeats(e.base, loaded.seats, e.now) : [];
-    for (const seat of away) await stepSeatOff(e, send, loaded!, seat, "the Player is away");
-    if (away.length) return { sent };
-  }
   const ride = await findCarRide(e.base, e.rollup, e.match);
   const page = ride ? nextRideStep({ mine: { carNo: ride.carNo, table: ride.table }, core, rollup: ride.rollup, base: ride.base, previousReceipt: ride.previousReceipt, now: e.now }) : ({ kind: "wait" } as const);
   const action = sweepRideAction(page, { core, rollup: ride?.rollup ?? null, now: e.now });
   if ("wait" in action) return action;
   switch (action.send) {
-    case "step-off":
-      await stepEveryoneOff(e, send, ride);
-      return { sent };
     case "finish":
       return finishCar(e, ride?.carNo ?? null);
     case "depart":
@@ -307,8 +284,8 @@ export async function rideSweepStep(e: SweepEnv): Promise<SweepResult> {
 }
 
 /**
- * Finishes a car with the page's finisher (reveal, finalize or core's refund, room, chunks, closes) and Railcar's Car after
- * a core refund. A Railcar car core refunded before it rode then frees its Table (`skip_car`).
+ * Finishes a car with the page's finisher (reveal, finalize or core's refund, the refund pages, the closes) and Railcar's Car
+ * after a core refund. A Railcar car core refunded before it rode then frees its Table (`skip_car`).
  */
 export async function finishCar(e: SweepEnv, carNo: bigint | null): Promise<SweepResult> {
   const ride = carNo === null ? await findCarRide(e.base, e.rollup, e.match) : null;
@@ -316,18 +293,15 @@ export async function finishCar(e: SweepEnv, carNo: bigint | null): Promise<Swee
   const sent: string[] = [];
   const result = await finishRide({
     read: e.base,
-    core: e.core,
     caller: e.caller,
     carNo: no ?? 0n,
     match: e.match,
-    // the sweep finishes only once base holds the ride (the page's step was finalize) or the refund time has passed
-    committed: async () => true,
-    fits: e.fits,
-    simulate: e.simulate,
+    committed: () => committedTable(e, no),
+    fitsTx: e.fitsTx,
     now: e.now,
     closeRide: no !== null,
     send: async (ixs, step) => {
-      await e.send({ layer: "base", what: step, ixs, units: step === "chunk" ? 300_000 : 400_000 });
+      await e.send({ layer: "base", what: step, ixs, units: 400_000 });
       sent.push(step);
     },
     maxSends: 200,
@@ -354,28 +328,12 @@ async function skipIfPassedOver(e: SweepEnv, carNo: bigint, send: (s: SweepSend)
   await send({ layer: "rollup", what: "skip_car (core refunded or closed the car before it rode)", ixs: [skipCarIx(e.caller, table, carNo, e.match)], units: 200_000 });
 }
 
-/**
- * A car still Boarding when core's boarding has ended: core lets anyone step a seat off then
- * (`step_off_many_seat_match`), so every seat goes home to its funder, then the empty car closes, then Railcar's Car.
- */
-async function stepEveryoneOff(e: SweepEnv, send: (s: SweepSend) => Promise<void>, ride: CarRide | null): Promise<void> {
-  const loaded = await loadCar(e.base, e.match);
-  if (!loaded) return;
-  for (const seat of loaded.seats.filter((s) => s.seated)) await stepSeatOff(e, send, loaded, seat, "boarding ended");
-  const after = await loadCar(e.base, e.match);
-  if (after) await send({ layer: "base", what: "close_many_seat_match (every seat stepped off)", ixs: [closeCarIx(e.caller, after.car, after.pages)], units: 200_000 });
-  if (ride) {
-    await skipIfPassedOver(e, ride.carNo, send);
-    if (ride.car) await send({ layer: "base", what: "close_car (core closed the car)", ixs: [closeRailcarCarIx(e.caller, ride.car)], units: 200_000 });
-  }
-}
-
-/** One seat home to its funder: core's step-off, then whatever lines it left on their way. */
-async function stepSeatOff(e: SweepEnv, send: (s: SweepSend) => Promise<void>, loaded: LoadedCar, seat: SeatView, why: string): Promise<void> {
-  await send({ layer: "base", what: `step_off seat ${seat.index} (${why})`, ixs: [await stepOffFor(e.core, e.base, { caller: e.caller, loaded, seat })], units: 400_000 });
-  for (let i = 0; i < 64; i++) {
-    const ix = await returnLinesFor(e.core, e.base, { caller: e.caller, car: e.match, funder: seat.funder });
-    if (!ix) break;
-    await send({ layer: "base", what: `return_stepped_off seat ${seat.index}`, ixs: [ix], units: 400_000 });
-  }
+/** The Table as base holds it when it is car `carNo`'s finished ride; null otherwise. */
+async function committedTable(e: SweepEnv, carNo: bigint | null): Promise<TableView | null> {
+  if (carNo === null) return null;
+  const [cfgInfo] = await e.base.many([configPda()]);
+  if (!cfgInfo) return null;
+  const [t] = await e.base.many([tablePda(Number(carNo % BigInt(decodeConfig(cfgInfo.data).tables)))]);
+  const view = t && decodeTable(t.data);
+  return view && view.carNo === carNo && view.phase === "over" ? view : null;
 }
