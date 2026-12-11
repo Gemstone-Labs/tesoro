@@ -284,3 +284,20 @@ export function withPushedTable<S extends { car: { carNo: bigint; table: number 
   if (!s?.car || s.car.table !== table || view.carNo !== s.car.carNo) return null;
   return { ...s, rollup: view };
 }
+
+/**
+ * The page closes its car once the ride is paid, and a closed car's accounts are gone, so the next read forgets it. A finished
+ * car (departed or refunding) keeps its last snapshot on screen for the Result's linger after it is gone; a car still boarding
+ * is never held, and any read that shows a car replaces the held one. `goneSince` is when the held car was first seen gone (ms).
+ */
+export function heldResult<S extends { car: unknown; loaded: { car: { stage: string } } | null; forgot: boolean }>(
+  prev: S | null,
+  next: S,
+  goneSince: number | null,
+  nowMs: number,
+): { snap: S; goneSince: number | null } {
+  const finished = !!prev?.car && !!prev.loaded && prev.loaded.car.stage !== "boarding";
+  if (!next.forgot || next.car || !finished) return { snap: next, goneSince: null };
+  const since = goneSince ?? nowMs;
+  return nowMs - since < RESULT_LINGER_SECS * 1000 ? { snap: prev!, goneSince: since } : { snap: next, goneSince: null };
+}

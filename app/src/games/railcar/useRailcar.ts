@@ -38,7 +38,7 @@ import { boardWithRetry } from "./boarding";
 import { stepOffFor } from "./step-off";
 import { sendStepOff } from "./step-off-send";
 import { PENDING_SKIP_POLL_MS, checkPendingSkips, finishRide, type FinishResult, type PendingSkip } from "./finish";
-import { mayFinish, nextRideStep, pageIntervalMs, poissonGapMs, queueChoice, rememberedCarGone, sendJump, watchedRide, withPushedTable } from "./flow";
+import { heldResult, mayFinish, nextRideStep, pageIntervalMs, poissonGapMs, queueChoice, rememberedCarGone, sendJump, watchedRide, withPushedTable } from "./flow";
 import type { RailcarWatch } from "./RailcarScreen";
 import { boardingSigner, brakeRoute, finishSender, joinSeatKey, jumpSigner } from "./signers";
 import type { RailcarBrake } from "./RailcarScreen";
@@ -247,6 +247,9 @@ export function useRailcar(): RailcarPage {
   const me = useMemo(() => (walletAddress ? accountOfSigner({ publicKey: new PublicKey(walletAddress) }) : null), [walletAddress]);
   const meKey = me?.toBase58() ?? null;
   const [snap, setSnap] = useState<Snapshot | null>(null);
+  // The snapshot on screen, and since when a finished car it shows has been gone (the page closed it): its Result lingers.
+  const shownSnap = useRef<Snapshot | null>(null);
+  const goneSince = useRef<number | null>(null);
   const [seat, setSeat] = useState<SeatKey | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -297,7 +300,10 @@ export function useRailcar(): RailcarPage {
     });
     lastWatch.current = s.watching && s.car ? s.car : null;
     if (s.forgot && meKey) remember(meKey, null);
-    setSnap(s);
+    const held = heldResult(shownSnap.current, s, goneSince.current, Date.now());
+    goneSince.current = held.goneSince;
+    shownSnap.current = held.snap;
+    setSnap(held.snap);
     return s;
   }, [me, meKey, tee]);
 
@@ -379,7 +385,8 @@ export function useRailcar(): RailcarPage {
 
   // The next step for this car, sent by this page when it is one this page sends. Never with the wallet.
   useEffect(() => {
-    if (!snap?.car || !snap.loaded || stepping.current) return;
+    // A held Result is a car the page already closed: nothing is left to send for it.
+    if (!snap?.car || !snap.loaded || stepping.current || goneSince.current !== null) return;
     const car = snap.car;
     const ride = snap.rollup && snap.rollup.carNo === car.carNo ? snap.rollup : null;
     const step = nextRideStep({ mine: { carNo: car.carNo, table: car.table }, core: snap.loaded.car, rollup: snap.rollup, base: snap.base, previousReceipt: snap.previousReceipt, now: Math.floor(now / 1000) });

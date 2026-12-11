@@ -156,6 +156,8 @@ const gemas = (v: unknown) => Number(BigInt((v as { toString(): string }).toStri
 /** The records of one core event: `MatchClosed` (how any Match ended) is the history's start and settled records; `MatchWon` its win. */
 function toRecords(name: string, d: any): MatchRecord[] {
   if (name === "SeatRefunded") return [{ type: "seat-refund", opener: "", n: 0n, car: key(d.car), seat: d.seat, player: key(d.player), gemas: d.gemas.toString() }];
+  // Only the events below name a Match; a car's boarding events (SeatTaken, SeatSteppedOff, ...) have no opener and no record.
+  if (name !== "MatchClosed" && name !== "MatchWon" && name !== "ManySeatSettled") return [];
   const id = { opener: key(d.opener), n: BigInt(d.n.toString()) };
   switch (name) {
     case "MatchClosed": {

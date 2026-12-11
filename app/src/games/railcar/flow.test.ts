@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { CarView, SeatPageView, SeatView } from "../../lib/chain/many-seat";
 import type { TableView } from "./chain";
 import { NO_TELLS } from "./tell-state";
-import { JUMP_NOT_STARTED, JUMP_POLL_MS, departureDue, mayFinish, nextRideStep, pageIntervalMs, previousDone, queueChoice, seatToJump, sendJump, signalIntervalMs, watchedRide, withPushedTable } from "./flow";
+import { JUMP_NOT_STARTED, JUMP_POLL_MS, RESULT_LINGER_SECS, departureDue, heldResult, mayFinish, nextRideStep, pageIntervalMs, previousDone, queueChoice, seatToJump, sendJump, signalIntervalMs, watchedRide, withPushedTable } from "./flow";
 
 const key = () => Keypair.generate().publicKey;
 const T0 = 1_762_300_000;
@@ -401,5 +401,32 @@ describe("a Table the websocket pushes shows at once (ticket 41)", () => {
     expect(withPushedTable(snap, 1, table({ index: 1, carNo: 17n, phase: "over" }))).toBeNull();
     expect(withPushedTable(null, 1, glow)).toBeNull();
     expect(withPushedTable({ car: null, rollup: null }, 1, glow)).toBeNull();
+  });
+});
+
+describe("the Result of a car the page closed stays for its linger (local-stack proof: it vanished 1-3 s after the ride)", () => {
+  const match = Keypair.generate().publicKey;
+  const shown = (stage: string, m = match) => ({ car: { carNo: 4n, table: 0, match: m }, loaded: { car: { stage } }, forgot: false });
+  const gone = { car: null, loaded: null, forgot: true };
+
+  it("keeps the finished car's last snapshot while the Result lingers, then lets it go", () => {
+    const first = heldResult(shown("departed"), gone, null, 1_000);
+    expect(first.snap).toEqual(shown("departed"));
+    expect(first.goneSince).toBe(1_000);
+    expect(heldResult(first.snap, gone, first.goneSince, 1_000 + RESULT_LINGER_SECS * 1000 - 1).snap).toEqual(shown("departed"));
+    expect(heldResult(first.snap, gone, first.goneSince, 1_000 + RESULT_LINGER_SECS * 1000).snap).toBe(gone);
+  });
+
+  it("holds a refunded car too", () => {
+    expect(heldResult(shown("refunding"), gone, null, 5).snap).toEqual(shown("refunding"));
+  });
+
+  it("never holds a car that was still boarding: stepping off must show the car boarding now", () => {
+    expect(heldResult(shown("boarding"), gone, null, 5).snap).toBe(gone);
+  });
+
+  it("a fresh snapshot of a live car replaces the held one at once", () => {
+    const fresh = shown("boarding", Keypair.generate().publicKey);
+    expect(heldResult(shown("departed"), fresh, 1_000, 2_000)).toEqual({ snap: fresh, goneSince: null });
   });
 });

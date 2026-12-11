@@ -206,6 +206,9 @@ describe("the Result", () => {
     const t = text(html(nobodyJumped()));
     expect(t).toContain("Nobody jumped");
     expect(t).not.toContain("Fees");
+    // The local-stack proof saw "1 burned" on a refunded car: nothing is burned when nobody Jumps.
+    expect(t).toMatch(/Entry 1 Gemas returned/);
+    expect(t).not.toMatch(/burned|You earn/);
   });
 });
 

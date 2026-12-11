@@ -458,7 +458,7 @@ function RailcarResult({ view, actions, watch, practice }: { view: Extract<Railc
             A real <GemaMark size={12} /> {fmtGemas(g(view.entry))} entry would have earned
           </p>
         )}
-        {mine && (
+        {mine && view.outcome !== "refund" && (
           <p className={`rc-res-gets${mine.txp === 0n ? " lost" : ""}`}>
             {!practice && "You earn "}
             <b className="mono rc-res-txp">{mine.txp.toString()} TXP</b>
@@ -467,7 +467,7 @@ function RailcarResult({ view, actions, watch, practice }: { view: Extract<Railc
       </header>
       <Track wallMs={view.wallMs} jumps={view.jumps} outcome={view.outcome} />
       <p className="rc-res-facts">
-        {view.seated} Players · Entry <GemaAmount value={g(view.entry)} size="sm" /> burned
+        {view.seated} Players · Entry <GemaAmount value={g(view.entry)} size="sm" /> {view.outcome === "refund" ? "returned" : "burned"}
       </p>
       {places.length > 0 && (
         <ol className="rc-podium">

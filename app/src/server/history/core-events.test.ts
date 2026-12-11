@@ -52,6 +52,13 @@ describe("core Match events in the history", () => {
     expect(start).toMatchObject({ kind: 3, winnerSide: null, bPlayer: null, challenge: true });
   });
 
+  it("a car's boarding events (no opener in them) carry no history record and never throw (local-stack proof)", () => {
+    const car = Keypair.generate().publicKey;
+    expect(decodeMatchRecords([eventIx("SeatTaken", { car, seat: 0, player: ana, signer: ben })])).toEqual([]);
+    expect(decodeMatchRecords([eventIx("SeatSteppedOff", { car, seat: 0, player: ana, gemas: new BN(1_000_000) })])).toEqual([]);
+    expect(decodeMatchRecords([eventIx("ManySeatDeparted", { car, aboard: 5, tournament: new BN(1) })])).toEqual([]);
+  });
+
   it("ignores the same bytes from any other program", () => {
     expect(decodeMatchRecords([eventIx("MatchClosed", closed(0, 0, false), Keypair.generate().publicKey.toBase58())])).toEqual([]);
   });
