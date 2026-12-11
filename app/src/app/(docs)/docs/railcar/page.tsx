@@ -124,7 +124,7 @@ export default function Page() {
       </p>
       <DataTable head={["Players who Jumped", "Split of the TXP (last off first)"]} rows={payoutRows()} />
       <p>
-        If nobody Jumps, every entry is refunded. For the limit of 3 counted wins against the same opponent, a Railcar place does not count against an opponent.
+        If nobody Jumps, every entry is refunded.
       </p>
 
       <H2 id="example">A worked example</H2>
@@ -142,7 +142,7 @@ export default function Page() {
           ["Eve", "Aboard at the blast", p.Eve.toString()],
         ]}
       />
-      <p>The leftover Gema of rounding goes to the last off. Had Ana held on and been aboard at Impact too, every number would be the same.</p>
+      <p>The TXP left over from rounding goes to the last off. Had Ana held on and been aboard at Impact too, every number would be the same.</p>
 
       <H2 id="outages">If the network stops</H2>
       <p>

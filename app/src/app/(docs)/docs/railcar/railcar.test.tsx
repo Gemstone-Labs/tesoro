@@ -44,16 +44,18 @@ describe("Railcar docs page", () => {
     expect(html).not.toMatch(/Early-jump refund|refund steps|80%|wall/i);
   });
 
-  it("publishes the Prize fixed at departure and a pile that never adds to it (Q40 review #13)", () => {
-    expect(html).toContain("It is fixed when the car leaves");
-    expect(html).toContain("the Prize is 470");
-    expect(html).toContain("it never adds to the Prize");
+  it("publishes the TXP a car earns: 50 for each Gema aboard, burned entries, and a refund when nobody Jumps", () => {
+    expect(html).toContain("the car earns 50 TXP for each Gema aboard");
+    expect(html).toContain("With 5 Players at 1 Gema the car earns 250 TXP");
+    expect(html).toContain("Every entry is burned when the ride ends");
+    expect(html).toContain("If nobody Jumps there is nothing to share: every entry goes back");
   });
 
   it("publishes the payout rule, the Points opponent, the Brake rule and the outage rule", () => {
     expect(html).toContain("60% / 25% / 15%");
     expect(html).toContain("70% / 30%");
-    expect(html).toContain("against the earliest other Player to board");
+    expect(html).toContain("No fee is taken from a Railcar ride");
+    expect(html).not.toMatch(/Points|Prize|fees? \d/);
     expect(html).toContain("Each Player has one Brake");
     expect(html).toContain("only that Player sees it");
     expect(html).toContain("never slower than half speed");
@@ -62,9 +64,9 @@ describe("Railcar docs page", () => {
     expect(html).toContain("Starting a Break or Self-Exclusion while your car is still boarding steps you off it");
   });
 
-  it("shows the worked example to the Gema: Dee 203, Ben 142, Cy 125, Ana 0, Eve 0, fees 30", () => {
-    expect(html).toMatch(/Dee Last off 203 Ben Second-last off 142 Cy Third-last off 125 Ana Jumped early 0 Eve Aboard at the blast 0/);
-    expect(html).toContain("Fees 30, and the total is 500");
+  it("shows the worked example to the TXP: Dee 151, Ben 62, Cy 37, Ana 0, Eve 0 (the Rust vector)", () => {
+    expect(html).toMatch(/Dee Last off 151 Ben Second-last off 62 Cy Third-last off 37 Ana Jumped early 0 Eve Aboard at the blast 0/);
+    expect(html).toContain("The TXP left over from rounding goes to the last off");
   });
 
   it("where Railcar is shown it is playable: links to Play and Practice free, no 'not playable' notice", () => {
