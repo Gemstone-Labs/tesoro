@@ -9,6 +9,7 @@
  * `GAME_STEPS`. Everything that needs the chain (the Gemas an entry spends, the next Tournament number, the accounts a close
  * may name) is a field of the `Plan` that the service checks.
  */
+import { MAX_MANY_SEAT_BATCH } from "@/lib/chain/many-seat";
 import { BorshInstructionCoder, type Idl } from "@coral-xyz/anchor";
 import { PublicKey, SystemProgram } from "@solana/web3.js";
 import coreIdl from "@/lib/chain/idl/tesoro_core.json";
@@ -148,8 +149,7 @@ export const ROWS: Readonly<Record<string, Row>> = {
   close_many_seat_match: { class: "exit", relayer: ["caller", "payer"], cu: 100_000 },
 };
 
-/** Most many-seat instructions one sponsored transaction carries (page refunds, or the closes of a finished car). */
-export const MAX_MANY_SEAT_BATCH = 12;
+export { MAX_MANY_SEAT_BATCH };
 const CLOSE_ORDER = ["close_seat_mark", "close_seat_page", "close_many_seat_match"];
 /**
  * A batch of one many-seat step: page refunds only, or the closes of a car in the order they can run (marks, then pages, then

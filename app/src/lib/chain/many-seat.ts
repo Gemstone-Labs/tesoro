@@ -19,6 +19,8 @@ const coreIdl = coreIdlJson as unknown as IdlWithTypes;
 export const SEATS_PER_PAGE = 10;
 /** Most seats a car holds (Railcar's `MAX_SEATS`), so the most seat pages a car has. */
 export const MAX_CAR_SEATS = 100;
+/** Most many-seat instructions one sponsored transaction carries (page refunds, or the closes of a finished car): the sponsor's limit, which the page's batches keep to. */
+export const MAX_MANY_SEAT_BATCH = 12;
 export const MAX_SEAT_PAGES = MAX_CAR_SEATS / SEATS_PER_PAGE;
 /** Placed Players a result gives TXP to (the last three off). */
 export const PLACES = 3;
