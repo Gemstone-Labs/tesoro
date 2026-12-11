@@ -17,6 +17,13 @@ const coreIdl = coreIdlJson as unknown as IdlWithTypes;
  */
 
 export const SEATS_PER_PAGE = 10;
+/** Most seats a car holds (Railcar's `MAX_SEATS`), so the most seat pages a car has. */
+export const MAX_CAR_SEATS = 100;
+export const MAX_SEAT_PAGES = MAX_CAR_SEATS / SEATS_PER_PAGE;
+/** Placed Players a result gives TXP to (the last three off). */
+export const PLACES = 3;
+/** Tournaments a settle may credit: the one stored at departure and, past its seal grace, the latest. */
+export const CREDITED_TOURNAMENTS = 2;
 
 const V2 = Buffer.from("v2");
 const pda = (...seeds: (string | Uint8Array)[]) => PublicKey.findProgramAddressSync([V2, ...seeds.map((s) => (typeof s === "string" ? Buffer.from(s) : s))], new PublicKey(coreIdlJson.address))[0];

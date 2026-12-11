@@ -20,7 +20,8 @@ import { BorshInstructionCoder, type Idl } from "@coral-xyz/anchor";
 import { PublicKey, SystemProgram } from "@solana/web3.js";
 import railcarIdl from "@/lib/chain/idl/railcar.json";
 import { settledPda } from "@/lib/chain/basket";
-import { CAR_MATCH_RENT, CORE_ID, MAX_OPENS, PUBLIC_SETTLE_RENT, RECEIPT_RENT, RuleError, coreName, planCore, type Ix, type Plan } from "./rules";
+import { CREDITED_TOURNAMENTS, MAX_SEAT_PAGES, PLACES } from "@/lib/chain/many-seat";
+import { CAR_MATCH_RENT, CORE_ID, MAX_OPENS, RECEIPT_RENT, TXP_RECORD_RENT, TXP_SHARD_RENT, RuleError, coreName, planCore, type Ix, type Plan } from "./rules";
 
 export const RAILCAR_ID = new PublicKey((railcarIdl as { address: string }).address);
 const coder = new BorshInstructionCoder(railcarIdl as unknown as Idl);
@@ -35,8 +36,13 @@ const layout = (name: string): IdlAccount[] => (railcarIdl.instructions as unkno
 
 /** Rent of a Railcar `Car` (8 + 94 bytes); it goes back to its payer when `close_car` closes it. */
 export const CAR_RENT = (102n + 128n) * 6_960n;
-/** Remaining accounts one `finalize` may carry: every seat page (10), and per placed Player a TXP record and shard, two Tournaments. */
-const MAX_FINALIZE_EXTRA = 10 + 3 * 2 + 2 + 4;
+/**
+ * Remaining accounts one `finalize` may carry: every seat page of a full car, the Tournaments it credits, and in each of them
+ * every placed Player's TXP record and shard (near a seal-grace edge both Tournaments are named).
+ */
+const MAX_FINALIZE_EXTRA = MAX_SEAT_PAGES + CREDITED_TOURNAMENTS + PLACES * CREDITED_TOURNAMENTS * 2;
+/** What a finalize fronts: the receipt and a TXP record and shard for each placed Player (back when their Tournament closes). */
+const finalizeRent = () => RECEIPT_RENT + BigInt(PLACES) * (TXP_RECORD_RENT + TXP_SHARD_RENT);
 
 const SHAPES: readonly (readonly string[])[] = [
   ["join_many_seat_match", "check_departure"],
@@ -210,7 +216,7 @@ function planFinalize(ixs: Ix[], relayer: PublicKey): Plan {
     ...base([...head.map(() => "open_tournament"), "finalize"]),
     kind: "game",
     class: "exit",
-    spend: { refundable: RECEIPT_RENT + PUBLIC_SETTLE_RENT, sunk: prefix?.spend.sunk ?? 0n },
+    spend: { refundable: finalizeRent(), sunk: prefix?.spend.sunk ?? 0n },
     cu: 400_000 + (prefix?.cu ?? 0),
     obligations: [match],
     opens: prefix?.opens ?? [],
