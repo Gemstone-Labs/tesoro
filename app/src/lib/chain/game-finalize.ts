@@ -22,7 +22,7 @@ const WALLET_TAKES_OVER = new Set(["unknown-program", "not-your-match", "match-l
 export async function stepFree(
   signer: ChainSigner,
   getToken: GetToken,
-  ixFor: (caller: PublicKey) => Promise<TransactionInstruction | null>,
+  ixFor: (caller: PublicKey) => Promise<TransactionInstruction | TransactionInstruction[] | null>,
   pay: () => Promise<string>,
 ): Promise<string> {
   if (signer.signSerialized) {
@@ -30,7 +30,7 @@ export async function stepFree(
       const { relayer, paused } = await sponsorStatus();
       if (!paused) {
         const ix = await ixFor(new PublicKey(relayer));
-        return ix ? await sponsoredSend(signer, getToken, [ix]) : "";
+        return ix ? await sponsoredSend(signer, getToken, Array.isArray(ix) ? ix : [ix]) : "";
       }
     } catch (e) {
       if (!(e instanceof SponsorError && (e.selfPay || WALLET_TAKES_OVER.has(e.code)))) throw e;
@@ -40,7 +40,8 @@ export async function stepFree(
 }
 
 interface FinalizingGame<A, P> {
-  finalizeIx(caller: PublicKey, a: A): Promise<TransactionInstruction | null>;
+  /** One instruction, or several sent together (Block Burst prepends `open_tournament` when a public settle needs it). */
+  finalizeIx(caller: PublicKey, a: A): Promise<TransactionInstruction | TransactionInstruction[] | null>;
   finalize(payer: P, a: A): Promise<string>;
 }
 

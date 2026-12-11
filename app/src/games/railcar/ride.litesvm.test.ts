@@ -524,13 +524,13 @@ class World {
     expect(preview.needsTicket).toBe(true);
     const nonce = await readNextTicket(p.account, conn);
     const open = openTicketIx({ payer: this.relayer.publicKey, authority: p.key, seatSigner: p.seat.publicKey, owner: p.account, nonce, kind: "entry", game: RAILCAR_PROGRAM_ID, target: 100n, lines: preview.ticketLines, targetTag: await joinTargetTag(car), sponsored: true });
-    this.send(sponsoredInstructions({ cu: 400_000, grows: [], ixs: [open], assignment: null }), this.relayer, [p.kp, p.seat]);
+    this.send(sponsoredInstructions({ cu: 400_000, ixs: [open], assignment: null }), this.relayer, [p.kp, p.seat]);
     const address = ticketPda(p.account, nonce);
     for (let i = 0; i < 20; i++) {
       const t = decodeTicket(address, this.get(address)!.data);
       const ix = await nextStageIx(p.seat.publicKey, t, await readEntryStores(p.account, conn), conn);
       if (!ix) return t;
-      this.send(sponsoredInstructions({ cu: 1_000_000, grows: [], ixs: [ix], assignment: null }), this.relayer, [p.seat]);
+      this.send(sponsoredInstructions({ cu: 1_000_000, ixs: [ix], assignment: null }), this.relayer, [p.seat]);
     }
     throw new Error("the Entry Ticket did not fill");
   }
@@ -602,11 +602,11 @@ class World {
       const join = joinSeatIx({ payer, player: p.key, car: match, game: RAILCAR_PROGRAM_ID, page: 0, pot, backing, remaining, seatSigner: seatKey.publicKey, walletSigns: !seatAlone });
       if (backing) {
         // A Backed Player opens the car first, as the page does: the open and a Backed join do not fit one transaction.
-        this.send(sponsoredInstructions({ cu: 1_000_000, grows: [], ixs: [openCarIx({ payer, opener: p.key, config, n })], assignment: null }), this.relayer, [p.kp]);
+        this.send(sponsoredInstructions({ cu: 1_000_000, ixs: [openCarIx({ payer, opener: p.key, config, n })], assignment: null }), this.relayer, [p.kp]);
         ixs.push(join, checkDepartureIx(choice.carNo, match));
       } else ixs.push(openCarIx({ payer, opener: p.key, config, n, seatAlone }), join, checkDepartureIx(choice.carNo, match));
     }
-    this.send(sponsoredInstructions({ cu: 1_000_000, grows: [], ixs, assignment: null }), this.relayer, [p.kp, seatKey]);
+    this.send(sponsoredInstructions({ cu: 1_000_000, ixs, assignment: null }), this.relayer, [p.kp, seatKey]);
     return choice.kind;
   }
 
@@ -629,7 +629,7 @@ class World {
     if (!(await backingTicketOf(conn, backing.offer, backing.backerAccount))) {
       const lines = previewEntry(await readEntryStores(backing.backerAccount, conn), 100n, { backing: true }).ticketLines;
       const built = await openBackingTicketIxs({ payer: this.relayer.publicKey, requester: p.key, seat: seatKey.publicKey, backerAccount: backing.backerAccount, offer: backing.offer, game: RAILCAR_PROGRAM_ID, entry: 100n, lines, sponsored: true }, conn);
-      this.send(sponsoredInstructions({ cu: 700_000, grows: [], ixs: built.ixs, assignment: null }), this.relayer, [p.kp, seatKey]);
+      this.send(sponsoredInstructions({ cu: 700_000, ixs: built.ixs, assignment: null }), this.relayer, [p.kp, seatKey]);
     }
     for (let i = 0; i < 20; i++) {
       const t = await backingTicketOf(conn, backing.offer, backing.backerAccount);

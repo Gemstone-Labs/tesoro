@@ -2,9 +2,10 @@ import { fmtGemas } from "./format";
 import { holdings as mockHoldings, matches as mockMatches, positions as mockPositions } from "./mock";
 import { useAuth } from "./auth/context";
 import { useChainData } from "./chain/ChainDataProvider";
+import type { WalletState } from "./chain/core/state";
 import type { AccountSnapshot, ChainHolding, ChainMatch } from "./chain/read";
 import { accountHistory } from "./chain/history";
-import { waitingGemas } from "./chain/overflow";
+import { GEMA } from "./chain/core/money";
 import type { EntryError } from "./chain/ledger";
 import type { AuthState } from "./auth/types";
 import type { Account, GemaHolding, Match, Position } from "./mock";
@@ -46,6 +47,8 @@ export interface AccountView {
   openMatches: ChainMatch[];
   /** The raw chain snapshot (null while loading or when mock). */
   snapshot: AccountSnapshot | null;
+  /** The paid-entry wallet (Gemas, USDO, USDC, TXP, this Tournament, the Config): null while loading, signed out or before the first read. */
+  wallet: WalletState | null;
   /** Re-read the Account from chain now. Resolves false when the read failed. */
   refresh: () => Promise<boolean>;
   /**
@@ -62,9 +65,17 @@ export function gemaTotals(t: { total: number; redeemable: number; reserved: num
 }
 
 /** Same rule as the program: playable Gemas minus Offer reservations minus what an open Ticket still has to stage. Waiting Gemas are not playable. */
-export function entryProblemOf(snap: Pick<AccountSnapshot, "ownTotal" | "wonTotal" | "reservedTotal" | "ticketNeed">, entry: number): EntryError["code"] | null {
+export function entryProblemOf(snap: Pick<AccountSnapshot, "ownTotal" | "wonTotal" | "reservedTotal" | "ticketNeed" | "wallet">, entry: number): EntryError["code"] | null {
+  // On the paid-entry core the Gemas are the Account's balance in base units; an entry is whole Gemas.
+  if (snap.wallet) return BigInt(entry) * GEMA > (snap.wallet.account?.gemas ?? 0n) ? "insufficient" : null;
   const free = snap.ownTotal + snap.wonTotal - snap.reservedTotal - snap.ticketNeed;
   return BigInt(entry) > free ? "insufficient" : null;
+}
+
+/** The Gemas of a wallet as the whole-Gema figures the screens use: all of them are available, none are pending, held back or waiting. */
+export function walletGemas(wallet: AccountSnapshot["wallet"]): AccountView["gemas"] {
+  const n = Number((wallet?.account?.gemas ?? 0n) / GEMA);
+  return { total: n, redeemable: n, pending: 0, reserved: 0, available: n, waiting: 0, owned: n, unread: 0 };
 }
 
 export function redeemableOf(h: GemaHolding): number {
@@ -193,8 +204,6 @@ export function useAccount(): AccountView {
   const real = chain.snapshot ? fromSnapshot(chain.snapshot) : null;
   const holdings = mock ? mockHoldings : (real?.holdings ?? []);
   const total = mock ? holdings.reduce((s, h) => s + h.gemas, 0) : (real?.total ?? 0);
-  const reserved = onChain ? Number((chain.snapshot?.reservedTotal ?? 0n) + (chain.snapshot?.ticketNeed ?? 0n)) : 0;
-  const waiting = onChain ? Number(waitingGemas(chain.snapshot?.waiting ?? [])) : 0;
   const redeemable = holdings.reduce((s, h) => s + redeemableOf(h), 0);
   const account: Account = {
     id: auth.email ?? "guest",
@@ -207,13 +216,14 @@ export function useAccount(): AccountView {
     positions: mock ? mockPositions : (real?.positions ?? []),
     holdings,
     matches: mock ? mockMatches : (real?.matches ?? []),
-    gemas: gemaTotals({ total, redeemable, reserved, waiting, unread: mock ? 0 : (real?.unread ?? 0) }),
+    gemas: onChain ? walletGemas(chain.snapshot?.wallet) : gemaTotals({ total, redeemable, reserved: 0, waiting: 0 }),
     onChain,
     loading: auth.status === "loading" || (onChain && (chain.loading || !auth.addresses.solana)),
     ready: mock || (onChain && chain.snapshot !== null),
     error: onChain && !chain.snapshot ? chain.error : null,
     openMatches: real?.openMatches ?? [],
     snapshot: chain.snapshot,
+    wallet: onChain ? (chain.snapshot?.wallet ?? null) : null,
     refresh: chain.refresh,
     entryProblem: (entry) => {
       const snap = chain.snapshot;

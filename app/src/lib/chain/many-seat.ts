@@ -100,28 +100,30 @@ export const BOARDING_MARGIN_SECS = 60 * 60;
 export const boardingEnds = (car: Pick<CarView, "deadlineAbs">) => car.deadlineAbs - BOARDING_MARGIN_SECS;
 
 const DISC = 8;
-const MATCH = layoutOf(coreIdl, "ManySeatMatch");
-const RECORD = layoutOf(coreIdl, "ManySeatRecord");
-const RUN_L = layoutOf(coreIdl, "SeatRun");
-const PLACE = layoutOf(coreIdl, "PlaceSlot");
+// The layouts are read from the IDL on first use (layoutOf caches them): the paid-entry core's IDL has no many-seat types
+// until ticket 04 brings them back, and importing Railcar must not fail on that.
+const MATCH = () => layoutOf(coreIdl, "ManySeatMatch");
+const RECORD = () => layoutOf(coreIdl, "ManySeatRecord");
+const RUN_L = () => layoutOf(coreIdl, "SeatRun");
+const PLACE = () => layoutOf(coreIdl, "PlaceSlot");
 /** Where a car's record starts in its account, and its run. */
-const INNER = DISC + MATCH.at.inner;
-const RUN = INNER + RECORD.at.run;
+const INNER = () => DISC + MATCH().at.inner;
+const RUN = () => INNER() + RECORD().at.run;
 const MAX_PLACES = 10;
 /** Absolute offset of a `ManySeatRecord` field in a car's account (the keeper's sliced scan reads these). */
 export const carFieldAt = (field: string): number => {
-  if (!(field in RECORD.at)) throw new Error(`No ManySeatRecord field ${field}`);
-  return INNER + RECORD.at[field];
+  if (!(field in RECORD().at)) throw new Error(`No ManySeatRecord field ${field}`);
+  return INNER() + RECORD().at[field];
 };
 
 function decodeRun(d: Uint8Array, at: number): SeatRunView {
-  const r = RUN_L.at;
+  const r = RUN_L().at;
   const phase = d[at + r.phase];
   const nPlaces = Math.min(d[at + r.n_places], MAX_PLACES);
   const places: PlaceView[] = [];
   for (let i = 0; i < nPlaces; i++) {
-    const p = at + r.places + i * PLACE.size;
-    places.push({ seat: d[p + PLACE.at.seat], shareBps: u16(d, p + PLACE.at.share_bps), playerShareBps: u16(d, p + PLACE.at.player_share_bps), won: u64(d, p + PLACE.at.won), player: key(d, p + PLACE.at.player), funder: key(d, p + PLACE.at.funder) });
+    const p = at + r.places + i * PLACE().size;
+    places.push({ seat: d[p + PLACE().at.seat], shareBps: u16(d, p + PLACE().at.share_bps), playerShareBps: u16(d, p + PLACE().at.player_share_bps), won: u64(d, p + PLACE().at.won), player: key(d, p + PLACE().at.player), funder: key(d, p + PLACE().at.funder) });
   }
   return {
     kind: d[at + r.kind],
@@ -145,11 +147,11 @@ function decodeRun(d: Uint8Array, at: number): SeatRunView {
 }
 
 export function decodeCar(address: PublicKey, data: Uint8Array): CarView {
-  if (data.length !== DISC + MATCH.size) throw new Error(`A car is ${DISC + MATCH.size} bytes, not ${data.length}`);
+  if (data.length !== DISC + MATCH().size) throw new Error(`A car is ${DISC + MATCH().size} bytes, not ${data.length}`);
   const f = (name: string) => carFieldAt(name);
   return {
     address,
-    payer: key(data, DISC + MATCH.at.payer),
+    payer: key(data, DISC + MATCH().at.payer),
     opener: key(data, f("opener")),
     n: u64(data, f("n")),
     game: key(data, f("game")),
@@ -170,7 +172,7 @@ export function decodeCar(address: PublicKey, data: Uint8Array): CarView {
     pages: data[f("pages")],
     stage: STAGES[data[f("stage")]] ?? "closed",
     refundAfter: i64(data, f("refund_after")),
-    run: decodeRun(data, RUN),
+    run: decodeRun(data, RUN()),
   };
 }
 
@@ -200,19 +202,19 @@ export interface SeatPageView {
   seats: SeatView[];
 }
 
-const PAGE = layoutOf(coreIdl, "SeatPage");
-const SEAT = layoutOf(coreIdl, "Seat");
+const PAGE = () => layoutOf(coreIdl, "SeatPage");
+const SEAT = () => layoutOf(coreIdl, "Seat");
 /** Bytes of a seat page account. */
-export const SEAT_PAGE_LEN = DISC + PAGE.size;
+const seatPageLen = () => DISC + PAGE().size;
 
 /** A seat page. */
 export function decodeSeatPage(data: Uint8Array): SeatPageView {
-  if (data.length !== SEAT_PAGE_LEN) throw new Error(`A seat page is ${SEAT_PAGE_LEN} bytes, not ${data.length}`);
-  const index = data[DISC + PAGE.at.index];
-  const s = SEAT.at;
+  if (data.length !== seatPageLen()) throw new Error(`A seat page is ${seatPageLen()} bytes, not ${data.length}`);
+  const index = data[DISC + PAGE().at.index];
+  const s = SEAT().at;
   const seats: SeatView[] = [];
   for (let i = 0; i < SEATS_PER_PAGE; i++) {
-    const at = DISC + PAGE.at.seats + i * SEAT.size;
+    const at = DISC + PAGE().at.seats + i * SEAT().size;
     seats.push({
       index: index * SEATS_PER_PAGE + i,
       seated: data[at + s.state] === 1,
@@ -228,7 +230,7 @@ export function decodeSeatPage(data: Uint8Array): SeatPageView {
       signer: key(data, at + s.signer),
     });
   }
-  return { matchKey: key(data, DISC + PAGE.at.match_key), payer: key(data, DISC + PAGE.at.payer), index, seats };
+  return { matchKey: key(data, DISC + PAGE().at.match_key), payer: key(data, DISC + PAGE().at.payer), index, seats };
 }
 
 export interface SeatMarkView {
@@ -243,11 +245,11 @@ export interface SeatMarkView {
   pot: PublicKey;
 }
 
-const MARK = layoutOf(coreIdl, "SeatMark");
+const MARK = () => layoutOf(coreIdl, "SeatMark");
 
 export function decodeSeatMark(data: Uint8Array): SeatMarkView {
-  if (data.length !== DISC + MARK.size) throw new Error(`A seat mark is ${DISC + MARK.size} bytes, not ${data.length}`);
-  const m = (field: string) => DISC + MARK.at[field];
+  if (data.length !== DISC + MARK().size) throw new Error(`A seat mark is ${DISC + MARK().size} bytes, not ${data.length}`);
+  const m = (field: string) => DISC + MARK().at[field];
   return {
     seat: data[m("seat")],
     returning: data[m("returning")] !== 0,

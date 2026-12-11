@@ -68,12 +68,6 @@ describe("a Config still in the old layout (app deployed before the upgrade)", (
     setLeaderboardSince(parseLeaderboardTerms(legacy()).since);
     expect(leaderboardBpsFor(1_791_300_000_000)).toBe(0);
   });
-  it("still decodes with the new IDL (the unused tail is zero)", () => {
-    const decoded: any = new BorshCoder(idl as never).accounts.decode("Config", legacy());
-    expect(decoded.legacyGames ?? decoded.legacy_games).toHaveLength(3);
-    expect(decoded.leaderboard_bps ?? decoded.leaderboardBps).toBe(0);
-    expect((decoded.pool_account ?? decoded.poolAccount).equals(PublicKey.default)).toBe(true);
-  });
 });
 
 describe("MatchWon events", () => {
@@ -88,17 +82,16 @@ describe("MatchWon events", () => {
       opener,
       n: new BN(7),
       game: PublicKey.unique(),
-      entry: new BN(1000),
+      entry: new BN(5_000_000),
       player,
-      funder: player,
-      points: new BN(10),
-      pool_fee: new BN(20),
-      season: 1,
-      ts: new BN(1_791_200_100),
       loser,
-      challenge: false,
+      private: false,
+      gemas: new BN(0),
+      txp: new BN(500),
+      tournament: new BN(1),
       asset: 0,
       opened_at: new BN(1_791_200_000),
+      ts: new BN(1_791_200_100),
       ...over,
     });
   const disc = Buffer.from(idl.events.find((e) => e.name === "MatchWon")!.discriminator);
@@ -106,7 +99,7 @@ describe("MatchWon events", () => {
   const real = () => ({ programId: core.toBase58(), accounts: [eventAuthority.toBase58()], data: data() });
 
   it("are read from the event-CPI inner instructions of a settlement, naming the Match by opener and counter", () => {
-    expect(winsFromInner([real()])).toEqual([{ player: player.toBase58(), points: 10, ts: 1_791_200_100, matchId: `${opener.toBase58()}-7`, loser: loser.toBase58() }]);
+    expect(winsFromInner([real()])).toEqual([{ player: player.toBase58(), points: 500, ts: 1_791_200_100, matchId: `${opener.toBase58()}-7`, loser: loser.toBase58() }]);
   });
 
   it("counts only events tesoro_core wrote (a forged win in another program, with the wrong authority, or with another tag is ignored)", () => {

@@ -1,13 +1,27 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
-import { PublicKey } from "@solana/web3.js";
+import anchor from "@coral-xyz/anchor";
+import { Connection, Keypair, PublicKey } from "@solana/web3.js";
+import { loadIdl } from "./runtime.ts";
 import { Raced } from "./act.ts";
 import { dbMatches, markGone, readHeadsByAddress, untabledOrRaced, waitingOf } from "./safety-sweep-chain.ts";
 import { SLICE_LEN } from "./safety-sweep.ts";
 
-const fixture = Buffer.from((JSON.parse(readFileSync(new URL("../fixtures/core-layouts.json", import.meta.url), "utf8")) as Record<string, string>).match, "hex");
+const coder = new anchor.BorshAccountsCoder(loadIdl("tesoro_core"));
+const { BN } = anchor;
 const key = (n: number) => new PublicKey(Buffer.alloc(32, n));
+const bytes = (k: PublicKey) => Array.from(k.toBytes());
+const party = (n: number) => ({ player: bytes(key(n)), signer: bytes(key(n + 1)), limit_from: new BN(0) });
+const fixture = Buffer.from(
+  await coder.encode("MatchState", {
+    bump: 254,
+    rules_version: 2,
+    inner: { id: { opener: bytes(key(3)), n: new BN(9) }, meta: { private: false, asset: 1 }, game: bytes(key(7)), settle_authority: bytes(key(8)), deploy_slot: new BN(5), entry: new BN(5_000_000), opened_at: new BN(1_700_000_100), deadline: new BN(1_700_086_500), deadline_abs: new BN(1_700_172_900), a: party(20), b: null, paired_at: new BN(0), tournament: new BN(0), stage: { Open: {} }, kind: null },
+    listing_epoch: 1,
+    payer: key(40),
+  }),
+);
 
 describe("reading Match heads by address", () => {
   it("batches 100 addresses a call, slices the data, and calls a missing or non-Match account gone", async () => {
@@ -25,19 +39,6 @@ describe("reading Match heads by address", () => {
     assert.deepEqual(calls[0].config.dataSlice, { offset: 0, length: SLICE_LEN });
     assert.deepEqual(heads.map((h) => h.address.toBase58()), [addresses[0].toBase58()]);
     assert.equal(gone.length, 204);
-  });
-});
-
-describe("reading a car's head by address", () => {
-  // The worked example's car as Railcar's LiteSVM left it before its first chunk (Settling).
-  const car = Buffer.from((JSON.parse(readFileSync(new URL("../../app/src/lib/chain/many-seat-ahead.worked-example.fixtures.json", import.meta.url), "utf8")) as { cases: { match: string }[] }).cases[0].match, "hex");
-
-  it("keeps a car the sweep tracks instead of telling the database it is gone", async () => {
-    const rpc = { call: async (_m: string, params: any[]) => ({ value: params[0].map(() => ({ data: [car.subarray(0, SLICE_LEN).toString("base64"), "base64"] })) }) };
-    const { heads, gone } = await readHeadsByAddress(rpc, [key(9)]);
-    assert.equal(gone.length, 0);
-    assert.deepEqual([heads[0].stage, heads[0].car?.seated, heads[0].car?.minSeats], ["settling", 5, 5]);
-    assert.ok(heads[0].car!.departedAt > 0 && heads[0].car!.refundAfter === heads[0].car!.departedAt + 86_400);
   });
 });
 

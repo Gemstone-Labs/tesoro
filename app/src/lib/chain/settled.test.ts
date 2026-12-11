@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { fetchSettled } from "./recent";
-import { scoreLine, topScores, type SettledMatch } from "./settled";
+import { scoreLine, topScores, wonLine, type SettledMatch } from "./settled";
 
-const m = (winner: string, score: number): SettledMatch => ({ id: "opener-0", game: "block-puzzle", entry: 500, winner, payout: 950, scores: [score, 1], at: 0 });
+const m = (winner: string, score: number): SettledMatch => ({ id: "opener-0", game: "block-puzzle", entry: 5, winner, payout: 0, txp: 500, scores: [score, 1], at: 0 });
 
 describe("topScores", () => {
   it("keeps each Player's best winning score, highest first, top 3", () => {
@@ -36,7 +36,7 @@ describe("fetchSettled (recent wins from the Match history)", () => {
 
 describe("a win whose scores came back as nulls (JSON null inside the pair)", () => {
   it("fetchSettled turns [null, null] into no scores, so nothing prints null", async () => {
-    const row = { id: "opener-1", game: "block-puzzle", entry: 500, winner: "a", payout: 950, scores: [null, null], at: 0 };
+    const row = { id: "opener-1", game: "block-puzzle", entry: 5, winner: "a", payout: 0, txp: 500, scores: [null, null], at: 0 };
     const fetcher = (async () => ({ ok: true, json: async () => [row, { ...row, id: "opener-2", scores: [7, 3] }] })) as unknown as typeof fetch;
     const rows = await fetchSettled({ limit: 2 }, fetcher);
     expect(rows[0].scores).toBeNull();
@@ -46,5 +46,13 @@ describe("a win whose scores came back as nulls (JSON null inside the pair)", ()
   it("scoreLine is empty without a full pair of numbers", () => {
     expect(scoreLine(null)).toBe("");
     expect(scoreLine([171, 55])).toBe("171–55");
+  });
+});
+
+describe("wonLine", () => {
+  it("says what the winner took: TXP from a public Match, both entries from a private one", () => {
+    expect(wonLine({ ...m("a", 1), payout: 0, txp: 500 })).toBe("500 TXP");
+    expect(wonLine({ ...m("a", 1), payout: 10, txp: 0 })).toBe("10 Gemas");
+    expect(wonLine({ payout: 2, txp: 0 })).toBe("2 Gemas");
   });
 });

@@ -5,7 +5,8 @@ import { Busy, Button, Card, Label, Notice } from "@/components/ui";
 import { useAccount } from "@/lib/account";
 import { useMatchSigner } from "@/lib/seat/useMatchSigner";
 import { commitCopy } from "@/lib/chain/commit-pending";
-import { matchDelta, matchFee, settledOutcome } from "@/lib/chain/ledger";
+import { matchDelta, settledOutcome } from "@/lib/chain/ledger";
+import { winOf } from "@/lib/tournament/win";
 import { refundMatch } from "@/lib/chain/match-flow";
 import { BackingSplit } from "@/components/match/BackingSplit";
 import { MatchResult } from "@/components/match/MatchResult";
@@ -59,7 +60,8 @@ export function VanguardMatchView({ matchId }: { matchId: string }) {
         matchId={m.id.toString()}
         playAgainHref={`/play/queue?game=vanguard&entry=${m.entry}`}
         opponent={m.opponent}
-        points={m.settled?.points}
+        isPrivate={m.challenge}
+        txp={m.settled?.txp}
         split={m.backing ? <BackingSplit m={m} /> : undefined}
       >
         {battle && seat !== null && <EndWhy battle={battle} seat={seat} />}
@@ -78,7 +80,7 @@ export function VanguardMatchView({ matchId }: { matchId: string }) {
         matchId={matchId}
         kind={cancelSent ? "setup" : kind}
         entry={m.entry}
-        pot={m.entry * 2 - matchFee(m)}
+        win={winOf(m.entry, m.challenge)}
         me={me}
         opponent={m.opponent}
         step={cancelSent ? CANCELLING_NOTE : kind === "setup" ? view.note || "Getting your army" : kind === "closing" && !view.commit ? view.note || "Saving the result" : undefined}

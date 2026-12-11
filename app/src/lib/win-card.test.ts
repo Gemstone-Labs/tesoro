@@ -65,9 +65,9 @@ describe("winningSeat", () => {
 });
 
 describe("winCardData", () => {
-  it("shows the winner's Profile and the Gemas won net of Fees", () => {
-    const w = winCardData(match(), { name: "Ana", avatar: { kind: "animal", index: 2 } });
-    expect(w).toMatchObject({ id: `${A}-7`, game: "block-puzzle", entry: 1000, gemas: 780, name: "Ana", avatar: 3, hex: "#F08A1C" });
+  it("shows the winner's Profile and the Gemas a private win takes", () => {
+    const w = winCardData(match({ challenge: true }), { name: "Ana", avatar: { kind: "animal", index: 2 } });
+    expect(w).toMatchObject({ id: `${A}-7`, game: "block-puzzle", entry: 1000, gemas: 1000, name: "Ana", avatar: 3, hex: "#F08A1C" });
   });
   it("falls back to the short key and a key-derived avatar", () => {
     const w = winCardData(match(), null)!;
@@ -78,15 +78,17 @@ describe("winCardData", () => {
   it("is null when nobody won", () => {
     expect(winCardData(match({ status: "refunded" }), null)).toBeNull();
   });
-  it("counts only the share of a backed winner", () => {
-    const backed = match({ sides: [side(A, { funder: B, shareBps: 5000 }), side(B)] });
-    expect(winCardData(backed, null)!.gemas).toBeGreaterThan(0);
-    expect(winCardData(backed, null)!.gemas).toBeLessThan(780);
+  it("a public win earns TXP and no Gemas, a private one the loser's entry in Gemas", () => {
+    const pub = winCardData(match({ challenge: false }), null)!;
+    expect(pub).toMatchObject({ gemas: 0, txp: 100 * pub.entry });
+    const priv = winCardData(match({ challenge: true }), null)!;
+    expect(priv).toMatchObject({ gemas: priv.entry, txp: 0 });
   });
 });
 
 describe("winShareText", () => {
   it("names the Game and the Gemas", () => {
     expect(winShareText({ game: "holdem", gemas: 1890, entry: 1000 })).toBe("I just won 1,890 Gemas in a Buckshot Hold'em Match on @PlayTesoro.");
+    expect(winShareText({ game: "holdem", gemas: 0, txp: 500, entry: 5 })).toBe("I just won 500 TXP in a Buckshot Hold'em Match on @PlayTesoro.");
   });
 });

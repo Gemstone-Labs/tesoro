@@ -1,60 +1,74 @@
-import { Keypair } from "@solana/web3.js";
+import { AnchorProvider, BN, Program, type Idl } from "@coral-xyz/anchor";
+import { Connection, Keypair, PublicKey } from "@solana/web3.js";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import coreIdl from "@/lib/chain/idl/tesoro_core.json";
 import { chainMatchFromPage, outcomeOfKind, toChainMatch, type ChainMatch, type ClosedOutcome } from "@/lib/chain/read";
-import { setLeaderboardSince } from "@/lib/chain/season";
 import type { MatchPage } from "@/server/history/reads";
+import { BLOCK_PUZZLE_PROGRAM_ID } from "@/games/block-puzzle/chain";
 import { SpectateView } from "./MatchSpectate";
-import { keepsReading, laterRead, readSpectated, spectateFee, spectateHeadline, spectateState, stateOf, winSeatOf, type Spectated } from "./spectate-state";
-import qa from "./fixtures/qa-untabled-refund-match.json";
+import { keepsReading, laterRead, readSpectated, spectateHeadline, spectatePrize, spectateState, stateOf, winSeatOf, type Spectated } from "./spectate-state";
 
 /**
- * The Seeker QA Match of 2026-11-26 (7k1s…BmN3-26): Block Burst, 100 Gemas each, both Players in, no table assigned. The fixture
- * is its tesoro_core account as read while the phone said "In play": stage Refunding, refunded by its Game 300 s after the join.
+ * A $5 public Block Burst Match on the paid-entry core, seen by someone who is in neither seat: Ana opened it, Ben joined at
+ * JOINED_AT. The account is built through the app's own coder, so it reads exactly as a chain read does.
  */
-type Qa = typeof qa;
-// The Leaderboard Fee has been charged since Season 1 (fetchMatch reads this before any Match).
-setLeaderboardSince(1_791_158_400);
+const coder = new Program(coreIdl as unknown as Idl, new AnchorProvider(new Connection("http://localhost:8899"), {} as never, {})).coder.accounts;
 const JOINED_AT = 1_795_741_718;
-const during = (over: Partial<Qa["inner"]> | Record<string, unknown>): ChainMatch => toChainMatch({ ...qa, inner: { ...qa.inner, ...over } }, null, null);
-const run = (kind: object, fees: [number, number, number] = [0, 0, 0]) => ({ ...qa.inner.run, kind, fees: fees.map(String) });
+const [ana, ben] = [Keypair.generate().publicKey, Keypair.generate().publicKey];
+const arr = (k: PublicKey) => Array.from(k.toBytes());
+const party = (p: PublicKey) => ({ player: arr(p), signer: arr(p), limitFrom: new BN(0) });
 
-const waiting = during({ stage: { active: {} }, run: null });
-const refunding = during({});
-const refunded = during({ stage: { closed: {} } });
-const winning = during({ stage: { settling: {} }, run: run({ win: { winner: 1 } }, [4, 6, 2]) });
-const won = during({ stage: { closed: {} }, run: run({ win: { winner: 1 } }, [4, 6, 2]) });
-const open = during({ stage: { open: {} }, run: null, b: null });
+async function match(over: { stage?: object; kind?: object | null; b?: boolean; private?: boolean } = {}): Promise<ChainMatch> {
+  const joined = over.b ?? true;
+  const inner = {
+    id: { opener: arr(ana), n: new BN(26) },
+    meta: { private: over.private ?? false, asset: 0 },
+    game: arr(BLOCK_PUZZLE_PROGRAM_ID),
+    settleAuthority: arr(Keypair.generate().publicKey),
+    deploySlot: new BN(1),
+    entry: new BN(5_000_000),
+    openedAt: new BN(JOINED_AT - 5),
+    deadline: new BN((joined ? JOINED_AT : JOINED_AT - 5) + 3_600),
+    deadlineAbs: new BN(JOINED_AT + 600_000),
+    a: party(ana),
+    b: joined ? party(ben) : null,
+    pairedAt: new BN(joined ? JOINED_AT : 0),
+    tournament: new BN(joined && !over.private ? 1 : 0),
+    stage: over.stage ?? { active: {} },
+    kind: over.kind ?? null,
+  };
+  const raw = await coder.decode("matchState", await coder.encode("matchState", { bump: 255, rulesVersion: 2, inner, listingEpoch: 0, payer: ana }));
+  return toChainMatch(raw, null, null);
+}
+
+const open = await match({ stage: { open: {} }, b: false });
+const waiting = await match();
+const refunded = await match({ stage: { closed: {} }, kind: { byGame: {} } });
+const won = await match({ stage: { closed: {} }, kind: { win: { winner: 1 } } });
+const privateWaiting = await match({ private: true });
+const privateWon = await match({ private: true, stage: { closed: {} }, kind: { win: { winner: 1 } } });
+const drawn = await match({ stage: { closed: {} }, kind: { draw: {} } });
+/** The history's page for the Match once its account is closed and before its result is written. */
+const lagging = chainMatchFromPage({ id: waiting.id, game: "block-puzzle", entry: 5, status: "seen", kind: null, challenge: false, asset: 0, openedAt: waiting.openedAt, settledAt: null, sides: [{ player: ana.toBase58(), funder: ana.toBase58() }, { player: ben.toBase58(), funder: ben.toBase58() }], winnerSide: null, winner: null, loser: null, points: null, season: null, fees: { platform: 0, studio: 0, leaderboard: 0 }, chunks: 0, scores: null, parties: [] }, null)!;
 
 const view = (m: ChainMatch, tabled = false, at = (JOINED_AT + 60) * 1000) => renderToStaticMarkup(<SpectateView seen={{ m, tabled, at }} />);
-const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/\s+/g, " ");
 
 describe("what a spectator's Match page says, from the Match's stage and its table", () => {
-  it("is Refunding, not In play, on the account the Seeker read after RefundUntabled", () => {
-    expect(refunding).toMatchObject({ game: "block-puzzle", entry: 100, status: "active", running: "refunding" });
-    expect(spectateState(refunding, false)).toBe("refunding");
-    const page = text(view(refunding));
-    expect(page).toContain("Refunding");
-    expect(page).not.toContain("In play");
-    expect(page).toContain("Both entries are on their way back");
-  });
-
-  it("maps every stage: waiting for an opponent, waiting for a table, in play, refunding, refunded, won", () => {
+  it("maps every stage: waiting for an opponent, waiting for a table, in play, refunded, won", () => {
+    expect(waiting).toMatchObject({ game: "block-puzzle", entry: 5, status: "active", running: null, challenge: false });
     expect(spectateState(open, false)).toBe("open");
     expect(spectateState(waiting, false)).toBe("table");
     expect(spectateState(waiting, true)).toBe("live");
-    expect(spectateState(refunding, false)).toBe("refunding");
-    expect(spectateState(refunding, true)).toBe("refunding");
     expect(spectateState(refunded, false)).toBe("refunded");
-    expect(spectateState(winning, true)).toBe("settling");
     expect(spectateState(won, true)).toBe("settled");
+    expect(spectateState(drawn, true)).toBe("settled");
 
     expect(spectateHeadline("open", null)).toBe("Waiting for an opponent");
     expect(spectateHeadline("table", null)).toBe("Waiting for a table");
     expect(spectateHeadline("live", null)).toBe("In play");
-    expect(spectateHeadline("refunding", null)).toBe("Refunding");
     expect(spectateHeadline("refunded", null)).toBe("Refunded");
-    expect(spectateHeadline("settling", "Ana")).toBe("Ana won");
     expect(spectateHeadline("settled", "Ana")).toBe("Ana won");
     expect(spectateHeadline("settled", null)).toBe("Draw");
   });
@@ -72,76 +86,48 @@ describe("what a spectator's Match page says, from the Match's stage and its tab
     expect(after).not.toContain("Waiting for a table");
     expect(after).toContain("Runs stay hidden until it settles.");
   });
-
-  it("a Match nobody joined that is cancelling is Refunding with nothing charged", () => {
-    const cancelling = during({ b: null, run: run({ cancelled: {} }) });
-    expect(spectateState(cancelling, false)).toBe("refunding");
-    expect(spectateFee(cancelling, "refunding")).toEqual({ label: "Fee charged", fee: 0 });
-    expect(text(view(cancelling))).toContain("Nobody joined. The entry is on its way back.");
-  });
-
-  it("a no-show ends as a refund less the Platform Fee each side paid", () => {
-    const noShow = during({ stage: { settling: {} }, run: run({ noShow: {} }, [4, 0, 0]) });
-    expect(spectateState(noShow, true)).toBe("refunding");
-    expect(spectateFee(noShow, "refunding")).toEqual({ label: "Fee charged", fee: 4 });
-    const page = text(view(noShow, true));
-    expect(page).toContain("Each entry is on its way back, less the Platform Fee.");
-    expect(page).not.toContain("Both entries are on their way back");
-  });
-
-  it("a draw being paid says the entries go back, not that a Pot is paid out", () => {
-    const draw = during({ stage: { refunding: {} }, run: run({ draw: {} }) });
-    expect(spectateState(draw, true)).toBe("settling");
-    const page = text(view(draw, true));
-    expect(page).toContain("Draw");
-    expect(page).toContain("The result is final and both entries are on their way back.");
-    expect(page).not.toContain("Pot is being paid out");
-    expect(text(view(winning, true))).toContain("The result is final and the Pot is being paid out.");
-  });
 });
 
-describe("the Fee a spectator sees", () => {
-  it("is the Fee on a win while the outcome is pending, never 0 for a Match with Fee terms", () => {
-    // 200 Pot at 2% Platform + 3% Studio + 1% Leaderboard.
-    for (const [m, tabled] of [[open, false], [waiting, false], [waiting, true]] as const) {
-      expect(spectateFee(m, spectateState(m, tabled))).toEqual({ label: "Fee on a win", fee: 12 });
-      expect(text(view(m, tabled))).toContain("Fee on a win 12 Gemas");
-    }
+describe("what a win is worth, as a spectator sees it", () => {
+  it("is 100 TXP per Gema entered in a public Match, and both entries in a private one", () => {
+    expect(spectatePrize(waiting)).toBe("500 TXP");
+    expect(spectatePrize(privateWaiting)).toBe("10 Gemas");
+    expect(text(view(waiting, true))).toContain("On a win 500 TXP");
+    expect(text(view(privateWaiting, true))).toContain("On a win 10 Gemas");
   });
 
-  it("is the Fee charged once a win is fixed and after it is paid", () => {
-    for (const m of [winning, won]) {
-      const state = spectateState(m, true);
-      expect(spectateFee(m, state)).toEqual({ label: "Fee charged", fee: 12 });
-      const page = text(view(m, true));
-      expect(page).toMatch(/\S+ won/);
-      expect(page).toContain("Fee charged 12 Gemas");
-      expect(page).toContain("Pot 200 − Fee 12 = 188 to the winner");
-      expect(page).not.toContain("Fee on a win");
-    }
+  it("shows the winner's TXP on a public win: the entries went into the Tournament's prize draw", () => {
+    const page = text(view(won, true));
+    expect(page).toMatch(/\S+ won/);
+    expect(page).toContain("Winner gains +500 TXP");
+    expect(page).toContain("Both entries burned; the TXP counts in this Tournament's prize draw");
+    expect(page).not.toMatch(/Fee|Pot/);
   });
 
-  it("is the Fee charged, 0, on a full refund: while it is refunding and once it is refunded", () => {
-    for (const m of [refunding, refunded]) {
-      expect(spectateFee(m, spectateState(m, false))).toEqual({ label: "Fee charged", fee: 0 });
-      const page = text(view(m));
-      expect(page).toContain("Fee charged 0 Gemas");
-      expect(page).not.toContain("Fee on a win");
-    }
+  it("shows the opponent's entry on a private win, and no TXP", () => {
+    const page = text(view(privateWon, true));
+    expect(page).toContain("Winner gains +5 Gemas");
+    expect(page).toContain("Private: winner takes both entries, no TXP");
+    expect(page).not.toMatch(/Fee|Pot|\d TXP/);
   });
 
-  it("is the Fee the history recorded for a closed Match", () => {
+  it("never mentions a Fee: not while it is pending, not after a refund or a draw", () => {
+    for (const [m, tabled] of [[open, false], [waiting, false], [waiting, true], [refunded, false], [drawn, true]] as const) expect(text(view(m, tabled))).not.toMatch(/Fee|Pot/);
+    expect(text(view(drawn, true))).toContain("Draw");
+  });
+
+  it("reads the win from the history for a closed Match", () => {
     const a = Keypair.generate().publicKey.toBase58();
     const b = Keypair.generate().publicKey.toBase58();
     const page: MatchPage = {
-      id: `${a}-9`, game: "block-puzzle", entry: 500, status: "settled", kind: 0, challenge: false, asset: 0, openedAt: 1_791_200_000_000, settledAt: 1_791_200_900_000,
-      sides: [{ player: a, funder: a }, { player: b, funder: b }], winnerSide: 1, winner: b, loser: a, points: 5, season: 3,
-      fees: { platform: 20, studio: 30, leaderboard: 10 }, chunks: 2, scores: [200, 410], parties: [],
+      id: `${a}-9`, game: "block-puzzle", entry: 5, status: "settled", kind: 0, challenge: false, asset: 0, openedAt: 1_791_200_000_000, settledAt: 1_791_200_900_000,
+      sides: [{ player: a, funder: a }, { player: b, funder: b }], winnerSide: 1, winner: b, loser: a, points: 500, season: 1,
+      fees: { platform: 0, studio: 0, leaderboard: 0 }, chunks: 0, scores: [200, 410], parties: [],
     };
     const win = chainMatchFromPage(page, null)!;
-    expect(spectateFee(win, spectateState(win, false))).toEqual({ label: "Fee charged", fee: 60 });
-    const refund = chainMatchFromPage({ ...page, status: "refunded", kind: 6, winnerSide: null, winner: null, loser: null, points: null, fees: { platform: 0, studio: 0, leaderboard: 0 }, scores: null }, null)!;
-    expect(spectateFee(refund, spectateState(refund, false))).toEqual({ label: "Fee charged", fee: 0 });
+    expect(text(view(win, false))).toContain("Winner gains +500 TXP");
+    const privateWin = chainMatchFromPage({ ...page, challenge: true, points: null }, null)!;
+    expect(text(view(privateWin, false))).toContain("Winner gains +5 Gemas");
   });
 });
 
@@ -170,28 +156,27 @@ describe("a spectator who keeps the page open", () => {
     return out;
   }
 
-  it("follows the untabled refund of the QA Match through every transition", async () => {
-    expect(await watch([{ m: open }, { m: waiting }, { m: waiting }, { m: refunding }, { m: refunding }, { m: refunded }])).toEqual([
-      "Waiting for an opponent", "Waiting for a table", "Waiting for a table", "Refunding", "Refunding", "Refunded",
+  it("follows an untabled refund through every transition", async () => {
+    expect(await watch([{ m: open }, { m: waiting }, { m: waiting }, { m: refunded }])).toEqual([
+      "Waiting for an opponent", "Waiting for a table", "Waiting for a table", "Refunded",
     ]);
   });
 
   it("follows a played Match: table, in play, won", async () => {
-    expect(await watch([{ m: waiting }, { m: waiting, tabled: true }, { m: winning, tabled: true }, { m: won, tabled: true }])).toEqual([
-      "Waiting for a table", "In play", "Ben won", "Ben won",
+    expect(await watch([{ m: waiting }, { m: waiting, tabled: true }, { m: won, tabled: true }])).toEqual([
+      "Waiting for a table", "In play", "Ben won",
     ]);
   });
 
   // The second sponsored QA Match of 2026-11-27 (7k1s…BmN3-29): joined and assigned at 12:49:13, its table never began it.
   it("an assigned Match still Active after its table's Match must be over is Delayed, not In play", async () => {
     // Reads are 5 s apart from the join; this table's Match is over 12 s after it.
-    expect(await watch([{ m: waiting, tabled: true, playedBy: JOINED_AT + 12 }, { m: waiting }, { m: waiting }, { m: waiting }, { m: refunding }, { m: refunded }])).toEqual([
-      "In play", "In play", "In play", "Delayed", "Refunding", "Refunded",
+    expect(await watch([{ m: waiting, tabled: true, playedBy: JOINED_AT + 12 }, { m: waiting }, { m: waiting }, { m: waiting }, { m: refunded }])).toEqual([
+      "In play", "In play", "In play", "Delayed", "Refunded",
     ]);
     const late: Spectated = { m: waiting, tabled: true, playedBy: JOINED_AT + 12, at: (JOINED_AT + 600) * 1000 };
     expect(stateOf(late)).toBe("delayed");
     expect(keepsReading(late)).toBe(true);
-    expect(spectateFee(waiting, "delayed")).toEqual({ label: "Fee on a win", fee: 12 });
     const page = text(renderToStaticMarkup(<SpectateView seen={late} />));
     expect(page).toContain("Delayed");
     expect(page).toMatch(/This Match should have finished by now\. The entries are safe: if it does not settle, both come back by .+\./);
@@ -207,9 +192,8 @@ describe("a spectator who keeps the page open", () => {
 
   it("keeps what it showed when a read fails or the closed Match is not in the history yet", async () => {
     // The Match account is closed a moment before the history has its result: a read then finds nothing, or a page without a result.
-    const lagging = { ...chainMatchFromPage({ id: refunding.id, game: "block-puzzle", entry: 100, status: "seen", kind: null, challenge: false, asset: 0, openedAt: refunding.openedAt, settledAt: null, sides: [{ player: refunding.sides[0].player, funder: refunding.sides[0].funder }, { player: refunding.sides[1]!.player, funder: refunding.sides[1]!.funder }], winnerSide: null, winner: null, loser: null, points: null, season: null, fees: { platform: 0, studio: 0, leaderboard: 0 }, chunks: 0, scores: null, parties: [] }, null)! };
-    expect(await watch([{ m: waiting, tabled: true }, { m: "fails" }, { m: waiting, tabled: "fails" }, { m: refunding }, { m: null }, { m: lagging }, { m: refunded }])).toEqual([
-      "In play", "In play", "In play", "Refunding", "Refunding", "Refunding", "Refunded",
+    expect(await watch([{ m: waiting, tabled: true }, { m: "fails" }, { m: waiting, tabled: "fails" }, { m: null }, { m: lagging }, { m: lagging }, { m: refunded }])).toEqual([
+      "In play", "In play", "In play", "In play", "Match over", "Match over", "Refunded",
     ]);
   });
 
@@ -220,14 +204,13 @@ describe("a spectator who keeps the page open", () => {
   });
 
   it("a fresh link to a Match that is closed but not in the history yet says it is over, and keeps reading for the result", async () => {
-    const lagging = chainMatchFromPage({ id: refunding.id, game: "block-puzzle", entry: 100, status: "seen", kind: null, challenge: false, asset: 0, openedAt: refunding.openedAt, settledAt: null, sides: [{ player: refunding.sides[0].player, funder: refunding.sides[0].funder }, { player: refunding.sides[1]!.player, funder: refunding.sides[1]!.funder }], winnerSide: null, winner: null, loser: null, points: null, season: null, fees: { platform: 0, studio: 0, leaderboard: 0 }, chunks: 0, scores: null, parties: [] }, null)!;
     expect(await watch([{ m: lagging }, { m: lagging }, { m: refunded }])).toEqual(["Match over", "Match over", "Refunded"]);
     const seen = (await readSpectated("id", { fetchMatch: async () => lagging, table: async () => ({ playedBy: null }), outcome: async () => null, now: () => 0 }))!;
     expect(stateOf(seen)).toBe("over");
     expect(keepsReading(seen)).toBe(true);
     const page = text(renderToStaticMarkup(<SpectateView seen={seen} />));
     expect(page).toContain("The amounts are still being recorded");
-    expect(page).not.toMatch(/In play|Fee on a win|Fee charged/);
+    expect(page).not.toMatch(/In play|On a win|Winner gains/);
   });
 
   // The sponsored QA Match of 2026-11-27 (7k1s…BmN3-28): closed on the chain at 12:40:39, in the history at about 12:45:15.
@@ -241,7 +224,7 @@ describe("a spectator who keeps the page open", () => {
     const page = text(renderToStaticMarkup(<SpectateView seen={seen} />));
     expect(page).toMatch(/\S+ won/);
     expect(page).toContain("The amounts are still being recorded");
-    expect(page).not.toMatch(/In play|Fee on a win|Fee charged|Winner gains/);
+    expect(page).not.toMatch(/In play|On a win|Winner gains/);
   });
 
   it("a fresh link to a Match that just closed says it is over, not that it does not exist, and keeps reading", async () => {
@@ -262,7 +245,7 @@ describe("a spectator who keeps the page open", () => {
 
   it("reads again until the Match is refunded or settled, and not after", () => {
     const at = (m: ChainMatch, tabled = true): Spectated => ({ m, tabled, at: 0 });
-    expect([undefined, at(open, false), at(waiting, false), at(waiting), at(refunding), at(winning)].map(keepsReading)).toEqual([true, true, true, true, true, true]);
+    expect([undefined, at(open, false), at(waiting, false), at(waiting), at(lagging)].map(keepsReading)).toEqual([true, true, true, true, true]);
     expect([null, at(refunded), at(won)].map(keepsReading)).toEqual([false, false, false]);
   });
 });

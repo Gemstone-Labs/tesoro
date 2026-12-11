@@ -4,7 +4,6 @@ import { isMuted, subscribeMuted } from "@/games/fx/sfx";
 import { brakeState, type BrakeFacts, type TellCue } from "@/games/railcar/brake";
 import { Button } from "@/components/ui";
 import { PrizePile, RailcarScreen, type RailcarBrake, type RailcarOffer, type RailcarWatch } from "@/games/railcar/RailcarScreen";
-import { RailcarWaiting } from "@/games/railcar/RailcarWaiting";
 import { RailcarStage } from "@/games/railcar/RailcarStage";
 import { RailcarShowcase } from "@/games/railcar/showcase";
 import { RideHistory } from "@/games/railcar/RideHistory";
@@ -15,9 +14,6 @@ import { RailcarPractice } from "@/games/railcar/practice/RailcarPractice";
 import { newPractice, practiceBrake, practiceJump, practiceView, type Practice } from "@/games/railcar/practice/session";
 import { tellsUpTo, type Tells } from "@/games/railcar/tell-state";
 import type { RailcarView } from "@/games/railcar/view";
-import { PublicKey } from "@solana/web3.js";
-import { matchPda } from "@/lib/chain/basket";
-import { demoSnapshot } from "@/lib/chain/fixture";
 
 const meta = {
   title: "Games/Railcar",
@@ -160,19 +156,6 @@ export const ResultJumpedEarly = screen(fx.workedResult(fx.ANA));
 export const ResultJumpedEarly390: StoryObj = { ...ResultJumpedEarly, ...phone };
 /** The worked example as Eve (aboard at the blast). */
 export const ResultAboardAtImpact = screen(fx.workedResult(fx.EVE));
-/** The ride paid 350 Gemas into a full Account: one line under the amount says how many wait for room, with Claim. */
-const CAR = new PublicKey(new Uint8Array(32).fill(9));
-export const ResultWaitingForRoom: StoryObj = {
-  ...screen(fx.workedResult(), { waiting: <RailcarWaiting match={matchPda(CAR, 7)} /> }),
-  parameters: {
-    data: {
-      snapshot: (a: string) => ({
-        ...demoSnapshot(a),
-        waiting: [{ address: CAR, owner: CAR, payer: CAR, kind: 0, match: matchPda(CAR, 7), gemas: 350n, lines: 1, storeLines: [], sources: [CAR] }],
-      }),
-    },
-  },
-};
 /** Nobody jumped: every entry back, no fees. */
 export const ResultNobodyJumped = screen(fx.nobodyJumped());
 

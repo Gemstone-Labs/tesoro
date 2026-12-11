@@ -23,7 +23,7 @@
 import { openTeeConnection } from "../../lib/chain/tee-auth";
 import type { Holdem } from "../../lib/chain/idl/holdem.types";
 import { TESORO_CORE, settledPda } from "../../lib/chain/basket";
-import { u64 } from "../../lib/chain/native";
+import { u64 } from "../../lib/chain/bytes";
 import * as anchor from "@coral-xyz/anchor";
 import {
   ComputeBudgetProgram,

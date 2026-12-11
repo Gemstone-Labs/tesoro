@@ -1,0 +1,29 @@
+import { PublicKey } from "@solana/web3.js";
+import { describe, expect, it } from "vitest";
+import { challengeOffer } from "./challenge-offer";
+import type { ChainMatch } from "./read";
+
+const ANA = "3CypGMXD3iWa4DX9RTnuGH967GBSeL46NaM3CFU9NhJU";
+/** Ana's open $5 Challenge, as Ben's page reads it from her link. */
+const match = (o: Partial<ChainMatch> = {}): ChainMatch => ({
+  id: `${ANA}-3`, opener: ANA, n: 3n, game: "block-puzzle", address: PublicKey.default, status: "open", running: null,
+  entry: 5, seat: null, opponent: null, deadline: 0, openedAt: 0, challenge: true, ...o,
+} as ChainMatch);
+
+describe("challengeOffer: what a Challenge link shows before anything is spent", () => {
+  it("an open Challenge from someone else asks to accept, with its entry and who sent it", () => {
+    expect(challengeOffer(match())).toEqual({ kind: "offer", entry: 5, opener: ANA });
+  });
+
+  it("a Player already in the Match goes straight on to it: nothing more to spend", () => {
+    expect(challengeOffer(match({ seat: 0 }))).toEqual({ kind: "yours" });
+    expect(challengeOffer(match({ seat: 1, status: "active" }))).toEqual({ kind: "yours" });
+  });
+
+  it("a link that cannot be accepted says why", () => {
+    expect(challengeOffer(null)).toMatchObject({ kind: "gone", text: "This Challenge does not exist." });
+    expect(challengeOffer(match({ challenge: false }))).toMatchObject({ kind: "gone", text: "This link is not a Challenge." });
+    expect(challengeOffer(match({ status: "active" }))).toMatchObject({ kind: "gone", text: "Someone already joined this Challenge." });
+    expect(challengeOffer(match({ status: "refunded" }))).toMatchObject({ kind: "gone", text: "This Challenge has ended." });
+  });
+});

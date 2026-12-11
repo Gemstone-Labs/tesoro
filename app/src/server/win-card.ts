@@ -1,6 +1,7 @@
 import { Connection, PublicKey } from "@solana/web3.js";
 import type { Idl } from "@coral-xyz/anchor";
-import { BlockPuzzleChain, TESORO_CORE_PROGRAM_ID } from "@/games/block-puzzle/chain";
+import { BlockPuzzleChain } from "@/games/block-puzzle/chain";
+import { profilePda } from "@/lib/chain/core/pdas";
 import "@/lib/chain/polyfill";
 import coreIdl from "@/lib/chain/idl/tesoro_core.json";
 import { baseRpc } from "@/lib/chain/rpc-config";
@@ -34,6 +35,6 @@ function chainDeps(): WinDeps {
   const core = new BlockPuzzleChain({ base: conn, coreIdl: coreIdl as Idl }).core;
   return {
     card: (id) => readWinCard(supabaseRpc, id),
-    profile: (account) => core.account.profile.fetchNullable(PublicKey.findProgramAddressSync([Buffer.from("profile"), account.toBuffer()], TESORO_CORE_PROGRAM_ID)[0]),
+    profile: (account) => core.account.profile.fetchNullable(profilePda(account)),
   };
 }

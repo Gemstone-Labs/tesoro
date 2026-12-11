@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { CANCELLING_NOTE, UNBEGUN_NOTE } from "@/lib/chain/match-status";
 import { MatchResult, type MatchResultProps } from "./MatchResult";
 import { MatchStage } from "./MatchStage";
+import { winOf } from "@/lib/tournament/win";
 
 const result: MatchResultProps = { game: "block-puzzle", outcome: "refunded", delta: 0, entry: 500, role: "player", backed: false, playAgainHref: "/play/queue", opponent: null };
 
@@ -22,7 +23,7 @@ describe("refunded result reason", () => {
 
 describe("cancelling stage", () => {
   it("never reads as an opponent or a table", () => {
-    const html = renderToStaticMarkup(<MatchStage game="block-puzzle" kind="setup" step={CANCELLING_NOTE} entry={500} pot={990} me="Me" opponent={null} />);
+    const html = renderToStaticMarkup(<MatchStage game="block-puzzle" kind="setup" step={CANCELLING_NOTE} entry={500} win={winOf(500, false)} me="Me" opponent={null} />);
     expect(html).toContain("Cancelling");
     expect(html).toContain("500 Gemas are on their way back");
     expect(html).not.toMatch(/opponent found|Waiting for a table|No table opened/i);
@@ -31,7 +32,7 @@ describe("cancelling stage", () => {
 
 describe("an assigned Match that never started (ticket 59)", () => {
   it("says so and when the entry comes back, not 'Get ready'", () => {
-    const html = renderToStaticMarkup(<MatchStage game="holdem" kind="setup" step={UNBEGUN_NOTE} entry={500} pot={990} me="Me" opponent="Opp" deadline={Math.floor(Date.now() / 1000) + 86_400} />);
+    const html = renderToStaticMarkup(<MatchStage game="holdem" kind="setup" step={UNBEGUN_NOTE} entry={500} win={winOf(500, false)} me="Me" opponent="Opp" deadline={Math.floor(Date.now() / 1000) + 86_400} />);
     expect(html).toContain("The Match never started");
     expect(html).toContain("after this table’s next Match");
     expect(html).not.toContain("Get ready");

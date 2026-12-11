@@ -1,0 +1,10 @@
+[Unit]
+Description=Tesoro Tournament run (opens the next Tournament when the latest has ended)
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/tesoro/repo
+EnvironmentFile=%h/.config/tesoro-keeper.env
+ExecStart=/usr/bin/env pnpm --filter @tesoro/keeper exec tsx src/tournament-run-cli.ts
+TimeoutStartSec=10min
+MemoryMax=1G

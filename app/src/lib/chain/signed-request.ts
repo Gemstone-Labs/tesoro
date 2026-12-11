@@ -1,5 +1,5 @@
 /**
- * The message a wallet signs for a server route call (/api/demo-advance, /api/eth-bridge). It covers
+ * The message a wallet signs for a server route call (/api/demo-advance and the admin routes). It covers
  * the step, the wallet, the time, a single-use nonce and every other request field, so a captured
  * request can be neither replayed nor sent with different fields. The server rebuilds it from the body.
  */

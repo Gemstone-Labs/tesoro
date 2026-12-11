@@ -15,8 +15,6 @@ export function MyOffer({
   requests,
   nowMs,
   busy,
-  onCancel,
-  onRelease,
   onRefund,
 }: {
   offer: ChainOffer;
@@ -25,8 +23,6 @@ export function MyOffer({
   requests: Map<string, ChainRequest>;
   nowMs: number;
   busy: string | null;
-  onCancel: () => void;
-  onRelease: () => void;
   onRefund: () => void;
 }) {
   const nowSecs = nowMs / 1000;
@@ -44,7 +40,7 @@ export function MyOffer({
             : "Boarded: your Gemas ride in the Player's seat. A step-off before the car leaves sends them back to you"
           : "Match started: your Gemas are in the Pot"
       : lapsed
-        ? "Expired: release your reserved Gemas"
+        ? "Expired"
         : offer.status === "accepted"
           ? <>Accepted by <PlayerName account={offer.player ?? ""} /> · they have {timeLeft(offer.useBy, nowMs).replace(" left", "")} to start</>
           : <>Waiting for {playerKey ? <PlayerName account={playerKey} /> : "the Player"} · {timeLeft(offer.expiresAt, nowMs)}</>;
@@ -69,16 +65,6 @@ export function MyOffer({
           {offer.refundableMatchId !== null && (
             <Button size="sm" disabled={busy !== null} onClick={onRefund}>
               {busy === `rf-${key}` ? "Refunding…" : "Refund Match"}
-            </Button>
-          )}
-          {lapsed && (
-            <Button size="sm" disabled={busy !== null} onClick={onRelease}>
-              {busy === `ex-${key}` ? "Releasing…" : "Release Gemas"}
-            </Button>
-          )}
-          {!lapsed && (offer.status === "open" || offer.status === "accepted") && (
-            <Button size="sm" disabled={busy !== null} onClick={onCancel}>
-              {busy === `co-${key}` ? "Cancelling…" : "Cancel Offer"}
             </Button>
           )}
         </div>

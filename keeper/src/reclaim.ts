@@ -63,7 +63,7 @@ export async function closeOldReceipts(ctx: Ctx, d: ReclaimDeps, who: string, li
   let actions = 0;
   for (const group of groupsOf(due, PER_TX)) {
     const r = await act(ctx, who, `receipts=${group.length}`, `close_receipt x${group.length} (14 days old)`, async () =>
-      d.send(await Promise.all(group.map((g) => closeReceiptIx(ctx.core, { caller: ctx.payer.publicKey, receipt: g.address, payer: g.payer }))), {}),
+      d.send(group.map((g) => closeReceiptIx({ caller: ctx.payer.publicKey, receipt: g.address, payer: g.payer })), {}),
     );
     actions += +r.ok;
   }
@@ -77,7 +77,7 @@ export async function closeOldPairs(ctx: Ctx, d: ReclaimDeps, who: string, limit
   let actions = 0;
   for (const group of groupsOf(due, PER_TX)) {
     const r = await act(ctx, who, `pairs=${group.length}`, `close_pair x${group.length} (24 h window over)`, async () =>
-      d.send(await Promise.all(group.map((g) => closePairIx(ctx.core, { caller: ctx.payer.publicKey, pair: g.address, payer: g.payer }))), {}),
+      d.send(group.map((g) => closePairIx({ caller: ctx.payer.publicKey, pair: g.address, payer: g.payer })), {}),
     );
     actions += +r.ok;
   }

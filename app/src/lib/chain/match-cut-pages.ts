@@ -5,7 +5,8 @@ import { aheadOf, loadCar, sourcesOf } from "./many-seat-plan";
 import { loadMatch, missingCutPages, runOf, sourcesAhead, viewOf, type Ahead, type Reader } from "./settle-plan";
 
 const coder = new BorshAccountsCoder(coreIdl as unknown as Idl);
-const MANY_SEAT_DISC = Buffer.from((coreIdl as { accounts: { name: string; discriminator: number[] }[] }).accounts.find((a) => a.name === "ManySeatMatch")!.discriminator);
+/** ManySeatMatch's discriminator, or null while the core IDL has no many-seat types (paid-entry core, until ticket 04). */
+const MANY_SEAT_DISC = (coreIdl as { accounts: { name: string; discriminator: number[] }[] }).accounts.find((a) => a.name === "ManySeatMatch")?.discriminator ?? null;
 
 /** More steps than any run has (100 seats, a few lines each): the walk stops where the run ends. */
 const WHOLE_RUN = 10_000;
@@ -20,7 +21,7 @@ export async function matchCutPages(read: Reader, match: PublicKey): Promise<Pub
   if (!info) return [];
   let ahead: Ahead[];
   try {
-    ahead = Buffer.from(info.data.subarray(0, 8)).equals(MANY_SEAT_DISC) ? await carAhead(read, match) : await headToHeadAhead(read, match, info.data);
+    ahead = MANY_SEAT_DISC !== null && Buffer.from(info.data.subarray(0, 8)).equals(Buffer.from(MANY_SEAT_DISC)) ? await carAhead(read, match) : await headToHeadAhead(read, match, info.data);
   } catch {
     // an account that does not decode as a Match settles nothing
     return [];

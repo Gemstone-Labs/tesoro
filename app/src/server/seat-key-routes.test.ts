@@ -5,7 +5,6 @@ import nacl from "tweetnacl";
 import { describe, expect, it } from "vitest";
 import { newNonce, signedMessage, type SignedFields, type SignedScope } from "../lib/chain/signed-request";
 import { handleReview } from "./admin/review";
-import { handleOrders } from "./admin/orders";
 import { handleAge } from "./age/routes";
 import { handleDepositAck } from "./deposit-ack/routes";
 import { handleRedeem } from "./invite/redeem";
@@ -36,9 +35,8 @@ const refused = async (p: Promise<unknown>) => {
 const none = { admins: [wallet.publicKey.toBase58()] } as never;
 
 describe("a seat key on a wallet-only route (ticket 10)", () => {
-  it("is refused by admin review and orders, listing, age, deposit acknowledgment and invite", async () => {
+  it("is refused by admin review, listing, age, deposit acknowledgment and invite", async () => {
     expect(await refused(handleReview(none, seatRequest("tesoro-admin", "review"), null, dev))).toBe("wallet-only");
-    expect(await refused(handleOrders(none, seatRequest("tesoro-admin", "orders"), null, dev))).toBe("wallet-only");
     expect(await refused(handleListingAdmin(none, seatRequest("tesoro-admin", "studios"), null, dev))).toBe("wallet-only");
     expect(await refused(handleAge(none, seatRequest("tesoro-age", "confirm"), null, dev))).toBe("wallet-only");
     expect(await refused(handleDepositAck(none, seatRequest("tesoro-deposit-ack", "confirm", { version: 1 }), null, dev))).toBe("wallet-only");

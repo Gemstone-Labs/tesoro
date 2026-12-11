@@ -1,7 +1,7 @@
 import type { Connection, PublicKey } from "@solana/web3.js";
 import { fmtWhen } from "@/lib/format";
 import { AWAY_BYTES, NOT_AWAY, decodeAway, type AwayData } from "./away-plan";
-import { accountPda, protectionsPda } from "./native";
+import { accountPda, protectionsPda } from "./core/pdas";
 
 export { NOT_AWAY, decodeAway, type AwayData };
 

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { CLUSTERS } from "../../app/src/lib/cluster-settings.ts";
-import { DEVNET_GENESIS, assertDevnet, assertEthereum, assertHoodi, assertHyperEvm, assertSolana, keeperCluster, scriptRpc } from "./cluster.ts";
+import { DEVNET_GENESIS, assertDevnet, assertSolana, keeperCluster, scriptRpc } from "./cluster.ts";
 import { loadPayer, settings } from "./env.ts";
 
 const MAINNET_GENESIS = "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d";
@@ -31,17 +31,6 @@ describe("cluster guard (OC-10)", () => {
   it("accepts devnet and refuses any other genesis", async () => {
     await assertDevnet({ getGenesisHash: async () => DEVNET_GENESIS }, "KEEPER_RPC");
     await assert.rejects(assertDevnet({ getGenesisHash: async () => MAINNET_GENESIS }, "KEEPER_RPC"), /not Solana devnet/);
-  });
-
-  it("accepts Hoodi and refuses any other chain id", async () => {
-    await assertHoodi({ getChainId: async () => 560048 });
-    await assert.rejects(assertHoodi({ getChainId: async () => 1 }), /not Hoodi/);
-    await assert.rejects(assertHoodi({ getChainId: async () => 998 }), /not Hoodi/);
-  });
-
-  it("accepts HyperEVM testnet and refuses any other chain id", async () => {
-    await assertHyperEvm({ getChainId: async () => 998 });
-    await assert.rejects(assertHyperEvm({ getChainId: async () => 560048 }), /not HyperEVM testnet/);
   });
 
   it("refuses to load the payer on a mainnet RPC, before touching any key", async () => {
@@ -98,13 +87,6 @@ describe("mainnet cluster", () => {
   it("accepts mainnet-beta and refuses devnet", async () => {
     await assertSolana({ getGenesisHash: async () => main.solana.genesisHash }, "KEEPER_RPC", main);
     await assert.rejects(assertSolana({ getGenesisHash: async () => DEVNET_GENESIS }, "KEEPER_RPC", main), /not Solana mainnet-beta/);
-  });
-
-  it("accepts Ethereum 1 and HyperEVM 999 and refuses the test chains", async () => {
-    await assertEthereum({ getChainId: async () => 1 }, main);
-    await assertHyperEvm({ getChainId: async () => 999 }, main);
-    await assert.rejects(assertEthereum({ getChainId: async () => 560048 }, main), /not Ethereum mainnet/);
-    await assert.rejects(assertHyperEvm({ getChainId: async () => 998 }, main), /not HyperEVM mainnet/);
   });
 
   it("mainnet settings have no default RPC", () => {

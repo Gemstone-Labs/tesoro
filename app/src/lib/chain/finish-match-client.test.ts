@@ -1,61 +1,59 @@
-import { Keypair, PublicKey } from "@solana/web3.js";
+import { BorshInstructionCoder, type Idl } from "@coral-xyz/anchor";
+import { Keypair } from "@solana/web3.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import coreIdl from "./idl/tesoro_core.json";
 
 const relayer = Keypair.generate().publicKey;
+const rentPayer = Keypair.generate().publicKey;
 const matchKey = Keypair.generate().publicKey;
-const source = Keypair.generate().publicKey;
+const ixCoder = new BorshInstructionCoder(coreIdl as unknown as Idl);
 
-const state = vi.hoisted(() => ({ stage: "settling", pagesExist: false, sent: [] as string[] }));
+/** The Match on chain: settled by its Game's finalize (stage Closed, account still open) until close_match lands. */
+const state = vi.hoisted(() => ({ stage: "closed" as "active" | "closed" | "gone", sent: [] as { name: string; keys: string[] }[] }));
 
 vi.mock("./client", () => ({
   getChain: () => ({
-    core: { account: { matchState: { fetchNullable: async () => (state.stage === "closed" ? null : { stage: state.stage }) } } },
-    base: { getAddressLookupTable: async () => ({ value: null }) },
+    core: { account: { matchState: { fetchNullable: async () => (state.stage === "gone" ? null : { inner: { stage: { [state.stage]: {} } }, payer: rentPayer }) } } },
   }),
 }));
 vi.mock("./sponsor-client", () => ({
   SponsorError: class extends Error {},
   sponsorStatus: async () => ({ paused: false, relayer: relayer.toBase58(), tables: [] }),
-  sponsoredSend: async (_s: unknown, _t: unknown, ixs: { data: Buffer }[]) => {
-    const tag = ixs.length === 1 && ixs[0].data.length === 5 ? ixs[0].data.toString() : `pages:${ixs.length}`;
-    state.sent.push(tag);
-    if (tag.startsWith("pages")) state.pagesExist = true;
-    if (tag === "chunk") state.stage = "closed";
-    return `sig-${tag}`;
+  sponsoredSend: async (_s: unknown, _t: unknown, ixs: { data: Buffer; keys: { pubkey: { toBase58(): string } }[] }[]) => {
+    for (const ix of ixs) {
+      const name = ixCoder.decode(ix.data)?.name ?? "unknown";
+      state.sent.push({ name, keys: ix.keys.map((k) => k.pubkey.toBase58()) });
+      if (name === "close_match") state.stage = "gone";
+    }
+    return `sig-${state.sent.length}`;
   },
 }));
-vi.mock("./settle-plan", async (importOriginal) => {
-  const real = await importOriginal<typeof import("./settle-plan")>();
-  const { TransactionInstruction } = await import("@solana/web3.js");
-  return {
-    ...real,
-    connReader: () => ({}),
-    viewOf: (address: PublicKey, a: { stage: string }) => ({ address, stage: a.stage, inner: { run: {} } }),
-    loadMatch: async () => ({ stores: [{}] }),
-    runOf: () => ({ phaseI: 0, lineI: 0 }),
-    sourcesAhead: () => [],
-    // The page step the finishes share: the two pages a fee cut of this Source needs, until they exist.
-    cutPageIxs: async (_read: unknown, payer: PublicKey) => (state.pagesExist ? [] : [real.initCkptPageIx(payer, source, 1, 0), real.initCkptPageIx(payer, source, 3, 0)]),
-    planSizedChunk: async () => ({ ix: new TransactionInstruction({ programId: relayer, keys: [], data: Buffer.from("chunk") }), missing: [] }),
-    fits: async () => true,
-  };
-});
 
 import { finishMatchFree } from "./finish-match-client";
 
 const signer = { signSerialized: async (b: Uint8Array) => b } as never;
 
-describe("finishMatchFree with a checkpoint page the chunk needs", () => {
+describe("finishMatchFree on the paid-entry core (the Game's finalize settles the Match in one step)", () => {
   beforeEach(() => {
-    state.stage = "settling";
-    state.pagesExist = false;
+    state.stage = "closed";
     state.sent = [];
   });
 
-  it("creates the missing pages through the sponsor and then sends the chunk", async () => {
+  it("closes a settled Match's account through the sponsor, its rent back to whoever paid it", async () => {
     const r = await finishMatchFree(signer, async () => null, matchKey);
-    expect(r.stalled).toBeUndefined();
-    expect(r.done).toBe(true);
-    expect(state.sent).toEqual(["pages:2", "chunk"]);
+    expect(r).toMatchObject({ done: true, signatures: ["sig-1"] });
+    expect(state.sent).toEqual([{ name: "close_match", keys: [relayer.toBase58(), matchKey.toBase58(), rentPayer.toBase58()] }]);
+  });
+
+  it("sends nothing for a Match already closed away", async () => {
+    state.stage = "gone";
+    expect(await finishMatchFree(signer, async () => null, matchKey)).toMatchObject({ done: true, signatures: [] });
+    expect(state.sent).toEqual([]);
+  });
+
+  it("leaves a Match still in play alone", async () => {
+    state.stage = "active";
+    expect(await finishMatchFree(signer, async () => null, matchKey)).toMatchObject({ done: false, stage: "active", signatures: [] });
+    expect(state.sent).toEqual([]);
   });
 });

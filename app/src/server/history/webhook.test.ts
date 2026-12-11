@@ -1,4 +1,7 @@
+import { Keypair } from "@solana/web3.js";
 import { describe, expect, it, vi } from "vitest";
+import { BLOCK_PUZZLE_PROGRAM_ID } from "../../games/block-puzzle/chain";
+import { closeEvents, withCoreEvents } from "./fixtures/core-delivery";
 import fixture from "./fixtures/helius-raw-devnet.json";
 import realDelivery from "./fixtures/helius-delivery-real-2026-11-04.json";
 import { catchUp, decodePending, receiveWebhook, recordsOfRawTx, rpcWebhookStore, WebhookHttpError, type CoreChain, type RawTx, type ReceiveDeps } from "./webhook";
@@ -8,8 +11,15 @@ import { testDb } from "./test-db";
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 // Real tesoro_core transactions from devnet (getTransaction, json encoding; signatures renamed, they look like secret keys to the
-// commit hook: start 27GUT7ye, settle 5SBDy9dT, legacy start rcRU4CKb), in the Helius raw webhook shape (indexWithinBlock is assumed).
-const [START_V0, SETTLE_V0, START_LEGACY] = fixture as unknown as RawTx[];
+// commit hook: 27GUT7ye, 5SBDy9dT, legacy rcRU4CKb), in the Helius raw webhook shape (indexWithinBlock is assumed). They were recorded
+// on the old core, so each carries the paid-entry core's events of one $5 Block Burst Match instead: a public win, a private win, a refund.
+const [ana, ben] = [Keypair.generate().publicKey, Keypair.generate().publicKey];
+const close = (n: bigint, over: Partial<Parameters<typeof closeEvents>[0]>) => closeEvents({ opener: ana, n, game: BLOCK_PUZZLE_PROGRAM_ID, kind: 0, winner: 1, a: ana, b: ben, ...over });
+const [START_V0, SETTLE_V0, START_LEGACY] = (fixture as unknown as RawTx[]).map((tx, i) =>
+  withCoreEvents(tx, [close(1n, {}), close(2n, { private: true, winner: 0 }), close(3n, { kind: 6, winner: undefined })][i]),
+);
+/** The real Helius deliveries of 2026-11-04 (a settle chunk, then a Match start), with a public win's events. */
+const [, realStart] = (realDelivery as unknown as RawTx[]).map((tx) => withCoreEvents(tx, close(4n, {})));
 const sig = (t: RawTx) => t.transaction.signatures[0];
 const SECRET = "s3cret";
 
@@ -24,17 +34,16 @@ async function setup(over: Partial<ReceiveDeps> = {}) {
 }
 
 describe("decoding a delivered transaction", () => {
-  // Bodies of `webhook_tx` rows stored from real Helius deliveries on 2026-11-04 (signatures renamed): a Match start and a settle chunk.
-  it("decodes the transactions Helius really delivered", () => {
-    const [chunk, start] = realDelivery as unknown as RawTx[];
-    expect(recordsOfRawTx(start).map((r) => r.type)).toEqual(["won", "start", "lines-start"]);
-    expect(recordsOfRawTx(chunk).map((r) => r.type)).toEqual(["chunk", "line-step", "line-step", "line-step", "line-step", "line-step", "lines-progress", "settled"]);
+  it("finds the Match records in a delivered transaction: how the Match closed, and its win", () => {
+    expect(recordsOfRawTx(START_V0).map((r) => r.type)).toEqual(["start", "settled", "won"]);
+    expect(recordsOfRawTx(START_V0).find((r) => r.type === "won")).toMatchObject({ winner: ben.toBase58(), loser: ana.toBase58(), txp: 500, tournament: 1, challenge: false });
+    expect(recordsOfRawTx(SETTLE_V0).find((r) => r.type === "won")).toMatchObject({ winner: ana.toBase58(), txp: 0, tournament: 0, challenge: true });
+    expect(recordsOfRawTx(START_LEGACY).map((r) => r.type)).toEqual(["start", "settled"]);
+    expect(recordsOfRawTx(realStart).map((r) => r.type)).toEqual(["start", "settled", "won"]);
   });
 
-  it("finds the Match records in the real devnet transactions", () => {
-    expect(recordsOfRawTx(START_V0).map((r) => r.type)).toEqual(["won", "start", "lines-start"]);
-    expect(recordsOfRawTx(SETTLE_V0).map((r) => r.type)).toEqual(["chunk", "line-step", "lines-progress", "settled"]);
-    expect(recordsOfRawTx(START_LEGACY).map((r) => r.type)).toEqual(["won", "start", "lines-start"]);
+  it("finds nothing in the old core's events", () => {
+    expect(recordsOfRawTx((fixture as unknown as RawTx[])[0])).toEqual([]);
   });
 
   it("finds nothing in a failed transaction", () => {
@@ -99,7 +108,7 @@ describe("the webhook route", () => {
 
   it("captures final boards from a confirmed delivery, before and without decoding, and a capture failure does not stop the decode", async () => {
     const t = await setup({ deliveredFinalized: true });
-    const [, start] = realDelivery as unknown as RawTx[];
+    const start = realStart;
     const seen: string[] = [];
     const deps = { ...t.deps, capture: async (txs: { signature: string }[]) => { seen.push(...txs.map((x) => x.signature)); throw new Error("rpc down"); } };
     await receiveWebhook(deps, SECRET, [start]);
@@ -110,7 +119,7 @@ describe("the webhook route", () => {
 
   it("captures the final boards of rows the catch-up decodes, as the last try", async () => {
     const t = await setup();
-    const [, start] = realDelivery as unknown as RawTx[];
+    const start = realStart;
     await receiveWebhook(t.deps, SECRET, [start]);
     await t.store.markFinalized([sig(start)]);
     const tries: boolean[] = [];

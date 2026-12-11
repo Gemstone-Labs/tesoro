@@ -2,8 +2,8 @@ import { GAME_NAMES, type GameId } from "@/lib/mock";
 import type { DepositIntent } from "./bus";
 
 /**
- * `/vault?deposit=1` (Simple links) and `/vault?open=1` (Advanced links, old `/wallet` links) both mean "open Get Gemas":
- * whichever view the Player is in opens its own. A game that sent them adds `game` and the entry as `need`.
+ * `/wallet?deposit=1` (and `?open=1`, from old links and `/vault`) means "open Buy Gemas". A game that sent the Player adds
+ * `game` and the entry as `need`.
  */
 export function readGemasQuery(params: URLSearchParams): { wanted: boolean; intent: DepositIntent | null } {
   const wanted = params.get("deposit") === "1" || params.get("open") === "1";

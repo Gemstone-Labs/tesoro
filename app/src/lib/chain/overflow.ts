@@ -1,13 +1,11 @@
 import "./polyfill";
-import { PublicKey, type TransactionInstruction } from "@solana/web3.js";
-import { BASKET_VERSION, DISC, TESORO_CORE, basketPda, decodeStore, matchPda, spillPda, type Line } from "./basket";
-import { coreIx, metaOf } from "./core-ix";
+import { PublicKey } from "@solana/web3.js";
+import { BASKET_VERSION, DISC, TESORO_CORE, decodeStore, matchPda, type Line } from "./basket";
 import { matchAddressOf } from "./match-id";
 
 /**
  * Overflow records (tesoro_core `instructions/overflow.rs`): the Gemas of a win, a refund, a Season prize or a Studio Fee that
- * did not fit in an Account's stores wait in a record until there is room. Anyone may move them in (`claim_overflow`); the
- * rent goes back to whoever paid it. Pure byte decoders and the instruction builder; no network calls.
+ * did not fit in an Account's stores wait in a record until there is room. Pure byte decoders; no network calls.
  *
  * Layout: 8 B discriminator, head (payer 32, kind 1, id 40), then a basket-format line store whose header holds the owner.
  */
@@ -25,9 +23,6 @@ export function matchOverflowPda(owner: PublicKey, m: { opener: PublicKey; n: bi
   new DataView(id.buffer).setBigUint64(32, BigInt(m.n), true);
   return PublicKey.findProgramAddressSync([Buffer.from("overflow"), owner.toBuffer(), Buffer.from([OVERFLOW_KINDS.match]), id.slice(0, 32), id.slice(32)], TESORO_CORE)[0];
 }
-
-/** Lines one claim moves. */
-export const CLAIM_LINES = 4;
 
 export const OVERFLOW_KINDS = { match: 0, season: 1, route: 2 } as const;
 
@@ -88,17 +83,4 @@ export function waitingForMatch(records: readonly WaitingRecord[], matchKey: str
 /** The same for a Match named by its address (a many-seat car, which has no `<opener>-<n>` key in hand). */
 export function waitingForMatchAt(records: readonly WaitingRecord[], at: PublicKey): WaitingRecord[] {
   return records.filter((r) => r.gemas > 0n && r.match?.equals(at));
-}
-
-/**
- * `claim_overflow`: moves up to `CLAIM_LINES` lines of the record into the owner's stores. `books` are the Source books (and
- * checkpoint pages) of lines that merge into a line the owner already holds.
- */
-export function claimOverflowIx(record: Pick<WaitingRecord, "address" | "owner" | "payer" | "match">, books: PublicKey[] = []): TransactionInstruction {
-  return coreIx(
-    "claim_overflow",
-    { account: record.owner, basket: basketPda(record.owner), spill: spillPda(record.owner), record: record.address, payer: record.payer },
-    { max: CLAIM_LINES },
-    [...books.map((k) => metaOf(k, true)), ...(record.match ? [metaOf(record.match, false)] : [])],
-  );
 }

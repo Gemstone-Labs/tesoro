@@ -7,7 +7,7 @@ vi.mock("@/server/history/db", () => ({ supabaseRpc: async () => null }));
 const A = new PublicKey(Uint8Array.from({ length: 32 }, (_, i) => (i === 0 ? 1 : 9)));
 const ID = { opener: A.toBase58(), n: 7n };
 const profile = { nameLen: 3, name: [...Buffer.from("Ana")], avatar: { animal: [4] } };
-const card = { id: `${A.toBase58()}-7`, game: "holdem", entry: 1000, winner: A.toBase58(), gemas: 900 };
+const card = { id: `${A.toBase58()}-7`, game: "holdem", entry: 1000, winner: A.toBase58(), gemas: 900, txp: 0 };
 
 const deps = (over: Partial<WinDeps> = {}): WinDeps => ({ card: async () => card, profile: async () => profile, ...over });
 

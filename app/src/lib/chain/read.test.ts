@@ -3,7 +3,7 @@ import { Connection, Keypair, PublicKey } from "@solana/web3.js";
 import { describe, expect, it } from "vitest";
 import coreIdl from "./idl/tesoro_core.json";
 import { matchPda } from "./basket";
-import { canJoinSeat, chainMatchFromPage, withHistoryPoints, toChainMatch } from "./read";
+import { canJoinSeat, chainMatchFromPage, toChainMatch } from "./read";
 import type { MatchPage } from "@/server/history/reads";
 
 // The same construction as the app client, so field names come out as the app reads them (camelCase).
@@ -12,81 +12,66 @@ const key = () => Keypair.generate().publicKey;
 const arr = (k: PublicKey) => Array.from(k.toBytes());
 const HOLDEM = "CjhY1WkwetHYx56uvqRGGA3XuyShXrALSZkB3GjVusbE";
 
-/** A MatchState as Anchor decodes it (camelCase), built from the IDL's snake_case through the real coder. */
-function state(over: { stage?: object; run?: unknown; challenge?: boolean; asset?: number; a?: { player: PublicKey; funder: PublicKey; bps?: number }; b?: { player: PublicKey; funder: PublicKey } | null }) {
-  const opener = over.a?.player ?? key();
-  const party = (p: { player: PublicKey; funder: PublicKey; bps?: number }) => ({ player: arr(p.player), funder: arr(p.funder), shareBps: p.bps ?? 0 });
+/** A MatchState as Anchor decodes it (camelCase), built through the real coder. Entries are base units (5 Gemas = 5,000,000). */
+function state(over: { stage?: object; kind?: object | null; private?: boolean; asset?: number; a?: PublicKey; b?: PublicKey | null }) {
+  const opener = over.a ?? key();
+  const party = (p: PublicKey) => ({ player: arr(p), signer: arr(key()), limitFrom: new BN(0) });
   const inner = {
     id: { opener: arr(opener), n: new BN(5) },
-    meta: { challenge: over.challenge ?? false, asset: over.asset ?? 0, listed: true },
+    meta: { private: over.private ?? false, asset: over.asset ?? 0 },
     game: arr(new PublicKey(HOLDEM)),
     settleAuthority: arr(key()),
     deploySlot: new BN(1),
-    terms: { platformBps: 200, studioBps: 300, studioOwner: null, studioPriority: true },
-    entry: new BN(500),
+    entry: new BN(5_000_000),
     openedAt: new BN(1_791_200_000),
     deadline: new BN(1_791_203_600),
     deadlineAbs: new BN(1_791_800_000),
-    a: party(over.a ?? { player: opener, funder: opener }),
+    a: party(opener),
     b: over.b ? party(over.b) : null,
-    potLines: [1, 1],
+    pairedAt: new BN(0),
+    tournament: new BN(1),
     stage: over.stage ?? { open: {} },
-    run: over.run ?? null,
+    kind: over.kind ?? null,
   };
-  return coder.encode("matchState", { bump: 255, inner, listed: true, listingEpoch: 0, payer: key(), pots: [key(), key()], room: Array.from({ length: 5 }, () => ({ account: arr(PublicKey.default), left: 0 })) }).then((buf) => coder.decode("matchState", buf));
+  return coder.encode("matchState", { bump: 255, rulesVersion: 2, inner, listingEpoch: 0, payer: key() }).then((buf) => coder.decode("matchState", buf));
 }
 
-describe("toChainMatch (a MatchState of the economy upgrade)", () => {
-  it("names the Match by opener and counter and reads Challenge, asset, opening time and Fees from its own fields", async () => {
+describe("toChainMatch (a MatchState of the paid-entry core)", () => {
+  it("names the Match by opener and counter and reads private, asset, entry in whole Gemas and opening time", async () => {
     const opener = key();
-    const s = await state({ a: { player: opener, funder: opener }, challenge: true, asset: 2 });
-    const m = toChainMatch(s, opener, null);
+    const m = toChainMatch(await state({ a: opener, private: true, asset: 2 }), opener, null);
     expect(m.id).toBe(`${opener.toBase58()}-5`);
-    expect(m.opener).toBe(opener.toBase58());
     expect(m.n).toBe(5n);
     expect(m.address.equals(matchPda(opener, 5n))).toBe(true);
-    expect(m).toMatchObject({ game: "holdem", status: "open", running: null, seat: 0, entry: 500, challenge: true, asset: 2, openedAt: 1_791_200_000_000, deadline: 1_791_203_600 });
-    expect(m.fees).toMatchObject({ platformBps: 200, studioBps: 300 });
+    expect(m).toMatchObject({ game: "holdem", status: "open", running: null, seat: 0, entry: 5, challenge: true, asset: 2, openedAt: 1_791_200_000_000, deadline: 1_791_203_600, backing: null, backerSeat: null });
   });
 
-  it("maps the stage: Settling and Refunding are still active, Closed is settled or refunded by how the run ended", async () => {
-    const a = key();
-    const b = key();
-    const sides = { a: { player: a, funder: a }, b: { player: b, funder: b } };
-    const run = (kind: string) => ({ kind: { [kind[0].toLowerCase() + kind.slice(1)]: {} }, receipt: { id: { opener: arr(a), n: new BN(5) }, kind: { [kind[0].toLowerCase() + kind.slice(1)]: {} }, at: new BN(1) }, fees: [0, 0, 0].map((n) => new BN(n)), phases: Array.from({ length: 4 }, () => ({ cuts: {} })), nPhases: 0, phaseI: 0, lineI: 0, cutLeft: [[0, 0, 0], [0, 0, 0]].map((r) => r.map((n) => new BN(n))), playerLeft: new BN(0), chunks: 0, steps: 0 });
-    const read = async (stage: string, kind?: string) => toChainMatch(await state({ ...sides, stage: { [stage[0].toLowerCase() + stage.slice(1)]: {} }, run: kind ? run(kind) : null }), a, null);
-    expect(await read("Active")).toMatchObject({ status: "active", running: null });
-    expect(await read("Settling", "Win")).toMatchObject({ status: "active", running: "settling", fixed: "settled" });
-    expect(await read("Refunding", "Draw")).toMatchObject({ status: "active", running: "refunding" });
-    expect(await read("Closed", "Win")).toMatchObject({ status: "settled" });
-    expect(await read("Closed", "Draw")).toMatchObject({ status: "settled" });
-    expect(await read("Closed", "NoShow")).toMatchObject({ status: "refunded" });
-    expect(await read("Closed", "ByGame")).toMatchObject({ status: "refunded" });
+  it("maps the stage: Active is active, Closed is settled or refunded by how it ended", async () => {
+    const [a, b] = [key(), key()];
+    const read = async (stage: object, kind: object | null = null) => toChainMatch(await state({ a, b, stage, kind }), a, null);
+    expect(await read({ active: {} })).toMatchObject({ status: "active", running: null, winner: null });
+    expect(await read({ closed: {} }, { win: { winner: 0 } })).toMatchObject({ status: "settled", winner: "opener" });
+    expect(await read({ closed: {} }, { draw: {} })).toMatchObject({ status: "settled", winner: null });
+    expect(await read({ closed: {} }, { noShow: {} })).toMatchObject({ status: "refunded", winner: null });
+    expect(await read({ closed: {} }, { byGame: {} })).toMatchObject({ status: "refunded" });
   });
 
-  it("sees a Backer's seat and share", async () => {
-    const player = key();
-    const backer = key();
-    const opp = key();
-    const s = await state({ a: { player, funder: backer, bps: 3000 }, b: { player: opp, funder: opp } });
-    const asBacker = toChainMatch(s, backer, null);
-    expect(asBacker.seat).toBeNull();
-    expect(asBacker.backerSeat).toBe(0);
-    expect(asBacker.backing).toEqual({ seat: 0, player: player.toBase58(), funder: backer.toBase58(), shareBps: 3000 });
-    expect(toChainMatch(s, player, null).backing?.shareBps).toBe(3000);
-    expect(toChainMatch(s, opp, null).backing).toBeNull();
+  it("gives each side what the Match did to them: a public win is TXP, a private win both entries", async () => {
+    const [a, b] = [key(), key()];
+    const pub = await state({ a, b, stage: { closed: {} }, kind: { win: { winner: 1 } } });
+    expect(toChainMatch(pub, b, null).settled).toEqual({ fee: 0, delta: -5, txp: 500 });
+    expect(toChainMatch(pub, a, null).settled).toEqual({ fee: 0, delta: -5, txp: 0 });
+    const priv = await state({ a, b, private: true, stage: { closed: {} }, kind: { win: { winner: 1 } } });
+    expect(toChainMatch(priv, b, null).settled).toEqual({ fee: 0, delta: 5, txp: 0 });
+    expect(toChainMatch(priv, a, null).settled).toEqual({ fee: 0, delta: -5, txp: 0 });
   });
 });
 
-describe("canJoinSeat (tesoro_core: a Backer never joins the Player they back, nobody joins their own Match)", () => {
-  const player = key();
-  const backer = key();
-  const seat = (p: PublicKey, f: PublicKey) => ({ player: arr(p), funder: arr(f) });
-  it("refuses the Player, the funder and allows anyone else", () => {
-    expect(canJoinSeat(seat(player, backer), player)).toBe(false);
-    expect(canJoinSeat(seat(player, backer), backer)).toBe(false);
-    expect(canJoinSeat(seat(player, backer), key())).toBe(true);
-    expect(canJoinSeat(seat(player, player), key())).toBe(true);
+describe("canJoinSeat: nobody joins their own Match", () => {
+  it("refuses the opener and allows anyone else", () => {
+    const player = key();
+    expect(canJoinSeat({ player: arr(player) }, player)).toBe(false);
+    expect(canJoinSeat({ player: arr(player) }, key())).toBe(true);
   });
 });
 
@@ -96,7 +81,7 @@ describe("a closed Match from the history", () => {
   const page: MatchPage = {
     id: `${a.toBase58()}-9`,
     game: "block-puzzle",
-    entry: 500,
+    entry: 5,
     status: "settled",
     kind: 0,
     challenge: false,
@@ -107,9 +92,9 @@ describe("a closed Match from the history", () => {
     winnerSide: 1,
     winner: b.toBase58(),
     loser: a.toBase58(),
-    points: 5,
+    points: 500,
     season: 3,
-    fees: { platform: 20, studio: 30, leaderboard: 10 },
+    fees: { platform: 0, studio: 0, leaderboard: 0 },
     chunks: 2,
     scores: [200, 410],
     parties: [],
@@ -127,30 +112,9 @@ describe("a closed Match from the history", () => {
   it("is null for a Game this app does not play", () => {
     expect(chainMatchFromPage({ ...page, game: "chess" }, null)).toBeNull();
   });
-  it("gives the winner's Season points, unknown (null) until the history has recorded the win, 0 for the loser", () => {
-    expect(chainMatchFromPage(page, b)!.settled?.points).toBe(5);
-    expect(chainMatchFromPage({ ...page, winner: null, loser: null, points: null }, b)!.settled?.points).toBeNull();
-    expect(chainMatchFromPage({ ...page, winner: null, loser: null, points: null }, a)!.settled?.points).toBe(0);
-  });
-  it("lends its points to the account read of a closed Match, which does not know them", () => {
-    const fromAccount = { ...chainMatchFromPage(page, b)!, settled: { fee: 60, delta: 440, points: null } };
-    expect(withHistoryPoints(fromAccount, chainMatchFromPage(page, b))!.settled).toEqual({ fee: 60, delta: 440, points: 5 });
-    const noAmounts = { ...fromAccount, settled: undefined };
-    expect(withHistoryPoints(noAmounts, chainMatchFromPage(page, b))!.settled?.points).toBe(5);
-    expect(withHistoryPoints(fromAccount, null)).toBe(fromAccount);
-  });
-});
-
-describe("who won, from tesoro_core's own record", () => {
-  it("reads the winning side of a Closed win; a draw, a refund or a missing side names nobody", async () => {
-    const a = key();
-    const b = key();
-    const sides = { a: { player: a, funder: a }, b: { player: b, funder: b } };
-    const run = (kind: object) => ({ kind, receipt: { id: { opener: arr(a), n: new BN(5) }, kind, at: new BN(1) }, fees: [0, 0, 0].map((n) => new BN(n)), phases: Array.from({ length: 4 }, () => ({ cuts: {} })), nPhases: 0, phaseI: 0, lineI: 0, cutLeft: [[0, 0, 0], [0, 0, 0]].map((r) => r.map((n) => new BN(n))), playerLeft: new BN(0), chunks: 0, steps: 0 });
-    const read = async (kind: object) => toChainMatch(await state({ ...sides, stage: { closed: {} }, run: run(kind) }), a, null);
-    expect((await read({ win: { winner: 0 } })).winner).toBe("opener");
-    expect((await read({ win: { winner: 1 } })).winner).toBe("joiner");
-    expect((await read({ draw: {} })).winner).toBeNull();
-    expect((await read({ noShow: {} })).winner).toBeNull();
+  it("gives the winner's TXP, unknown (null) until the history has recorded the win, 0 for the loser", () => {
+    expect(chainMatchFromPage(page, b)!.settled?.txp).toBe(500);
+    expect(chainMatchFromPage({ ...page, winner: null, loser: null, points: null }, b)!.settled?.txp).toBeNull();
+    expect(chainMatchFromPage({ ...page, winner: null, loser: null, points: null }, a)!.settled?.txp).toBe(0);
   });
 });

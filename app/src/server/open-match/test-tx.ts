@@ -65,21 +65,14 @@ export function rawTx(signature: string, ixs: Ix[], over: { blockTime?: number; 
 }
 
 const pk = (k: string) => new PublicKey(k).toBuffer();
-const u16 = (v: number) => {
-  const b = Buffer.alloc(2);
-  b.writeUInt16LE(v);
-  return b;
-};
 
-/** A MatchRunStarted event. `kind`: 0 win, 1 no-show, 2 draw, 3 cancelled, 4 abandoned, 5 game upgraded, 6 refunded by game. */
-export function matchRunStarted(m: { opener: string; n: number; game: string; kind: number; winner?: 0 | 1; entry: number; fees?: [number, number, number]; a: string; b: string | null }): Ix {
-  const fees = m.fees ?? [0, 0, 0];
+/** A MatchClosed event. `kind`: 0 win, 1 no-show, 2 draw, 3 cancelled, 4 abandoned, 5 game upgraded, 6 refunded by game. */
+export function matchClosed(m: { opener: string; n: number; game: string; kind: number; winner?: 0 | 1; entry: number; private?: boolean; a: string; b: string | null }): Ix {
   return coreEvent(
-    "MatchRunStarted",
+    "MatchClosed",
     Buffer.concat([
-      pk(m.opener), u64(m.n), pk(m.game), Buffer.from([m.kind, m.winner ?? 255]), u64(m.entry), ...fees.map(u64),
-      pk(m.a), pk(m.a), pk(m.b ?? PublicKey.default.toBase58()), pk(m.b ?? PublicKey.default.toBase58()),
-      Buffer.from([0, 0]), i64(0), i64(0), u16(0), u16(0),
+      pk(m.opener), u64(m.n), pk(m.game), Buffer.from([m.kind, m.winner ?? 255]), u64(m.entry), Buffer.from([m.private ? 1 : 0, 0]),
+      pk(m.a), pk(m.b ?? PublicKey.default.toBase58()), i64(0), i64(0),
     ]),
   );
 }

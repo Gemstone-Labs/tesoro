@@ -1,13 +1,12 @@
 import "server-only";
-import { PublicKey, SystemProgram, Transaction } from "@solana/web3.js";
-import { TESORO_CORE_PROGRAM_ID } from "@/games/block-puzzle/chain";
+import { PublicKey, Transaction } from "@solana/web3.js";
+import { createAccountIx } from "@/lib/chain/core/ix";
+import { accountPda } from "@/lib/chain/core/pdas";
 import { DemoHttpError } from "../request-auth";
 import { chain } from "../demo-advance";
 import { inviteKeypair } from "./key";
 import type { RedeemDeps } from "./redeem";
 import { supabaseInviteStore } from "./supabase-store";
-
-const seed = (...parts: Buffer[]) => PublicKey.findProgramAddressSync(parts, TESORO_CORE_PROGRAM_ID)[0];
 
 /** The production wiring: Supabase stores, the Invite key from INVITE_SECRET_KEY, the cluster's RPC. */
 export function redeemDeps(): RedeemDeps {
@@ -21,17 +20,14 @@ export function redeemDeps(): RedeemDeps {
   };
   return {
     invites: supabaseInviteStore,
-    accountExists: async (authority) => (await chain().conn.getAccountInfo(seed(Buffer.from("account"), new PublicKey(authority).toBuffer()))) !== null,
+    accountExists: async (authority) => (await chain().conn.getAccountInfo(accountPda(new PublicKey(authority)))) !== null,
     buildCoSigned: async (authority) => {
       const invite = key();
       const player = new PublicKey(authority);
-      const { conn, core } = chain();
-      const account = seed(Buffer.from("account"), player.toBuffer());
-      const ix = await core.methods
-        .createAccount(Array(20).fill(0))
-        .accountsPartial({ authority: player, payer: player, sponsor: null, account, basket: seed(Buffer.from("basket"), account.toBuffer()), spill: seed(Buffer.from("spill"), account.toBuffer()), inviteGate: seed(Buffer.from("invite_gate")), systemProgram: SystemProgram.programId })
-        .remainingAccounts([{ pubkey: invite.publicKey, isSigner: true, isWritable: false }])
-        .instruction();
+      const { conn } = chain();
+      // The wallet pays its own Account's rent here; core wants the Invite key as the first remaining account while the gate is on.
+      const ix = createAccountIx(player, player, false);
+      ix.keys.push({ pubkey: invite.publicKey, isSigner: true, isWritable: false });
       const tx = new Transaction().add(ix);
       tx.feePayer = player;
       tx.recentBlockhash = (await conn.getLatestBlockhash()).blockhash;

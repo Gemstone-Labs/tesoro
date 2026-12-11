@@ -29,9 +29,6 @@ import { InfoTip } from "@/components/money/Tip";
 import { useAccount } from "@/lib/account";
 import {
   acceptOffer,
-  cancelOffer,
-  cancelRequest,
-  expireOffer,
   refundBackedMatch,
   fetchBackingBoard,
   postOffer,
@@ -345,8 +342,6 @@ export default function Backing() {
                   <MyRequest
                     r={r}
                     nowMs={nowMs}
-                    busy={busy}
-                    onCancel={() => act("cancel a Request", `cr-${r.address.toBase58()}`, "Request cancelled.", (s) => cancelRequest(s, r.address))}
                   />
                 </div>
               ))}
@@ -370,8 +365,6 @@ export default function Backing() {
                     requests={requestByAddress}
                     nowMs={nowMs}
                     busy={busy}
-                    onCancel={() => act("cancel an Offer", `co-${o.address.toBase58()}`, "Offer cancelled. Your Gemas are released.", (s) => cancelOffer(s, o, auth.getAccessToken))}
-                    onRelease={() => act("release Gemas", `ex-${o.address.toBase58()}`, "Expired. Your Gemas are released.", (s) => expireOffer(s, o, auth.getAccessToken))}
                     onRefund={() =>
                       o.refundableMatchId !== null &&
                       act("refund a Match", `rf-${o.address.toBase58()}`, "Refunded. Your Gemas return to you.", async (s) => (await refundBackedMatch(s, o.refundableMatchId as string, auth.getAccessToken)) ?? undefined)
@@ -515,7 +508,7 @@ function PostRequest({
   );
 }
 
-function MyRequest({ r, nowMs, busy, onCancel }: { r: ChainRequest; nowMs: number; busy: string | null; onCancel: () => void }) {
+function MyRequest({ r, nowMs }: { r: ChainRequest; nowMs: number }) {
   return (
     <Card as="article" aria-label="Your Request">
       <div className="spread">
@@ -525,13 +518,7 @@ function MyRequest({ r, nowMs, busy, onCancel }: { r: ChainRequest; nowMs: numbe
             {backedGameName(r.game)} · {r.status === "accepted" ? "accepted by a Backer" : timeLeft(r.expiresAt, nowMs)}
           </span>
         </span>
-        {r.status === "open" ? (
-          <Button size="sm" disabled={busy !== null} onClick={onCancel}>
-            {busy === `cr-${r.address.toBase58()}` ? "Cancelling…" : "Cancel"}
-          </Button>
-        ) : (
-          <Chip tone="strong" icon={<CheckIcon />}>Accepted</Chip>
-        )}
+        {r.status === "accepted" && <Chip tone="strong" icon={<CheckIcon />}>Accepted</Chip>}
       </div>
     </Card>
   );

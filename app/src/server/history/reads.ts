@@ -49,8 +49,10 @@ export interface WinCard {
   entry: number;
   /** TesoroAccount of the winning Player. */
   winner: string;
-  /** Gemas the winner gained, net of Fees; 0 when a Backing share leaves the Player nothing. */
+  /** Gemas the winner gained: the loser's entry in a private Match, 0 in a public one. */
   gemas: number;
+  /** TXP the win earned: 100 per Gema entered in a public Match, 0 in a private one. */
+  txp: number;
   /** A Railcar ride's card: the winner is its last Player off. */
   ride?: StoredRide;
 }
@@ -65,8 +67,10 @@ export interface RecentWin {
   game: string;
   entry: number;
   winner: string;
-  /** Gemas the winning side received: the Pot minus Fees. */
+  /** Gemas the winning side received: both entries in a private Match, 0 in a public one. */
   payout: number;
+  /** TXP the win earned: 100 per Gema entered in a public Match, 0 in a private one. */
+  txp: number;
   /** Block Burst only: [winner score, loser score]. */
   scores: [number, number] | null;
   at: number;

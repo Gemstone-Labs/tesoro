@@ -1,7 +1,8 @@
 import { Keypair, PublicKey } from "@solana/web3.js";
 import { describe, expect, it } from "vitest";
 import { Assigner, MemoryLeaseStore, joinOf, type LeaseStore } from "./assign";
-import { joinMatchIx } from "./fixtures";
+import { accountPda, joinMatchIx } from "./fixtures";
+import { matchPda } from "@/lib/chain/core/pdas";
 import { GAME_IDS } from "@/lib/chain/games";
 import { assignMatchIx } from "./assign-ix";
 
@@ -69,15 +70,16 @@ describe("joinOf", () => {
     const relayer = k();
     const player = k();
     const game = GAME_IDS.holdem;
-    const ix = await joinMatchIx(relayer, player, game);
+    const opener = accountPda(k());
+    const ix = joinMatchIx(relayer, player, game, { opener, n: 6n });
     const j = joinOf([ix]);
     expect(j?.game).toBe("holdem");
-    expect(j?.match.toBase58()).toBe(ix.keys[9].pubkey.toBase58());
-    expect(j?.joiner.toBase58()).toBe(ix.keys[3].pubkey.toBase58());
+    expect(j?.match).toEqual(matchPda(opener, 6n));
+    expect(j?.joiner).toEqual(accountPda(player));
   });
 
   it("is null without a join_match, and for a program that is not a Game", async () => {
     expect(joinOf([])).toBeNull();
-    expect(joinOf([await joinMatchIx(k(), k(), new PublicKey("11111111111111111111111111111111"))])).toBeNull();
+    expect(joinOf([joinMatchIx(k(), k(), new PublicKey("11111111111111111111111111111111"))])).toBeNull();
   });
 });

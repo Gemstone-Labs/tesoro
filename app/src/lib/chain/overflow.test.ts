@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
 import { PublicKey } from "@solana/web3.js";
 import { describe, expect, it } from "vitest";
-import { DISC, basketPda, spillPda } from "./basket";
+import { DISC } from "./basket";
 import { encodeStore, lineOf } from "./basket-fixture";
-import { CLAIM_LINES, OVERFLOW_DISC, OVERFLOW_OWNER_AT, OVERFLOW_STORE_AT, claimOverflowIx, decodeOverflowRecord, waitingGemas } from "./overflow";
+import { OVERFLOW_DISC, OVERFLOW_OWNER_AT, OVERFLOW_STORE_AT, decodeOverflowRecord, waitingGemas } from "./overflow";
 
 const k = (n: number) => new PublicKey(new Uint8Array(32).fill(n));
 
@@ -41,17 +41,9 @@ describe("overflow records", () => {
     wrong[0] ^= 1;
     expect(decodeOverflowRecord(k(1), wrong)).toBeNull();
   });
-  it("builds claim_overflow with the owner's stores, the record, who paid it and the books", () => {
+  it("names the Match a Match record waits on, and none for another kind", () => {
     const rec = decodeOverflowRecord(k(1), record(k(7), k(8), 0, [{ source: k(2), amount: 5n }]))!;
-    const book = k(9);
-    const ix = claimOverflowIx(rec, [book]);
-    const keys = ix.keys.map((m) => m.pubkey.toBase58());
-    for (const want of [k(7), basketPda(k(7)), spillPda(k(7)), k(1), k(8), book]) expect(keys).toContain(want.toBase58());
-    expect(ix.keys.some((m) => m.isSigner)).toBe(false);
-    expect(ix.data.subarray(8)[0]).toBe(CLAIM_LINES);
-    // a Match record names its Match, so the claim can close the record once the Match is gone
     expect(rec.match).not.toBeNull();
-    expect(keys).toContain(rec.match!.toBase58());
     expect(decodeOverflowRecord(k(1), record(k(7), k(8), 1, []))!.match).toBeNull();
   });
 });

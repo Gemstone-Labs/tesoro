@@ -14,7 +14,7 @@ const fmt = (n: number) => n.toLocaleString("en-US");
  * entry. A Railcar ride's card is its last Player off, when they jumped and when the bomb went off. Same frame as the waitlist spot card, and written for `next/og` the same way (flex only, one text node per element).
  */
 export function WinCard({ win, src, fonts = OG_FONTS }: { win: WinCardData; src: string; fonts?: CardFonts }) {
-  const big = win.gemas > 0 ? `+${fmt(win.gemas)}` : "WON";
+  const big = win.gemas > 0 ? `+${fmt(win.gemas)}` : win.txp > 0 ? `+${fmt(win.txp)}` : "WON";
   return (
     <div style={{ display: "flex", width: CARD.width, height: CARD.height, fontFamily: fonts.sans, textAlign: "left", lineHeight: 1.2 }}>
       <div style={{ display: "flex", position: "relative", width: "100%", height: "100%", background: BG }}>
@@ -31,7 +31,7 @@ export function WinCard({ win, src, fonts = OG_FONTS }: { win: WinCardData; src:
               </div>
               <div style={{ display: "flex", fontFamily: fonts.display, fontWeight: 800, fontSize: fitSize(big, 200, 568), lineHeight: 0.92, color: FG }}>{big}</div>
               <div style={{ display: "flex", fontFamily: fonts.display, fontWeight: 800, fontSize: 56, lineHeight: 1, color: win.hex, textTransform: "uppercase", marginTop: 10 }}>
-                {win.gemas > 0 ? "Gemas" : "a Match"}
+                {win.gemas > 0 ? "Gemas" : win.txp > 0 ? "TXP" : "a Match"}
               </div>
               <div style={{ display: "flex", fontFamily: fonts.sans, fontWeight: 400, fontSize: 28, color: FG2, marginTop: 18 }}>
                 {win.ride

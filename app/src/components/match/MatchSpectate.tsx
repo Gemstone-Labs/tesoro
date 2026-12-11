@@ -3,7 +3,6 @@
 import { useEffect, useRef, useState } from "react";
 import { AccountLink } from "@/components/account/AccountLink";
 import { Button, CheckIcon, GemaMark, MinusIcon, Notice } from "@/components/ui";
-import { matchFee } from "@/lib/chain/ledger";
 import { getBurst, getHoldem, getTradingDuel, getVanguard } from "@/lib/chain/client";
 import { fetchClosedOutcome, fetchMatch, type ChainMatch } from "@/lib/chain/read";
 import { fmtGemas } from "@/lib/format";
@@ -14,20 +13,15 @@ import { CHECKIN_SECS, GET_READY_SECS, PLAY_SECS, SEED_SECS } from "@/games/bloc
 import { SETTLE_GRACE_SECS } from "@/lib/chain/match-status";
 import { DuelSpectate } from "./DuelSpectate";
 import { EndStateNote } from "./EndStateNote";
-import { keepsReading, laterRead, readSpectated, spectateFee, spectateHeadline, spectateLine, stateOf, winSeatOf, type Spectated } from "./spectate-state";
+import { isPending, keepsReading, laterRead, readSpectated, spectateHeadline, spectateLine, spectatePrize, stateOf, winSeatOf, type Spectated } from "./spectate-state";
 import { VanguardSpectate } from "@/games/vanguard/VanguardSpectate";
 import { RULES } from "./MatchResult";
+import { PRIVATE_WIN_LINE } from "@/lib/tournament/win";
 import "./match.css";
 import { PlayerAvatar, PlayerName, usePlayerLabel } from "@/components/account/Player";
 
 /** What a spectator cannot see while a Match is live, by Game. */
 const SPECTATE_HIDDEN: Record<GameId, string> = { "block-puzzle": "Runs", holdem: "Cards", "trading-duel": "Positions", vanguard: "Ranks" };
-
-/** The Pot line: the Fees a finished Match settled with (a closed Match keeps no rates), else the Fees at its rates. */
-export function spectatorPot(m: ChainMatch): { fee: number; payout: number } {
-  const fee = matchFee(m);
-  return { fee, payout: m.entry * 2 - fee };
-}
 
 /**
  * The table the Match's Game has written into its Assignment, null while there is none. A Block Burst table must begin the Match
@@ -43,7 +37,7 @@ async function tableOf(m: ChainMatch): Promise<{ playedBy: number | null } | nul
 }
 
 /**
- * Someone else's Match, read-only: both Players (each leading to their Account), where the Match stands and the Pot. The Match
+ * Someone else's Match, read-only: both Players (each leading to their Account), where the Match stands and what a win is worth. The Match
  * and its table are re-read every few seconds until it is settled or refunded; runs and hands stay hidden until settlement.
  */
 export function MatchSpectate({ matchId, onSignIn }: { matchId: string; onSignIn?: () => void }) {
@@ -91,8 +85,6 @@ function SpectateCard({ seen, m, onSignIn }: { seen: Spectated; m: ChainMatch; o
   const state = stateOf(seen);
   const winSeat = winSeatOf(seen);
   const winnerLabel = usePlayerLabel(winSeat !== null ? m.sides[winSeat]?.player : undefined);
-  const { fee, payout } = spectatorPot(m);
-  const feeLine = spectateFee(m, state);
   const scores = m.session && (state === "settled" || state === "settling") ? m.session.scores : null;
   const rules = RULES[m.game];
   const headline = spectateHeadline(state, winSeat !== null ? winnerLabel : null, seen.closed);
@@ -129,15 +121,22 @@ function SpectateCard({ seen, m, onSignIn }: { seen: Spectated; m: ChainMatch; o
             {headline}
           </h1>
 
-          {winSeat !== null && m.settled && (
+          {winSeat !== null && !seen.closed && (
             <div className="mr-neutral">
               <span className="mr-neutral-label">Winner gains</span>
-              <span className="mr-neutral-amt">
-                <GemaMark size={30} /> +{fmtGemas(payout - m.entry)} Gemas
-              </span>
-              <span className="mr-sum">
-                Pot {fmtGemas(m.entry * 2)} − Fee {fmtGemas(fee)} = {fmtGemas(payout)} to the winner, who put in {fmtGemas(m.entry)}
-              </span>
+              {m.challenge ? (
+                <>
+                  <span className="mr-neutral-amt">
+                    <GemaMark size={30} /> +{fmtGemas(m.entry)} Gemas
+                  </span>
+                  <span className="mr-sum">{PRIVATE_WIN_LINE}</span>
+                </>
+              ) : (
+                <>
+                  <span className="mr-neutral-amt">+{spectatePrize(m)}</span>
+                  <span className="mr-sum">Both entries burned; the TXP counts in this Tournament&apos;s prize draw</span>
+                </>
+              )}
             </div>
           )}
 
@@ -153,12 +152,10 @@ function SpectateCard({ seen, m, onSignIn }: { seen: Spectated; m: ChainMatch; o
                 <GemaMark size={26} /> {fmtGemas(m.entry)} <small>Gemas</small>
               </b>
             </div>
-            {feeLine && (
+            {isPending(state) && (
               <div>
-                <span>{feeLine.label}</span>
-                <b>
-                  <GemaMark size={26} /> {fmtGemas(feeLine.fee)} <small>Gemas</small>
-                </b>
+                <span>On a win</span>
+                <b>{spectatePrize(m)}</b>
               </div>
             )}
           </div>

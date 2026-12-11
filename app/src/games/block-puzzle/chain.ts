@@ -2,11 +2,12 @@
  * The shared base-layer hub of the app's chain code: signers, the tesoro_core program, transaction sending (base and TEE),
  * and the Account/Match addresses every Game uses. The Block Burst program itself is in `./live-chain.ts`.
  */
+import * as coreV2 from "@/lib/chain/core/pdas";
+import { closingAccounts } from "@/lib/chain/core/closing";
 import { onlyCurrentLayouts } from "../../lib/chain/account-sizes";
 import { matchAddressOf } from "../../lib/chain/match-id";
 import { TESORO_CORE, settledPda } from "../../lib/chain/basket";
-import { protectionsPda } from "../../lib/chain/native";
-import { gameAccounts, gameRecordPda } from "../../lib/chain/game-record";
+import { gameAccounts } from "../../lib/chain/game-record";
 import { checkLegacy } from "../../lib/chain/tx-size";
 import { AnchorProvider, Program, type Idl } from "@coral-xyz/anchor";
 import {
@@ -105,7 +106,7 @@ export class BlockPuzzleChain {
   // ---- addresses ----------------------------------------------------------------------------
 
   static coreAccount(authority: PublicKey) {
-    return PublicKey.findProgramAddressSync([Buffer.from("account"), authority.toBuffer()], TESORO_CORE_PROGRAM_ID)[0];
+    return coreV2.accountPda(authority);
   }
   /** An Account's basket and spill (ticket 08): PDAs of the Account, made by `create_account`. */
   static basket(account: PublicKey) {
@@ -116,7 +117,7 @@ export class BlockPuzzleChain {
   }
   /** The tesoro_core Match a key names: `matchKey` is `<opener Account>-<n>` (the Match is `["match", opener, n]`), or the Match address itself. */
   static addresses(matchKey: string | PublicKey) {
-    const config = PublicKey.findProgramAddressSync([Buffer.from("config")], TESORO_CORE_PROGRAM_ID)[0];
+    const config = coreV2.configPda();
     const match = typeof matchKey === "string" ? matchAddressOf(matchKey) : matchKey;
     if (!match) throw new Error(`Not a Match key: ${String(matchKey)}`);
     return { config, match };
@@ -220,41 +221,25 @@ export class BlockPuzzleChain {
 
   // ---- tesoro_core: create and join ---------------------------------------------------------
 
-  /** The Protections address of the Account that opened the Match (a Player on a Break or Self-Excluded cannot be joined or kept waiting). */
-  async openerProtections(matchId: string): Promise<PublicKey> {
-    return protectionsPda(await this.openerAccount(matchId));
-  }
-
-  /** The record of the Game the Match was opened for (refunds go through whichever Game it is). */
-  async gameRecordOf(matchId: string): Promise<PublicKey> {
-    const m = await this.core.account.matchState.fetch(BlockPuzzleChain.addresses(matchId).match);
-    return gameRecordPda(m.inner.game);
-  }
-
-  /** The Account that opened the Match. */
-  async openerAccount(matchId: string): Promise<PublicKey> {
-    const m = await this.core.account.matchState.fetch(BlockPuzzleChain.addresses(matchId).match);
-    return new PublicKey(Uint8Array.from(m.inner.a.player));
-  }
-
   /**
-   * tesoro_core `refund_match`: the opener of an unjoined Match, anyone after the deadline. Starts the refund run (chunks give
-   * the entries back). `payer` pays the receipt's rent: the caller, or the relayer when the Player has no SOL.
+   * tesoro_core `refund_match`: the opener of an unjoined Match, anyone after the deadline, the Game at any time. Gives the
+   * entries back in one instruction. `payer` pays the receipt's rent: the caller, or the relayer when the Player has no SOL.
    */
   async refundMatchIx(caller: PublicKey, payer: PublicKey, matchId: string): Promise<TransactionInstruction> {
     const a = BlockPuzzleChain.addresses(matchId);
-    const game = await this.gameOf(matchId);
+    const closing = await closingAccounts(this.base, a.match, payer, undefined, { refund: true });
+    if (!closing) throw new Error("This Match is already closed.");
     return this.core.methods
       .refundMatch()
       .accountsPartial({
         caller,
         payer,
-        ...gameAccounts(game),
+        ...gameAccounts(closing.match.game),
         matchState: a.match,
         receipt: settledPda(a.match),
-        openerProtections: await this.openerProtections(matchId),
         systemProgram: SystemProgram.programId,
       })
+      .remainingAccounts(closing.remaining)
       .instruction();
   }
 

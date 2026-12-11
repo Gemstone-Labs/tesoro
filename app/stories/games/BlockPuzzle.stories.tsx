@@ -5,13 +5,14 @@ import { afterRunLine } from "@/games/block-puzzle/burst-copy";
 import { BlockBoard } from "@/components/game/BlockBoard";
 import { SIZE, apply, dims, fitsAt, handBase, newState, pieceAt, pieceCells, type Piece, type State } from "@/games/block-puzzle/engine";
 import "@/games/block-puzzle/block-puzzle.css";
+import { winOf } from "@/lib/tournament/win";
 
 const noop = () => undefined;
 
 function Match({ seed, ms = 90_000, overNote }: { seed: number; ms?: number; overNote?: string }) {
   const [run] = useState<MatchRun>(() => {
     const t0 = performance.now();
-    return { seed: BigInt(seed), remainingMs: () => Math.max(0, ms - (performance.now() - t0)), entry: 1000, onMove: noop, onEnd: noop };
+    return { seed: BigInt(seed), remainingMs: () => Math.max(0, ms - (performance.now() - t0)), entry: 5, win: winOf(5, false), onMove: noop, onEnd: noop };
   });
   return (
     <BlockPuzzleGame

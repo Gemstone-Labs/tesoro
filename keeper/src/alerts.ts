@@ -12,12 +12,10 @@ export interface AlertConfig {
   jobStaleSecs: number;
   /** While a condition lasts, mail a reminder at most this often. */
   reminderMs: number;
-  /** Minimum balances, in SOL / ETH / HYPE, per key. Below it is an alert. */
+  /** Minimum balances, in SOL, per key. Below it is an alert. */
   minSol: Record<Holder, number>;
-  minEth: Record<"keeper" | "relayer", number>;
-  minHype: Record<"keeper" | "relayer", number>;
-  /** Addresses to watch besides the keeper payer (SOL) and the keeper's EVM key. */
-  addresses: { oracleSol?: string; relayerSol?: string; keeperEvm?: string; relayerEvm?: string };
+  /** Addresses to watch besides the keeper payer. */
+  addresses: { oracleSol?: string; relayerSol?: string };
 }
 
 const num = (v: string | undefined, d: number) => (v !== undefined && v.trim() !== "" && Number.isFinite(Number(v)) ? Number(v) : d);
@@ -30,9 +28,7 @@ export function alertConfig(env: NodeJS.ProcessEnv = process.env): AlertConfig {
     jobStaleSecs: num(env.ALERT_JOB_STALE_SECS, 30 * 60),
     reminderMs: num(env.ALERT_REMINDER_SECS, 4 * 3600) * 1000,
     minSol: { keeper: num(env.ALERT_MIN_SOL_KEEPER, 0.3), oracle: num(env.ALERT_MIN_SOL_ORACLE, 0.2), relayer: num(env.ALERT_MIN_SOL_RELAYER, 0.3) },
-    minEth: { keeper: num(env.ALERT_MIN_ETH_KEEPER, 0.01), relayer: num(env.ALERT_MIN_ETH_RELAYER, 0.01) },
-    minHype: { keeper: num(env.ALERT_MIN_HYPE_KEEPER, 0.05), relayer: num(env.ALERT_MIN_HYPE_RELAYER, 0.05) },
-    addresses: { oracleSol: addr("ALERT_ORACLE_SOL_ADDRESS"), relayerSol: addr("ALERT_RELAYER_SOL_ADDRESS"), keeperEvm: addr("ALERT_KEEPER_EVM_ADDRESS"), relayerEvm: addr("ALERT_RELAYER_EVM_ADDRESS") },
+    addresses: { oracleSol: addr("ALERT_ORACLE_SOL_ADDRESS"), relayerSol: addr("ALERT_RELAYER_SOL_ADDRESS") },
   };
 }
 
@@ -191,7 +187,7 @@ export interface Watch {
   unit: string;
   min: number;
   address: string;
-  /** "solana" or an EVM net name. */
+  /** "solana" or "rollup". */
   net: string;
 }
 

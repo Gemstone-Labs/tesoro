@@ -41,6 +41,7 @@ export interface MagicBlockSettings {
 export interface ClusterSettings {
   id: ClusterId;
   /** Gemas a Player puts in a Match. Points stay one per 100 Gemas of entry. */
+  /** The entry ladder in whole Gemas ($1 / $5 / $10; tesoro_core `ENTRY_SIZES`). */
   entrySizes: readonly number[];
   defaultHorizonMonths: number;
   yieldModel: "simulated" | "real";
@@ -76,7 +77,7 @@ const MAGICBLOCK_PRICE_FEEDS = {
 export const CLUSTERS: Record<ClusterId, ClusterSettings> = {
   test: {
     id: "test",
-    entrySizes: [100, 500, 1000],
+    entrySizes: [1, 5, 10],
     defaultHorizonMonths: 1,
     yieldModel: "simulated",
     priceSource: "keeper",
@@ -104,7 +105,7 @@ export const CLUSTERS: Record<ClusterId, ClusterSettings> = {
   },
   mainnet: {
     id: "mainnet",
-    entrySizes: [100, 500, 1000],
+    entrySizes: [1, 5, 10],
     defaultHorizonMonths: 12,
     yieldModel: "real",
     priceSource: "onchain",

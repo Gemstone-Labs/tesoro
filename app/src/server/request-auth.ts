@@ -1,7 +1,7 @@
 import { PublicKey } from "@solana/web3.js";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import nacl from "tweetnacl";
-import { accountPda } from "../lib/chain/native";
+import { accountPda } from "../lib/chain/core/pdas";
 import { SIGNED_FIELDS, signedMessage, type SignedFields, type SignedScope } from "../lib/chain/signed-request";
 
 export class DemoHttpError extends Error {

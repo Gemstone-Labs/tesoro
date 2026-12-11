@@ -4,8 +4,6 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "start": "tsx src/index.ts",
-    "once": "tsx src/index.ts --once",
     "typecheck": "tsc --noEmit",
     "test": "node --import tsx --import ./src/test-env.ts --test src/*.test.ts"
   },

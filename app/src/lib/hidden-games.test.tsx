@@ -2,10 +2,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { PublicKey } from "@solana/web3.js";
 import type { GameId } from "@/lib/mock/types";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { BN } from "@coral-xyz/anchor";
 import { GAME_IDS } from "@/lib/chain/games";
 import { refuseHiddenGames } from "@/server/sponsor/service";
-import { coreIx, key, openMatchIx } from "@/server/sponsor/fixtures";
+import { key, openMatchIx } from "@/server/sponsor/fixtures";
 
 vi.mock("@/components/lobby/useQueue", () => ({ useQueue: () => null }));
 vi.mock("@/lib/account", () => ({ useAccount: () => ({ auth: { status: "signed-out" }, snapshot: null, openMatches: [], error: null }) }));
@@ -95,12 +94,11 @@ describe("NEXT_PUBLIC_HIDDEN_GAMES", () => {
 
   it("refuses a core instruction that carries the hidden Game only in its data", async () => {
     // open_match with every account swapped for a stranger: only the game argument names Vanguard.
-    const open = await openMatchIx(key(), key(), GAME_IDS.vanguard, { gameProgram: key(), gameRecord: key() });
+    const swapGameAccounts = (ix: ReturnType<typeof openMatchIx>) => ({ ...ix, keys: ix.keys.map((k) => (k.pubkey.equals(GAME_IDS.vanguard) ? { ...k, pubkey: key() } : k)) });
+    const open = swapGameAccounts(openMatchIx(key(), key(), GAME_IDS.vanguard));
     expect(open.keys.some((k) => k.pubkey.equals(GAME_IDS.vanguard))).toBe(false);
     expect(() => refuseHiddenGames([open], hidden)).toThrow(/not available/);
-    const req = await coreIx("create_request", [new BN(1), GAME_IDS.vanguard, new BN(500)], { playerAuthority: key(), gameRecord: key() });
-    expect(() => refuseHiddenGames([req], hidden)).toThrow(/not available/);
-    const fine = await openMatchIx(key(), key(), GAME_IDS.holdem, { gameProgram: key(), gameRecord: key() });
+    const fine = swapGameAccounts(openMatchIx(key(), key(), GAME_IDS.holdem));
     expect(() => refuseHiddenGames([fine], hidden)).not.toThrow();
   });
 

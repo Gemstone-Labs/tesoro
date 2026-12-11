@@ -1,7 +1,6 @@
 import "server-only";
-import { Program, type Idl, type Provider } from "@coral-xyz/anchor";
-import { Connection, PublicKey } from "@solana/web3.js";
-import coreIdl from "@/lib/chain/idl/tesoro_core.json";
+import { Connection } from "@solana/web3.js";
+import { decodeMatch } from "@/lib/chain/core/state";
 import { gameOf } from "@/lib/chain/read";
 import { matchAddressOf } from "@/lib/chain/match-id";
 import { baseRpc } from "@/lib/chain/rpc-config";
@@ -9,18 +8,16 @@ import type { FriendsDeps, OpenChallenge } from "./routes";
 import { MemoryFriendsStore, type FriendsStore } from "./store";
 import { supabaseFriendsStore } from "./supabase-store";
 
-const coder = new Program(coreIdl as Idl, {} as Provider).coder.accounts;
 let conn: Connection | null = null;
 const connection = () => (conn ??= new Connection(baseRpc(process.env.TESORO_BASE_RPC), { commitment: "confirmed" }));
 
-/** A Challenge Match still waiting for its second Player before its deadline, from its account data. */
+/** A Challenge (private) Match still waiting for its second Player before its deadline, from its account data. `entry` is whole Gemas. */
 function decodeOpen(data: Buffer | null | undefined, nowSecs: number): OpenChallenge | null {
   if (!data) return null;
-  const m = coder.decode("matchState", data).inner;
-  const stage = Object.keys(m.stage)[0];
-  const game = gameOf(new PublicKey(m.game));
-  if (stage !== "open" || !m.meta.challenge || m.b || !game || Number(m.deadline.toString()) <= nowSecs) return null;
-  return { game, entry: Number(m.entry.toString()), opener: new PublicKey(m.a.player).toBase58() };
+  const m = decodeMatch(data);
+  const game = gameOf(m.game);
+  if (m.stage !== "open" || !m.private || m.b || !game || m.deadline <= nowSecs) return null;
+  return { game, entry: Number(m.entry / 1_000_000n), opener: m.a.player.toBase58() };
 }
 
 /** One Challenge Match, read fresh (recording a friend Challenge right after it opened). */

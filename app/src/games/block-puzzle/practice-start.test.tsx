@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { BlockPuzzleGame, type MatchRun } from "./BlockPuzzleGame";
+import { winOf } from "@/lib/tournament/win";
 
 describe("Block Burst practice", () => {
   it("opens on the board with no rules card or Start button (it counts 3-2-1 by itself)", () => {
@@ -16,6 +17,7 @@ describe("Block Burst practice", () => {
       seed: 22n,
       remainingMs: () => 90_000,
       entry: 25,
+      win: winOf(25, true),
       onMove: () => { reported.push("move"); },
       onEnd: () => { reported.push("end"); },
     };
@@ -26,5 +28,12 @@ describe("Block Burst practice", () => {
     expect(html).toContain('class="bp-clear-grid"');
     expect(html).not.toContain("Test vibration");
     expect(reported).toEqual([]);
+  });
+
+  it("a public Match's HUD shows the TXP a win earns, not a Pot of Gemas", () => {
+    const run: MatchRun = { seed: 22n, remainingMs: () => 90_000, entry: 5, win: winOf(5, false), onMove: () => undefined, onEnd: () => undefined };
+    const html = renderToStaticMarkup(<BlockPuzzleGame run={run} />);
+    expect(html).toContain('aria-label="Win 500 TXP, entry 5 Gemas"');
+    expect(html).not.toContain("Pot");
   });
 });

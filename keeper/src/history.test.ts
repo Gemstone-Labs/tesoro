@@ -18,17 +18,14 @@ const k = () => Keypair.generate().publicKey;
 const [ALICE, BOB] = [k(), k()];
 const T0 = 1_800_000_000;
 
-/** One finished Match as core emits it: the run start (+ MatchWon) and the settled record. */
+/** One finished Match as core emits it: `MatchClosed` (how it ended) and `MatchWon`. */
 function matchEvents(n: number, winner: 0 | 1) {
-  const zero = PublicKey.default;
   const base = { opener: ALICE, n: BigInt(n) };
+  const ts = BigInt(T0 + n * 100);
+  const openedAt = BigInt(T0 + n * 100 - 600);
   return [
-    { name: "MatchWon", body: { ...base, game: GAME_IDS.holdem, entry: 500n, player: winner === 0 ? ALICE : BOB, funder: winner === 0 ? ALICE : BOB, points: 5n, pool_fee: 10n, season: 3, ts: BigInt(T0 + n * 100), loser: winner === 0 ? BOB : ALICE, challenge: false, asset: 0, opened_at: BigInt(T0 + n * 100 - 600) } },
-    {
-      name: "MatchRunStarted",
-      body: { ...base, game: GAME_IDS.holdem, kind: 0, winner, entry: 500n, fees: [20n, 30n, 10n], a_player: ALICE, a_funder: ALICE, b_player: BOB, b_funder: BOB, challenge: false, asset: 0, opened_at: BigInt(T0 + n * 100 - 600), ts: BigInt(T0 + n * 100), a_share_bps: 0, b_share_bps: 0 },
-    },
-    { name: "MatchSettled", body: { ...base, kind: 0, chunks: 1 } },
+    { name: "MatchWon", body: { ...base, game: GAME_IDS.holdem, entry: 500_000_000n, player: winner === 0 ? ALICE : BOB, loser: winner === 0 ? BOB : ALICE, private: false, gemas: 900_000_000n, txp: 5n, tournament: 3n, asset: 0, opened_at: openedAt, ts } },
+    { name: "MatchClosed", body: { ...base, game: GAME_IDS.holdem, kind: 0, winner, entry: 500_000_000n, private: false, asset: 0, a_player: ALICE, b_player: BOB, opened_at: openedAt, ts } },
   ];
 }
 
@@ -129,7 +126,7 @@ describe("the history tables", () => {
     await scanHistory(depsOf(scriptedConn(txs), [databaseSink(backfill.rpc)], { perPass: 1000 }));
     const rows = async (db: typeof live) => (await db.sql.query(`select event_id from public.match_events order by event_id`)).rows;
     const liveRows = await rows(live);
-    assert.ok(liveRows.length >= 12 * 3 - 12, `rows ${liveRows.length}`);
+    assert.ok(liveRows.length >= 12 * 2, `rows ${liveRows.length}`);
     assert.deepEqual(await rows(backfill), liveRows);
     const page = async (db: typeof live) => accountHistory(db.rpc, ALICE.toBase58(), 1, 50);
     assert.deepEqual(await page(backfill), await page(live));

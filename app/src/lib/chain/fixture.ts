@@ -10,6 +10,7 @@ import { playedRows, type PlayerAccount } from "./player-account";
 import type { AccountSnapshot, ChainHolding, ChainMatch, ChainPosition } from "./read";
 import type { GameId } from "../mock/types";
 import type { SettledMatch } from "./recent";
+import type { WalletState } from "./core/state";
 
 export function demoMode(): boolean {
   if (!DEV_WALLET || typeof window === "undefined") return false;
@@ -118,6 +119,31 @@ export function fixtureHolding(n: number, over: Partial<ChainHolding> = {}): Cha
   };
 }
 
+const DEMO_END = 1_800_000_000;
+
+/** The paid-entry wallet of the demo Player: 20 Gemas, 12.50 USDO, 40 USDC, 500 TXP in Tournament 7. `over` changes any part. */
+export function demoWallet(over: Partial<WalletState> = {}): WalletState {
+  return {
+    config: {
+      usdcMint: key(601),
+      usdoMint: key(602),
+      reserve: key(603),
+      feeAccount: key(604),
+      purchaseFeeBps: 1_500,
+      cashoutFeeBps: 500,
+      tournamentSecs: 604_800,
+      sealGraceSecs: 3_600,
+      latestTournament: 7n,
+    },
+    tournament: { n: 7n, start: DEMO_END - 604_800, end: DEMO_END, sealGraceSecs: 3_600, pool: 1_234_500_000n },
+    account: { gemas: 20_000_000n, nextMatch: 4n, openMatches: 0 },
+    txp: 500n,
+    usdo: 12_500_000n,
+    usdc: 40_000_000n,
+    ...over,
+  };
+}
+
 export function demoSnapshot(address: string): AccountSnapshot {
   const holding = (n: number, isOwn: boolean, amount: bigint, redeemable: bigint, asset: "SOL" | "HYPE"): ChainHolding =>
     fixtureHolding(n, {
@@ -147,6 +173,7 @@ export function demoSnapshot(address: string): AccountSnapshot {
     exists: true,
     accountKey: key(1),
     lamports: 2_000_000_000,
+    wallet: demoWallet(),
     ownTotal: 3500n,
     wonTotal: 1500n,
     reservedTotal: 0n,
@@ -217,10 +244,11 @@ export function demoBoard(): BackingBoard {
 
 export function demoSettled(): SettledMatch[] {
   return [
-    { id: idAt(ago(2)), game: "block-puzzle", entry: 1000, winner: key(701).toBase58(), payout: 1900, scores: [171, 55], at: ago(2) },
-    { id: idAt(ago(9)), game: "holdem", entry: 1000, winner: key(702).toBase58(), payout: 1900, scores: null, at: ago(9) },
-    { id: idAt(ago(21)), game: "block-puzzle", entry: 500, winner: key(703).toBase58(), payout: 950, scores: [133, 102], at: ago(21) },
-    { id: idAt(ago(33)), game: "vanguard", entry: 500, winner: key(704).toBase58(), payout: 950, scores: null, at: ago(33) },
+    // Public wins earn TXP; the Hold'em one is a private Challenge, which pays both entries.
+    { id: idAt(ago(2)), game: "block-puzzle", entry: 10, winner: key(701).toBase58(), payout: 0, txp: 1000, scores: [171, 55], at: ago(2) },
+    { id: idAt(ago(9)), game: "holdem", entry: 10, winner: key(702).toBase58(), payout: 20, txp: 0, scores: null, at: ago(9) },
+    { id: idAt(ago(21)), game: "block-puzzle", entry: 5, winner: key(703).toBase58(), payout: 0, txp: 500, scores: [133, 102], at: ago(21) },
+    { id: idAt(ago(33)), game: "vanguard", entry: 5, winner: key(704).toBase58(), payout: 0, txp: 500, scores: null, at: ago(33) },
   ];
 }
 
