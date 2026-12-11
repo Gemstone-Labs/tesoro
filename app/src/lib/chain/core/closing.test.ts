@@ -14,7 +14,7 @@ const T1_END = 1_800_000_000;
 
 const rules = { prize_rules: { grand_bps: 2_500, big_count: 10, big_bps: 250, small_bps: 5_000, small_prize: new BN(100_000_000), max_small: 4_096 }, max_payout_per_txp: new BN(19_000) };
 const config = (latest: number) =>
-  coder.encode("Config", {
+  encodeWith("Config", {
     bump: 1, admin: k(), rules_version: 2, usdc_mint: k(), usdo_mint: k(), reserve: k(), rollover: k(), fee_account: k(), authority_bump: 255,
     settings: { purchase_fee_bps: 1_500, cashout_fee_bps: 500, ...rules, tournament_secs: new BN(WEEK), seal_grace_secs: new BN(GRACE), review_secs: new BN(86_400), claim_secs: new BN(2_592_000) },
     kyc_authority: k(), latest_tournament: new BN(latest),

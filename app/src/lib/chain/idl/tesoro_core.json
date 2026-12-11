@@ -61,6 +61,204 @@
       "args": []
     },
     {
+      "name": "ask_magicblock",
+      "discriminator": [
+        137,
+        122,
+        170,
+        212,
+        235,
+        72,
+        171,
+        178
+      ],
+      "accounts": [
+        {
+          "name": "payer",
+          "docs": [
+            "Pays MagicBlock's fee."
+          ],
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "tournament",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
+                  116,
+                  111,
+                  117,
+                  114,
+                  110,
+                  97,
+                  109,
+                  101,
+                  110,
+                  116
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "n"
+              }
+            ]
+          }
+        },
+        {
+          "name": "oracle_queue",
+          "writable": true,
+          "address": "Cuj97ggrhhidhbu39TijNVqE74xvKJ69gDervRUXAxGh"
+        },
+        {
+          "name": "latest_orao",
+          "docs": [
+            "an answer). Checked in `open_request`."
+          ],
+          "optional": true
+        },
+        {
+          "name": "program_identity",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  105,
+                  100,
+                  101,
+                  110,
+                  116,
+                  105,
+                  116,
+                  121
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "vrf_program",
+          "address": "Vrf1RNUjXmQGjmQrQLvJHs9SNkvDJEsRVFPkfSQUwGz"
+        },
+        {
+          "name": "slot_hashes",
+          "address": "SysvarS1otHashes111111111111111111111111111"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "n",
+          "type": "u64"
+        },
+        {
+          "name": "max_lamports",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "ask_orao",
+      "discriminator": [
+        162,
+        148,
+        197,
+        106,
+        27,
+        51,
+        108,
+        165
+      ],
+      "accounts": [
+        {
+          "name": "payer",
+          "docs": [
+            "Pays ORAO's fee and its request account's rent (most of it comes back when ORAO answers)."
+          ],
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "tournament",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
+                  116,
+                  111,
+                  117,
+                  114,
+                  110,
+                  97,
+                  109,
+                  101,
+                  110,
+                  116
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "n"
+              }
+            ]
+          }
+        },
+        {
+          "name": "network_state",
+          "writable": true,
+          "address": "5ER1oENnV4srxYdAynUfRzWeQCPQaqMiAp4VqyMbSqnK"
+        },
+        {
+          "name": "treasury",
+          "writable": true
+        },
+        {
+          "name": "request",
+          "writable": true
+        },
+        {
+          "name": "orao_program",
+          "address": "VRFzZoJdhFWL8rkvu87LpKM3RbcVezpMEc6X5GVDr7y"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "n",
+          "type": "u64"
+        },
+        {
+          "name": "max_lamports",
+          "type": "u64"
+        }
+      ]
+    },
+    {
       "name": "buy_gemas",
       "discriminator": [
         235,
@@ -1387,6 +1585,69 @@
       ]
     },
     {
+      "name": "commit_orao",
+      "discriminator": [
+        226,
+        246,
+        125,
+        68,
+        97,
+        253,
+        196,
+        22
+      ],
+      "accounts": [
+        {
+          "name": "tournament",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
+                  116,
+                  111,
+                  117,
+                  114,
+                  110,
+                  97,
+                  109,
+                  101,
+                  110,
+                  116
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "n"
+              }
+            ]
+          }
+        },
+        {
+          "name": "slot_hashes",
+          "address": "SysvarS1otHashes111111111111111111111111111"
+        },
+        {
+          "name": "latest_orao",
+          "optional": true
+        }
+      ],
+      "args": [
+        {
+          "name": "n",
+          "type": "u64"
+        }
+      ]
+    },
+    {
       "name": "create_account",
       "discriminator": [
         99,
@@ -1656,7 +1917,7 @@
         {
           "name": "request",
           "docs": [
-            "outstanding request. The account itself never exists."
+            "latest request. The account itself never exists."
           ]
         }
       ],
@@ -1669,6 +1930,64 @@
               32
             ]
           }
+        }
+      ]
+    },
+    {
+      "name": "draw_from_orao",
+      "discriminator": [
+        170,
+        6,
+        230,
+        86,
+        246,
+        106,
+        95,
+        215
+      ],
+      "accounts": [
+        {
+          "name": "tournament",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
+                  116,
+                  111,
+                  117,
+                  114,
+                  110,
+                  97,
+                  109,
+                  101,
+                  110,
+                  116
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "n"
+              }
+            ]
+          }
+        },
+        {
+          "name": "request"
+        }
+      ],
+      "args": [
+        {
+          "name": "n",
+          "type": "u64"
         }
       ]
     },
@@ -4085,14 +4404,6 @@
       ],
       "accounts": [
         {
-          "name": "payer",
-          "docs": [
-            "Pays the VRF fee."
-          ],
-          "writable": true,
-          "signer": true
-        },
-        {
           "name": "config",
           "pda": {
             "seeds": [
@@ -4249,45 +4560,8 @@
           }
         },
         {
-          "name": "oracle_queue",
-          "writable": true,
-          "address": "Cuj97ggrhhidhbu39TijNVqE74xvKJ69gDervRUXAxGh"
-        },
-        {
           "name": "token_program",
           "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
-        },
-        {
-          "name": "program_identity",
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  105,
-                  100,
-                  101,
-                  110,
-                  116,
-                  105,
-                  116,
-                  121
-                ]
-              }
-            ]
-          }
-        },
-        {
-          "name": "vrf_program",
-          "address": "Vrf1RNUjXmQGjmQrQLvJHs9SNkvDJEsRVFPkfSQUwGz"
-        },
-        {
-          "name": "slot_hashes",
-          "address": "SysvarS1otHashes111111111111111111111111111"
-        },
-        {
-          "name": "system_program",
-          "address": "11111111111111111111111111111111"
         }
       ],
       "args": [
@@ -4388,103 +4662,6 @@
         {
           "name": "prize",
           "type": "u8"
-        }
-      ]
-    },
-    {
-      "name": "retry_draw",
-      "discriminator": [
-        112,
-        118,
-        137,
-        120,
-        211,
-        39,
-        196,
-        96
-      ],
-      "accounts": [
-        {
-          "name": "payer",
-          "writable": true,
-          "signer": true
-        },
-        {
-          "name": "tournament",
-          "writable": true,
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  118,
-                  50
-                ]
-              },
-              {
-                "kind": "const",
-                "value": [
-                  116,
-                  111,
-                  117,
-                  114,
-                  110,
-                  97,
-                  109,
-                  101,
-                  110,
-                  116
-                ]
-              },
-              {
-                "kind": "arg",
-                "path": "n"
-              }
-            ]
-          }
-        },
-        {
-          "name": "oracle_queue",
-          "writable": true,
-          "address": "Cuj97ggrhhidhbu39TijNVqE74xvKJ69gDervRUXAxGh"
-        },
-        {
-          "name": "program_identity",
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  105,
-                  100,
-                  101,
-                  110,
-                  116,
-                  105,
-                  116,
-                  121
-                ]
-              }
-            ]
-          }
-        },
-        {
-          "name": "vrf_program",
-          "address": "Vrf1RNUjXmQGjmQrQLvJHs9SNkvDJEsRVFPkfSQUwGz"
-        },
-        {
-          "name": "slot_hashes",
-          "address": "SysvarS1otHashes111111111111111111111111111"
-        },
-        {
-          "name": "system_program",
-          "address": "11111111111111111111111111111111"
-        }
-      ],
-      "args": [
-        {
-          "name": "n",
-          "type": "u64"
         }
       ]
     },
@@ -4738,6 +4915,64 @@
         {
           "name": "new_admin",
           "type": "pubkey"
+        }
+      ]
+    },
+    {
+      "name": "set_backup_vrf",
+      "discriminator": [
+        191,
+        199,
+        35,
+        185,
+        200,
+        188,
+        225,
+        253
+      ],
+      "accounts": [
+        {
+          "name": "admin",
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "args": [
+        {
+          "name": "backup",
+          "type": {
+            "defined": {
+              "name": "BackupVrf"
+            }
+          }
         }
       ]
     },
@@ -6463,6 +6698,19 @@
       ]
     },
     {
+      "name": "DrawAsked",
+      "discriminator": [
+        215,
+        197,
+        78,
+        9,
+        87,
+        69,
+        52,
+        13
+      ]
+    },
+    {
       "name": "DrawRequested",
       "discriminator": [
         59,
@@ -6949,6 +7197,26 @@
   ],
   "types": [
     {
+      "name": "AskedFrom",
+      "docs": [
+        "Who the latest draw request went to."
+      ],
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "Nobody"
+          },
+          {
+            "name": "MagicBlock"
+          },
+          {
+            "name": "Orao"
+          }
+        ]
+      }
+    },
+    {
       "name": "AvatarChoice",
       "docs": [
         "Which picture a Player shows."
@@ -6967,6 +7235,24 @@
             "fields": [
               "u8"
             ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "BackupVrf",
+      "docs": [
+        "The draw's backup randomness provider. What each value means (program, layouts, windows) is",
+        "fixed under [`RULES_VERSION`]: a different meaning is a new value."
+      ],
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "None"
+          },
+          {
+            "name": "Orao"
           }
         ]
       }
@@ -7177,6 +7463,44 @@
               "The highest Tournament number opened (zero: none yet)."
             ],
             "type": "u64"
+          },
+          {
+            "name": "backup_vrf",
+            "docs": [
+              "The draw's backup randomness for Tournaments opened from now on (ticket 08)."
+            ],
+            "type": {
+              "defined": {
+                "name": "BackupVrf"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "DrawAsked",
+      "docs": [
+        "The draw's request for `window` went to `provider` (ORAO: `orao_request` is its account)."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "n",
+            "type": "u64"
+          },
+          {
+            "name": "window",
+            "type": "u64"
+          },
+          {
+            "name": "provider",
+            "type": {
+              "defined": {
+                "name": "AskedFrom"
+              }
+            }
           }
         ]
       }
@@ -7200,12 +7524,6 @@
           {
             "name": "promised",
             "type": "u64"
-          },
-          {
-            "name": "nonce",
-            "type": {
-              "option": "u64"
-            }
           }
         ]
       }
@@ -9054,19 +9372,62 @@
             }
           },
           {
-            "name": "req_nonce",
+            "name": "backup_vrf",
             "docs": [
-              "The one outstanding VRF request: its nonce, when it was made, and whether it is open."
+              "The backup snapshotted when the Tournament opened."
             ],
+            "type": {
+              "defined": {
+                "name": "BackupVrf"
+              }
+            }
+          },
+          {
+            "name": "draw_from",
+            "docs": [
+              "When the draw froze: the answer windows count from here (`tournament_rules::draw`)."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "req_asked",
+            "docs": [
+              "The latest request: who it went to, its window (MagicBlock's nonce), the unix time its",
+              "window ends (a MagicBlock answer counts only before it), and whether it is unanswered."
+            ],
+            "type": {
+              "defined": {
+                "name": "AskedFrom"
+              }
+            }
+          },
+          {
+            "name": "req_window",
             "type": "u64"
           },
           {
-            "name": "req_at",
+            "name": "req_end",
             "type": "i64"
           },
           {
             "name": "req_pending",
             "type": "bool"
+          },
+          {
+            "name": "orao_seed",
+            "docs": [
+              "The latest ORAO candidate: its seed and ORAO's request account for it."
+            ],
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "orao_request",
+            "type": "pubkey"
           },
           {
             "name": "randomness",

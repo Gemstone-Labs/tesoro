@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import anchor, { type Idl } from "@coral-xyz/anchor";
 import { Keypair, PublicKey } from "@solana/web3.js";
 import coreIdl from "../../app/src/lib/chain/idl/tesoro_core.json" with { type: "json" };
+import { encodeWith } from "../../app/src/lib/chain/core/idl-fixture.ts";
 import { accountPda, matchPda, protectionsPda } from "../../app/src/lib/chain/core/pdas.ts";
 import * as ix from "./core-ix.ts";
 import { CORE_ID, eventAuthority, receiptAddress } from "./kit.ts";
@@ -60,7 +61,7 @@ describe("core instruction builders", () => {
     const [opener, caller, game, ana] = [k(), k(), k(), k()];
     const matchState = matchPda(opener, 4n);
     const account = accountPda(ana);
-    const config = await coder.encode("Config", {
+    const config = await encodeWith("Config", {
       bump: 1, admin: k(), rules_version: 2, usdc_mint: k(), usdo_mint: k(), reserve: k(), rollover: k(), fee_account: k(), authority_bump: 255,
       settings: { purchase_fee_bps: 1_500, cashout_fee_bps: 500, prize_rules: { grand_bps: 2_500, big_count: 10, big_bps: 250, small_bps: 5_000, small_prize: new BN(100_000_000), max_small: 4_096 }, max_payout_per_txp: new BN(19_000), tournament_secs: new BN(604_800), seal_grace_secs: new BN(3_600), review_secs: new BN(86_400), claim_secs: new BN(2_592_000) },
       kyc_authority: k(), latest_tournament: new BN(0),
@@ -74,7 +75,7 @@ describe("core instruction builders", () => {
   });
   it("refund_match of a joined public Match reads no Tournament: a refund credits no TXP", async () => {
     const [opener, caller, game, ana, ben] = [k(), k(), k(), k(), k()];
-    const config = await coder.encode("Config", {
+    const config = await encodeWith("Config", {
       bump: 1, admin: k(), rules_version: 2, usdc_mint: k(), usdo_mint: k(), reserve: k(), rollover: k(), fee_account: k(), authority_bump: 255,
       settings: { purchase_fee_bps: 1_500, cashout_fee_bps: 500, prize_rules: { grand_bps: 2_500, big_count: 10, big_bps: 250, small_bps: 5_000, small_prize: new BN(100_000_000), max_small: 4_096 }, max_payout_per_txp: new BN(19_000), tournament_secs: new BN(604_800), seal_grace_secs: new BN(3_600), review_secs: new BN(86_400), claim_secs: new BN(2_592_000) },
       kyc_authority: k(), latest_tournament: new BN(1),

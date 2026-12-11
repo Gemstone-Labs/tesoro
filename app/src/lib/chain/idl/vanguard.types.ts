@@ -6434,6 +6434,24 @@ export type Vanguard = {
       }
     },
     {
+      "name": "backupVrf",
+      "docs": [
+        "The draw's backup randomness provider. What each value means (program, layouts, windows) is",
+        "fixed under [`RULES_VERSION`]: a different meaning is a new value."
+      ],
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "none"
+          },
+          {
+            "name": "orao"
+          }
+        ]
+      }
+    },
+    {
       "name": "battle",
       "docs": [
         "The public Battle. Readable by both Players and by spectators; holds no hidden rank. Zero-copy: at 1.3 KB it",
@@ -6951,6 +6969,17 @@ export type Vanguard = {
               "The highest Tournament number opened (zero: none yet)."
             ],
             "type": "u64"
+          },
+          {
+            "name": "backupVrf",
+            "docs": [
+              "The draw's backup randomness for Tournaments opened from now on (ticket 08)."
+            ],
+            "type": {
+              "defined": {
+                "name": "backupVrf"
+              }
+            }
           }
         ]
       }

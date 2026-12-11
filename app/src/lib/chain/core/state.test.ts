@@ -16,7 +16,7 @@ describe("core account decoders", () => {
 
   it("read the fees, the Tournament length and the latest Tournament from Config", async () => {
     const [usdc, usdo, reserve, rollover, fee] = [k(), k(), k(), k(), k()];
-    const data = await coder.encode("Config", {
+    const data = await encodeWith("Config", {
       bump: 1,
       admin: k(),
       rules_version: 2,

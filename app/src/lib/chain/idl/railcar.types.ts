@@ -3546,6 +3546,24 @@ export type Railcar = {
   ],
   "types": [
     {
+      "name": "backupVrf",
+      "docs": [
+        "The draw's backup randomness provider. What each value means (program, layouts, windows) is",
+        "fixed under [`RULES_VERSION`]: a different meaning is a new value."
+      ],
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "none"
+          },
+          {
+            "name": "orao"
+          }
+        ]
+      }
+    },
+    {
       "name": "brakeSeat",
       "docs": [
         "One Table seat's own Brake, readable only by its Player (permission members: the Player's",
@@ -3778,6 +3796,17 @@ export type Railcar = {
               "The highest Tournament number opened (zero: none yet)."
             ],
             "type": "u64"
+          },
+          {
+            "name": "backupVrf",
+            "docs": [
+              "The draw's backup randomness for Tournaments opened from now on (ticket 08)."
+            ],
+            "type": {
+              "defined": {
+                "name": "backupVrf"
+              }
+            }
           }
         ]
       }

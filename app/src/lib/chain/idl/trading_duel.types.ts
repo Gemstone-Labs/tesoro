@@ -4439,6 +4439,24 @@ export type TradingDuel = {
       }
     },
     {
+      "name": "backupVrf",
+      "docs": [
+        "The draw's backup randomness provider. What each value means (program, layouts, windows) is",
+        "fixed under [`RULES_VERSION`]: a different meaning is a new value."
+      ],
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "none"
+          },
+          {
+            "name": "orao"
+          }
+        ]
+      }
+    },
+    {
       "name": "book",
       "docs": [
         "One Player's picks, an ephemeral account readable only by that Player while the Match runs.",
@@ -4599,6 +4617,17 @@ export type TradingDuel = {
               "The highest Tournament number opened (zero: none yet)."
             ],
             "type": "u64"
+          },
+          {
+            "name": "backupVrf",
+            "docs": [
+              "The draw's backup randomness for Tournaments opened from now on (ticket 08)."
+            ],
+            "type": {
+              "defined": {
+                "name": "backupVrf"
+              }
+            }
           }
         ]
       }

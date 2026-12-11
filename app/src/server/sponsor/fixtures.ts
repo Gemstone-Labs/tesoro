@@ -6,6 +6,7 @@ import { BN, BorshAccountsCoder, type Idl } from "@coral-xyz/anchor";
 import { Keypair, PublicKey, type TransactionInstruction } from "@solana/web3.js";
 import coreIdl from "@/lib/chain/idl/tesoro_core.json";
 import { buyGemasIxs, cashOutIxs, createAccountIx as coreCreateAccount, joinMatchIx as coreJoin, openMatchIx as coreOpen, openTournamentIx } from "@/lib/chain/core/ix";
+import { encodeWith } from "@/lib/chain/core/idl-fixture";
 import { accountPda, receiptPda } from "@/lib/chain/core/pdas";
 import type { CoreConfig } from "@/lib/chain/core/state";
 import { CORE_ID, GAME_STEPS, type Ix } from "./rules";
@@ -45,7 +46,7 @@ export const core = { config, tournament: { n: 7n, start: T7_END - 7 * 24 * HOUR
 
 /** Config's account data. */
 export const configData = (c: CoreConfig = config): Promise<Buffer> =>
-  coder.encode("Config", {
+  encodeWith("Config", {
     bump: 1,
     admin: key(),
     rules_version: 2,
