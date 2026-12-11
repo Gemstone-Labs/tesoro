@@ -406,8 +406,9 @@ describe("a Table the websocket pushes shows at once (ticket 41)", () => {
 
 describe("the Result of a car the page closed stays for its linger (local-stack proof: it vanished 1-3 s after the ride)", () => {
   const match = Keypair.generate().publicKey;
-  const shown = (stage: string, m = match) => ({ car: { carNo: 4n, table: 0, match: m }, loaded: { car: { stage } }, forgot: false });
-  const gone = { car: null, loaded: null, forgot: true };
+  type Snap = { car: { carNo: bigint; table: number; match: PublicKey } | null; loaded: { car: { stage: string } } | null; forgot: boolean };
+  const shown = (stage: string, m = match): Snap => ({ car: { carNo: 4n, table: 0, match: m }, loaded: { car: { stage } }, forgot: false });
+  const gone: Snap = { car: null, loaded: null, forgot: true };
 
   it("keeps the finished car's last snapshot while the Result lingers, then lets it go", () => {
     const first = heldResult(shown("departed"), gone, null, 1_000);
