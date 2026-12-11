@@ -5,7 +5,7 @@
 import type { CarView, SeatView } from "../../lib/chain/many-seat";
 import { ENTRY_GEMAS, NO_SEAT, type TableView } from "./chain";
 import { NO_TELLS, type Tells } from "./tell-state";
-import { railcarTxp } from "../../lib/tournament/rules";
+import { placeTxp as placesTxp } from "./rules";
 import { departsAt } from "./flow";
 import { PLACE_WORDS } from "./words";
 
@@ -18,9 +18,6 @@ export interface Rider {
   /** A simulated Practice rider's name; real Players show their own name from their Account. */
   name?: string;
 }
-
-/** The TXP each of the three places earns in a car of `seats` aboard at the 1-Gema entry (first place first); empty when it does not fit. */
-export const placesTxp = (seats: number, placed = 3): bigint[] => railcarTxp(seats, BigInt(ENTRY_GEMAS), placed) ?? [];
 
 export interface ResultRow extends Rider {
   kind: "place" | "early" | "aboard" | "refund";

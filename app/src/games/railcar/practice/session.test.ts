@@ -14,44 +14,40 @@ const result = (v: ReturnType<typeof practiceView>): Result => {
   if (v.phase !== "result") throw new Error(`expected the Result, got ${v.phase}`);
   return v;
 };
-const gets = (v: Result) => Object.fromEntries(v.rows.map((r) => [r.me ? "You" : r.name, Number(r.gets)]));
+const txp = (v: Result) => Object.fromEntries(v.rows.map((r) => [r.me ? "You" : r.name, Number(r.txp)]));
 
-describe("a Practice ride pays what a 100 entry would have", () => {
-  it("the spec's worked example, as Dee: 203 / 142 / 125 / 0 / 0, fees 30", () => {
+describe("a Practice ride earns the TXP a 1 Gema entry would have", () => {
+  it("the spec's worked example, as Dee: 151 / 62 / 37 / 0 / 0 TXP", () => {
     // Ana Jumps at 8 s, Cy, Ben, then Dee (you) at 27-29 s; Eve stays aboard.
     let p = newPractice(LONG, [rider("Ana", 8_000), rider("Ben", 28_000), rider("Cy", 27_000), rider("Eve", NEVER)]);
     p = practiceJump(p, 29_000);
     const v = result(practiceView(p, 120_000));
-    expect(gets(v)).toEqual({ You: 203, Ben: 142, Cy: 125, Ana: 0, Eve: 0 });
-    expect(Number(v.fees)).toBe(30);
-    expect(v.mine).toMatchObject({ headline: "Last off", gets: 203n, won: 103n });
+    expect(txp(v)).toEqual({ You: 151, Ben: 62, Cy: 37, Ana: 0, Eve: 0 });
+    expect(v.mine).toEqual({ headline: "Last off", txp: 151n });
     expect(v.wallMs).toBe(120_000);
   });
 
   it("ten aboard: one early Jump at 8 s, three placed, six aboard at Impact", () => {
-    // Pot 1,000; nothing back to Ana; fees 6% = 60; 700 forfeited - 60 = 640 split 384 / 160 / 96.
+    // Ten entries burn 10 Gemas: 500 TXP split 300 / 125 / 75.
     let p = newPractice(LONG, [rider("Ana", 8_000), rider("Ben", 28_000), rider("Cy", 27_000), ...["Eve", "Fin", "Gus", "Hal", "Ivy", "Jo"].map((n) => rider(n, NEVER))]);
     p = practiceJump(p, 29_000);
     const v = result(practiceView(p, 120_000));
-    expect(gets(v)).toMatchObject({ You: 484, Ben: 260, Cy: 196, Ana: 0, Eve: 0, Jo: 0 });
-    expect(Number(v.fees)).toBe(60);
-    expect(Number(v.pot)).toBe(1_000);
-    expect(v.rows.reduce((a, r) => a + Number(r.gets), 0) + Number(v.fees)).toBe(1_000);
+    expect(txp(v)).toMatchObject({ You: 300, Ben: 125, Cy: 75, Ana: 0, Eve: 0, Jo: 0 });
+    expect(v.rows.reduce((a, r) => a + Number(r.txp), 0)).toBe(500);
   });
 
   it("you aboard at Impact get nothing; a Jump after Impact counts as aboard", () => {
     let p = newPractice(LONG, [rider("Ana", 8_000), rider("Ben", 28_000), rider("Cy", 27_000), rider("Dee", 29_000)]);
     p = practiceJump(p, 120_000);
     const v = result(practiceView(p, 121_000));
-    expect(v.mine).toMatchObject({ headline: "Aboard at the blast", gets: 0n });
-    expect(gets(v)).toMatchObject({ Dee: 203, Ben: 142, Cy: 125, Ana: 0, You: 0 });
+    expect(v.mine).toEqual({ headline: "Aboard at the blast", txp: 0n });
+    expect(txp(v)).toMatchObject({ Dee: 151, Ben: 62, Cy: 37, Ana: 0, You: 0 });
   });
 
-  it("nobody Jumps: every entry back, no fees", () => {
+  it("nobody Jumps: every entry back, no TXP", () => {
     const v = result(practiceView(newPractice(LONG, [rider("Ana", NEVER), rider("Ben", NEVER)]), 120_000));
     expect(v.outcome).toBe("refund");
-    expect(v.mine).toMatchObject({ headline: "Nobody jumped", gets: 100n });
-    expect(Number(v.fees)).toBe(0);
+    expect(v.mine).toEqual({ headline: "Nobody jumped", txp: 0n });
   });
 });
 
@@ -82,7 +78,7 @@ describe("a Practice ride is the engine's ride", () => {
     }
   });
 
-  it("my Brake halves the car for 5 s: Impact moves by the engine's rule, and an early Jump still brings nothing back", () => {
+  it("my Brake halves the car for 5 s: Impact moves by the engine's rule, and an early Jump earns no TXP", () => {
     const s = seed(9);
     const r = ride(s);
     let p = newPractice(s, [rider("Ana", NEVER)]);
@@ -92,9 +88,9 @@ describe("a Practice ride is the engine's ride", () => {
     expect(practiceView(p, impactMs([4_000], r.crashMs) - 1).phase).toBe("ride");
     p = practiceJump(p, 8_000);
     const v = practiceView(p, 8_500);
-    // Ana never Jumps: I am last off so far, and the Prize on the car stays 2 x 100 less fees with my 100 on the pile.
+    // Ana never Jumps: I am last off so far, the car's TXP stay what 2 entries burn (100: 60 / 25 / 15) with my entry on the pile.
     expect(v.phase === "ride" && v.me).toEqual({ aboard: false, jumpMs: 8_000, after: 0 });
-    expect(v.phase === "ride" && [v.prize, v.pile]).toEqual([188n, 1]);
+    expect(v.phase === "ride" && [v.txp, v.pile]).toEqual([[60n, 25n, 15n], 1]);
     expect(result(practiceView(p, impactMs([4_000], r.crashMs))).mine).toMatchObject({ headline: "Last off" });
   });
 

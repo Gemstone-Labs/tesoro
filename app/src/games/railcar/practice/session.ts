@@ -4,7 +4,7 @@
  * the Player's own Brake and Jump, so the same seed replays the same ride.
  */
 import { MAX_CRASH_MS, MEDIAN_MS, MIN_CRASH_MS, impactMs, ride, type Ride } from "../engine";
-import { placesTxp } from "../view";
+import { placeTxp as placesTxp } from "../rules";
 import type { Tells } from "../tell-state";
 import type { RailcarView, ResultRow, Rider } from "../view";
 import { PLACE_WORDS } from "../words";

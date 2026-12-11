@@ -34,10 +34,10 @@ describe("Railcar published rules (round 2, decisions Q40)", () => {
     ]);
   });
 
-  it("reproduces the spec's worked example to the Gema: the Prize on the car 470, Dee 203, Ben 142, Cy 125, Ana 0, Eve 0", () => {
+  it("reproduces the worked example to the TXP: five Players, 1 Gema each, 250 TXP: Dee 151, Ben 62, Cy 37, Ana 0, Eve 0", () => {
     const w = workedExample();
-    expect([w.entry, w.pot, w.fees, w.prize, w.rest, w.anaRefund]).toEqual([100n, 500n, 30n, 470n, 170n, 0n]);
-    expect(w.payouts).toEqual({ Dee: 203n, Ben: 142n, Cy: 125n, Ana: 0n, Eve: 0n });
-    expect(Object.values(w.payouts).reduce((a, b) => a + b, 0n) + w.fees).toBe(500n);
+    expect([w.entry, w.aboard, w.txpBudget]).toEqual([1n, 5, 250n]);
+    expect(w.txp).toEqual({ Dee: 151n, Ben: 62n, Cy: 37n, Ana: 0n, Eve: 0n });
+    expect(Object.values(w.txp).reduce((a, b) => a + b, 0n)).toBe(w.txpBudget);
   });
 });

@@ -25,17 +25,16 @@ describe("the Railcar screen in Practice", () => {
     expect(t).not.toMatch(/Sign in|wallet/i);
   });
 
-  it("the Result shows the place and what a 100 entry would have paid, then Play again; no Share", () => {
+  it("the Result shows the place and the TXP a real 1 Gema entry would have earned, then Play again; no Share", () => {
     const t = text(practice(practiceView(practiceJump(worked(), 99_000), 120_000)));
     expect(t).toContain("Practice");
     expect(t).toContain("Last off");
-    expect(t).toMatch(/A .*100 entry would have paid .*203/);
-    expect(t).toMatch(/Ben .*142/);
-    expect(t).toMatch(/Fees .*30/);
+    expect(t).toMatch(/A real .*1 entry would have earned .*151 TXP/);
+    expect(t).toMatch(/Ben .*62 TXP/);
     expect(t).toContain("Play again");
     expect(t).toContain("Ride for real");
     expect(t).not.toContain("Share");
-    expect(t).not.toContain("You get");
+    expect(t).not.toContain("You earn");
   });
 
   it("the Result, Practice or real, has a way back to the games list at its top", () => {
@@ -50,7 +49,7 @@ describe("the Railcar screen in Practice", () => {
   it("a real ride's Result never says Practice", () => {
     const t = text(renderToStaticMarkup(<RailcarScreen view={practiceView(practiceJump(worked(), 99_000), 120_000)} actions={{ onShare: () => {} }} />));
     expect(t).not.toContain("Practice");
-    expect(t).toContain("You get");
+    expect(t).toContain("You earn 151 TXP");
     expect(t).toContain("Share");
   });
 });
