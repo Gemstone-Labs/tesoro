@@ -1,3 +1,4 @@
+import { world } from "../../lib/chain/core/match-fixture";
 import { matchPda } from "../../lib/chain/basket";
 import type { Vanguard } from "../../lib/chain/idl/vanguard.types";
 import { ComputeBudgetProgram, Keypair, Message, PublicKey, Transaction, type TransactionInstruction } from "@solana/web3.js";
@@ -268,7 +269,7 @@ describe("tables and Assignments", () => {
 
   it("finalize reads the committed table and the Assignment, and nothing else of the Game", async () => {
     const { chain, sent, player } = capture();
-    Object.assign(chain as unknown as Record<string, unknown>, { readTesoroMatch: async () => ({ inner: { stage: { active: {} } } }) });
+    Object.assign(chain as unknown as Record<string, unknown>, { base: (await world(false, MATCH)).base });
     await chain.finalize(player, asg());
     const k = keys(sent[0].ixs.at(-1)!);
     expect(k).toContain(tablePda(0, 3).toBase58());
