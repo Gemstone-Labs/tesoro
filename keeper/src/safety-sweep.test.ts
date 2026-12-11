@@ -128,6 +128,30 @@ describe("the safety sweep: a Match whose result is committed", () => {
   });
 });
 
+describe("the safety sweep: a departed car", () => {
+  const car = (n: number, departedAt: number) => head(n, { car: { seated: 5, minSeats: 2, firstMinAt: departedAt - 600, departedAt, refundAfter: T0 + 86_400 } });
+
+  it("stays tracked while its ride is younger than the timeout, so a run between hourly scans still finds it", async () => {
+    const young = car(1, T0 - 60);
+    const { deps, sent } = fake([young]);
+    const store = memorySweepStore();
+    await run(deps, store, T0);
+    assert.deepEqual(sent, []);
+    assert.deepEqual(Object.keys(store.load().seen), [young.address.toBase58()]);
+  });
+
+  it("is dropped once it is closed away", async () => {
+    const young = car(1, T0 - 60);
+    const { deps } = fake([young]);
+    const store = memorySweepStore();
+    await run(deps, store, T0);
+    const closed = { ...young, stage: "closed" as const };
+    const { deps: after } = fake([closed]);
+    await run({ ...after, scan: async () => [] }, store, T0 + 30);
+    assert.deepEqual(store.load().seen, {});
+  });
+});
+
 describe("the safety sweep: a Closed Match nobody closed", () => {
   it("closes it once it has been Closed for the grace", async () => {
     const h = head(1, { stage: "closed" });
