@@ -474,6 +474,342 @@
       ]
     },
     {
+      "name": "claim_big",
+      "discriminator": [
+        148,
+        133,
+        105,
+        16,
+        192,
+        116,
+        216,
+        180
+      ],
+      "accounts": [
+        {
+          "name": "payer",
+          "docs": [
+            "Pays the claim record's rent (a sponsor, or the winner)."
+          ],
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "wallet",
+          "docs": [
+            "The winning Account's wallet."
+          ],
+          "signer": true
+        },
+        {
+          "name": "kyc",
+          "docs": [
+            "The ID-check key: co-signs only a claim for the person it verified."
+          ],
+          "signer": true
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "tournament",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
+                  116,
+                  111,
+                  117,
+                  114,
+                  110,
+                  97,
+                  109,
+                  101,
+                  110,
+                  116
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "n"
+              }
+            ]
+          }
+        },
+        {
+          "name": "account",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
+                  97,
+                  99,
+                  99,
+                  111,
+                  117,
+                  110,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "wallet"
+              }
+            ]
+          }
+        },
+        {
+          "name": "kyc_claim",
+          "docs": [
+            "One per person per Tournament: a second big prize claimed by the same person fails here."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
+                  107,
+                  121,
+                  99
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "n"
+              },
+              {
+                "kind": "arg",
+                "path": "nullifier"
+              }
+            ]
+          }
+        },
+        {
+          "name": "pool",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  111,
+                  111,
+                  108
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "n"
+              }
+            ]
+          }
+        },
+        {
+          "name": "recipient",
+          "docs": [
+            "The wallet's canonical USDO account (create it in the same transaction if missing)."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "account",
+                "path": "wallet"
+              },
+              {
+                "kind": "account",
+                "path": "token_program"
+              },
+              {
+                "kind": "account",
+                "path": "config.usdo_mint",
+                "account": "Config"
+              }
+            ],
+            "program": {
+              "kind": "const",
+              "value": [
+                140,
+                151,
+                37,
+                143,
+                78,
+                36,
+                137,
+                241,
+                187,
+                61,
+                16,
+                41,
+                20,
+                142,
+                13,
+                131,
+                11,
+                90,
+                19,
+                153,
+                218,
+                255,
+                16,
+                132,
+                4,
+                142,
+                123,
+                216,
+                219,
+                233,
+                248,
+                89
+              ]
+            }
+          }
+        },
+        {
+          "name": "authority",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
+                  97,
+                  117,
+                  116,
+                  104,
+                  111,
+                  114,
+                  105,
+                  116,
+                  121
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "n",
+          "type": "u64"
+        },
+        {
+          "name": "prize",
+          "type": "u8"
+        },
+        {
+          "name": "nullifier",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        },
+        {
+          "name": "expiry",
+          "type": "i64"
+        }
+      ]
+    },
+    {
+      "name": "close_many_seat_match",
+      "discriminator": [
+        28,
+        5,
+        173,
+        85,
+        220,
+        42,
+        143,
+        21
+      ],
+      "accounts": [
+        {
+          "name": "caller",
+          "signer": true
+        },
+        {
+          "name": "match_state",
+          "writable": true
+        },
+        {
+          "name": "payer",
+          "writable": true
+        }
+      ],
+      "args": []
+    },
+    {
       "name": "close_match",
       "discriminator": [
         79,
@@ -647,6 +983,410 @@
       "args": []
     },
     {
+      "name": "close_record",
+      "discriminator": [
+        111,
+        192,
+        122,
+        188,
+        38,
+        234,
+        242,
+        249
+      ],
+      "accounts": [
+        {
+          "name": "payer",
+          "writable": true
+        },
+        {
+          "name": "tournament",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
+                  116,
+                  111,
+                  117,
+                  114,
+                  110,
+                  97,
+                  109,
+                  101,
+                  110,
+                  116
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "n"
+              }
+            ]
+          }
+        },
+        {
+          "name": "record",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
+                  116,
+                  120,
+                  112
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "n"
+              },
+              {
+                "kind": "account",
+                "path": "record.account",
+                "account": "TxpRecord"
+              }
+            ]
+          }
+        }
+      ],
+      "args": [
+        {
+          "name": "n",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "close_seat_mark",
+      "discriminator": [
+        52,
+        241,
+        137,
+        103,
+        65,
+        78,
+        253,
+        75
+      ],
+      "accounts": [
+        {
+          "name": "caller",
+          "signer": true
+        },
+        {
+          "name": "car"
+        },
+        {
+          "name": "seat_mark",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  101,
+                  97,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "seat_mark.match_key",
+                "account": "SeatMark"
+              },
+              {
+                "kind": "account",
+                "path": "seat_mark.account",
+                "account": "SeatMark"
+              }
+            ]
+          }
+        },
+        {
+          "name": "payer",
+          "writable": true
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "close_seat_page",
+      "discriminator": [
+        6,
+        163,
+        213,
+        232,
+        214,
+        105,
+        16,
+        210
+      ],
+      "accounts": [
+        {
+          "name": "caller",
+          "signer": true
+        },
+        {
+          "name": "car"
+        },
+        {
+          "name": "seat_page",
+          "writable": true
+        },
+        {
+          "name": "payer",
+          "writable": true
+        }
+      ],
+      "args": [
+        {
+          "name": "page",
+          "type": "u8"
+        }
+      ]
+    },
+    {
+      "name": "close_shard",
+      "discriminator": [
+        18,
+        225,
+        167,
+        168,
+        223,
+        60,
+        73,
+        176
+      ],
+      "accounts": [
+        {
+          "name": "payer",
+          "writable": true
+        },
+        {
+          "name": "tournament",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
+                  116,
+                  111,
+                  117,
+                  114,
+                  110,
+                  97,
+                  109,
+                  101,
+                  110,
+                  116
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "n"
+              }
+            ]
+          }
+        },
+        {
+          "name": "shard",
+          "writable": true
+        }
+      ],
+      "args": [
+        {
+          "name": "n",
+          "type": "u64"
+        },
+        {
+          "name": "k",
+          "type": "u8"
+        }
+      ]
+    },
+    {
+      "name": "close_tournament",
+      "discriminator": [
+        14,
+        80,
+        54,
+        9,
+        221,
+        239,
+        201,
+        35
+      ],
+      "accounts": [
+        {
+          "name": "payer",
+          "docs": [
+            "Who opened the Tournament: gets the Pool's rent back."
+          ],
+          "writable": true
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "tournament",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
+                  116,
+                  111,
+                  117,
+                  114,
+                  110,
+                  97,
+                  109,
+                  101,
+                  110,
+                  116
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "n"
+              }
+            ]
+          }
+        },
+        {
+          "name": "pool",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  111,
+                  111,
+                  108
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "n"
+              }
+            ]
+          }
+        },
+        {
+          "name": "rollover",
+          "writable": true
+        },
+        {
+          "name": "authority",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
+                  97,
+                  117,
+                  116,
+                  104,
+                  111,
+                  114,
+                  105,
+                  116,
+                  121
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        }
+      ],
+      "args": [
+        {
+          "name": "n",
+          "type": "u64"
+        }
+      ]
+    },
+    {
       "name": "create_account",
       "discriminator": [
         99,
@@ -776,6 +1516,281 @@
       "args": []
     },
     {
+      "name": "depart_many_seat_match",
+      "discriminator": [
+        19,
+        78,
+        202,
+        230,
+        200,
+        40,
+        202,
+        113
+      ],
+      "accounts": [
+        {
+          "name": "game_authority",
+          "signer": true
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "game_record",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
+                  103,
+                  97,
+                  109,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "game_program"
+              }
+            ]
+          }
+        },
+        {
+          "name": "game_program"
+        },
+        {
+          "name": "program_data"
+        },
+        {
+          "name": "match_state",
+          "writable": true
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "draw_callback",
+      "discriminator": [
+        126,
+        49,
+        233,
+        52,
+        8,
+        16,
+        174,
+        172
+      ],
+      "accounts": [
+        {
+          "name": "vrf_program_identity",
+          "docs": [
+            "Scoped VRF identity PDA, bound to this program. Its presence as a signer proves",
+            "the callback was issued by the VRF program for this program."
+          ],
+          "signer": true
+        },
+        {
+          "name": "tournament",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
+                  116,
+                  111,
+                  117,
+                  114,
+                  110,
+                  97,
+                  109,
+                  101,
+                  110,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "tournament.n",
+                "account": "Tournament"
+              }
+            ]
+          }
+        },
+        {
+          "name": "request",
+          "docs": [
+            "outstanding request. The account itself never exists."
+          ]
+        }
+      ],
+      "args": [
+        {
+          "name": "randomness",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "exclude",
+      "discriminator": [
+        160,
+        214,
+        60,
+        81,
+        63,
+        250,
+        56,
+        144
+      ],
+      "accounts": [
+        {
+          "name": "admin",
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "tournament",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
+                  116,
+                  111,
+                  117,
+                  114,
+                  110,
+                  97,
+                  109,
+                  101,
+                  110,
+                  116
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "n"
+              }
+            ]
+          }
+        },
+        {
+          "name": "record",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
+                  116,
+                  120,
+                  112
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "n"
+              },
+              {
+                "kind": "account",
+                "path": "record.account",
+                "account": "TxpRecord"
+              }
+            ]
+          }
+        }
+      ],
+      "args": [
+        {
+          "name": "n",
+          "type": "u64"
+        }
+      ]
+    },
+    {
       "name": "extend_match_deadline",
       "discriminator": [
         224,
@@ -832,6 +1847,61 @@
         {
           "name": "new_deadline",
           "type": "i64"
+        }
+      ]
+    },
+    {
+      "name": "finish_seal",
+      "discriminator": [
+        230,
+        115,
+        162,
+        116,
+        78,
+        140,
+        34,
+        204
+      ],
+      "accounts": [
+        {
+          "name": "tournament",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
+                  116,
+                  111,
+                  117,
+                  114,
+                  110,
+                  97,
+                  109,
+                  101,
+                  110,
+                  116
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "n"
+              }
+            ]
+          }
+        }
+      ],
+      "args": [
+        {
+          "name": "n",
+          "type": "u64"
         }
       ]
     },
@@ -1109,6 +2179,219 @@
         {
           "name": "kyc_authority",
           "type": "pubkey"
+        }
+      ]
+    },
+    {
+      "name": "join_many_seat_match",
+      "discriminator": [
+        139,
+        120,
+        230,
+        201,
+        159,
+        15,
+        252,
+        59
+      ],
+      "accounts": [
+        {
+          "name": "payer",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "player_authority",
+          "signer": true
+        },
+        {
+          "name": "seat_signer",
+          "signer": true
+        },
+        {
+          "name": "game_record",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
+                  103,
+                  97,
+                  109,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "game_program"
+              }
+            ]
+          }
+        },
+        {
+          "name": "game_program"
+        },
+        {
+          "name": "program_data"
+        },
+        {
+          "name": "player_account",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
+                  97,
+                  99,
+                  99,
+                  111,
+                  117,
+                  110,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "player_authority"
+              }
+            ]
+          }
+        },
+        {
+          "name": "protections",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  114,
+                  111,
+                  116,
+                  101,
+                  99,
+                  116,
+                  105,
+                  111,
+                  110,
+                  115
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "player_account"
+              }
+            ]
+          }
+        },
+        {
+          "name": "match_state",
+          "writable": true
+        },
+        {
+          "name": "seat_page",
+          "writable": true
+        },
+        {
+          "name": "seat_mark",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  101,
+                  97,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "match_state"
+              },
+              {
+                "kind": "account",
+                "path": "player_account"
+              }
+            ]
+          }
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        },
+        {
+          "name": "event_authority",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  95,
+                  95,
+                  101,
+                  118,
+                  101,
+                  110,
+                  116,
+                  95,
+                  97,
+                  117,
+                  116,
+                  104,
+                  111,
+                  114,
+                  105,
+                  116,
+                  121
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "program"
+        }
+      ],
+      "args": [
+        {
+          "name": "page",
+          "type": "u8"
+        },
+        {
+          "name": "entry",
+          "type": "u64"
         }
       ]
     },
@@ -1444,6 +2727,182 @@
               32
             ]
           }
+        }
+      ]
+    },
+    {
+      "name": "open_many_seat_match",
+      "discriminator": [
+        75,
+        210,
+        108,
+        4,
+        68,
+        110,
+        212,
+        93
+      ],
+      "accounts": [
+        {
+          "name": "payer",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "opener_authority",
+          "signer": true
+        },
+        {
+          "name": "game_authority",
+          "signer": true
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "game_record",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
+                  103,
+                  97,
+                  109,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "game_program"
+              }
+            ]
+          }
+        },
+        {
+          "name": "game_program"
+        },
+        {
+          "name": "program_data"
+        },
+        {
+          "name": "opener_account",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
+                  97,
+                  99,
+                  99,
+                  111,
+                  117,
+                  110,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "opener_authority"
+              }
+            ]
+          }
+        },
+        {
+          "name": "match_state",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
+                  109,
+                  97,
+                  116,
+                  99,
+                  104
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "opener_account"
+              },
+              {
+                "kind": "arg",
+                "path": "n"
+              }
+            ]
+          }
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "entry",
+          "type": "u64"
+        },
+        {
+          "name": "n",
+          "type": "u64"
+        },
+        {
+          "name": "min_seats",
+          "type": "u8"
+        },
+        {
+          "name": "max_seats",
+          "type": "u8"
+        },
+        {
+          "name": "asset",
+          "type": "u8"
         }
       ]
     },
@@ -1849,6 +3308,255 @@
       ]
     },
     {
+      "name": "pay_small",
+      "discriminator": [
+        23,
+        9,
+        44,
+        104,
+        239,
+        11,
+        228,
+        148
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "tournament",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
+                  116,
+                  111,
+                  117,
+                  114,
+                  110,
+                  97,
+                  109,
+                  101,
+                  110,
+                  116
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "n"
+              }
+            ]
+          }
+        },
+        {
+          "name": "record",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
+                  116,
+                  120,
+                  112
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "n"
+              },
+              {
+                "kind": "account",
+                "path": "record.account",
+                "account": "TxpRecord"
+              }
+            ]
+          }
+        },
+        {
+          "name": "account",
+          "docs": [
+            "The record's Account: its authority wallet gets the prize."
+          ]
+        },
+        {
+          "name": "pool",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  111,
+                  111,
+                  108
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "n"
+              }
+            ]
+          }
+        },
+        {
+          "name": "recipient",
+          "docs": [
+            "The canonical USDO account of the Account's wallet (the caller creates it if missing);",
+            "leave out when the record is excluded."
+          ],
+          "writable": true,
+          "optional": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "account",
+                "path": "account.authority",
+                "account": "TesoroAccount"
+              },
+              {
+                "kind": "account",
+                "path": "token_program"
+              },
+              {
+                "kind": "account",
+                "path": "config.usdo_mint",
+                "account": "Config"
+              }
+            ],
+            "program": {
+              "kind": "const",
+              "value": [
+                140,
+                151,
+                37,
+                143,
+                78,
+                36,
+                137,
+                241,
+                187,
+                61,
+                16,
+                41,
+                20,
+                142,
+                13,
+                131,
+                11,
+                90,
+                19,
+                153,
+                218,
+                255,
+                16,
+                132,
+                4,
+                142,
+                123,
+                216,
+                219,
+                233,
+                248,
+                89
+              ]
+            }
+          }
+        },
+        {
+          "name": "rollover",
+          "writable": true
+        },
+        {
+          "name": "authority",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
+                  97,
+                  117,
+                  116,
+                  104,
+                  111,
+                  114,
+                  105,
+                  116,
+                  121
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        }
+      ],
+      "args": [
+        {
+          "name": "n",
+          "type": "u64"
+        },
+        {
+          "name": "prize",
+          "type": "u32"
+        }
+      ]
+    },
+    {
       "name": "propose_game_change",
       "discriminator": [
         210,
@@ -1957,6 +3665,176 @@
         }
       ],
       "args": []
+    },
+    {
+      "name": "refund_many_seat_match",
+      "discriminator": [
+        175,
+        187,
+        52,
+        179,
+        142,
+        32,
+        66,
+        221
+      ],
+      "accounts": [
+        {
+          "name": "caller",
+          "signer": true
+        },
+        {
+          "name": "payer",
+          "docs": [
+            "Pays the receipt's rent."
+          ],
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "game_record",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
+                  103,
+                  97,
+                  109,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "game_program"
+              }
+            ]
+          }
+        },
+        {
+          "name": "game_program"
+        },
+        {
+          "name": "program_data"
+        },
+        {
+          "name": "match_state",
+          "writable": true
+        },
+        {
+          "name": "receipt",
+          "writable": true
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        },
+        {
+          "name": "event_authority",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  95,
+                  95,
+                  101,
+                  118,
+                  101,
+                  110,
+                  116,
+                  95,
+                  97,
+                  117,
+                  116,
+                  104,
+                  111,
+                  114,
+                  105,
+                  116,
+                  121
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "program"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "refund_many_seat_page",
+      "discriminator": [
+        153,
+        126,
+        49,
+        124,
+        214,
+        180,
+        49,
+        219
+      ],
+      "accounts": [
+        {
+          "name": "caller",
+          "signer": true
+        },
+        {
+          "name": "match_state",
+          "writable": true
+        },
+        {
+          "name": "seat_page",
+          "writable": true
+        },
+        {
+          "name": "event_authority",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  95,
+                  95,
+                  101,
+                  118,
+                  101,
+                  110,
+                  116,
+                  95,
+                  97,
+                  117,
+                  116,
+                  104,
+                  111,
+                  114,
+                  105,
+                  116,
+                  121
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "program"
+        }
+      ],
+      "args": [
+        {
+          "name": "page",
+          "type": "u8"
+        }
+      ]
     },
     {
       "name": "refund_match",
@@ -2190,6 +4068,622 @@
         {
           "name": "settle_authority",
           "type": "pubkey"
+        }
+      ]
+    },
+    {
+      "name": "request_draw",
+      "discriminator": [
+        22,
+        180,
+        8,
+        81,
+        47,
+        21,
+        86,
+        159
+      ],
+      "accounts": [
+        {
+          "name": "payer",
+          "docs": [
+            "Pays the VRF fee."
+          ],
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "tournament",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
+                  116,
+                  111,
+                  117,
+                  114,
+                  110,
+                  97,
+                  109,
+                  101,
+                  110,
+                  116
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "n"
+              }
+            ]
+          }
+        },
+        {
+          "name": "previous",
+          "docs": [
+            "Tournament `n − 1`; leave out for Tournament 1."
+          ],
+          "optional": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
+                  116,
+                  111,
+                  117,
+                  114,
+                  110,
+                  97,
+                  109,
+                  101,
+                  110,
+                  116
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "n.saturating_sub(1)"
+              }
+            ]
+          }
+        },
+        {
+          "name": "pool",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  111,
+                  111,
+                  108
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "n"
+              }
+            ]
+          }
+        },
+        {
+          "name": "rollover",
+          "writable": true
+        },
+        {
+          "name": "authority",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
+                  97,
+                  117,
+                  116,
+                  104,
+                  111,
+                  114,
+                  105,
+                  116,
+                  121
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "oracle_queue",
+          "writable": true,
+          "address": "Cuj97ggrhhidhbu39TijNVqE74xvKJ69gDervRUXAxGh"
+        },
+        {
+          "name": "token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        },
+        {
+          "name": "program_identity",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  105,
+                  100,
+                  101,
+                  110,
+                  116,
+                  105,
+                  116,
+                  121
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "vrf_program",
+          "address": "Vrf1RNUjXmQGjmQrQLvJHs9SNkvDJEsRVFPkfSQUwGz"
+        },
+        {
+          "name": "slot_hashes",
+          "address": "SysvarS1otHashes111111111111111111111111111"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "n",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "resolve_big",
+      "discriminator": [
+        32,
+        35,
+        244,
+        238,
+        7,
+        204,
+        198,
+        56
+      ],
+      "accounts": [
+        {
+          "name": "tournament",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
+                  116,
+                  111,
+                  117,
+                  114,
+                  110,
+                  97,
+                  109,
+                  101,
+                  110,
+                  116
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "n"
+              }
+            ]
+          }
+        },
+        {
+          "name": "record",
+          "docs": [
+            "The record covering the prize's point; leave out for a prize with no money."
+          ],
+          "optional": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
+                  116,
+                  120,
+                  112
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "n"
+              },
+              {
+                "kind": "account",
+                "path": "record.account",
+                "account": "TxpRecord"
+              }
+            ]
+          }
+        }
+      ],
+      "args": [
+        {
+          "name": "n",
+          "type": "u64"
+        },
+        {
+          "name": "prize",
+          "type": "u8"
+        }
+      ]
+    },
+    {
+      "name": "retry_draw",
+      "discriminator": [
+        112,
+        118,
+        137,
+        120,
+        211,
+        39,
+        196,
+        96
+      ],
+      "accounts": [
+        {
+          "name": "payer",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "tournament",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
+                  116,
+                  111,
+                  117,
+                  114,
+                  110,
+                  97,
+                  109,
+                  101,
+                  110,
+                  116
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "n"
+              }
+            ]
+          }
+        },
+        {
+          "name": "oracle_queue",
+          "writable": true,
+          "address": "Cuj97ggrhhidhbu39TijNVqE74xvKJ69gDervRUXAxGh"
+        },
+        {
+          "name": "program_identity",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  105,
+                  100,
+                  101,
+                  110,
+                  116,
+                  105,
+                  116,
+                  121
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "vrf_program",
+          "address": "Vrf1RNUjXmQGjmQrQLvJHs9SNkvDJEsRVFPkfSQUwGz"
+        },
+        {
+          "name": "slot_hashes",
+          "address": "SysvarS1otHashes111111111111111111111111111"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "n",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "roll_over",
+      "discriminator": [
+        126,
+        242,
+        169,
+        60,
+        52,
+        220,
+        221,
+        175
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "tournament",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
+                  116,
+                  111,
+                  117,
+                  114,
+                  110,
+                  97,
+                  109,
+                  101,
+                  110,
+                  116
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "n"
+              }
+            ]
+          }
+        },
+        {
+          "name": "pool",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  111,
+                  111,
+                  108
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "n"
+              }
+            ]
+          }
+        },
+        {
+          "name": "rollover",
+          "writable": true
+        },
+        {
+          "name": "authority",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
+                  97,
+                  117,
+                  116,
+                  104,
+                  111,
+                  114,
+                  105,
+                  116,
+                  121
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        }
+      ],
+      "args": [
+        {
+          "name": "n",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "seal",
+      "discriminator": [
+        102,
+        202,
+        171,
+        163,
+        27,
+        152,
+        105,
+        242
+      ],
+      "accounts": [
+        {
+          "name": "tournament",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
+                  116,
+                  111,
+                  117,
+                  114,
+                  110,
+                  97,
+                  109,
+                  101,
+                  110,
+                  116
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "n"
+              }
+            ]
+          }
+        }
+      ],
+      "args": [
+        {
+          "name": "n",
+          "type": "u64"
         }
       ]
     },
@@ -2940,6 +5434,145 @@
       ]
     },
     {
+      "name": "settle_many_seat_match",
+      "discriminator": [
+        149,
+        42,
+        78,
+        65,
+        154,
+        115,
+        254,
+        6
+      ],
+      "accounts": [
+        {
+          "name": "game_authority",
+          "signer": true
+        },
+        {
+          "name": "payer",
+          "docs": [
+            "Pays the receipt and any TXP record (and shard) created."
+          ],
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "game_record",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
+                  103,
+                  97,
+                  109,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "game_program"
+              }
+            ]
+          }
+        },
+        {
+          "name": "game_program"
+        },
+        {
+          "name": "program_data"
+        },
+        {
+          "name": "match_state",
+          "writable": true
+        },
+        {
+          "name": "receipt",
+          "writable": true
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        },
+        {
+          "name": "event_authority",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  95,
+                  95,
+                  101,
+                  118,
+                  101,
+                  110,
+                  116,
+                  95,
+                  97,
+                  117,
+                  116,
+                  104,
+                  111,
+                  114,
+                  105,
+                  116,
+                  121
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "program"
+        }
+      ],
+      "args": [
+        {
+          "name": "result",
+          "type": {
+            "defined": {
+              "name": "ManySeatResult"
+            }
+          }
+        }
+      ]
+    },
+    {
       "name": "settle_match",
       "discriminator": [
         71,
@@ -3138,6 +5771,174 @@
       ]
     },
     {
+      "name": "step_off_many_seat_match",
+      "discriminator": [
+        91,
+        242,
+        181,
+        121,
+        69,
+        75,
+        51,
+        40
+      ],
+      "accounts": [
+        {
+          "name": "caller",
+          "signer": true
+        },
+        {
+          "name": "match_state",
+          "writable": true
+        },
+        {
+          "name": "seat_page",
+          "writable": true
+        },
+        {
+          "name": "player_account",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
+                  97,
+                  99,
+                  99,
+                  111,
+                  117,
+                  110,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "player_account.authority",
+                "account": "TesoroAccount"
+              }
+            ]
+          }
+        },
+        {
+          "name": "protections",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  114,
+                  111,
+                  116,
+                  101,
+                  99,
+                  116,
+                  105,
+                  111,
+                  110,
+                  115
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "player_account"
+              }
+            ]
+          }
+        },
+        {
+          "name": "seat_mark",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  101,
+                  97,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "match_state"
+              },
+              {
+                "kind": "account",
+                "path": "player_account"
+              }
+            ]
+          }
+        },
+        {
+          "name": "mark_payer",
+          "writable": true
+        },
+        {
+          "name": "event_authority",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  95,
+                  95,
+                  101,
+                  118,
+                  101,
+                  110,
+                  116,
+                  95,
+                  97,
+                  117,
+                  116,
+                  104,
+                  111,
+                  114,
+                  105,
+                  116,
+                  121
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "program"
+        }
+      ],
+      "args": [
+        {
+          "name": "seat",
+          "type": "u8"
+        }
+      ]
+    },
+    {
       "name": "sweep_surplus",
       "discriminator": [
         144,
@@ -3292,6 +6093,97 @@
           "type": "pubkey"
         }
       ]
+    },
+    {
+      "name": "void_big",
+      "discriminator": [
+        88,
+        177,
+        219,
+        23,
+        85,
+        91,
+        186,
+        132
+      ],
+      "accounts": [
+        {
+          "name": "admin",
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "tournament",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
+                  116,
+                  111,
+                  117,
+                  114,
+                  110,
+                  97,
+                  109,
+                  101,
+                  110,
+                  116
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "n"
+              }
+            ]
+          }
+        }
+      ],
+      "args": [
+        {
+          "name": "n",
+          "type": "u64"
+        },
+        {
+          "name": "prize",
+          "type": "u8"
+        }
+      ]
     }
   ],
   "accounts": [
@@ -3332,6 +6224,32 @@
         159,
         191,
         143
+      ]
+    },
+    {
+      "name": "KycClaim",
+      "discriminator": [
+        26,
+        29,
+        29,
+        153,
+        164,
+        59,
+        204,
+        210
+      ]
+    },
+    {
+      "name": "ManySeatMatch",
+      "discriminator": [
+        9,
+        147,
+        183,
+        140,
+        132,
+        123,
+        76,
+        15
       ]
     },
     {
@@ -3387,6 +6305,19 @@
       ]
     },
     {
+      "name": "SeatMark",
+      "discriminator": [
+        153,
+        119,
+        215,
+        118,
+        224,
+        208,
+        0,
+        143
+      ]
+    },
+    {
       "name": "SettlementReceipt",
       "discriminator": [
         52,
@@ -3437,9 +6368,74 @@
         57,
         92
       ]
+    },
+    {
+      "name": "TxpRecord",
+      "discriminator": [
+        223,
+        7,
+        215,
+        179,
+        98,
+        171,
+        174,
+        61
+      ]
+    },
+    {
+      "name": "TxpShard",
+      "discriminator": [
+        171,
+        197,
+        9,
+        144,
+        5,
+        54,
+        29,
+        55
+      ]
     }
   ],
   "events": [
+    {
+      "name": "BigPrizeClaimed",
+      "discriminator": [
+        108,
+        169,
+        3,
+        53,
+        90,
+        28,
+        236,
+        115
+      ]
+    },
+    {
+      "name": "BigPrizeResolved",
+      "discriminator": [
+        157,
+        170,
+        77,
+        26,
+        42,
+        194,
+        75,
+        70
+      ]
+    },
+    {
+      "name": "BigPrizeVoided",
+      "discriminator": [
+        90,
+        171,
+        138,
+        182,
+        139,
+        77,
+        120,
+        99
+      ]
+    },
     {
       "name": "BreakSet",
       "discriminator": [
@@ -3464,6 +6460,19 @@
         75,
         111,
         255
+      ]
+    },
+    {
+      "name": "DrawRequested",
+      "discriminator": [
+        59,
+        172,
+        219,
+        42,
+        28,
+        94,
+        93,
+        75
       ]
     },
     {
@@ -3493,6 +6502,45 @@
       ]
     },
     {
+      "name": "ManySeatDeparted",
+      "discriminator": [
+        138,
+        91,
+        201,
+        156,
+        220,
+        77,
+        73,
+        196
+      ]
+    },
+    {
+      "name": "ManySeatOpened",
+      "discriminator": [
+        179,
+        59,
+        151,
+        189,
+        43,
+        210,
+        22,
+        100
+      ]
+    },
+    {
+      "name": "ManySeatSettled",
+      "discriminator": [
+        49,
+        127,
+        71,
+        108,
+        157,
+        31,
+        129,
+        204
+      ]
+    },
+    {
       "name": "MatchClosed",
       "discriminator": [
         230,
@@ -3519,6 +6567,58 @@
       ]
     },
     {
+      "name": "RecordExcluded",
+      "discriminator": [
+        3,
+        17,
+        113,
+        175,
+        162,
+        178,
+        190,
+        130
+      ]
+    },
+    {
+      "name": "SeatRefunded",
+      "discriminator": [
+        147,
+        197,
+        9,
+        90,
+        226,
+        28,
+        149,
+        132
+      ]
+    },
+    {
+      "name": "SeatSteppedOff",
+      "discriminator": [
+        4,
+        184,
+        42,
+        10,
+        105,
+        153,
+        71,
+        189
+      ]
+    },
+    {
+      "name": "SeatTaken",
+      "discriminator": [
+        175,
+        78,
+        124,
+        103,
+        251,
+        182,
+        225,
+        198
+      ]
+    },
+    {
       "name": "SelfExclusionSet",
       "discriminator": [
         197,
@@ -3529,6 +6629,19 @@
         153,
         192,
         114
+      ]
+    },
+    {
+      "name": "SmallPrizePaid",
+      "discriminator": [
+        168,
+        28,
+        130,
+        244,
+        204,
+        142,
+        17,
+        238
       ]
     },
     {
@@ -3545,6 +6658,19 @@
       ]
     },
     {
+      "name": "TournamentDrawn",
+      "discriminator": [
+        173,
+        215,
+        45,
+        182,
+        149,
+        111,
+        247,
+        87
+      ]
+    },
+    {
       "name": "TournamentOpened",
       "discriminator": [
         128,
@@ -3555,6 +6681,32 @@
         25,
         219,
         13
+      ]
+    },
+    {
+      "name": "TournamentRolledOver",
+      "discriminator": [
+        44,
+        131,
+        171,
+        61,
+        85,
+        115,
+        97,
+        162
+      ]
+    },
+    {
+      "name": "TournamentSealed",
+      "discriminator": [
+        190,
+        122,
+        88,
+        21,
+        117,
+        17,
+        95,
+        4
       ]
     }
   ],
@@ -3820,6 +6972,98 @@
       }
     },
     {
+      "name": "BigPrizeClaimed",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "n",
+            "type": "u64"
+          },
+          {
+            "name": "prize",
+            "type": "u8"
+          },
+          {
+            "name": "account",
+            "type": "pubkey"
+          },
+          {
+            "name": "wallet",
+            "type": "pubkey"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "BigPrizeFlags",
+      "docs": [
+        "One flag per big prize (grand prize 0, then 1..=10)."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          "u16"
+        ]
+      }
+    },
+    {
+      "name": "BigPrizeResolved",
+      "docs": [
+        "Big prize `prize` (0 grand) landed on `point`, covered by `account`'s record. `won` false: it",
+        "goes to the Rollover (already a big winner, excluded, or no money)."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "n",
+            "type": "u64"
+          },
+          {
+            "name": "prize",
+            "type": "u8"
+          },
+          {
+            "name": "point",
+            "type": {
+              "option": "u64"
+            }
+          },
+          {
+            "name": "account",
+            "type": {
+              "option": "pubkey"
+            }
+          },
+          {
+            "name": "won",
+            "type": "bool"
+          }
+        ]
+      }
+    },
+    {
+      "name": "BigPrizeVoided",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "n",
+            "type": "u64"
+          },
+          {
+            "name": "prize",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
       "name": "BreakSet",
       "type": {
         "kind": "struct",
@@ -3933,6 +7177,35 @@
               "The highest Tournament number opened (zero: none yet)."
             ],
             "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "DrawRequested",
+      "docs": [
+        "The prize money is frozen and planned. `nonce` is the VRF request (none when nothing is drawn)."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "n",
+            "type": "u64"
+          },
+          {
+            "name": "frozen",
+            "type": "u64"
+          },
+          {
+            "name": "promised",
+            "type": "u64"
+          },
+          {
+            "name": "nonce",
+            "type": {
+              "option": "u64"
+            }
           }
         ]
       }
@@ -4142,6 +7415,453 @@
           {
             "name": "key",
             "type": "pubkey"
+          }
+        ]
+      }
+    },
+    {
+      "name": "KycClaim",
+      "docs": [
+        "A person (identity nullifier from the ID check) claimed a big prize of Tournament `n`; a second",
+        "claim by the same person in the same Tournament fails on creating this account."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "bump",
+            "type": "u8"
+          },
+          {
+            "name": "n",
+            "type": "u64"
+          },
+          {
+            "name": "prize",
+            "type": "u8"
+          },
+          {
+            "name": "account",
+            "type": "pubkey"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ManySeatDeparted",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "car",
+            "type": "pubkey"
+          },
+          {
+            "name": "aboard",
+            "type": "u8"
+          },
+          {
+            "name": "tournament",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ManySeatMatch",
+      "docs": [
+        "A many-seat Match (a Railcar car) at `[\"v2\", \"match\", opener Account, n]`, the address shape of",
+        "a head-to-head Match; its seats are in `SeatPage`s. Read in place (zero-copy) by core and by",
+        "the Game."
+      ],
+      "serialization": "bytemuck",
+      "repr": {
+        "kind": "c"
+      },
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "bump",
+            "type": "u8"
+          },
+          {
+            "name": "rules_version",
+            "docs": [
+              "`RULES_VERSION` (little endian)."
+            ],
+            "type": {
+              "array": [
+                "u8",
+                2
+              ]
+            }
+          },
+          {
+            "name": "listing_epoch",
+            "docs": [
+              "`GameRecord.listing_epoch` when the car opened (little endian)."
+            ],
+            "type": {
+              "array": [
+                "u8",
+                4
+              ]
+            }
+          },
+          {
+            "name": "receipt_bump",
+            "docs": [
+              "The canonical bump of the car's `SettlementReceipt`, found once at open so the result's",
+              "cost does not depend on it."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "payer",
+            "docs": [
+              "Who paid the rent of this account; it goes back there when the car is closed."
+            ],
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "inner",
+            "type": {
+              "defined": {
+                "name": "ManySeatRecord"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "ManySeatOpened",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "car",
+            "type": "pubkey"
+          },
+          {
+            "name": "opener",
+            "type": "pubkey"
+          },
+          {
+            "name": "n",
+            "type": "u64"
+          },
+          {
+            "name": "game",
+            "type": "pubkey"
+          },
+          {
+            "name": "entry",
+            "type": "u64"
+          },
+          {
+            "name": "min_seats",
+            "type": "u8"
+          },
+          {
+            "name": "max_seats",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ManySeatRecord",
+      "docs": [
+        "The many-seat Match record (`state::ManySeatMatch`), read and written in place by core and",
+        "read in place by the Game. Byte arrays only (alignment 1, no padding)."
+      ],
+      "serialization": "bytemuck",
+      "repr": {
+        "kind": "c"
+      },
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "opener",
+            "docs": [
+              "The id: the opener's Account and its `next_match` (little endian)."
+            ],
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "n",
+            "type": {
+              "array": [
+                "u8",
+                8
+              ]
+            }
+          },
+          {
+            "name": "game",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "settle_authority",
+            "docs": [
+              "The Game's settle authority when the car opened: only it departs and settles."
+            ],
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "deploy_slot",
+            "type": {
+              "array": [
+                "u8",
+                8
+              ]
+            }
+          },
+          {
+            "name": "entry",
+            "type": {
+              "array": [
+                "u8",
+                8
+              ]
+            }
+          },
+          {
+            "name": "opened_at",
+            "type": {
+              "array": [
+                "u8",
+                8
+              ]
+            }
+          },
+          {
+            "name": "deadline_abs",
+            "type": {
+              "array": [
+                "u8",
+                8
+              ]
+            }
+          },
+          {
+            "name": "min_since",
+            "type": {
+              "array": [
+                "u8",
+                8
+              ]
+            }
+          },
+          {
+            "name": "first_min_at",
+            "docs": [
+              "When `seated` first reached `min_seats`; never cleared (a Game's fixed departure time)."
+            ],
+            "type": {
+              "array": [
+                "u8",
+                8
+              ]
+            }
+          },
+          {
+            "name": "departed_at",
+            "type": {
+              "array": [
+                "u8",
+                8
+              ]
+            }
+          },
+          {
+            "name": "refund_after",
+            "docs": [
+              "From departure: anyone may refund the car from this time on."
+            ],
+            "type": {
+              "array": [
+                "u8",
+                8
+              ]
+            }
+          },
+          {
+            "name": "tournament",
+            "docs": [
+              "The Tournament current at departure (0 before)."
+            ],
+            "type": {
+              "array": [
+                "u8",
+                8
+              ]
+            }
+          },
+          {
+            "name": "asset",
+            "type": "u8"
+          },
+          {
+            "name": "min_seats",
+            "type": "u8"
+          },
+          {
+            "name": "max_seats",
+            "type": "u8"
+          },
+          {
+            "name": "seated",
+            "docs": [
+              "Seats taken right now."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "aboard",
+            "docs": [
+              "Seats aboard at departure: the TXP budget's base."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "pages",
+            "docs": [
+              "Seat pages created so far (always in order, page `pages` is the next one)."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "stage",
+            "type": "u8"
+          },
+          {
+            "name": "kind",
+            "docs": [
+              "How the car ended (`RunKind` code), once its result or refund is in."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "owed",
+            "docs": [
+              "While Refunding: seats still to be paid back."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "reserved",
+            "type": {
+              "array": [
+                "u8",
+                7
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "ManySeatResult",
+      "docs": [
+        "The Game's result for a departed car. Only two shapes exist: every seat refunded with no TXP,",
+        "or no refund and the last one to three off placed (core computes their TXP)."
+      ],
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "Refund"
+          },
+          {
+            "name": "Placed",
+            "fields": [
+              {
+                "name": "seats",
+                "type": "bytes"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "ManySeatSettled",
+      "docs": [
+        "A car's outcome is final: `places` (last off first) for a placed ride, empty for a refund",
+        "(`kind`, as `MatchClosed.kind`), whose seats are then paid back page by page."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "car",
+            "type": "pubkey"
+          },
+          {
+            "name": "opener",
+            "type": "pubkey"
+          },
+          {
+            "name": "n",
+            "type": "u64"
+          },
+          {
+            "name": "game",
+            "type": "pubkey"
+          },
+          {
+            "name": "entry",
+            "type": "u64"
+          },
+          {
+            "name": "aboard",
+            "type": "u8"
+          },
+          {
+            "name": "kind",
+            "type": "u8"
+          },
+          {
+            "name": "tournament",
+            "type": "u64"
+          },
+          {
+            "name": "places",
+            "type": {
+              "vec": {
+                "defined": {
+                  "name": "PlacedSeat"
+                }
+              }
+            }
+          },
+          {
+            "name": "ts",
+            "type": "i64"
           }
         ]
       }
@@ -4596,6 +8316,64 @@
       }
     },
     {
+      "name": "PlacedSeat",
+      "docs": [
+        "One placed seat of a ride and the TXP it earned."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "seat",
+            "type": "u8"
+          },
+          {
+            "name": "player",
+            "type": "pubkey"
+          },
+          {
+            "name": "txp",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "PlanData",
+      "docs": [
+        "What a Tournament pays, fixed when the draw is requested (`tournament_rules::plan::PrizePlan`)."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "grand",
+            "type": "u64"
+          },
+          {
+            "name": "big_each",
+            "type": "u64"
+          },
+          {
+            "name": "big_count",
+            "type": "u8"
+          },
+          {
+            "name": "small_prize",
+            "type": "u64"
+          },
+          {
+            "name": "small_count",
+            "type": "u32"
+          },
+          {
+            "name": "remainder",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
       "name": "PrizeRulesData",
       "docs": [
         "The prize rules as stored on chain (the shared crate's `PrizeRules`, with Borsh)."
@@ -4776,6 +8554,22 @@
       }
     },
     {
+      "name": "RecordExcluded",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "n",
+            "type": "u64"
+          },
+          {
+            "name": "account",
+            "type": "pubkey"
+          }
+        ]
+      }
+    },
+    {
       "name": "RunKind",
       "docs": [
         "How a Match ended."
@@ -4809,6 +8603,114 @@
           },
           {
             "name": "ByGame"
+          },
+          {
+            "name": "Placed"
+          }
+        ]
+      }
+    },
+    {
+      "name": "SeatMark",
+      "docs": [
+        "An Account's seat in a many-seat Match: `[\"v2\", \"seat\", match, account]`. Its existence keeps",
+        "an Account to one seat per car, so a car's TXP budget counts distinct Players. Closed at a",
+        "step-off, or by anyone once the car is finished; the rent goes back to `payer`."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "bump",
+            "type": "u8"
+          },
+          {
+            "name": "match_key",
+            "type": "pubkey"
+          },
+          {
+            "name": "account",
+            "type": "pubkey"
+          },
+          {
+            "name": "seat",
+            "type": "u8"
+          },
+          {
+            "name": "payer",
+            "type": "pubkey"
+          }
+        ]
+      }
+    },
+    {
+      "name": "SeatRefunded",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "car",
+            "type": "pubkey"
+          },
+          {
+            "name": "seat",
+            "type": "u8"
+          },
+          {
+            "name": "player",
+            "type": "pubkey"
+          },
+          {
+            "name": "gemas",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "SeatSteppedOff",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "car",
+            "type": "pubkey"
+          },
+          {
+            "name": "seat",
+            "type": "u8"
+          },
+          {
+            "name": "player",
+            "type": "pubkey"
+          },
+          {
+            "name": "gemas",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "SeatTaken",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "car",
+            "type": "pubkey"
+          },
+          {
+            "name": "seat",
+            "type": "u8"
+          },
+          {
+            "name": "player",
+            "type": "pubkey"
+          },
+          {
+            "name": "signer",
+            "type": "pubkey"
           }
         ]
       }
@@ -4907,6 +8809,41 @@
                 "name": "Receipt"
               }
             }
+          }
+        ]
+      }
+    },
+    {
+      "name": "SmallPrizePaid",
+      "docs": [
+        "Small prize `prize` landed on `point` in `account`'s record. `to_rollover`: the record was excluded."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "n",
+            "type": "u64"
+          },
+          {
+            "name": "prize",
+            "type": "u32"
+          },
+          {
+            "name": "point",
+            "type": "u64"
+          },
+          {
+            "name": "account",
+            "type": "pubkey"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          },
+          {
+            "name": "to_rollover",
+            "type": "bool"
           }
         ]
       }
@@ -5082,6 +9019,141 @@
               "Tournament is never a hot account)."
             ],
             "type": "u64"
+          },
+          {
+            "name": "payer",
+            "docs": [
+              "Who opened it: the Pool's rent goes back there when the Tournament closes."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "seal_cursor",
+            "docs": [
+              "Where the next sealed record starts."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "sealed_at",
+            "type": "i64"
+          },
+          {
+            "name": "frozen",
+            "docs": [
+              "The prize money the draw froze (Pool and Rollover under the Payout cap)."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "plan",
+            "type": {
+              "defined": {
+                "name": "PlanData"
+              }
+            }
+          },
+          {
+            "name": "req_nonce",
+            "docs": [
+              "The one outstanding VRF request: its nonce, when it was made, and whether it is open."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "req_at",
+            "type": "i64"
+          },
+          {
+            "name": "req_pending",
+            "type": "bool"
+          },
+          {
+            "name": "randomness",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "drawn_at",
+            "type": "i64"
+          },
+          {
+            "name": "big_resolved",
+            "docs": [
+              "Big prizes resolve in order: the next one to resolve."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "big_winners",
+            "docs": [
+              "The TesoroAccount each resolved big prize went to (default key: none)."
+            ],
+            "type": {
+              "array": [
+                "pubkey",
+                11
+              ]
+            }
+          },
+          {
+            "name": "big_to_rollover",
+            "docs": [
+              "Big prizes that go to the Rollover (repeat Account, excluded record, voided, no money)."
+            ],
+            "type": {
+              "defined": {
+                "name": "BigPrizeFlags"
+              }
+            }
+          },
+          {
+            "name": "big_paid",
+            "docs": [
+              "Big prizes claimed."
+            ],
+            "type": {
+              "defined": {
+                "name": "BigPrizeFlags"
+              }
+            }
+          },
+          {
+            "name": "small_done",
+            "docs": [
+              "Bit `k`: small prize `k` was paid (to its winner, or to the Rollover for an excluded record)."
+            ],
+            "type": {
+              "array": [
+                "u8",
+                512
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "TournamentDrawn",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "n",
+            "type": "u64"
+          },
+          {
+            "name": "randomness",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
           }
         ]
       }
@@ -5102,6 +9174,22 @@
           {
             "name": "end",
             "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "TournamentRolledOver",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "n",
+            "type": "u64"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
           }
         ]
       }
@@ -5142,12 +9230,139 @@
       }
     },
     {
+      "name": "TournamentSealed",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "n",
+            "type": "u64"
+          },
+          {
+            "name": "total_txp",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
       "name": "TournamentStage",
       "type": {
         "kind": "enum",
         "variants": [
           {
             "name": "Running"
+          },
+          {
+            "name": "Sealed"
+          },
+          {
+            "name": "Drawing"
+          },
+          {
+            "name": "Drawn"
+          },
+          {
+            "name": "RolledOver"
+          },
+          {
+            "name": "Closed"
+          }
+        ]
+      }
+    },
+    {
+      "name": "TxpRecord",
+      "docs": [
+        "An Account's TXP in one Tournament: `[\"v2\", \"txp\", n, account]`, created by the first settle that",
+        "gives the Account TXP in Tournament `n`, written only by settles."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "bump",
+            "type": "u8"
+          },
+          {
+            "name": "n",
+            "type": "u64"
+          },
+          {
+            "name": "account",
+            "docs": [
+              "The `TesoroAccount` (not the wallet)."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "txp",
+            "type": "u64"
+          },
+          {
+            "name": "sealed_start",
+            "docs": [
+              "Where sealing laid this record on the line (`sealed_start .. sealed_start + txp`)."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "sealed",
+            "type": "bool"
+          },
+          {
+            "name": "excluded",
+            "type": "bool"
+          },
+          {
+            "name": "payer",
+            "docs": [
+              "Who paid the rent (the settle's payer); `close_record` returns it there."
+            ],
+            "type": "pubkey"
+          }
+        ]
+      }
+    },
+    {
+      "name": "TxpShard",
+      "docs": [
+        "One of 16 per-Tournament counters: `[\"v2\", \"tshard\", n, k]`. Sealing finishes when every shard",
+        "has sealed as many records as it created."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "bump",
+            "type": "u8"
+          },
+          {
+            "name": "n",
+            "type": "u64"
+          },
+          {
+            "name": "index",
+            "type": "u8"
+          },
+          {
+            "name": "records",
+            "type": "u64"
+          },
+          {
+            "name": "total_txp",
+            "type": "u64"
+          },
+          {
+            "name": "sealed",
+            "type": "u64"
+          },
+          {
+            "name": "payer",
+            "docs": [
+              "Who paid the rent; it goes back when the Tournament closes."
+            ],
+            "type": "pubkey"
           }
         ]
       }

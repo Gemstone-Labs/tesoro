@@ -3,6 +3,7 @@ import { Keypair, type PublicKey } from "@solana/web3.js";
 import { describe, expect, it } from "vitest";
 import coreIdl from "../idl/tesoro_core.json";
 import { closingAccounts } from "./closing";
+import { encodeWith } from "./idl-fixture";
 import { accountPda, configPda, matchPda, tournamentPda } from "./pdas";
 
 const coder = new BorshAccountsCoder(coreIdl as unknown as Idl);
@@ -19,7 +20,7 @@ const config = (latest: number) =>
     kyc_authority: k(), latest_tournament: new BN(latest),
   });
 const tournament = (n: number, end: number) =>
-  coder.encode("Tournament", {
+  encodeWith("Tournament", {
     bump: 1, rules_version: 2, n: new BN(n), start: new BN(end - WEEK), end: new BN(end),
     rules: { ...rules, seal_grace_secs: new BN(GRACE), review_secs: new BN(86_400), claim_secs: new BN(2_592_000) },
     stage: { Running: {} }, pool_bump: 254, total_txp: new BN(0),

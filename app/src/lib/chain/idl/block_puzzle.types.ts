@@ -6230,6 +6230,9 @@ export type BlockPuzzle = {
           },
           {
             "name": "byGame"
+          },
+          {
+            "name": "placed"
           }
         ]
       }
