@@ -1,3 +1,6 @@
+// Anchor 0.31 #[program] expands AccountInfo::realloc (deprecated in solana-account-info 2.3+).
+#![allow(deprecated)]
+
 //! `sim_lst` — SIMULATED liquid staking token for Tesoro's devnet demo.
 //!
 //! Nothing here is real staking (ADR 0010). The pool mints `simSOL` for deposited devnet SOL at a
