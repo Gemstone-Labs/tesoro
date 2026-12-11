@@ -75,6 +75,11 @@ pub fn shard_pda(n: u64, k: u8) -> (Pubkey, u8) {
     Pubkey::find_program_address(&[V2, SHARD_SEED, &n.to_le_bytes(), &[k]], &crate::ID)
 }
 
+/// The settlement receipt of the Match (or car) `m`.
+pub fn settlement_receipt_pda(m: &Pubkey) -> (Pubkey, u8) {
+    Pubkey::find_program_address(&[V2, RECEIPT_SEED, m.as_ref()], &crate::ID)
+}
+
 /// Seat page `page` of the many-seat Match `car`.
 pub fn seat_page_pda(car: &Pubkey, page: u8) -> (Pubkey, u8) {
     Pubkey::find_program_address(&[V2, SEAT_PAGE_SEED, car.as_ref(), &[page]], &crate::ID)
@@ -239,8 +244,6 @@ impl MatchState {
     pub const SPACE: usize = DISC + 1 + 2 + MatchRecord::SPACE + 4 + 32;
 }
 
-/// Written when a Match closes: `["v2", "settled", match]`. Games read `receipt.at` before reusing
-/// a table. Refundable to whoever paid it after `RECEIPT_KEEP_SECS`.
 /// A many-seat Match (a Railcar car) at `["v2", "match", opener Account, n]`, the address shape of
 /// a head-to-head Match; its seats are in `SeatPage`s. Read in place (zero-copy) by core and by
 /// the Game.
@@ -251,7 +254,9 @@ pub struct ManySeatMatch {
     pub rules_version: [u8; 2],
     /// `GameRecord.listing_epoch` when the car opened (little endian).
     pub listing_epoch: [u8; 4],
-    pub reserved: u8,
+    /// The canonical bump of the car's `SettlementReceipt`, found once at open so the result's
+    /// cost does not depend on it.
+    pub receipt_bump: u8,
     /// Who paid the rent of this account; it goes back there when the car is closed.
     pub payer: [u8; 32],
     pub inner: ledger::many_seat::ManySeatRecord,
@@ -298,6 +303,8 @@ impl SeatMark {
     pub const SPACE: usize = DISC + 1 + 32 + 32 + 1 + 32;
 }
 
+/// Written when a Match closes: `["v2", "settled", match]`. Games read `receipt.at` before reusing
+/// a table. Refundable to whoever paid it after `RECEIPT_KEEP_SECS`.
 #[account]
 pub struct SettlementReceipt {
     pub bump: u8,

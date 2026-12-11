@@ -35,8 +35,21 @@ pub enum ManySeatResult {
     Placed { seats: Vec<u8> },
 }
 
-/// The seat page in `info`: this program's, of a seat page's size and discriminator, naming `car`
-/// and `index`.
+/// Checks that `data` is a seat page naming `car` and `index`.
+fn check_page(data: &[u8], car: &Pubkey, index: u8) -> Result<()> {
+    require!(
+        data.len() == SeatPage::SPACE && data[..DISC] == *SeatPage::DISCRIMINATOR,
+        TesoroError::InvalidAccount
+    );
+    let page = bytemuck::from_bytes::<SeatPage>(&data[DISC..SeatPage::SPACE]);
+    require!(
+        page.match_key == car.to_bytes() && page.index == index,
+        TesoroError::InvalidAccount
+    );
+    Ok(())
+}
+
+/// The seat page in `info`, writable: this program's, naming `car` and `index`.
 fn page_mut<'a>(
     info: &'a AccountInfo,
     car: &Pubkey,
@@ -45,18 +58,10 @@ fn page_mut<'a>(
     require_keys_eq!(*info.owner, crate::ID, TesoroError::InvalidAccount);
     require!(info.is_writable, TesoroError::NotWritable);
     let data = info.try_borrow_mut_data()?;
-    require!(
-        data.len() == SeatPage::SPACE && data[..DISC] == *SeatPage::DISCRIMINATOR,
-        TesoroError::InvalidAccount
-    );
-    let page = std::cell::RefMut::map(data, |d| {
+    check_page(&data, car, index)?;
+    Ok(std::cell::RefMut::map(data, |d| {
         bytemuck::from_bytes_mut::<SeatPage>(&mut d[DISC..SeatPage::SPACE])
-    });
-    require!(
-        page.match_key == car.to_bytes() && page.index == index,
-        TesoroError::InvalidAccount
-    );
-    Ok(page)
+    }))
 }
 
 /// Read-only [`page_mut`].
@@ -67,18 +72,100 @@ fn page_ref<'a>(
 ) -> Result<std::cell::Ref<'a, SeatPage>> {
     require_keys_eq!(*info.owner, crate::ID, TesoroError::InvalidAccount);
     let data = info.try_borrow_data()?;
-    require!(
-        data.len() == SeatPage::SPACE && data[..DISC] == *SeatPage::DISCRIMINATOR,
-        TesoroError::InvalidAccount
-    );
-    let page = std::cell::Ref::map(data, |d| {
+    check_page(&data, car, index)?;
+    Ok(std::cell::Ref::map(data, |d| {
         bytemuck::from_bytes::<SeatPage>(&d[DISC..SeatPage::SPACE])
-    });
-    require!(
-        page.match_key == car.to_bytes() && page.index == index,
+    }))
+}
+
+/// Seat page `index` of `car` among `infos`, found by its contents: only core creates pages, at
+/// their PDA, so a core-owned page naming the car and index is that page (no bump search).
+fn find_page<'a>(
+    infos: &'a [AccountInfo],
+    car: &Pubkey,
+    index: u8,
+) -> Result<std::cell::Ref<'a, SeatPage>> {
+    infos
+        .iter()
+        .filter(|i| i.owner == &crate::ID && i.data_len() == SeatPage::SPACE)
+        .find_map(|i| page_ref(i, car, index).ok())
+        .ok_or_else(|| error!(TesoroError::MissingAccount))
+}
+
+/// Whether the car runs on the build it opened under; `game_program` must be the car's Game.
+fn car_build(
+    car: &ManySeatMatch,
+    game_record: &GameRecord,
+    game_program: &AccountInfo,
+    program_data: &AccountInfo,
+) -> Result<bool> {
+    require_keys_eq!(
+        game_program.key(),
+        Pubkey::new_from_array(car.inner.game),
         TesoroError::InvalidAccount
     );
-    Ok(page)
+    build_is(
+        game_record,
+        car.inner.deploy_slot(),
+        car.listing_epoch(),
+        game_program,
+        program_data,
+    )
+}
+
+/// The accounts that create a car's receipt.
+struct ReceiptAccounts<'a, 'info> {
+    receipt: &'a AccountInfo<'info>,
+    payer: &'a AccountInfo<'info>,
+    system: &'a AccountInfo<'info>,
+}
+
+/// Creates the car's receipt at the bump the car stored when it opened (no bump search, so the
+/// result costs the same whatever the bump) and returns the event that reports how the car ended.
+fn close_out(
+    to: ReceiptAccounts,
+    (car_key, receipt_bump): (Pubkey, u8),
+    record: &ManySeatRecord,
+    (kind, ts): (RunKind, i64),
+    tournament: u64,
+    places: Vec<PlacedSeat>,
+) -> Result<ManySeatSettled> {
+    let bump = [receipt_bump];
+    let seeds: &[&[u8]] = &[V2, RECEIPT_SEED, car_key.as_ref(), &bump];
+    let address = Pubkey::create_program_address(seeds, &crate::ID)
+        .map_err(|_| error!(TesoroError::InvalidAccount))?;
+    require_keys_eq!(to.receipt.key(), address, TesoroError::InvalidAccount);
+    require!(to.receipt.is_writable, TesoroError::NotWritable);
+    create_pda(
+        to.payer,
+        to.receipt,
+        to.system,
+        SettlementReceipt::SPACE,
+        seeds,
+    )?;
+    let receipt = SettlementReceipt {
+        bump: receipt_bump,
+        match_key: car_key,
+        payer: to.payer.key(),
+        receipt: Receipt {
+            id: record.id(),
+            kind,
+            at: ts,
+        },
+    };
+    receipt.try_serialize(&mut &mut to.receipt.try_borrow_mut_data()?[..])?;
+    Ok(ManySeatSettled {
+        car: car_key,
+        opener: Pubkey::new_from_array(record.opener),
+        n: record.id().n,
+        game: Pubkey::new_from_array(record.game),
+        entry: record.entry(),
+        aboard: record.aboard,
+        kind: kind.code(),
+        tournament,
+        places,
+        ts,
+    })
 }
 
 /// Whether the car at `info` is finished: Closed, or its account already gone.
@@ -100,15 +187,7 @@ fn car_finished(info: &AccountInfo) -> Result<bool> {
 fn close_to(info: &AccountInfo, to: &AccountInfo) -> Result<()> {
     crate::util::move_lamports(info, to, info.lamports())?;
     info.assign(&system_program::ID);
-    info.realloc(0, false).map_err(Into::into)
-}
-
-fn receipt_of(car: &ManySeatRecord, kind: RunKind, at: i64) -> Receipt {
-    Receipt {
-        id: car.id(),
-        kind,
-        at,
-    }
+    info.resize(0).map_err(Into::into)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -206,6 +285,7 @@ pub(crate) fn open_many_seat_match(
     car.rules_version = RULES_VERSION.to_le_bytes();
     car.listing_epoch = epoch.to_le_bytes();
     car.payer = payer.to_bytes();
+    car.receipt_bump = settlement_receipt_pda(&ctx.accounts.match_state.key()).1;
     car.inner = inner;
     emit!(ManySeatOpened {
         car: ctx.accounts.match_state.key(),
@@ -274,21 +354,10 @@ pub(crate) fn join_many_seat_match(
     let car_key = ctx.accounts.match_state.key();
     let mut car = ctx.accounts.match_state.load_mut()?;
     let a = &ctx.accounts;
-    require_keys_eq!(
-        a.game_program.key(),
-        Pubkey::new_from_array(car.inner.game),
-        TesoroError::InvalidAccount
-    );
     let game_program = a.game_program.to_account_info();
     let program_data = a.program_data.to_account_info();
     require!(
-        build_is(
-            &a.game_record,
-            car.inner.deploy_slot(),
-            car.listing_epoch(),
-            &game_program,
-            &program_data,
-        )?,
+        car_build(&car, &a.game_record, &game_program, &program_data)?,
         TesoroError::GameUpgraded
     );
     require!(
@@ -336,7 +405,7 @@ pub(crate) fn join_many_seat_match(
         .iter()
         .position(|s| s.state() == SeatState::Empty)
         .ok_or(TesoroError::CarFull)?;
-    let seat = seat_index(page, slot);
+    let seat = seat_index(page, slot).ok_or(ProgramError::ArithmeticOverflow)?;
     let (player, signer, payer) = (a.player_account.key(), a.seat_signer.key(), a.payer.key());
     let protections = a.protections.to_account_info();
     let limit_from = debit_entry(&mut ctx.accounts.player_account, &protections, entry)?;
@@ -464,15 +533,9 @@ pub struct DepartManySeatMatch<'info> {
 pub(crate) fn depart_many_seat_match(ctx: Context<DepartManySeatMatch>) -> Result<()> {
     let a = &ctx.accounts;
     let mut car = a.match_state.load_mut()?;
-    require_keys_eq!(
-        a.game_program.key(),
-        Pubkey::new_from_array(car.inner.game),
-        TesoroError::InvalidAccount
-    );
-    let same = build_is(
+    let same = car_build(
+        &car,
         &a.game_record,
-        car.inner.deploy_slot(),
-        car.listing_epoch(),
         &a.game_program.to_account_info(),
         &a.program_data.to_account_info(),
     )?;
@@ -512,14 +575,9 @@ pub struct SettleManySeatMatch<'info> {
     pub program_data: UncheckedAccount<'info>,
     #[account(mut)]
     pub match_state: AccountLoader<'info, ManySeatMatch>,
-    #[account(
-        init,
-        payer = payer,
-        space = SettlementReceipt::SPACE,
-        seeds = [V2, RECEIPT_SEED, match_state.key().as_ref()],
-        bump
-    )]
-    pub receipt: Box<Account<'info, SettlementReceipt>>,
+    /// CHECK: created here at `["v2", "settled", match_state]` with the car's stored bump.
+    #[account(mut)]
+    pub receipt: UncheckedAccount<'info>,
     pub system_program: Program<'info, System>,
 }
 
@@ -536,15 +594,9 @@ pub(crate) fn settle_many_seat_match<'info>(
         Pubkey::new_from_array(car.inner.settle_authority),
         TesoroError::Unauthorized
     );
-    require_keys_eq!(
-        a.game_program.key(),
-        Pubkey::new_from_array(car.inner.game),
-        TesoroError::InvalidAccount
-    );
-    let same = build_is(
+    let same = car_build(
+        &car,
         &a.game_record,
-        car.inner.deploy_slot(),
-        car.listing_epoch(),
         &a.game_program.to_account_info(),
         &a.program_data.to_account_info(),
     )?;
@@ -559,9 +611,8 @@ pub(crate) fn settle_many_seat_match<'info>(
             let system = a.system_program.to_account_info();
             for (seat, txp) in seats.iter().zip(txp) {
                 let page = seat / per_page;
-                let info = find(ctx.remaining_accounts, &seat_page_pda(&car_key, page).0)?;
                 let player = {
-                    let p = page_ref(info, &car_key, page)?;
+                    let p = find_page(ctx.remaining_accounts, &car_key, page)?;
                     let s = &p.seats[usize::from(seat % per_page)];
                     require!(s.state() == SeatState::Seated, TesoroError::BadResult);
                     Pubkey::new_from_array(s.player())
@@ -584,25 +635,22 @@ pub(crate) fn settle_many_seat_match<'info>(
             RunKind::Placed
         }
     };
-    let record = car.inner;
+    let (record, receipt_bump) = (car.inner, car.receipt_bump);
     drop(car);
-    let receipt = &mut ctx.accounts.receipt;
-    receipt.bump = ctx.bumps.receipt;
-    receipt.match_key = car_key;
-    receipt.payer = ctx.accounts.payer.key();
-    receipt.receipt = receipt_of(&record, kind, ts);
-    emit_cpi!(ManySeatSettled {
-        car: car_key,
-        opener: Pubkey::new_from_array(record.opener),
-        n: record.id().n,
-        game: Pubkey::new_from_array(record.game),
-        entry: record.entry(),
-        aboard: record.aboard,
-        kind: kind.code(),
+    let a = &ctx.accounts;
+    let event = close_out(
+        ReceiptAccounts {
+            receipt: &a.receipt.to_account_info(),
+            payer: &a.payer.to_account_info(),
+            system: &a.system_program.to_account_info(),
+        },
+        (car_key, receipt_bump),
+        &record,
+        (kind, ts),
         tournament,
         places,
-        ts,
-    });
+    )?;
+    emit_cpi!(event);
     Ok(())
 }
 
@@ -624,14 +672,9 @@ pub struct RefundManySeatMatch<'info> {
     pub program_data: UncheckedAccount<'info>,
     #[account(mut)]
     pub match_state: AccountLoader<'info, ManySeatMatch>,
-    #[account(
-        init,
-        payer = payer,
-        space = SettlementReceipt::SPACE,
-        seeds = [V2, RECEIPT_SEED, match_state.key().as_ref()],
-        bump
-    )]
-    pub receipt: Box<Account<'info, SettlementReceipt>>,
+    /// CHECK: created here at `["v2", "settled", match_state]` with the car's stored bump.
+    #[account(mut)]
+    pub receipt: UncheckedAccount<'info>,
     pub system_program: Program<'info, System>,
 }
 
@@ -640,15 +683,9 @@ pub(crate) fn refund_many_seat_match(ctx: Context<RefundManySeatMatch>) -> Resul
     let car_key = ctx.accounts.match_state.key();
     let a = &ctx.accounts;
     let mut car = a.match_state.load_mut()?;
-    require_keys_eq!(
-        a.game_program.key(),
-        Pubkey::new_from_array(car.inner.game),
-        TesoroError::InvalidAccount
-    );
-    let same = build_is(
+    let same = car_build(
+        &car,
         &a.game_record,
-        car.inner.deploy_slot(),
-        car.listing_epoch(),
         &a.game_program.to_account_info(),
         &a.program_data.to_account_info(),
     )?;
@@ -658,25 +695,22 @@ pub(crate) fn refund_many_seat_match(ctx: Context<RefundManySeatMatch>) -> Resul
         CarRefundBy::Anyone
     };
     let kind = car.inner.refund(by, same, ts).map_err(seat_err)?;
-    let record = car.inner;
+    let (record, receipt_bump) = (car.inner, car.receipt_bump);
     drop(car);
-    let receipt = &mut ctx.accounts.receipt;
-    receipt.bump = ctx.bumps.receipt;
-    receipt.match_key = car_key;
-    receipt.payer = ctx.accounts.payer.key();
-    receipt.receipt = receipt_of(&record, kind, ts);
-    emit_cpi!(ManySeatSettled {
-        car: car_key,
-        opener: Pubkey::new_from_array(record.opener),
-        n: record.id().n,
-        game: Pubkey::new_from_array(record.game),
-        entry: record.entry(),
-        aboard: record.aboard,
-        kind: kind.code(),
-        tournament: 0,
-        places: Vec::new(),
-        ts,
-    });
+    let a = &ctx.accounts;
+    let event = close_out(
+        ReceiptAccounts {
+            receipt: &a.receipt.to_account_info(),
+            payer: &a.payer.to_account_info(),
+            system: &a.system_program.to_account_info(),
+        },
+        (car_key, receipt_bump),
+        &record,
+        (kind, ts),
+        0,
+        Vec::new(),
+    )?;
+    emit_cpi!(event);
     Ok(())
 }
 
@@ -726,7 +760,10 @@ pub(crate) fn refund_many_seat_page<'info>(
             release_entry(ctx.remaining_accounts, &player, entry, s.limit_from())?;
         }
         s.mark_refunded();
-        paid.push((seat_index(page, slot), player));
+        paid.push((
+            seat_index(page, slot).ok_or(ProgramError::ArithmeticOverflow)?,
+            player,
+        ));
     }
     require!(!paid.is_empty(), TesoroError::NothingToRefund);
     drop(seats);

@@ -34,6 +34,9 @@ pub const COUNTDOWN_SECS: i64 = 30;
 /// offset between the two clocks, with those seven days of slack.
 pub const TABLE_REUSE_AFTER_SECS: i64 = tesoro_core::instructions::matching::RECEIPT_KEEP_SECS
     - tesoro_core::ledger::MATCH_TIMEOUT_SECS;
+/// A car starts only while this much time is left before its settle cutoff: the longest ride plus
+/// ten minutes to reveal and finalize it, so a ride that starts can always be settled.
+pub const START_CUTOFF_MARGIN_SECS: i64 = crate::engine::RIDE_CAP_MS as i64 / 1_000 + 600;
 /// Tables a Config may name: enough for a ride in progress and the next car boarding.
 pub const MIN_TABLES: u16 = 2;
 pub const MAX_TABLES: u16 = 16;
@@ -385,9 +388,10 @@ pub struct Table {
     pub revealed: u8,
     /// Seats whose Brake seat is bound to this ride; no Brake counts until all are.
     pub brakes_bound: u8,
-    /// Core's absolute deadline of the car (base time, `ManySeatRecord::deadline_abs`), written
-    /// by `start_ride` and kept after the ride: the next car may replace a ride core can no
-    /// longer settle. 0 on Tables whose last ride started before the field existed.
+    /// The car's settle cutoff (base time): core's `ManySeatRecord::refund_after` since paid entry,
+    /// its absolute deadline before. Written by `start_ride` and kept after the ride: the next car
+    /// may replace a ride core can no longer settle. 0 on Tables whose last ride started before
+    /// the field existed. The name is the old one so the account layout and its IDL stay put.
     deadline_abs: [u8; 8],
     pub reserved: [u8; 70],
     /// The pace mark: slot and time of the last moment the ride was on pace (outage rule).

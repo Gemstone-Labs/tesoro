@@ -1855,19 +1855,21 @@ fn nobody_jumping_refunds_every_page_and_gives_no_txp() {
 }
 
 #[test]
-fn start_ride_is_refused_from_the_cars_refund_time() {
+fn start_ride_is_refused_once_a_full_ride_could_not_settle_before_the_refund_time() {
     let mut env = Env::new(2);
     let (car, _) = boarded(&mut env, 5);
     env.set_time(env.now + COUNTDOWN_SECS);
     env.check(&car).expect("depart");
-    let after = env.core_car(&car).inner.refund_after();
-    env.set_time(after);
+    let last_start =
+        env.core_car(&car).inner.refund_after() - railcar::state::START_CUTOFF_MARGIN_SECS - 1;
+    // the margin is the longest ride (10 minutes) and ten minutes to finish it
+    assert_eq!(railcar::state::START_CUTOFF_MARGIN_SECS, 20 * 60);
+    env.set_time(last_start + 1);
     let err = env.start_ride(&car).unwrap_err();
     assert_eq!(code(&err), rcode(railcar::RailcarError::CarPastDeadline));
-    // a second before, it still rides
-    env.set_time(after - 1);
+    env.set_time(last_start);
     env.start_ride(&car)
-        .expect("a second before the refund time");
+        .expect("a second earlier it still rides");
 }
 
 // =========================================================================================
@@ -1991,14 +1993,15 @@ fn a_table_with_no_receipt_waits_for_a_car_that_left_past_its_last_cars_deadline
     let err = env.start_ride(&car2).unwrap_err();
     assert_eq!(code(&err), rcode(railcar::RailcarError::PreviousNotFrozen));
     // car 2 left (base time) before car 0's cutoff, and that is what counts
-    let d2 = deadline_of(&env, &car2);
-    env.set_time(d2 - 60);
+    let last_start = deadline_of(&env, &car2) - railcar::state::START_CUTOFF_MARGIN_SECS;
+    env.set_time(last_start - 60);
     let err = env.start_ride(&car2).unwrap_err();
     assert_eq!(code(&err), rcode(railcar::RailcarError::PreviousNotFrozen));
-    // car 2 itself past its deadline: core will only refund it, so it never rides
-    env.set_time(d2);
+    // car 2 itself too near its deadline: a ride could not settle, so it never rides
+    env.set_time(last_start);
     let err = env.start_ride(&car2).unwrap_err();
     assert_eq!(code(&err), rcode(railcar::RailcarError::CarPastDeadline));
+    env.set_time(deadline_of(&env, &car2));
     for (car, people) in [(&car2, &riders2), (&car0, &riders)] {
         env.refund_car(car).expect("core's anyone-refund");
         env.pay_pages(car);
@@ -2343,6 +2346,11 @@ fn hundred_seat_finalize(opener: Keypair) -> (u64, u8) {
     assert_eq!(env.stage(&car), ManyStage::Departed);
     let (_, bump) =
         APk::find_program_address(&[V2, RECEIPT_SEED, car.tesoro.as_ref()], &tesoro_core::ID);
+    assert_eq!(
+        env.core_car(&car).receipt_bump,
+        bump,
+        "core stored the canonical bump"
+    );
     env.start_ride(&car).expect("start");
     env.callback(car.table, draw_where(|r| r.crash_ms >= 60_000))
         .expect("draw");
@@ -2355,11 +2363,8 @@ fn hundred_seat_finalize(opener: Keypair) -> (u64, u8) {
     (env.last_cu, bump)
 }
 
-/// Core's settle derives the receipt's bump itself (the car no longer stores it), about 1,050
-/// compute units a try; a try succeeds one time in two, so an unlucky receipt (11 tries here) costs
-/// about 10,500 more and still sits well inside the default budget.
 #[test]
-fn finalize_with_an_unlucky_receipt_bump_still_fits_the_default_budget() {
+fn finalize_costs_the_same_whatever_the_receipt_bump() {
     let easy = (0u32..)
         .map(|i| {
             let mut seed = [8u8; 32];
@@ -2376,11 +2381,10 @@ fn finalize_with_an_unlucky_receipt_bump_still_fits_the_default_budget() {
         256 - u32::from(bump_hard)
     );
     assert!(bump_hard <= 245);
-    assert!(cu_easy < FINALIZE_CU_BUDGET && cu_hard < FINALIZE_CU_BUDGET);
-    let extra_tries = u64::from(bump_easy - bump_hard);
+    // the same work but for one rider's keys: well under one bump try (about 1,050 CU)
     assert!(
-        cu_hard.abs_diff(cu_easy) < extra_tries * 1_100,
-        "each extra bump try costs about 1,050 CU: {cu_easy} vs {cu_hard}"
+        cu_easy.abs_diff(cu_hard) < 500,
+        "finalize depends on the receipt bump: {cu_easy} vs {cu_hard}"
     );
 }
 

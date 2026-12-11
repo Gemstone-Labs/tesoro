@@ -215,7 +215,7 @@ pub struct RevealedSeat {
 }
 
 /// Bytes of one `RevealedSeat`.
-const REVEALED_SEAT_MAX: usize = 1 + 1 + 4 + 32;
+const REVEALED_SEAT_LEN: usize = 1 + 1 + 4 + 32;
 
 /// `RideRevealed` as event-CPI data, written field by field into one buffer of the exact size while `reveal_ride`
 /// reads the seats. A 100-seat reveal is up to 8.7 KB (under the 10,240 B CPI data limit) and Anchor's `emit_cpi!`
@@ -241,7 +241,7 @@ impl RideReveal {
             + 4
             + brakes * 5
             + 4
-            + seats.len() * REVEALED_SEAT_MAX
+            + seats.len() * REVEALED_SEAT_LEN
             + 1;
         let mut data = Vec::with_capacity(cap);
         data.extend_from_slice(anchor_lang::event::EVENT_IX_TAG_LE);
@@ -364,7 +364,7 @@ fn for_each_seated(
         let page: &SeatPage = bytemuck::from_bytes(&data[8..SeatPage::SPACE]);
         for (slot, seat) in page.seats.iter().enumerate() {
             if seat.state() == SeatState::Seated {
-                f(seat_index(p, slot), seat)?;
+                f(seat_index(p, slot).ok_or(RailcarError::Overflow)?, seat)?;
             }
         }
     }
@@ -893,8 +893,8 @@ pub mod railcar {
     /// last ride is over is reset first, once core has frozen that car (its receipt) or once this
     /// car departed at or after that car's settle cutoff (`refund_after`), from which core refuses
     /// its result (`Table::deadline_abs`; a legacy Table without it waits
-    /// `TABLE_REUSE_AFTER_SECS` from the ride's end instead). A car past its own cutoff never
-    /// rides: core can only refund it.
+    /// `TABLE_REUSE_AFTER_SECS` from the ride's end instead). A car within
+    /// `START_CUTOFF_MARGIN_SECS` of its own cutoff never rides: core can only refund it.
     pub fn start_ride(ctx: Context<StartRide>) -> Result<()> {
         let clock = Clock::get()?;
         let slot = clock.slot;
@@ -917,7 +917,10 @@ pub mod railcar {
             )
         };
         require!(
-            clock.unix_timestamp < settle_until,
+            clock
+                .unix_timestamp
+                .checked_add(START_CUTOFF_MARGIN_SECS)
+                .is_some_and(|t| t < settle_until),
             RailcarError::CarPastDeadline
         );
         let ix = {

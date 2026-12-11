@@ -26,7 +26,6 @@ pub const MAX_SEATS: u8 = 100;
 /// Fewest seats a many-seat Match departs with.
 pub const MIN_SEATS: u8 = 2;
 pub const SEATS_PER_PAGE: usize = 10;
-pub const MAX_SEAT_PAGES: u8 = MAX_SEATS / SEATS_PER_PAGE as u8;
 /// Most places a result names: the last three off.
 pub const MAX_PLACES: usize = 3;
 /// Seats and departure stop this long before the absolute deadline.
@@ -228,7 +227,7 @@ impl ManySeatRecord {
     /// How the car ended, once its result or refund is in.
     pub fn kind(&self) -> Option<RunKind> {
         (self.stage == REFUNDING || self.stage == CLOSED)
-            .then(|| kind_of(self.kind))
+            .then(|| RunKind::from_code(self.kind))
             .flatten()
     }
 
@@ -256,7 +255,7 @@ impl ManySeatRecord {
         if self.seated >= self.max_seats {
             return Err(SeatError::Full);
         }
-        self.seated += 1;
+        self.seated = self.seated.checked_add(1).ok_or(SeatError::Math)?;
         if self.seated == self.min_seats {
             self.min_since = now.to_le_bytes();
             if self.first_min_at == [0; 8] {
@@ -331,7 +330,7 @@ impl ManySeatRecord {
         let txp = tournament_rules::railcar::railcar_txp(
             u32::from(self.aboard),
             self.entry() / GEMA,
-            seats.len() as u32,
+            u32::try_from(seats.len()).map_err(|_| SeatError::BadResult)?,
         )
         .ok_or(SeatError::Math)?;
         self.stage = CLOSED;
@@ -393,20 +392,12 @@ impl ManySeatRecord {
     }
 }
 
-fn kind_of(code: u8) -> Option<RunKind> {
-    Some(match code {
-        3 => RunKind::Cancelled,
-        4 => RunKind::Abandoned,
-        5 => RunKind::GameUpgraded,
-        6 => RunKind::ByGame,
-        7 => RunKind::Placed,
-        _ => return None,
-    })
-}
-
 /// Index of a seat in its Match.
-pub fn seat_index(page: u8, slot: usize) -> u8 {
-    (page as usize * SEATS_PER_PAGE + slot) as u8
+pub fn seat_index(page: u8, slot: usize) -> Option<u8> {
+    usize::from(page)
+        .checked_mul(SEATS_PER_PAGE)?
+        .checked_add(slot)
+        .and_then(|i| u8::try_from(i).ok())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

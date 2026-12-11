@@ -18,11 +18,13 @@ use tesoro_core::ledger::lifecycle::MAX_MATCH_LIFETIME_SECS;
 use tesoro_core::ledger::many_seat::{
     ManyStage, SeatState, BOARDING_MARGIN_SECS, REFUND_AFTER_SECS, SEATS_PER_PAGE,
 };
-use tesoro_core::ledger::{shard_of as shard_index, RAILCAR_ENTRY};
+use tesoro_core::ledger::{shard_of as shard_index, CoreError, RAILCAR_ENTRY};
 use tesoro_core::state::*;
 use tesoro_core::{accounts, instruction};
 
 const MIN: u8 = 2;
+/// The system program's "account already in use", from an `init` of an account that exists.
+const ALREADY_IN_USE: u32 = 0;
 const MAX: u8 = 100;
 
 fn page_pda(car: APk, page: u8) -> APk {
@@ -545,10 +547,20 @@ fn the_result_lands_once_and_no_refund_follows_it() {
     let (car, riders) = env.boarded(5, MAX);
     env.depart(car).unwrap();
     env.place(car, &[0, 1, 2]).unwrap();
-    assert!(env.place(car, &[0, 1, 2]).is_err(), "the receipt exists");
-    assert!(env.settle_refund(car).is_err());
+    // the car is Closed: no second result and no refund
+    assert_eq!(
+        code(env.place(car, &[0, 1, 2]).unwrap_err()),
+        te(TesoroError::InvalidStage)
+    );
+    assert_eq!(
+        code(env.settle_refund(car).unwrap_err()),
+        te(TesoroError::InvalidStage)
+    );
     let auth = env.game_auth.insecure_clone();
-    assert!(env.refund_car(&auth, car).is_err());
+    assert_eq!(
+        code(env.refund_car(&auth, car).unwrap_err()),
+        te(TesoroError::InvalidStage)
+    );
     assert_eq!(env.txp_of(1, riders[0].account), 151);
 }
 
@@ -627,9 +639,10 @@ fn a_step_off_before_departure_gives_the_entry_back_and_frees_the_seat() {
 fn one_seat_per_account_at_the_cars_entry_and_none_on_a_break() {
     let mut env = Env::new();
     let (car, riders) = env.boarded(2, MAX);
-    assert!(
-        env.board(&riders[0], car).is_err(),
-        "Ana already has a seat"
+    assert_eq!(
+        code(env.board(&riders[0], car).unwrap_err()),
+        ALREADY_IN_USE,
+        "Ana's seat mark exists"
     );
     let ben = env.player_with(20 * ONE);
     let i = env.board_ix(&ben, car, 0, 5 * ONE);
@@ -638,11 +651,14 @@ fn one_seat_per_account_at_the_cars_entry_and_none_on_a_break() {
         te(TesoroError::TermsMismatch)
     );
     let poor = env.player_with(0);
-    assert!(env.board(&poor, car).is_err(), "no Gemas, no seat");
+    assert_eq!(
+        code(env.board(&poor, car).unwrap_err()),
+        te(TesoroError::NotEnoughGemas)
+    );
     env.set_break(&ben, 1);
-    assert!(
-        env.board(&ben, car).is_err(),
-        "a Player on a Break cannot board"
+    assert_eq!(
+        code(env.board(&ben, car).unwrap_err()),
+        ce(CoreError::OnBreak)
     );
     let (i, _) = env.open_car_ix(&riders[0], 2 * ONE, MAX);
     let auth = env.game_auth.insecure_clone();
@@ -709,6 +725,23 @@ fn an_outsider_refunds_a_departed_car_only_from_its_refund_time_and_the_result_t
 }
 
 #[test]
+fn a_second_before_the_refund_time_the_result_still_lands_and_the_refund_then_fails() {
+    let mut env = Env::new();
+    let (car, riders) = env.boarded(5, MAX);
+    env.depart(car).unwrap();
+    let after = env.car(car).inner.refund_after();
+    env.set_time(after - 1);
+    env.place(car, &[4]).unwrap();
+    assert_eq!(env.txp_of(1, riders[4].account), 250);
+    env.set_time(after);
+    let anyone = stranger(&mut env);
+    assert_eq!(
+        code(env.refund_car(&anyone, car).unwrap_err()),
+        te(TesoroError::InvalidStage)
+    );
+}
+
+#[test]
 fn an_unplayed_refund_releases_the_entry_limit_and_a_placed_ride_does_not() {
     let mut env = Env::new();
     let ana = env.player_with(20 * ONE);
@@ -729,7 +762,11 @@ fn an_unplayed_refund_releases_the_entry_limit_and_a_placed_ride_does_not() {
     let car = env.open_car(&ana, MAX);
     env.board(&ana, car).unwrap();
     let third = env.open_car(&others[0], MAX);
-    assert!(env.board(&ana, third).is_err(), "2 Gemas counted");
+    assert_eq!(
+        code(env.board(&ana, third).unwrap_err()),
+        ce(CoreError::EntryLimitReached),
+        "2 Gemas counted"
+    );
     let auth = env.game_auth.insecure_clone();
     env.refund_car(&auth, car).unwrap();
     env.refund_pages(car, &auth);
@@ -748,7 +785,10 @@ fn a_boarding_car_is_refunded_by_anyone_once_boarding_ends() {
     let anyone = stranger(&mut env);
     let late = env.player_with(20 * ONE);
     env.set_time(ends - 1);
-    assert!(env.refund_car(&anyone, car).is_err());
+    assert_eq!(
+        code(env.refund_car(&anyone, car).unwrap_err()),
+        te(TesoroError::NotExpired)
+    );
     env.set_time(ends);
     assert_eq!(
         code(env.board(&late, car).unwrap_err()),
@@ -833,7 +873,10 @@ fn a_finished_car_its_pages_and_marks_close_back_to_their_payers() {
     env.place(car, &[0, 1, 2]).unwrap();
     // a page closes to the one who paid it, not to anyone else
     let i = close_page(1, a(anyone.pubkey()));
-    assert!(env.send(&[i], &anyone, &[]).is_err());
+    assert_eq!(
+        code(env.send(&[i], &anyone, &[]).unwrap_err()),
+        te(TesoroError::InvalidAccount)
+    );
     let before = env.lamports(riders[10].key);
     let page_rent = env.lamports(page_pda(car, 1));
     let i = close_page(1, riders[10].key);

@@ -281,13 +281,32 @@ fn every_car_refund_gives_the_entries_back_to_the_entry_limit_and_a_placed_ride_
 }
 
 #[test]
+fn a_car_kind_reads_back_from_its_stored_code() {
+    for k in [
+        RunKind::Cancelled,
+        RunKind::Abandoned,
+        RunKind::GameUpgraded,
+        RunKind::ByGame,
+        RunKind::Placed,
+    ] {
+        assert_eq!(RunKind::from_code(k.code()), Some(k));
+    }
+    assert_eq!(
+        RunKind::from_code(0),
+        None,
+        "a win's code carries no winner"
+    );
+}
+
+#[test]
 fn pages_hold_ten_seats_and_the_last_one_the_rest() {
     let c = car(5, 25);
     assert_eq!(
         (c.page_slots(0), c.page_slots(2), c.page_slots(3)),
         (10, 5, 0)
     );
-    assert_eq!(seat_index(2, 4), 24);
+    assert_eq!(seat_index(2, 4), Some(24));
+    assert_eq!(seat_index(25, 6), None, "past a u8");
 }
 
 #[test]
