@@ -1,6 +1,8 @@
 import type { PublicKey } from "@solana/web3.js";
 import { CORE_PROGRAM_ID } from "@/lib/chain/core-ix";
 import { decodeMatch } from "@/lib/chain/core/state";
+import coreIdl from "@/lib/chain/idl/tesoro_core.json";
+import { SEATS_PER_PAGE, decodeSeatMark, decodeSeatPage, seatMarkPda, seatPagePda, type SeatMarkView, type SeatPageView } from "@/lib/chain/many-seat";
 
 export interface MatchSide {
   /** The side's Account key. */
@@ -32,4 +34,34 @@ export function matchNamesSeatKey(match: MatchAccount | null, account: PublicKey
   if (!match || !match.owner.equals(CORE_PROGRAM_ID)) return false;
   const sides = matchSides(match.data);
   return (openerOnly ? sides.slice(0, 1) : sides).some((side) => side.player.equals(account) && side.signer.equals(signer));
+}
+
+const MANY_SEAT_DISC = Buffer.from((coreIdl as { accounts: { name: string; discriminator: number[] }[] }).accounts.find((a) => a.name === "ManySeatMatch")!.discriminator);
+/** Whether the account is a many-seat car (Railcar's Match). */
+export const isManySeat = (a: MatchAccount): boolean => a.owner.equals(CORE_PROGRAM_ID) && Buffer.from(a.data.subarray(0, 8)).equals(MANY_SEAT_DISC);
+
+/**
+ * Whether the car names `signer` as the seat key of `account`'s seat: the Account's seat mark gives the seat, its page the
+ * seat's Player and key. Read with the app's one seat-page decoder.
+ */
+export async function carNamesSeatKey(read: (k: PublicKey) => Promise<MatchAccount | null>, car: PublicKey, account: PublicKey, signer: PublicKey): Promise<boolean> {
+  const markInfo = await read(seatMarkPda(car, account));
+  if (!markInfo || !markInfo.owner.equals(CORE_PROGRAM_ID)) return false;
+  let mark: SeatMarkView;
+  try {
+    mark = decodeSeatMark(markInfo.data);
+  } catch {
+    return false;
+  }
+  if (!mark.matchKey.equals(car) || !mark.account.equals(account)) return false;
+  const pageInfo = await read(seatPagePda(car, Math.floor(mark.seat / SEATS_PER_PAGE)));
+  if (!pageInfo || !pageInfo.owner.equals(CORE_PROGRAM_ID)) return false;
+  let page: SeatPageView;
+  try {
+    page = decodeSeatPage(pageInfo.data);
+  } catch {
+    return false;
+  }
+  const seat = page.seats.find((x) => x.index === mark.seat);
+  return !!seat && seat.seated && seat.player.equals(account) && seat.signer.equals(signer);
 }

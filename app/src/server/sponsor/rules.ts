@@ -16,6 +16,7 @@ import { tournamentPda } from "@/lib/chain/core/pdas";
 import { isLadderEntry } from "@/lib/chain/core/ladder";
 import { ASSOCIATED_TOKEN_PROGRAM_ID, TOKEN_PROGRAM_ID, ataOf } from "@/lib/chain/core/token";
 import { matchIndexOf, stepSlots } from "./game-steps";
+import { RAILCAR_ID, planRailcar } from "./rules-railcar";
 import { assetOfIndex, TRADING_DUEL_PROGRAM_ID } from "@/games/trading-duel/chain";
 
 export const CORE_ID = new PublicKey((coreIdl as { address: string }).address);
@@ -101,6 +102,15 @@ export const ACCOUNT_SUNK = (61n + 128n) * 6_960n;
 export const TOKEN_ACCOUNT_RENT = 2_039_280n;
 /** Most `open_tournament` one transaction carries (`MAX_OPENS_PER_TX` in lib/chain/core/ix.ts). */
 export const MAX_OPENS = 3;
+/**
+ * Rent the relayer fronts for a many-seat (Railcar) seat, back when the seat and its car close: a seat page (8 + 72 + 10 seats
+ * of 80 bytes, created by the first seat of a page) and the Player's seat mark (8 + 1 + 32 + 32 + 1 + 32 bytes), each with 128
+ * bytes of overhead at 6,960 lamports per byte.
+ */
+export const SEAT_PAGE_RENT = (8n + 72n + 800n + 128n) * 6_960n;
+export const SEAT_MARK_RENT = (106n + 128n) * 6_960n;
+/** A many-seat car's own account (`ManySeatMatch`, 8 + 1 + 2 + 4 + 1 + 32 + the record), rent that comes back when the car closes. Bounds. */
+export const CAR_MATCH_RENT = (1_200n + 128n) * 6_960n;
 const NONE: Spend = { refundable: 0n, sunk: 0n };
 
 /** The instructions of a Match's close take the closing accounts as remaining accounts (`lib/chain/core/closing.ts`). */
@@ -125,10 +135,35 @@ export const ROWS: Readonly<Record<string, Row>> = {
   // The caller is the relayer; the Match's rent goes to the account that paid it (core checks).
   close_match: { class: "exit", relayer: ["caller", "payer"], cu: 300_000 },
   refund_match: { class: "exit", relayer: ["caller", "payer"], cu: 300_000, extra: MAX_CLOSING_EXTRA, spend: () => ({ refundable: RECEIPT_RENT, sunk: 0n }) },
+  // Many-seat Matches (Railcar). A seat: the relayer fronts the seat page it may create and the seat mark; both come back when the
+  // car closes. It travels inside Railcar's boarding shapes (rules-railcar.ts). The seat key or the wallet steps a seat off.
+  join_many_seat_match: { class: "admission", relayer: ["payer"], cu: 400_000, playerSigns: true, spend: () => ({ refundable: SEAT_PAGE_RENT + SEAT_MARK_RENT, sunk: 0n }) },
+  step_off_many_seat_match: { class: "exit", relayer: ["mark_payer"], cu: 300_000, playerSigns: true },
+  // Anyone may refund a car, pay its pages back, and close what a finished car leaves: the relayer is the caller, and the payer
+  // that gets rent back.
+  refund_many_seat_match: { class: "exit", relayer: ["caller", "payer"], cu: 300_000, spend: () => ({ refundable: RECEIPT_RENT, sunk: 0n }) },
+  refund_many_seat_page: { class: "exit", relayer: ["caller"], cu: 300_000, extra: 24 },
+  close_seat_mark: { class: "exit", relayer: ["caller", "payer"], cu: 100_000 },
+  close_seat_page: { class: "exit", relayer: ["caller", "payer"], cu: 100_000 },
+  close_many_seat_match: { class: "exit", relayer: ["caller", "payer"], cu: 100_000 },
 };
 
+/** Most many-seat instructions one sponsored transaction carries (page refunds, or the closes of a finished car). */
+export const MAX_MANY_SEAT_BATCH = 12;
+const CLOSE_ORDER = ["close_seat_mark", "close_seat_page", "close_many_seat_match"];
+/**
+ * A batch of one many-seat step: page refunds only, or the closes of a car in the order they can run (marks, then pages, then
+ * the car, at most once).
+ */
+function isManySeatBatch(names: readonly string[]): boolean {
+  if (names.length === 0 || names.length > MAX_MANY_SEAT_BATCH) return false;
+  if (names.every((n) => n === "refund_many_seat_page")) return true;
+  const at = names.map((n) => CLOSE_ORDER.indexOf(n));
+  return at.every((v, i) => v >= 0 && (i === 0 || v >= at[i - 1])) && names.filter((n) => n === "close_many_seat_match").length <= 1;
+}
+
 /** Transactions that carry one core instruction after the prefix (`create_account`, `open_tournament`s) a shape allows. */
-const SOLO = new Set(["open_match", "join_match", "close_match", "refund_match", "cash_out"]);
+const SOLO = new Set(["open_match", "join_match", "close_match", "refund_match", "cash_out", "step_off_many_seat_match", "refund_many_seat_match"]);
 
 /**
  * The ordered core instruction lists one sponsored transaction may carry (compute budget instructions are added by the
@@ -136,6 +171,7 @@ const SOLO = new Set(["open_match", "join_match", "close_match", "refund_match",
  * `[create_account?, open_tournament × 0 to 3, buy_gemas]`.
  */
 export function isAllowedShape(names: readonly string[]): boolean {
+  if (isManySeatBatch(names)) return true;
   if (names.length === 1 && names[0] === "create_account") return true;
   const at = names[0] === "create_account" ? 1 : 0;
   let opens = 0;
@@ -189,7 +225,7 @@ export function coreArgs(ix: Ix): Args {
 
 /** An entry the transaction makes: the Account that spends `entry` Gemas must hold them. */
 export interface EntryPlan {
-  name: "open_match" | "join_match";
+  name: "open_match" | "join_match" | "join_many_seat_match";
   game: PublicKey;
   /** Base units. */
   entry: bigint;
@@ -328,7 +364,7 @@ export function planCore(ixs: Ix[], relayer: PublicKey, inviteKey?: PublicKey, s
     if (!row || !def) throw new RuleError("unknown-instruction", `${name} is not one we pay for.`);
     if (ix.data.length > MAX_DATA_BYTES) throw new RuleError("too-large", "Instruction data is too large.");
     const args = decoded.data as Args;
-    if (name === "open_match" || name === "join_match") {
+    if (name === "open_match" || name === "join_match" || name === "join_many_seat_match") {
       if (!isLadderEntry(u64Of(args.entry))) throw new RuleError("bad-entry", "That entry is not one of the sizes: 1, 5 or 10 Gemas.");
     }
     if (name === "open_match" && (args.game as PublicKey).equals(TRADING_DUEL_PROGRAM_ID) && !assetOfIndex(Number(args.asset))) throw new RuleError("bad-asset", "That Trading Duel asset is not supported.");
@@ -381,6 +417,9 @@ export function planCore(ixs: Ix[], relayer: PublicKey, inviteKey?: PublicKey, s
     const seat = byName.get("seat_signer");
     if (seat) seatSigners.set(seat.toBase58(), seat);
 
+    if (name === "join_many_seat_match") {
+      entries.push({ name, game: byName.get("game_program")!, entry: u64Of(args.entry), account: byName.get("player_account")!, matchState: matchState!, pair: null });
+    }
     if (name === "open_match" || name === "join_match") {
       entries.push({ name, game: args.game as PublicKey, entry: u64Of(args.entry), account: byName.get("player_account")!, matchState: matchState!, pair: name === "join_match" ? (byName.get("pair") ?? null) : null });
       if (name === "join_match") pair = byName.get("pair") ?? null;
@@ -554,6 +593,7 @@ function planGame(ixs: Ix[], relayer: PublicKey, player: PublicKey): Plan {
 export function planTransaction(ixs: Ix[], ctx: { relayer: PublicKey; player: PublicKey; isGame: (program: PublicKey) => boolean; inviteKey?: PublicKey }): Plan {
   if (ixs.length === 0) throw new RuleError("bad-shape", "A sponsored transaction has at least one instruction.");
   if (ixs.some((i) => i.programId.equals(ASSOCIATED_TOKEN_PROGRAM_ID))) return planCashOut(ixs, ctx.relayer, ctx.inviteKey);
+  if (ixs.some((i) => i.programId.equals(RAILCAR_ID))) return planRailcar(ixs, ctx.relayer, ctx.player, ctx.isGame);
   const isCore = (i: Ix) => i.programId.equals(CORE_ID);
   if (ixs.every(isCore)) return planCore(ixs, ctx.relayer, ctx.inviteKey);
   // [open_tournament × 0 to 3, a Game's finalize]: the Tournaments the public settle credits are opened first.
