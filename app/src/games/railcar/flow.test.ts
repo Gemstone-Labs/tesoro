@@ -126,6 +126,15 @@ describe("finishing a ride from the Players' pages", () => {
     expect(nextRideStep({ mine, core: coreCar({ seated: 6, firstMinAt: T0 }), rollup: null, base: null, previousReceipt: false, now: T0 + 30 })).toEqual({ kind: "depart" });
   });
 
+  it("a car within the start cutoff of its refund time does not start a ride the program would refuse: it waits for core's refund", () => {
+    const core = coreCar({ stage: "departed", seated: 5, pages: 1, refundAfter: T0 + 1_199 });
+    const idle = table({ phase: "idle", carNo: 1n, nextCar: 3n });
+    expect(nextRideStep({ mine, core, rollup: idle, base: null, previousReceipt: false, now: T0 })).toEqual({ kind: "wait" });
+    expect(nextRideStep({ mine, core: { ...core, refundAfter: T0 + 1_200 }, rollup: idle, base: null, previousReceipt: false, now: T0 }).kind).toBe("wait");
+    expect(nextRideStep({ mine, core: { ...core, refundAfter: T0 + 1_201 }, rollup: idle, base: null, previousReceipt: false, now: T0 }).kind).toBe("start-ride");
+    expect(nextRideStep({ mine, core, rollup: idle, base: null, previousReceipt: false, now: T0 + 1_199 }).kind).toBe("refund");
+  });
+
   it("after departure: start the ride when the Table is free for this car", () => {
     const core = coreCar({ stage: "departed", seated: 5, pages: 1 });
     expect(nextRideStep({ mine, core, rollup: table({ phase: "idle", carNo: 1n, nextCar: 3n }), base: null, previousReceipt: false, now: T0 }).kind).toBe("start-ride");
@@ -181,7 +190,9 @@ describe("finishing a ride from the Players' pages", () => {
         previousReceipt: false,
         now,
       }).kind;
-    expect(waited(T0 + 86_399)).toBe("start-ride");
+    expect(waited(T0 + 86_400 - 1_201)).toBe("start-ride");
+    // inside the start cutoff the program would refuse the start: wait for the refund
+    expect(waited(T0 + 86_399)).toBe("wait");
     expect(waited(T0 + 86_400)).toBe("refund");
   });
 

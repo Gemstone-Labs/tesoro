@@ -132,6 +132,15 @@ export interface RideFacts {
   now: number;
 }
 
+/**
+ * Railcar's `start_ride` refuses a car this close to its refund time (`START_CUTOFF_MARGIN_SECS` in the program: the ride
+ * cap and 10 minutes): a ride that started could not settle before core refunds the car.
+ */
+export const START_CUTOFF_MARGIN_SECS = 10 * 60 + 10 * 60;
+
+/** A departed car too close to its refund time to start a ride: it waits for core's refund. */
+export const startPastCutoff = (core: Pick<CarView, "refundAfter">, now: number): boolean => now + START_CUTOFF_MARGIN_SECS >= core.refundAfter;
+
 /** The next step a page takes for its car, from boarding to the last close. */
 export function nextRideStep(f: RideFacts): RideStep {
   const core = f.core;
@@ -147,6 +156,8 @@ export function nextRideStep(f: RideFacts): RideStep {
     return { kind: "signal" };
   }
   if (t.nextCar !== f.mine.carNo) return { kind: "wait" };
+  // A start the program would refuse is not sent: the car waits for core's refund (the step above, from `refundAfter`).
+  if (startPastCutoff(core, f.now)) return { kind: "wait" };
   if (t.phase === "idle") return { kind: "start-ride" };
   if (t.phase === "over") return previousDone(t, f.previousReceipt, core) ? { kind: "start-ride" } : { kind: "finalize-previous", carNo: t.carNo };
   return { kind: "wait" };

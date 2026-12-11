@@ -19,6 +19,13 @@ describe("the sweep's step for a Railcar ride whose pages are gone", () => {
     assert.deepEqual(act("finalize"), { send: "finish" });
   });
 
+  it("does not start a ride within the program's start cutoff of the refund time (it would fail): it waits for core's refund", () => {
+    const near = { core: { refundAfter: T0 + 1_199 } };
+    assert.ok("wait" in act("start-ride", near));
+    assert.deepEqual(act("start-ride", { core: { refundAfter: T0 + 1_201 } }), { send: "start-ride" });
+    assert.deepEqual(act("start-ride", { ...near, now: T0 + 1_199 }), { send: "finish" });
+  });
+
   it("signals a ride still inside its cap only as a look (not a try), and as a step once the cap is over", () => {
     assert.deepEqual(act("signal", { rollup: table({ rideTs: T0 - 60 }) }), { send: "signal", untilOver: true });
     assert.deepEqual(act("signal", { rollup: table({ rideTs: T0 - RIDE_CAP_SECS }) }), { send: "signal", untilOver: false });

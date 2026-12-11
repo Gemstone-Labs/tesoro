@@ -11,7 +11,7 @@ import { boardingEnds, decodeCar, type CarView } from "../../lib/chain/many-seat
 import type { Reader } from "../../lib/chain/tx-fit";
 import { carPda, checkDepartureIx, closeRailcarCarIx, commitTableIx, configPda, decodeCarAccount, decodeConfig, decodeTable, signalIx, skipCarIx, startRideIx, tablePda, type CarAccountView, type TableView } from "./chain";
 import { finishRide } from "./finish";
-import { nextRideStep, type RideStep } from "./flow";
+import { nextRideStep, startPastCutoff, type RideStep } from "./flow";
 
 /** The longest a ride runs once its draw is in (the 10-minute cap with Brakes). */
 export const RIDE_CAP_SECS = 10 * 60;
@@ -31,8 +31,9 @@ export function sweepRideAction(step: RideStep, f: { core: CarView; rollup: Tabl
   if (f.core.stage === "departed" && f.now >= f.core.refundAfter) return { send: "finish" };
   switch (step.kind) {
     case "depart":
-    case "start-ride":
       return { send: step.kind };
+    case "start-ride":
+      return startPastCutoff(f.core, f.now) ? { wait: "the car is too close to its refund time to start a ride" } : { send: step.kind };
     case "finalize":
     case "refund":
     case "refund-pages":
