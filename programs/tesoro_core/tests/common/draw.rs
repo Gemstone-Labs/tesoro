@@ -206,13 +206,14 @@ impl Env {
             solana_sdk::signature::Signature::default();
             usize::from(tx.message.header.num_required_signatures)
         ];
-        match self.svm.send_transaction(tx) {
-            Ok(meta) => {
-                self.last_cu = meta.compute_units_consumed;
-                Ok(())
-            }
-            Err(e) => Err(e),
-        }
+        // Signature checks off for this one transaction: the identity PDA signs only through the
+        // VRF program on chain.
+        self.svm = std::mem::take(&mut self.svm).with_sigverify(false);
+        let sent = self.svm.send_transaction(tx);
+        self.svm = std::mem::take(&mut self.svm).with_sigverify(true);
+        let meta = sent?;
+        self.last_cu = meta.compute_units_consumed;
+        Ok(())
     }
 
     /// The oracle answers the outstanding request with `randomness`.
@@ -554,12 +555,21 @@ impl Env {
     /// Pays `amount` USDO into Tournament `n`'s Pool as purchases would have (the Reserve keeps
     /// backing the supply).
     pub fn fund_pool(&mut self, n: u64, amount: u64) {
+        self.mint_into(pool_pda(n), amount);
+    }
+
+    /// Puts `amount` USDO in the Rollover as earlier Tournaments would have left it.
+    pub fn fund_rollover(&mut self, amount: u64) {
+        self.mint_into(rollover(), amount);
+    }
+
+    fn mint_into(&mut self, account: APk, amount: u64) {
         let supply = self.supply();
         put_mint(&mut self.svm, usdo_mint(), authority_pda(), supply + amount);
-        let held = self.token(pool_pda(n));
+        let held = self.token(account);
         put_token(
             &mut self.svm,
-            pool_pda(n),
+            account,
             usdo_mint(),
             authority_pda(),
             held + amount,
@@ -572,5 +582,15 @@ impl Env {
             authority_pda(),
             reserve_held + amount,
         );
+    }
+
+    /// USDO supply, Reserve and fee account: the draw moves USDO between accounts and never
+    /// mints, burns or charges a fee, so these never change.
+    pub fn supply_reserve_fees(&self) -> [u64; 3] {
+        [
+            self.supply(),
+            self.token(reserve()),
+            self.token(self.fee_account),
+        ]
     }
 }

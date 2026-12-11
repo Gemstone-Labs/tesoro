@@ -146,10 +146,10 @@ fn a_whole_tournament_from_purchase_to_cash_out() {
         env.resolve_big(1, prize, &holders).unwrap();
     }
     let t = env.tournament(1);
-    let rolled = t.big_rolled.count_ones();
+    let rolled = t.big_to_rollover.0.count_ones();
     assert!(rolled > 0, "a repeated Account's prize rolls forward");
     let won: Vec<(u8, APk)> = (0..=10u8)
-        .filter(|i| t.big_rolled & (1 << i) == 0)
+        .filter(|i| !t.big_to_rollover.has(*i))
         .map(|i| (i, t.big_winners[usize::from(i)]))
         .collect();
     let mut accounts: Vec<APk> = won.iter().map(|(_, k)| *k).collect();

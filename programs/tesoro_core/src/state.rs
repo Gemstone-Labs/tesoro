@@ -349,6 +349,25 @@ impl From<tournament_rules::plan::PrizePlan> for PlanData {
 pub const BIG_PRIZES: usize = 1 + tournament_rules::plan::MAX_BIG_PRIZES as usize;
 pub const SMALL_PRIZE_BYTES: usize = tournament_rules::plan::MAX_SMALL_PRIZES as usize / 8;
 
+/// One flag per big prize (grand prize 0, then 1..=10).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, AnchorSerialize, AnchorDeserialize)]
+pub struct BigPrizeFlags(pub u16);
+
+const _: () = assert!(BIG_PRIZES <= u16::BITS as usize);
+
+impl BigPrizeFlags {
+    pub fn has(&self, prize: u8) -> bool {
+        1u16.checked_shl(u32::from(prize))
+            .is_some_and(|b| self.0 & b != 0)
+    }
+
+    pub fn set(&mut self, prize: u8) {
+        if let Some(b) = 1u16.checked_shl(u32::from(prize)) {
+            self.0 |= b;
+        }
+    }
+}
+
 /// One Tournament: `["v2", "tournament", n]`. Never closed for good: a closed Tournament keeps a
 /// tombstone, so its number can never be opened again.
 #[account]
@@ -383,10 +402,10 @@ pub struct Tournament {
     pub big_resolved: u8,
     /// The TesoroAccount each resolved big prize went to (default key: none).
     pub big_winners: [Pubkey; BIG_PRIZES],
-    /// Bit `i`: big prize `i` rolls forward (duplicate Account, excluded record, voided, no money).
-    pub big_rolled: u16,
-    /// Bit `i`: big prize `i` was claimed.
-    pub big_paid: u16,
+    /// Big prizes that go to the Rollover (repeat Account, excluded record, voided, no money).
+    pub big_to_rollover: BigPrizeFlags,
+    /// Big prizes claimed.
+    pub big_paid: BigPrizeFlags,
     /// Bit `k`: small prize `k` was paid (to its winner, or to the Rollover for an excluded record).
     pub small_done: [u8; SMALL_PRIZE_BYTES],
 }
@@ -438,6 +457,11 @@ impl Tournament {
             &crate::ID,
         )
         .0
+    }
+
+    /// Big prize `prize` is resolved to a winner and not yet paid or sent to the Rollover.
+    pub fn big_claimable(&self, prize: u8) -> bool {
+        prize < self.big_resolved && !self.big_to_rollover.has(prize) && !self.big_paid.has(prize)
     }
 
     pub fn small_is_done(&self, k: u32) -> bool {
@@ -526,7 +550,9 @@ impl TxpRecord {
 
     /// Whether the sealed record holds point `t` of the line: `start <= t < start + txp`.
     pub fn covers(&self, t: u64) -> bool {
-        self.sealed && self.sealed_start <= t && t - self.sealed_start < self.txp
+        self.sealed
+            && t.checked_sub(self.sealed_start)
+                .is_some_and(|offset| offset < self.txp)
     }
 }
 
@@ -690,7 +716,7 @@ pub struct TournamentDrawn {
 }
 
 /// Big prize `prize` (0 grand) landed on `point`, covered by `account`'s record. `won` false: it
-/// rolls forward (already a big winner, excluded, or no money).
+/// goes to the Rollover (already a big winner, excluded, or no money).
 #[event]
 pub struct BigPrizeResolved {
     pub n: u64,

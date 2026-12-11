@@ -222,7 +222,9 @@ fn the_draw_waits_for_sealing_and_the_end_of_review() {
 fn the_payout_cap_freezes_47_50_of_a_68_pool_and_leaves_the_promised_46_75_in_it() {
     let mut f = sealed();
     assert_eq!(f.env.token(pool_pda(1)), 68 * USDO);
+    let outside = f.env.supply_reserve_fees();
     f.env.request_draw(1).unwrap();
+    assert_eq!(f.env.supply_reserve_fees(), outside);
     // 2,500 TXP x 0.019 = 47.50 USDO frozen. Grand 25% = 11.875, two big of 12.5% = 5.9375 each,
     // small share 23.75 = 23 prizes of 1 USDO; remainder 0.75. Promised 46.75 stays in the Pool;
     // the other 21.25 goes to the Rollover.
@@ -255,28 +257,7 @@ fn a_rollover_tops_up_a_pool_under_the_cap() {
         env.public_win(&ana, &ben, TEN);
         env.public_win(&ben, &ana, TEN);
     }
-    let supply = env.supply();
-    put_mint(
-        &mut env.svm,
-        usdo_mint(),
-        authority_pda(),
-        supply + 30 * USDO,
-    );
-    put_token(
-        &mut env.svm,
-        rollover(),
-        usdo_mint(),
-        authority_pda(),
-        30 * USDO,
-    );
-    let (usdc, reserve_held) = (env.usdc_mint, env.token(reserve()));
-    put_token(
-        &mut env.svm,
-        reserve(),
-        usdc,
-        authority_pda(),
-        reserve_held + 30 * USDO,
-    );
+    env.fund_rollover(30 * USDO);
     env.seal_all(1, &[ana.account, ben.account]);
     let review_end = env.tournament(1).review_until();
     env.set_time(review_end);
@@ -327,6 +308,54 @@ fn tournaments_are_drawn_in_number_order() {
     f.env.request_draw(1).unwrap();
     f.env.request_draw(2).unwrap();
     assert_eq!(f.env.tournament(2).stage, TournamentStage::RolledOver);
+}
+
+#[test]
+fn the_rollover_goes_to_the_earliest_tournament_first_each_up_to_its_payout_cap() {
+    // Tournament 1: Ana and Ben buy $200 each (Pool 340) and play twenty $10 Matches: 20,000
+    // TXP, a cap of 380. Tournament 2: Cat and Dan do the same. The Rollover holds 50.
+    // Tournament 1 draws first and takes 40 (340 + 40 = its cap of 380); Tournament 2 gets the
+    // last 10 and freezes 350.
+    let mut env = Env::with_settings(draw_settings());
+    let ana = env.player_with(200 * ONE);
+    let ben = env.player_with(200 * ONE);
+    for _ in 0..10 {
+        env.public_win(&ana, &ben, TEN);
+        env.public_win(&ben, &ana, TEN);
+    }
+    let end = env.tournament(1).end;
+    env.set_time(end);
+    env.open_tournament(2).unwrap();
+    let cat = env.player_with(200 * ONE);
+    let dan = env.player_with(200 * ONE);
+    for _ in 0..10 {
+        env.public_win(&cat, &dan, TEN);
+        env.public_win(&dan, &cat, TEN);
+    }
+    env.fund_rollover(50 * USDO);
+    env.seal_all(1, &[ana.account, ben.account]);
+    env.seal_all(2, &[cat.account, dan.account]);
+    let review_end = env.tournament(2).review_until();
+    env.set_time(review_end);
+    assert_eq!(
+        (env.token(pool_pda(1)), env.token(pool_pda(2))),
+        (340 * USDO, 340 * USDO)
+    );
+    let outside = env.supply_reserve_fees();
+
+    env.request_draw(1).unwrap();
+    assert_eq!(env.tournament(1).frozen, 380 * USDO);
+    assert_eq!(env.token(pool_pda(1)), 380 * USDO);
+    assert_eq!(env.token(rollover()), 10 * USDO);
+
+    env.request_draw(2).unwrap();
+    let t2 = env.tournament(2);
+    assert_eq!((t2.total_txp, t2.frozen), (20_000, 350 * USDO));
+    // Grand 87.50, big 43.75 x 2, 175 small prizes of 1: all 350 promised.
+    assert_eq!((t2.plan.small_count, t2.plan.remainder), (175, 0));
+    assert_eq!(env.token(pool_pda(2)), 350 * USDO);
+    assert_eq!(env.token(rollover()), 0);
+    assert_eq!(env.supply_reserve_fees(), outside);
 }
 
 // ---- the VRF answer ----
@@ -417,7 +446,7 @@ fn a_big_prize_landing_on_an_account_that_already_won_one_rolls_forward() {
     let t = f.env.tournament(1);
     assert_ne!(t.big_winners[0], APk::default());
     assert_eq!(t.big_winners[1], APk::default());
-    assert_eq!(t.big_rolled & 0b10, 0b10);
+    assert!(t.big_to_rollover.has(1));
 }
 
 #[test]
@@ -435,7 +464,7 @@ fn a_big_prize_landing_on_an_excluded_record_rolls_forward() {
     f.env.resolve_big(1, 0, &holders).unwrap();
     let t = f.env.tournament(1);
     assert_eq!(t.big_winners[0], APk::default());
-    assert_eq!(t.big_rolled & 1, 1);
+    assert!(t.big_to_rollover.has(0));
 }
 
 /// Drawn so that Ana wins the grand prize.
@@ -451,15 +480,17 @@ fn ana_wins_grand() -> Four {
 fn the_winner_claims_a_big_prize_with_the_id_checks_co_signature_into_their_wallets_usdo_account() {
     let mut f = ana_wins_grand();
     let pool = f.env.token(pool_pda(1));
+    let outside = f.env.supply_reserve_fees();
     let ana = dup(&f.ana);
     f.env.claim_big(1, 0, &ana, [1; 32]).unwrap();
+    assert_eq!(f.env.supply_reserve_fees(), outside);
     println!(
         "claim_big with ATA creation, three signers: {} CU, {} B",
         f.env.last_cu, f.env.last_size
     );
     assert_eq!(f.env.token(usdo_ata(f.ana.key)), 11_875_000);
     assert_eq!(f.env.token(pool_pda(1)), pool - 11_875_000);
-    assert_eq!(f.env.tournament(1).big_paid & 1, 1);
+    assert!(f.env.tournament(1).big_paid.has(0));
     let claim: KycClaim = f.env.load(kyc_claim_pda(1, &[1; 32]));
     assert_eq!((claim.n, claim.prize, claim.account), (1, 0, f.ana.account));
     // Paid once.
@@ -571,7 +602,7 @@ fn the_same_person_cannot_claim_two_big_prizes_of_one_tournament() {
         0,
         "the claim record for this person already exists"
     );
-    assert_eq!(f.env.tournament(1).big_paid & 0b10, 0);
+    assert!(!f.env.tournament(1).big_paid.has(1));
 }
 
 #[test]
@@ -614,9 +645,11 @@ fn small_prizes_are_pushed_by_anyone_who_pays_the_wallets_usdo_account_rent() {
     let stranger = Keypair::new();
     f.env.svm.airdrop(&stranger.pubkey(), 10 * SOL).unwrap();
     let before = f.env.lamports(a(stranger.pubkey()));
+    let outside = f.env.supply_reserve_fees();
     for k in 0..23 {
         f.env.pay_small(1, k, &holders, &stranger).unwrap();
     }
+    assert_eq!(f.env.supply_reserve_fees(), outside);
     let ana_got = f.env.token(usdo_ata(f.ana.key));
     let cat_got = f.env.token(usdo_ata(f.cat.key));
     assert_eq!(ana_got + cat_got, 23 * USDO);
@@ -712,8 +745,11 @@ fn after_the_claim_window_the_rest_rolls_over_and_the_tournament_closes_returnin
     );
     let pool = f.env.token(pool_pda(1));
     let rollover_before = f.env.token(rollover());
+    let outside = f.env.supply_reserve_fees();
     f.env.roll_over(1).unwrap();
     assert_eq!(f.env.token(rollover()), rollover_before + pool);
+    assert_eq!(f.env.token(pool_pda(1)), 0);
+    assert_eq!(f.env.supply_reserve_fees(), outside);
     f.env.close_tournament(1).unwrap();
     assert_eq!(f.env.tournament(1).stage, TournamentStage::Closed);
     let payer_before = f.env.lamports(ana_rec.payer);

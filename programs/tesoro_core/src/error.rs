@@ -111,7 +111,7 @@ pub enum TesoroError {
     NoSuchPrize,
     #[msg("the record does not cover the drawn point")]
     RecordDoesNotCover,
-    #[msg("the prize is not resolved, rolled forward or already paid")]
+    #[msg("the prize is not resolved, went to the Rollover or was already paid")]
     PrizeNotClaimable,
     #[msg("the Account did not win this prize")]
     NotTheWinner,

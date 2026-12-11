@@ -340,9 +340,7 @@ impl Env {
 
     /// The program loaded, keys funded, the USDC mint and fee account written; no Config.
     pub fn bare() -> Self {
-        // Signature checks are off so a test can present the VRF program's identity PDA as the
-        // callback's signer, which only the VRF program could do on chain.
-        let mut svm = LiteSVM::new().with_sigverify(false);
+        let mut svm = LiteSVM::new();
         litesvm_magic_stub::install_at(&mut svm, s(draw::vrf_program()));
         let so = concat!(
             env!("CARGO_MANIFEST_DIR"),

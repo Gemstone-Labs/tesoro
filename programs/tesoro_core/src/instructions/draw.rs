@@ -1,8 +1,8 @@
 //! The Tournament draw (spec "The Tournament lifecycle"): sealing lays every TXP record end to end,
 //! the admin may exclude a cheating Account during review, one VRF answer picks a point per prize,
 //! big prizes resolve in order and are claimed after the ID check, small prizes are pushed to the
-//! winners' wallets, and everything unpaid rolls forward. Every step but `exclude` and `void_big`
-//! is open to anyone, and each is safe to repeat after a restart.
+//! winners' wallets, and everything unpaid goes to the Rollover. Every step but `exclude` and
+//! `void_big` is open to anyone, and each is safe to repeat after a restart.
 
 use crate::error::TesoroError;
 use crate::instructions::money::{authority_seeds, send};
@@ -28,8 +28,24 @@ fn overflow() -> Error {
     ProgramError::ArithmeticOverflow.into()
 }
 
-fn tournament_seeds(n: &u64) -> [u8; 8] {
-    n.to_le_bytes()
+/// Sends `amount` from a token account the authority PDA owns (the Pool) to `to`.
+fn pay_from_authority<'info>(
+    token_program: &Program<'info, Token>,
+    from: AccountInfo<'info>,
+    to: AccountInfo<'info>,
+    authority: AccountInfo<'info>,
+    authority_bump: u8,
+    amount: u64,
+) -> Result<()> {
+    let seeds = authority_seeds(&authority_bump);
+    send(
+        &token_program.to_account_info(),
+        from,
+        to,
+        authority,
+        &[&seeds],
+        amount,
+    )
 }
 
 /// Where prize number `number` lands on the Tournament's TXP line (attempt 0: every prize is
@@ -44,17 +60,13 @@ fn require_stage(t: &Tournament, stage: TournamentStage) -> Result<()> {
     Ok(())
 }
 
-fn bit(map: u16, i: u8) -> bool {
-    map & (1 << i) != 0
-}
-
 // ---------------------------------------------------------------------------------------------
 // Sealing
 
 #[derive(Accounts)]
 #[instruction(n: u64)]
 pub struct Seal<'info> {
-    #[account(mut, seeds = [V2, TOURNAMENT_SEED, &tournament_seeds(&n)], bump = tournament.bump)]
+    #[account(mut, seeds = [V2, TOURNAMENT_SEED, &n.to_le_bytes()], bump = tournament.bump)]
     pub tournament: Box<Account<'info, Tournament>>,
 }
 
@@ -133,7 +145,7 @@ fn store<T: AccountSerialize>(info: &AccountInfo, value: &T) -> Result<()> {
 #[derive(Accounts)]
 #[instruction(n: u64)]
 pub struct FinishSeal<'info> {
-    #[account(mut, seeds = [V2, TOURNAMENT_SEED, &tournament_seeds(&n)], bump = tournament.bump)]
+    #[account(mut, seeds = [V2, TOURNAMENT_SEED, &n.to_le_bytes()], bump = tournament.bump)]
     pub tournament: Box<Account<'info, Tournament>>,
 }
 
@@ -183,18 +195,18 @@ pub struct Exclude<'info> {
     pub admin: Signer<'info>,
     #[account(seeds = [V2, CONFIG_SEED], bump = config.bump, has_one = admin @ TesoroError::Unauthorized)]
     pub config: Box<Account<'info, Config>>,
-    #[account(seeds = [V2, TOURNAMENT_SEED, &tournament_seeds(&n)], bump = tournament.bump)]
+    #[account(seeds = [V2, TOURNAMENT_SEED, &n.to_le_bytes()], bump = tournament.bump)]
     pub tournament: Box<Account<'info, Tournament>>,
     #[account(
         mut,
-        seeds = [V2, TXP_SEED, &tournament_seeds(&n), record.account.as_ref()],
+        seeds = [V2, TXP_SEED, &n.to_le_bytes(), record.account.as_ref()],
         bump = record.bump
     )]
     pub record: Box<Account<'info, TxpRecord>>,
 }
 
 /// Admin, during review: excludes a cheating Account. Its TXP stays on the line, so nobody else's
-/// range moves; any prize that lands on it rolls forward.
+/// range moves; any prize that lands on it goes to the Rollover.
 pub(crate) fn exclude(ctx: Context<Exclude>, n: u64) -> Result<()> {
     let t = &ctx.accounts.tournament;
     require_stage(t, TournamentStage::Sealed)?;
@@ -252,15 +264,15 @@ pub struct RequestDraw<'info> {
     pub payer: Signer<'info>,
     #[account(seeds = [V2, CONFIG_SEED], bump = config.bump)]
     pub config: Box<Account<'info, Config>>,
-    #[account(mut, seeds = [V2, TOURNAMENT_SEED, &tournament_seeds(&n)], bump = tournament.bump)]
+    #[account(mut, seeds = [V2, TOURNAMENT_SEED, &n.to_le_bytes()], bump = tournament.bump)]
     pub tournament: Box<Account<'info, Tournament>>,
     /// Tournament `n − 1`; leave out for Tournament 1.
     #[account(
-        seeds = [V2, TOURNAMENT_SEED, &tournament_seeds(&n.saturating_sub(1))],
+        seeds = [V2, TOURNAMENT_SEED, &n.saturating_sub(1).to_le_bytes()],
         bump = previous.bump
     )]
     pub previous: Option<Box<Account<'info, Tournament>>>,
-    #[account(mut, seeds = [V2, POOL_SEED, &tournament_seeds(&n)], bump = tournament.pool_bump)]
+    #[account(mut, seeds = [V2, POOL_SEED, &n.to_le_bytes()], bump = tournament.pool_bump)]
     pub pool: Box<Account<'info, TokenAccount>>,
     #[account(mut, address = config.rollover)]
     pub rollover: Box<Account<'info, TokenAccount>>,
@@ -300,29 +312,20 @@ pub(crate) fn request_draw(ctx: Context<RequestDraw>, n: u64) -> Result<()> {
         .into();
     let promised = plan.promised().ok_or_else(overflow)?;
 
-    let bump = [a.config.authority_bump];
-    let seeds = authority_seeds(&bump[0]);
-    let signer: &[&[&[u8]]] = &[&seeds];
-    let program = a.token_program.to_account_info();
-    let (pool_info, rollover_info) = (a.pool.to_account_info(), a.rollover.to_account_info());
-    let authority = a.authority.to_account_info();
-    if promised > pool {
-        send(
-            &program,
-            rollover_info,
-            pool_info,
-            authority,
-            signer,
-            promised - pool,
-        )?;
-    } else if pool > promised {
-        send(
-            &program,
-            pool_info,
-            rollover_info,
-            authority,
-            signer,
-            pool - promised,
+    let (from, to) = if promised > pool {
+        (&a.rollover, &a.pool)
+    } else {
+        (&a.pool, &a.rollover)
+    };
+    let amount = promised.abs_diff(pool);
+    if amount > 0 {
+        pay_from_authority(
+            &a.token_program,
+            from.to_account_info(),
+            to.to_account_info(),
+            a.authority.to_account_info(),
+            a.config.authority_bump,
+            amount,
         )?;
     }
 
@@ -366,7 +369,7 @@ pub(crate) fn request_draw(ctx: Context<RequestDraw>, n: u64) -> Result<()> {
 pub struct RetryDraw<'info> {
     #[account(mut)]
     pub payer: Signer<'info>,
-    #[account(mut, seeds = [V2, TOURNAMENT_SEED, &tournament_seeds(&n)], bump = tournament.bump)]
+    #[account(mut, seeds = [V2, TOURNAMENT_SEED, &n.to_le_bytes()], bump = tournament.bump)]
     pub tournament: Box<Account<'info, Tournament>>,
     /// CHECK: the base-layer VRF queue, pinned.
     #[account(mut, address = DEFAULT_QUEUE)]
@@ -398,7 +401,12 @@ pub(crate) fn retry_draw(ctx: Context<RetryDraw>, n: u64) -> Result<()> {
     emit!(DrawRequested {
         n,
         frozen: ctx.accounts.tournament.frozen,
-        promised: ctx.accounts.tournament.plan.promised().unwrap_or(0),
+        promised: ctx
+            .accounts
+            .tournament
+            .plan
+            .promised()
+            .ok_or_else(overflow)?,
         nonce: Some(nonce)
     });
     Ok(())
@@ -444,11 +452,11 @@ pub(crate) fn draw_callback(ctx: Context<DrawCallback>, randomness: [u8; 32]) ->
 #[derive(Accounts)]
 #[instruction(n: u64)]
 pub struct ResolveBig<'info> {
-    #[account(mut, seeds = [V2, TOURNAMENT_SEED, &tournament_seeds(&n)], bump = tournament.bump)]
+    #[account(mut, seeds = [V2, TOURNAMENT_SEED, &n.to_le_bytes()], bump = tournament.bump)]
     pub tournament: Box<Account<'info, Tournament>>,
     /// The record covering the prize's point; leave out for a prize with no money.
     #[account(
-        seeds = [V2, TXP_SEED, &tournament_seeds(&n), record.account.as_ref()],
+        seeds = [V2, TXP_SEED, &n.to_le_bytes(), record.account.as_ref()],
         bump = record.bump
     )]
     pub record: Option<Box<Account<'info, TxpRecord>>>,
@@ -456,7 +464,8 @@ pub struct ResolveBig<'info> {
 
 /// Anyone: resolves big prize `prize` (0 grand, then 1..=big count), strictly in order. The
 /// record covering its drawn point wins it, unless that Account already won an earlier big prize
-/// of this Tournament or was excluded: then the prize rolls forward. There is no second draw.
+/// of this Tournament or was excluded: then the prize goes to the Rollover. There is no second
+/// draw.
 pub(crate) fn resolve_big(ctx: Context<ResolveBig>, n: u64, prize: u8) -> Result<()> {
     let t = &mut ctx.accounts.tournament;
     require_stage(t, TournamentStage::Drawn)?;
@@ -465,7 +474,7 @@ pub(crate) fn resolve_big(ctx: Context<ResolveBig>, n: u64, prize: u8) -> Result
     let which = if prize == 0 {
         Prize::Grand
     } else {
-        Prize::Big(prize - 1)
+        Prize::Big(prize.saturating_sub(1))
     };
     let i = usize::from(prize);
     let (point, account, won) = match t.plan.plan().number(which) {
@@ -488,9 +497,9 @@ pub(crate) fn resolve_big(ctx: Context<ResolveBig>, n: u64, prize: u8) -> Result
     };
     match (won, account) {
         (true, Some(account)) => t.big_winners[i] = account,
-        _ => t.big_rolled |= 1 << prize,
+        _ => t.big_to_rollover.set(prize),
     }
-    t.big_resolved = prize + 1;
+    t.big_resolved = prize.checked_add(1).ok_or_else(overflow)?;
     emit!(BigPrizeResolved {
         n,
         prize,
@@ -517,7 +526,7 @@ pub struct ClaimBig<'info> {
         constraint = config.kyc_authority == kyc.key() @ TesoroError::Unauthorized
     )]
     pub config: Box<Account<'info, Config>>,
-    #[account(mut, seeds = [V2, TOURNAMENT_SEED, &tournament_seeds(&n)], bump = tournament.bump)]
+    #[account(mut, seeds = [V2, TOURNAMENT_SEED, &n.to_le_bytes()], bump = tournament.bump)]
     pub tournament: Box<Account<'info, Tournament>>,
     #[account(seeds = [V2, ACCOUNT_SEED, wallet.key().as_ref()], bump = account.bump)]
     pub account: Box<Account<'info, TesoroAccount>>,
@@ -526,11 +535,11 @@ pub struct ClaimBig<'info> {
         init,
         payer = payer,
         space = KycClaim::SPACE,
-        seeds = [V2, KYC_SEED, &tournament_seeds(&n), nullifier.as_ref()],
+        seeds = [V2, KYC_SEED, &n.to_le_bytes(), nullifier.as_ref()],
         bump
     )]
     pub kyc_claim: Box<Account<'info, KycClaim>>,
-    #[account(mut, seeds = [V2, POOL_SEED, &tournament_seeds(&n)], bump = tournament.pool_bump)]
+    #[account(mut, seeds = [V2, POOL_SEED, &n.to_le_bytes()], bump = tournament.pool_bump)]
     pub pool: Box<Account<'info, TokenAccount>>,
     /// The wallet's canonical USDO account (create it in the same transaction if missing).
     #[account(
@@ -563,24 +572,19 @@ pub(crate) fn claim_big(
     require_stage(t, TournamentStage::Drawn)?;
     require!(ts <= expiry, TesoroError::KycExpired);
     require!(ts < t.claim_until(), TesoroError::ClaimWindowClosed);
-    require!(
-        prize < t.big_resolved && !bit(t.big_rolled, prize) && !bit(t.big_paid, prize),
-        TesoroError::PrizeNotClaimable
-    );
+    require!(t.big_claimable(prize), TesoroError::PrizeNotClaimable);
     require_keys_eq!(
         t.big_winners[usize::from(prize)],
         a.account.key(),
         TesoroError::NotTheWinner
     );
     let amount = t.plan.big_amount(prize);
-    let bump = [a.config.authority_bump];
-    let seeds = authority_seeds(&bump[0]);
-    send(
-        &a.token_program.to_account_info(),
+    pay_from_authority(
+        &a.token_program,
         a.pool.to_account_info(),
         a.recipient.to_account_info(),
         a.authority.to_account_info(),
-        &[&seeds],
+        a.config.authority_bump,
         amount,
     )?;
     let account = a.account.key();
@@ -590,7 +594,7 @@ pub(crate) fn claim_big(
     claim.n = n;
     claim.prize = prize;
     claim.account = account;
-    ctx.accounts.tournament.big_paid |= 1 << prize;
+    ctx.accounts.tournament.big_paid.set(prize);
     emit!(BigPrizeClaimed {
         n,
         prize,
@@ -607,21 +611,18 @@ pub struct VoidBig<'info> {
     pub admin: Signer<'info>,
     #[account(seeds = [V2, CONFIG_SEED], bump = config.bump, has_one = admin @ TesoroError::Unauthorized)]
     pub config: Box<Account<'info, Config>>,
-    #[account(mut, seeds = [V2, TOURNAMENT_SEED, &tournament_seeds(&n)], bump = tournament.bump)]
+    #[account(mut, seeds = [V2, TOURNAMENT_SEED, &n.to_le_bytes()], bump = tournament.bump)]
     pub tournament: Box<Account<'info, Tournament>>,
 }
 
-/// Admin, inside the claim window and before payment: big prize `prize` rolls forward. There is
-/// no redraw.
+/// Admin, inside the claim window and before payment: big prize `prize` goes to the Rollover.
+/// There is no redraw.
 pub(crate) fn void_big(ctx: Context<VoidBig>, n: u64, prize: u8) -> Result<()> {
     let t = &mut ctx.accounts.tournament;
     require_stage(t, TournamentStage::Drawn)?;
     require!(now()? < t.claim_until(), TesoroError::ClaimWindowClosed);
-    require!(
-        prize < t.big_resolved && !bit(t.big_rolled, prize) && !bit(t.big_paid, prize),
-        TesoroError::PrizeNotClaimable
-    );
-    t.big_rolled |= 1 << prize;
+    require!(t.big_claimable(prize), TesoroError::PrizeNotClaimable);
+    t.big_to_rollover.set(prize);
     emit!(BigPrizeVoided { n, prize });
     Ok(())
 }
@@ -634,17 +635,17 @@ pub(crate) fn void_big(ctx: Context<VoidBig>, n: u64, prize: u8) -> Result<()> {
 pub struct PaySmall<'info> {
     #[account(seeds = [V2, CONFIG_SEED], bump = config.bump)]
     pub config: Box<Account<'info, Config>>,
-    #[account(mut, seeds = [V2, TOURNAMENT_SEED, &tournament_seeds(&n)], bump = tournament.bump)]
+    #[account(mut, seeds = [V2, TOURNAMENT_SEED, &n.to_le_bytes()], bump = tournament.bump)]
     pub tournament: Box<Account<'info, Tournament>>,
     #[account(
-        seeds = [V2, TXP_SEED, &tournament_seeds(&n), record.account.as_ref()],
+        seeds = [V2, TXP_SEED, &n.to_le_bytes(), record.account.as_ref()],
         bump = record.bump
     )]
     pub record: Box<Account<'info, TxpRecord>>,
     /// The record's Account: its authority wallet gets the prize.
     #[account(address = record.account)]
     pub account: Box<Account<'info, TesoroAccount>>,
-    #[account(mut, seeds = [V2, POOL_SEED, &tournament_seeds(&n)], bump = tournament.pool_bump)]
+    #[account(mut, seeds = [V2, POOL_SEED, &n.to_le_bytes()], bump = tournament.pool_bump)]
     pub pool: Box<Account<'info, TokenAccount>>,
     /// The canonical USDO account of the Account's wallet (the caller creates it if missing);
     /// leave out when the record is excluded.
@@ -688,14 +689,12 @@ pub(crate) fn pay_small(ctx: Context<PaySmall>, n: u64, prize: u32) -> Result<()
             .to_account_info()
     };
     let amount = t.plan.small_prize;
-    let bump = [a.config.authority_bump];
-    let seeds = authority_seeds(&bump[0]);
-    send(
-        &a.token_program.to_account_info(),
+    pay_from_authority(
+        &a.token_program,
         a.pool.to_account_info(),
         to,
         a.authority.to_account_info(),
-        &[&seeds],
+        a.config.authority_bump,
         amount,
     )?;
     let account = a.record.account;
@@ -719,9 +718,9 @@ pub(crate) fn pay_small(ctx: Context<PaySmall>, n: u64, prize: u32) -> Result<()
 pub struct RollOver<'info> {
     #[account(seeds = [V2, CONFIG_SEED], bump = config.bump)]
     pub config: Box<Account<'info, Config>>,
-    #[account(mut, seeds = [V2, TOURNAMENT_SEED, &tournament_seeds(&n)], bump = tournament.bump)]
+    #[account(mut, seeds = [V2, TOURNAMENT_SEED, &n.to_le_bytes()], bump = tournament.bump)]
     pub tournament: Box<Account<'info, Tournament>>,
-    #[account(mut, seeds = [V2, POOL_SEED, &tournament_seeds(&n)], bump = tournament.pool_bump)]
+    #[account(mut, seeds = [V2, POOL_SEED, &n.to_le_bytes()], bump = tournament.pool_bump)]
     pub pool: Box<Account<'info, TokenAccount>>,
     #[account(mut, address = config.rollover)]
     pub rollover: Box<Account<'info, TokenAccount>>,
@@ -741,14 +740,12 @@ pub(crate) fn roll_over(ctx: Context<RollOver>, n: u64) -> Result<()> {
         TesoroError::ClaimWindowOpen
     );
     let amount = a.pool.amount;
-    let bump = [a.config.authority_bump];
-    let seeds = authority_seeds(&bump[0]);
-    send(
-        &a.token_program.to_account_info(),
+    pay_from_authority(
+        &a.token_program,
         a.pool.to_account_info(),
         a.rollover.to_account_info(),
         a.authority.to_account_info(),
-        &[&seeds],
+        a.config.authority_bump,
         amount,
     )?;
     ctx.accounts.tournament.stage = TournamentStage::RolledOver;
@@ -765,9 +762,9 @@ pub struct CloseTournament<'info> {
     pub payer: UncheckedAccount<'info>,
     #[account(seeds = [V2, CONFIG_SEED], bump = config.bump)]
     pub config: Box<Account<'info, Config>>,
-    #[account(mut, seeds = [V2, TOURNAMENT_SEED, &tournament_seeds(&n)], bump = tournament.bump)]
+    #[account(mut, seeds = [V2, TOURNAMENT_SEED, &n.to_le_bytes()], bump = tournament.bump)]
     pub tournament: Box<Account<'info, Tournament>>,
-    #[account(mut, seeds = [V2, POOL_SEED, &tournament_seeds(&n)], bump = tournament.pool_bump)]
+    #[account(mut, seeds = [V2, POOL_SEED, &n.to_le_bytes()], bump = tournament.pool_bump)]
     pub pool: Box<Account<'info, TokenAccount>>,
     #[account(mut, address = config.rollover)]
     pub rollover: Box<Account<'info, TokenAccount>>,
@@ -782,23 +779,21 @@ pub struct CloseTournament<'info> {
 pub(crate) fn close_tournament(ctx: Context<CloseTournament>, n: u64) -> Result<()> {
     let a = &ctx.accounts;
     require_stage(&a.tournament, TournamentStage::RolledOver)?;
-    let bump = [a.config.authority_bump];
-    let seeds = authority_seeds(&bump[0]);
-    let signer: &[&[&[u8]]] = &[&seeds];
-    let program = a.token_program.to_account_info();
     let late = a.pool.amount;
     if late > 0 {
-        send(
-            &program,
+        pay_from_authority(
+            &a.token_program,
             a.pool.to_account_info(),
             a.rollover.to_account_info(),
             a.authority.to_account_info(),
-            signer,
+            a.config.authority_bump,
             late,
         )?;
     }
+    let seeds = authority_seeds(&a.config.authority_bump);
+    let signer: &[&[&[u8]]] = &[&seeds];
     token::close_account(CpiContext::new_with_signer(
-        program,
+        a.token_program.to_account_info(),
         CloseAccount {
             account: a.pool.to_account_info(),
             destination: a.payer.to_account_info(),
@@ -817,12 +812,12 @@ pub struct CloseRecord<'info> {
     /// CHECK: whoever paid the record's rent.
     #[account(mut, address = record.payer)]
     pub payer: UncheckedAccount<'info>,
-    #[account(seeds = [V2, TOURNAMENT_SEED, &tournament_seeds(&n)], bump = tournament.bump)]
+    #[account(seeds = [V2, TOURNAMENT_SEED, &n.to_le_bytes()], bump = tournament.bump)]
     pub tournament: Box<Account<'info, Tournament>>,
     #[account(
         mut,
         close = payer,
-        seeds = [V2, TXP_SEED, &tournament_seeds(&n), record.account.as_ref()],
+        seeds = [V2, TXP_SEED, &n.to_le_bytes(), record.account.as_ref()],
         bump = record.bump
     )]
     pub record: Box<Account<'info, TxpRecord>>,
@@ -839,12 +834,12 @@ pub struct CloseShard<'info> {
     /// CHECK: whoever paid the shard's rent.
     #[account(mut, address = shard.payer)]
     pub payer: UncheckedAccount<'info>,
-    #[account(seeds = [V2, TOURNAMENT_SEED, &tournament_seeds(&n)], bump = tournament.bump)]
+    #[account(seeds = [V2, TOURNAMENT_SEED, &n.to_le_bytes()], bump = tournament.bump)]
     pub tournament: Box<Account<'info, Tournament>>,
     #[account(
         mut,
         close = payer,
-        seeds = [V2, SHARD_SEED, &tournament_seeds(&n), &[k]],
+        seeds = [V2, SHARD_SEED, &n.to_le_bytes(), &[k]],
         bump = shard.bump
     )]
     pub shard: Box<Account<'info, TxpShard>>,
