@@ -87,6 +87,42 @@ pub enum TesoroError {
     ReceiptTooYoung,
     #[msg("the pair record is still in its window")]
     PairWindowOpen,
+    #[msg("the Tournament is not at the stage this step needs")]
+    WrongTournamentStage,
+    #[msg("sealing starts at the Tournament's end plus its seal grace")]
+    SealNotStarted,
+    #[msg("not every TXP record is sealed yet")]
+    SealIncomplete,
+    #[msg("the account is not a TXP record or shard of this Tournament")]
+    WrongRecord,
+    #[msg("the review window is over")]
+    ReviewOver,
+    #[msg("the review window is still open")]
+    ReviewNotOver,
+    #[msg("Tournaments are drawn in order: the previous one has not requested its draw")]
+    DrawOutOfOrder,
+    #[msg("this answer is not for the outstanding draw request")]
+    StaleRequest,
+    #[msg("the draw request is still waiting for its answer")]
+    RetryTooEarly,
+    #[msg("big prizes are resolved in order")]
+    ResolveOutOfOrder,
+    #[msg("the plan has no such prize")]
+    NoSuchPrize,
+    #[msg("the record does not cover the drawn point")]
+    RecordDoesNotCover,
+    #[msg("the prize is not resolved, rolled forward or already paid")]
+    PrizeNotClaimable,
+    #[msg("the Account did not win this prize")]
+    NotTheWinner,
+    #[msg("the ID check's approval has expired")]
+    KycExpired,
+    #[msg("the claim window is over")]
+    ClaimWindowClosed,
+    #[msg("the claim window is still open")]
+    ClaimWindowOpen,
+    #[msg("an account was passed twice")]
+    DuplicateAccount,
 }
 
 pub fn core_err(e: CoreError) -> Error {

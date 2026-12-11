@@ -1,4 +1,5 @@
 pub mod admin;
+pub mod draw;
 pub mod identity;
 pub mod matching;
 pub mod money;
@@ -6,6 +7,7 @@ pub mod registry;
 pub mod tournament;
 
 pub use admin::*;
+pub use draw::*;
 pub use identity::*;
 pub use matching::*;
 pub use money::*;

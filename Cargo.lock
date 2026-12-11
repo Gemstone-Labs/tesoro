@@ -737,6 +737,7 @@ name = "block_puzzle"
 version = "0.1.0"
 dependencies = [
  "anchor-lang",
+ "anchor-spl",
  "ephemeral-rollups-sdk",
  "litesvm",
  "litesvm_magic_stub",
@@ -6066,7 +6067,9 @@ version = "0.1.0"
 dependencies = [
  "anchor-lang",
  "anchor-spl",
+ "ephemeral-rollups-sdk",
  "litesvm",
+ "litesvm_magic_stub",
  "solana-sdk",
  "tournament_rules",
 ]

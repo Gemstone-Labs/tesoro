@@ -31,6 +31,10 @@ pub const POOL_SEED: &[u8] = b"pool";
 pub const TOURNAMENT_SEED: &[u8] = b"tournament";
 pub const SHARD_SEED: &[u8] = b"tshard";
 pub const TXP_SEED: &[u8] = b"txp";
+/// One per person per Tournament who claimed a big prize: `["v2", "kyc", n, nullifier]`.
+pub const KYC_SEED: &[u8] = b"kyc";
+/// Names a draw request: `["drawreq", tournament, nonce]` (an address only; never created).
+pub const DRAW_REQUEST_SEED: &[u8] = b"drawreq";
 /// The PDA an immutable Game program signs registration changes with: `["tesoro-register"]` of the
 /// Game program (not of this program, so not under `v2`).
 pub const REGISTER_SEED: &[u8] = b"tesoro-register";
@@ -265,11 +269,85 @@ impl TournamentRules {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, AnchorSerialize, AnchorDeserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, AnchorSerialize, AnchorDeserialize,
+)]
 pub enum TournamentStage {
-    /// Purchases fill the Pool until `end`; settles add TXP until `end + seal_grace_secs`.
+    /// Purchases fill the Pool until `end`; settles add TXP until `end + seal_grace_secs`; then
+    /// `seal` lays the records end to end.
     Running,
+    /// Sealing finished: `total_txp` is final. Review runs for `review_secs` from `sealed_at`.
+    Sealed,
+    /// The prize money is frozen and planned; one VRF request is outstanding.
+    Drawing,
+    /// The randomness is in: big prizes resolve and are claimed, small prizes are paid, until
+    /// `drawn_at + claim_secs`.
+    Drawn,
+    /// Everything unpaid went to the Rollover.
+    RolledOver,
+    /// The Pool is closed; the account stays as a tombstone.
+    Closed,
 }
+
+/// What a Tournament pays, fixed when the draw is requested (`tournament_rules::plan::PrizePlan`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, AnchorSerialize, AnchorDeserialize)]
+pub struct PlanData {
+    pub grand: u64,
+    pub big_each: u64,
+    pub big_count: u8,
+    pub small_prize: u64,
+    pub small_count: u32,
+    pub remainder: u64,
+}
+
+impl PlanData {
+    pub const SPACE: usize = 8 + 8 + 1 + 8 + 4 + 8;
+
+    pub fn plan(&self) -> tournament_rules::plan::PrizePlan {
+        tournament_rules::plan::PrizePlan {
+            grand: self.grand,
+            big_each: self.big_each,
+            big_count: self.big_count,
+            small_prize: self.small_prize,
+            small_count: self.small_count,
+            remainder: self.remainder,
+        }
+    }
+
+    /// Every prize the plan promises: what the Pool holds after the draw is requested.
+    pub fn promised(&self) -> Option<u64> {
+        self.big_each
+            .checked_mul(u64::from(self.big_count))?
+            .checked_add(self.grand)?
+            .checked_add(self.small_prize.checked_mul(u64::from(self.small_count))?)
+    }
+
+    /// Big prize `i`: 0 is the grand prize, 1..=big_count the others.
+    pub fn big_amount(&self, i: u8) -> u64 {
+        match i {
+            0 => self.grand,
+            i if i <= self.big_count => self.big_each,
+            _ => 0,
+        }
+    }
+}
+
+impl From<tournament_rules::plan::PrizePlan> for PlanData {
+    fn from(p: tournament_rules::plan::PrizePlan) -> Self {
+        Self {
+            grand: p.grand,
+            big_each: p.big_each,
+            big_count: p.big_count,
+            small_prize: p.small_prize,
+            small_count: p.small_count,
+            remainder: p.remainder,
+        }
+    }
+}
+
+/// The most big prizes (grand included) and small prizes a Tournament tracks.
+pub const BIG_PRIZES: usize = 1 + tournament_rules::plan::MAX_BIG_PRIZES as usize;
+pub const SMALL_PRIZE_BYTES: usize = tournament_rules::plan::MAX_SMALL_PRIZES as usize / 8;
 
 /// One Tournament: `["v2", "tournament", n]`. Never closed for good: a closed Tournament keeps a
 /// tombstone, so its number can never be opened again.
@@ -287,11 +365,117 @@ pub struct Tournament {
     /// Every record's TXP, set when sealing ends (settles write only records and shards, so the
     /// Tournament is never a hot account).
     pub total_txp: u64,
+    /// Who opened it: the Pool's rent goes back there when the Tournament closes.
+    pub payer: Pubkey,
+    /// Where the next sealed record starts.
+    pub seal_cursor: u64,
+    pub sealed_at: i64,
+    /// The prize money the draw froze (Pool and Rollover under the Payout cap).
+    pub frozen: u64,
+    pub plan: PlanData,
+    /// The one outstanding VRF request: its nonce, when it was made, and whether it is open.
+    pub req_nonce: u64,
+    pub req_at: i64,
+    pub req_pending: bool,
+    pub randomness: [u8; 32],
+    pub drawn_at: i64,
+    /// Big prizes resolve in order: the next one to resolve.
+    pub big_resolved: u8,
+    /// The TesoroAccount each resolved big prize went to (default key: none).
+    pub big_winners: [Pubkey; BIG_PRIZES],
+    /// Bit `i`: big prize `i` rolls forward (duplicate Account, excluded record, voided, no money).
+    pub big_rolled: u16,
+    /// Bit `i`: big prize `i` was claimed.
+    pub big_paid: u16,
+    /// Bit `k`: small prize `k` was paid (to its winner, or to the Rollover for an excluded record).
+    pub small_done: [u8; SMALL_PRIZE_BYTES],
 }
 
 impl Tournament {
-    pub const SPACE: usize = DISC + 1 + 2 + 8 + 8 + 8 + TournamentRules::SPACE + 1 + 1 + 8;
+    pub const SPACE: usize = DISC
+        + 1
+        + 2
+        + 8
+        + 8
+        + 8
+        + TournamentRules::SPACE
+        + 1
+        + 1
+        + 8
+        + 32
+        + 8
+        + 8
+        + 8
+        + PlanData::SPACE
+        + 8
+        + 8
+        + 1
+        + 32
+        + 8
+        + 1
+        + 32 * BIG_PRIZES
+        + 2
+        + 2
+        + SMALL_PRIZE_BYTES;
 
+    /// When sealing may begin: no settle adds TXP from then on.
+    pub fn seal_from(&self) -> i64 {
+        self.end.saturating_add(self.rules.seal_grace_secs)
+    }
+
+    pub fn review_until(&self) -> i64 {
+        self.sealed_at.saturating_add(self.rules.review_secs)
+    }
+
+    pub fn claim_until(&self) -> i64 {
+        self.drawn_at.saturating_add(self.rules.claim_secs)
+    }
+
+    /// The address that names request `nonce`.
+    pub fn request_marker(tournament: &Pubkey, nonce: u64) -> Pubkey {
+        Pubkey::find_program_address(
+            &[DRAW_REQUEST_SEED, tournament.as_ref(), &nonce.to_le_bytes()],
+            &crate::ID,
+        )
+        .0
+    }
+
+    pub fn small_is_done(&self, k: u32) -> bool {
+        let k = k as usize;
+        self.small_done
+            .get(k / 8)
+            .is_some_and(|b| b & (1 << (k % 8)) != 0)
+    }
+
+    pub fn mark_small_done(&mut self, k: u32) {
+        let k = k as usize;
+        if let Some(b) = self.small_done.get_mut(k / 8) {
+            *b |= 1 << (k % 8);
+        }
+    }
+
+    pub fn window(&self) -> ledger::Window {
+        ledger::Window {
+            n: self.n,
+            start: self.start,
+            end: self.end,
+            seal_grace_secs: self.rules.seal_grace_secs,
+        }
+    }
+}
+
+/// A Tournament's leading fields: all a settle reads, decoded without the draw state behind them.
+#[derive(AnchorDeserialize)]
+pub struct TournamentHead {
+    pub bump: u8,
+    pub rules_version: u16,
+    pub n: u64,
+    pub start: i64,
+    pub end: i64,
+    pub rules: TournamentRules,
+}
+
+impl TournamentHead {
     pub fn window(&self) -> ledger::Window {
         ledger::Window {
             n: self.n,
@@ -339,6 +523,25 @@ pub struct TxpRecord {
 
 impl TxpRecord {
     pub const SPACE: usize = DISC + 1 + 8 + 32 + 8 + 8 + 1 + 1 + 32;
+
+    /// Whether the sealed record holds point `t` of the line: `start <= t < start + txp`.
+    pub fn covers(&self, t: u64) -> bool {
+        self.sealed && self.sealed_start <= t && t - self.sealed_start < self.txp
+    }
+}
+
+/// A person (identity nullifier from the ID check) claimed a big prize of Tournament `n`; a second
+/// claim by the same person in the same Tournament fails on creating this account.
+#[account]
+pub struct KycClaim {
+    pub bump: u8,
+    pub n: u64,
+    pub prize: u8,
+    pub account: Pubkey,
+}
+
+impl KycClaim {
+    pub const SPACE: usize = DISC + 1 + 8 + 1 + 32;
 }
 
 /// Pays rent the program sponsors for Players: their Account and Profile (never refunded), capped.
@@ -457,6 +660,76 @@ pub struct TournamentOpened {
     pub n: u64,
     pub start: i64,
     pub end: i64,
+}
+
+#[event]
+pub struct TournamentSealed {
+    pub n: u64,
+    pub total_txp: u64,
+}
+
+#[event]
+pub struct RecordExcluded {
+    pub n: u64,
+    pub account: Pubkey,
+}
+
+/// The prize money is frozen and planned. `nonce` is the VRF request (none when nothing is drawn).
+#[event]
+pub struct DrawRequested {
+    pub n: u64,
+    pub frozen: u64,
+    pub promised: u64,
+    pub nonce: Option<u64>,
+}
+
+#[event]
+pub struct TournamentDrawn {
+    pub n: u64,
+    pub randomness: [u8; 32],
+}
+
+/// Big prize `prize` (0 grand) landed on `point`, covered by `account`'s record. `won` false: it
+/// rolls forward (already a big winner, excluded, or no money).
+#[event]
+pub struct BigPrizeResolved {
+    pub n: u64,
+    pub prize: u8,
+    pub point: Option<u64>,
+    pub account: Option<Pubkey>,
+    pub won: bool,
+}
+
+#[event]
+pub struct BigPrizeClaimed {
+    pub n: u64,
+    pub prize: u8,
+    pub account: Pubkey,
+    pub wallet: Pubkey,
+    pub amount: u64,
+}
+
+#[event]
+pub struct BigPrizeVoided {
+    pub n: u64,
+    pub prize: u8,
+}
+
+/// Small prize `prize` landed on `point` in `account`'s record. `to_rollover`: the record was excluded.
+#[event]
+pub struct SmallPrizePaid {
+    pub n: u64,
+    pub prize: u32,
+    pub point: u64,
+    pub account: Pubkey,
+    pub amount: u64,
+    pub to_rollover: bool,
+}
+
+#[event]
+pub struct TournamentRolledOver {
+    pub n: u64,
+    pub amount: u64,
 }
 
 /// A Match closed (settled or refunded). `kind`: 0 win, 1 no-show, 2 draw, 3 cancelled,

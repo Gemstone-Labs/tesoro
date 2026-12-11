@@ -98,9 +98,24 @@ impl PrizePlan {
     }
 }
 
+/// What a Tournament's draw freezes (the Payout cap): the Pool and the Rollover together, but no
+/// more than `max_payout_per_txp` USDO base units per TXP. No TXP freezes nothing.
+pub fn frozen_prize_money(
+    pool: u64,
+    rollover: u64,
+    total_txp: u64,
+    max_payout_per_txp: u64,
+) -> u64 {
+    let available = u128::from(pool) + u128::from(rollover);
+    let cap = u128::from(total_txp) * u128::from(max_payout_per_txp);
+    u64::try_from(available.min(cap)).unwrap_or(u64::MAX)
+}
+
 /// Plans the prizes for `frozen` USDO base units over `total_txp`. Each share
-/// is rounded down; whatever is not promised is the remainder. With no TXP
-/// nothing is drawn and the whole amount is the remainder.
+/// is rounded down; whatever is not promised is the remainder. Small prizes are
+/// `small_prize` each, up to `max_small` of them; when more would fit, each of
+/// the `max_small` grows to the small share divided among them, rounded down to
+/// whole USDO. With no TXP nothing is drawn and the whole amount is the remainder.
 pub fn prize_plan(frozen: u64, total_txp: u64, rules: &PrizeRules) -> Result<PrizePlan, PlanError> {
     rules.validate()?;
     if total_txp == 0 {
@@ -122,19 +137,29 @@ pub fn prize_plan(frozen: u64, total_txp: u64, rules: &PrizeRules) -> Result<Pri
     };
     let grand = share(rules.grand_bps)?;
     let big_each = share(rules.big_bps)?;
-    let fits = share(rules.small_bps)? / rules.small_prize;
-    let small_count =
-        u32::try_from(fits.min(u64::from(rules.max_small))).map_err(|_| PlanError::Overflow)?;
+    let small_share = share(rules.small_bps)?;
+    let max_small = u64::from(rules.max_small);
+    let fits = small_share / rules.small_prize;
+    // When the count limit binds, the limit's prizes share the small share in whole USDO.
+    let (small_prize, small_count) = if max_small > 0 && fits > max_small {
+        let grown = small_share / max_small / USDO * USDO;
+        (grown.max(rules.small_prize), rules.max_small)
+    } else {
+        (
+            rules.small_prize,
+            u32::try_from(fits.min(max_small)).map_err(|_| PlanError::Overflow)?,
+        )
+    };
     let promised = big_each
         .checked_mul(u64::from(rules.big_count))
         .and_then(|big| big.checked_add(grand))
-        .and_then(|sum| sum.checked_add(rules.small_prize.checked_mul(u64::from(small_count))?))
+        .and_then(|sum| sum.checked_add(small_prize.checked_mul(u64::from(small_count))?))
         .ok_or(PlanError::Overflow)?;
     Ok(PrizePlan {
         grand,
         big_each,
         big_count: rules.big_count,
-        small_prize: rules.small_prize,
+        small_prize,
         small_count,
         remainder: frozen.checked_sub(promised).ok_or(PlanError::Overflow)?,
     })

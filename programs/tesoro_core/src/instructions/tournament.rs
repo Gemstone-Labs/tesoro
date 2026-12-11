@@ -1,4 +1,4 @@
-//! Opening Tournaments (spec "Tournament"). Sealing, the draw and payouts are ticket 03.
+//! Opening Tournaments (spec "Tournament"). Sealing, the draw and payouts: `draw`.
 
 use crate::error::core_err;
 use crate::ledger;
@@ -72,6 +72,7 @@ pub(crate) fn open_tournament(ctx: Context<OpenTournament>, n: u64) -> Result<()
     t.stage = TournamentStage::Running;
     t.pool_bump = ctx.bumps.pool;
     t.total_txp = 0;
+    t.payer = ctx.accounts.payer.key();
     ctx.accounts.config.latest_tournament = n;
     emit!(TournamentOpened { n, start, end });
     Ok(())

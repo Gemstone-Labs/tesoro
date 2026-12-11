@@ -354,9 +354,18 @@ fn find<'a, 'info>(
         .ok_or_else(|| error!(TesoroError::MissingAccount))
 }
 
-/// Tournament `n` among `infos`, found at its address.
-fn tournament_of(infos: &[AccountInfo], n: u64) -> Result<Tournament> {
-    load(find(infos, &tournament_pda(n))?)
+/// Tournament `n` among `infos`, found at its address: its leading fields only.
+fn tournament_of(infos: &[AccountInfo], n: u64) -> Result<TournamentHead> {
+    let info = find(infos, &tournament_pda(n))?;
+    require_keys_eq!(*info.owner, crate::ID, TesoroError::InvalidAccount);
+    let data = info.try_borrow_data()?;
+    require!(
+        data.starts_with(Tournament::DISCRIMINATOR),
+        TesoroError::InvalidAccount
+    );
+    Ok(TournamentHead::deserialize(
+        &mut &data[Tournament::DISCRIMINATOR.len()..],
+    )?)
 }
 
 /// Creates a PDA of this program owned by it, `payer` paying the rent (also when someone already

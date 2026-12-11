@@ -22,6 +22,8 @@ use tesoro_core::ledger::{CoreError, PrizeRulesData, Settings, GEMA, USDO};
 use tesoro_core::state::*;
 use tesoro_core::{accounts, instruction, MatchResult};
 
+pub mod draw;
+
 pub const SOL: u64 = 1_000_000_000;
 /// The clock at setup; Tournament 1 starts here.
 pub const T0: i64 = 1_800_000_000;
@@ -282,6 +284,8 @@ pub struct Env {
     pub usdc_mint: APk,
     pub fee_owner: Keypair,
     pub fee_account: APk,
+    /// The ID-check key: co-signs big-prize claims.
+    pub kyc: Keypair,
     pub last_cu: u64,
     pub last_size: usize,
     pub last_inner: Vec<Vec<u8>>,
@@ -336,7 +340,10 @@ impl Env {
 
     /// The program loaded, keys funded, the USDC mint and fee account written; no Config.
     pub fn bare() -> Self {
-        let mut svm = LiteSVM::new();
+        // Signature checks are off so a test can present the VRF program's identity PDA as the
+        // callback's signer, which only the VRF program could do on chain.
+        let mut svm = LiteSVM::new().with_sigverify(false);
+        litesvm_magic_stub::install_at(&mut svm, s(draw::vrf_program()));
         let so = concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../target/deploy/tesoro_core.so"
@@ -347,7 +354,8 @@ impl Env {
         );
         svm.add_program_from_file(s(tesoro_core::ID), so)
             .expect("load program");
-        let (admin, game_auth, game_ctl, fee_owner) = (
+        let (admin, game_auth, game_ctl, fee_owner, kyc) = (
+            Keypair::new(),
             Keypair::new(),
             Keypair::new(),
             Keypair::new(),
@@ -373,6 +381,7 @@ impl Env {
             usdc_mint,
             fee_owner,
             fee_account,
+            kyc,
             last_cu: 0,
             last_size: 0,
             last_inner: Vec::new(),
@@ -397,7 +406,7 @@ impl Env {
             },
             instruction::InitializeConfig {
                 settings,
-                kyc_authority: APk::default(),
+                kyc_authority: a(self.kyc.pubkey()),
             },
             vec![],
         );
@@ -417,7 +426,7 @@ impl Env {
             },
             instruction::UpdateConfig {
                 settings,
-                kyc_authority: APk::default(),
+                kyc_authority: a(self.kyc.pubkey()),
             },
             vec![],
         );

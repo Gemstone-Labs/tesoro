@@ -11,12 +11,12 @@ use crate::util::{now, require_can_play};
 use anchor_lang::prelude::*;
 use anchor_spl::token::{self, Burn, Mint, MintTo, Token, TokenAccount, Transfer};
 
-fn authority_seeds(bump: &u8) -> [&[u8]; 3] {
+pub(crate) fn authority_seeds(bump: &u8) -> [&[u8]; 3] {
     [V2, AUTHORITY_SEED, std::slice::from_ref(bump)]
 }
 
 /// An SPL transfer signed by `authority` (a wallet, or the authority PDA with `signer` seeds).
-fn send<'info>(
+pub(crate) fn send<'info>(
     program: &AccountInfo<'info>,
     from: AccountInfo<'info>,
     to: AccountInfo<'info>,

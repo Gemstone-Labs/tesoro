@@ -78,7 +78,19 @@ export function validateRules(rules: PrizeRules): PlanError | null {
 }
 
 /**
- * Plans the prizes for `frozen` USDO base units over `totalTxp`. With no TXP nothing is drawn and the whole amount
+ * What a Tournament's draw freezes (the Payout cap): the Pool and the Rollover together, but no more than
+ * `maxPayoutPerTxp` USDO base units per TXP. No TXP freezes nothing.
+ */
+export function frozenPrizeMoney(pool: bigint, rollover: bigint, totalTxp: bigint, maxPayoutPerTxp: bigint): bigint {
+  const available = pool + rollover;
+  const cap = totalTxp * maxPayoutPerTxp;
+  const frozen = available < cap ? available : cap;
+  return frozen > U64_MAX ? U64_MAX : frozen;
+}
+
+/**
+ * Plans the prizes for `frozen` USDO base units over `totalTxp`. Small prizes are `smallPrize` each, up to `maxSmall`;
+ * when more would fit, each of the `maxSmall` grows to the small share divided among them, rounded down to whole USDO. With no TXP nothing is drawn and the whole amount
  * rolls over. Throws a `PlanError` name when the rules are out of bounds.
  */
 export function prizePlan(frozen: bigint, totalTxp: bigint, rules: PrizeRules): PrizePlan {
@@ -88,10 +100,16 @@ export function prizePlan(frozen: bigint, totalTxp: bigint, rules: PrizeRules): 
   const share = (bps: number) => (frozen * BigInt(bps)) / 10_000n;
   const grand = share(rules.grandBps);
   const bigEach = share(rules.bigBps);
-  const fits = share(rules.smallBps) / rules.smallPrize;
-  const smallCount = Number(fits < BigInt(rules.maxSmall) ? fits : BigInt(rules.maxSmall));
-  const promised = grand + bigEach * BigInt(rules.bigCount) + rules.smallPrize * BigInt(smallCount);
-  return { grand, bigEach, bigCount: rules.bigCount, smallPrize: rules.smallPrize, smallCount, remainder: frozen - promised };
+  const smallShare = share(rules.smallBps);
+  const maxSmall = BigInt(rules.maxSmall);
+  const fits = smallShare / rules.smallPrize;
+  // When the count limit binds, the limit's prizes share the small share in whole USDO.
+  const binds = maxSmall > 0n && fits > maxSmall;
+  const grown = binds ? (smallShare / maxSmall / USDO) * USDO : 0n;
+  const smallPrize = binds && grown > rules.smallPrize ? grown : rules.smallPrize;
+  const smallCount = Number(fits < maxSmall ? fits : maxSmall);
+  const promised = grand + bigEach * BigInt(rules.bigCount) + smallPrize * BigInt(smallCount);
+  return { grand, bigEach, bigCount: rules.bigCount, smallPrize, smallCount, remainder: frozen - promised };
 }
 
 export type Prize = { kind: "grand" | "big" | "small"; index: number };
