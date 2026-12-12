@@ -1,81 +1,177 @@
-import { AddressLookupTableAccount, Keypair, PublicKey, SystemProgram, type TransactionInstruction } from "@solana/web3.js";
-import { describe, expect, it, vi } from "vitest";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { BN } from "@coral-xyz/anchor";
+import { AddressLookupTableAccount, AddressLookupTableProgram, Keypair, PublicKey, Transaction, VersionedTransaction, type Connection } from "@solana/web3.js";
+import { describe, expect, it } from "vitest";
 import coreIdl from "./idl/tesoro_core.json";
 import holdemIdl from "./idl/holdem.json";
 import duelIdl from "./idl/trading_duel.json";
 import vanguardIdl from "./idl/vanguard.json";
 import burstIdl from "./idl/block_puzzle.json";
-import { HoldemChain } from "../../games/holdem/chain";
-import { TradingDuelChain } from "../../games/trading-duel/chain";
+import { HoldemChain, keypairSigner } from "../../games/holdem/chain";
+import { ASSETS, TradingDuelChain } from "../../games/trading-duel/chain";
 import { VanguardChain } from "../../games/vanguard/chain";
 import { BlockBurstChain } from "../../games/block-puzzle/live-chain";
-import { openTournamentIx } from "./core/ix";
-import { closeRemaining, GRACE_MARGIN_SECS } from "./core/settle";
-import { CORE_PROGRAM_ID } from "./core-ix";
+import { encodeWith } from "./core/idl-fixture";
+import { configPda, tournamentPda, txpRecordPda, usdoMintPda } from "./core/pdas";
+import { planTransaction } from "@/server/sponsor/rules";
 import { sponsoredInstructions } from "@/server/sponsor/service";
-import { MAX_TX_BYTES, sizeOf } from "./tx-size";
-
-/**
- * Ticket 11: `finalize` also names the operator, who gets the Assignment's rent back: about 2 bytes through the sponsor's table
- * (the operator is in it) and 1 byte from the keeper (the operator is the caller). The largest closing `core/closing.ts` builds
- * for a public win that fits today: at the end of the pairing Tournament's grace the next Tournament opens first and both are
- * credited, both Players limited. Three missed Tournaments did not fit before ticket 11 either (paid-entry ticket 12).
- */
-const mocks = vi.hoisted(() => ({ closing: null as null | ((payer: PublicKey) => { prefix: TransactionInstruction[]; remaining: unknown[] }) }));
-vi.mock("./core/closing", () => ({ closingAccounts: async (_conn: unknown, _match: unknown, payer: PublicKey) => ({ match: { stage: "active" }, ...mocks.closing!(payer) }) }));
+import { MAX_TX_BYTES, checkedV0, instructionName } from "./tx-size";
 
 const key = () => Keypair.generate().publicKey;
-const usdo = { usdoMint: key() };
-const side = () => ({ player: key(), limitFrom: 1n });
-const NOW = 1_800_000_000;
+const operator = Keypair.generate();
+const relayer = Keypair.generate();
+const wallet = Keypair.generate();
+const keeper = Keypair.generate();
+const blockhash = key().toBase58();
 
-function graceBoundary(payer: PublicKey) {
-  const paired = { n: 7n, start: NOW - 7 * 86_400, end: NOW - 3_600, sealGraceSecs: 3_600, pool: 0n };
-  return { prefix: [openTournamentIx(8n, payer, usdo)], remaining: closeRemaining({ private: false, a: side(), b: side(), paired, latest: 8n } as never, NOW - GRACE_MARGIN_SECS / 2) };
-}
+// Read the rollout script's actual address list. A second copy can pass while the deployed table misses a Game.
+const script = fileURLToPath(new URL("../../../scripts/sponsor-lookup-table.mjs", import.meta.url));
+const addresses = execFileSync(process.execPath, [script, "plan", operator.publicKey.toBase58(), relayer.publicKey.toBase58()], { encoding: "utf8" })
+  .trim()
+  .split("\n")
+  .map((s) => new PublicKey(s));
+const table = new AddressLookupTableAccount({ key: key(), state: { deactivationSlot: 2n ** 64n - 1n, lastExtendedSlot: 0, lastExtendedSlotStartIndex: 0, authority: undefined, addresses } });
 
-/** The sponsor's lookup table, as `app/scripts/sponsor-lookup-table.mjs` fills it. */
-function sponsorTable(operator: PublicKey, relayer: PublicKey): AddressLookupTableAccount {
-  const games: [string, string][] = [
-    ["5WVV5k7ZrLP4LQ6mTpToLppF41cq2kasmW2bTnXVo7dj", "config"],
-    ["CjhY1WkwetHYx56uvqRGGA3XuyShXrALSZkB3GjVusbE", "config"],
-    ["CNETsX9Gc78iApRNiGyAtiERKiHeD1yhHS8MwrfBAYyj", "config"],
-    ["TS3iowavNFV2pMUrHcbmGNC9SW2Vv54i52DqjKebYKH", "tables"],
-  ];
-  const addresses = [CORE_PROGRAM_ID, SystemProgram.programId, operator, relayer];
-  for (const [id, config] of games) {
-    const program = new PublicKey(id);
-    addresses.push(program, ...[config, "authority"].map((s) => PublicKey.findProgramAddressSync([Buffer.from(s)], program)[0]));
-  }
-  return new AddressLookupTableAccount({ key: key(), state: { deactivationSlot: BigInt("18446744073709551615"), lastExtendedSlot: 0, lastExtendedSlotStartIndex: 0, authority: undefined, addresses } });
-}
+it("the entire sponsor table can be extended in one packet", () => {
+  const payer = key();
+  const extend = AddressLookupTableProgram.extendLookupTable({ lookupTable: table.key, authority: payer, payer, addresses });
+  const tx = new Transaction({ feePayer: payer, recentBlockhash: blockhash }).add(extend);
+  expect(tx.serialize({ requireAllSignatures: false }).length).toBeLessThanOrEqual(MAX_TX_BYTES);
+});
 
-type Finalizing = { finalizeIx(caller: PublicKey, a: unknown): Promise<TransactionInstruction[] | null> };
-const GAMES: [string, () => Finalizing][] = [
-  ["Hold'em", () => new HoldemChain(holdemIdl as never, coreIdl) as never],
-  ["Trading Duel", () => new TradingDuelChain(duelIdl as never, coreIdl) as never],
-  ["Vanguard", () => new VanguardChain(vanguardIdl as never, coreIdl) as never],
-  ["Block Burst", () => new BlockBurstChain(burstIdl as never, coreIdl) as never],
+const GAMES = [
+  { name: "Hold'em", idl: holdemIdl, Chain: HoldemChain },
+  { name: "Trading Duel", idl: duelIdl, Chain: TradingDuelChain },
+  { name: "Vanguard", idl: vanguardIdl, Chain: VanguardChain },
+  { name: "Block Burst", idl: burstIdl, Chain: BlockBurstChain },
 ];
 
-describe("a public finalize at the grace boundary still fits with the operator named (ticket 11)", () => {
-  for (const [name, make] of GAMES) {
-    it(`${name}: sent by the relayer with the sponsor's table${name === "Block Burst" ? "" : ", and by the keeper as the operator"}`, async () => {
-      const [operator, relayer] = [key(), key()];
-      const a = { address: key(), tesoroMatch: key(), generation: 0, index: 3, epoch: 9, startDeadline: 0, payer: operator, players: [key(), key()], signers: [key(), key()], speed: 0 };
-      mocks.closing = graceBoundary;
-      const chain = make();
-      const fin = (await chain.finalizeIx(relayer, a))!;
-      expect(fin.at(-1)!.keys.some((k) => k.pubkey.equals(operator) && k.isWritable)).toBe(true);
-      const sponsored = sizeOf(relayer, sponsoredInstructions({ cu: 400_000, ixs: fin, assignment: null }), { tables: [sponsorTable(operator, relayer)] }).bytes;
-      console.log(`${name}: ${sponsored} B sponsored`);
-      expect(sponsored).toBeLessThanOrEqual(MAX_TX_BYTES);
-      // Block Burst's event accounts put its keeper finalize over the packet already (paid-entry ticket 12).
-      if (name === "Block Burst") return;
-      const byKeeper = sponsoredInstructions({ cu: 400_000, ixs: (await chain.finalizeIx(operator, a))!, assignment: null });
-      const keeper = sizeOf(operator, byKeeper, { legacy: true }).bytes;
-      console.log(`${name}: ${keeper} B from the keeper`);
-      expect(keeper).toBeLessThanOrEqual(MAX_TX_BYTES);
+const HOUR = 3600;
+const threeMissed = { label: "three missed", opens: 3, latest: 1, grace: HOUR, elapsed: 3 * HOUR + 600 };
+const cases = [
+  { label: "running", opens: 0, latest: 1, grace: HOUR, elapsed: -HOUR },
+  { label: "grace boundary with the next Tournament open", opens: 0, latest: 2, grace: HOUR, elapsed: HOUR - 60 },
+  { label: "grace boundary", opens: 1, latest: 1, grace: HOUR, elapsed: HOUR - 60 },
+  { label: "one missed", opens: 1, latest: 1, grace: HOUR, elapsed: HOUR + 600 },
+  { label: "two missed", opens: 2, latest: 1, grace: HOUR, elapsed: 2 * HOUR + 600 },
+  threeMissed,
+  // A long grace was snapshotted at pairing. Tournament 2 has a shorter grace, so 3–5 can be due while
+  // either 1 or 5 may still receive TXP. Tournament 2 also costs a distinct previous key in the first open.
+  { label: "three missed at the grace boundary", opens: 3, latest: 2, grace: 4.5 * HOUR, elapsed: 4.5 * HOUR - 60 },
+];
+
+// Both Players have Entry Limits and use different shards. A collision would save 33 bytes per Tournament.
+const ana = new PublicKey(new Uint8Array(32).fill(1));
+const ben = new PublicKey(new Uint8Array(32).fill(32));
+const side = (p: PublicKey) => ({ player: [...p.toBytes()], signer: [...key().toBytes()], limit_from: new BN(1) });
+
+async function fixture({ idl, Chain }: typeof GAMES[number], { latest, grace, elapsed, opens }: typeof cases[number]) {
+  const game = new PublicKey(idl.address);
+  const match = key();
+  const end = Math.floor(Date.now() / 1000) - elapsed;
+  const tournament = (n: number, seconds: number) => encodeWith("Tournament", {
+    n: new BN(n), end: new BN(end + (n - 1) * HOUR), rules: { seal_grace_secs: new BN(seconds) },
+  });
+  const config = (n: number) => encodeWith("Config", {
+    usdo_mint: usdoMintPda(), latest_tournament: new BN(n), settings: { tournament_secs: new BN(HOUR), seal_grace_secs: new BN(HOUR) },
+  });
+  const accounts = new Map([
+    [match.toBase58(), await encodeWith("MatchState", { inner: { stage: { Active: {} }, tournament: new BN(1), a: side(ana), b: side(ben) } })],
+    [configPda().toBase58(), await config(latest)],
+    [tournamentPda(1n).toBase58(), await tournament(1, grace)],
+    [tournamentPda(2n).toBase58(), await tournament(2, HOUR)],
+  ]);
+  async function advanceTo(n: number) {
+    accounts.set(configPda().toBase58(), await config(n));
+    accounts.set(tournamentPda(BigInt(n)).toBase58(), await tournament(n, HOUR));
+  }
+  const sent: Transaction[] = [];
+  const base = {
+    getLatestBlockhash: async () => ({ blockhash, lastValidBlockHeight: 100 }),
+    sendRawTransaction: async (wire: Buffer) => {
+      expect(wire.length).toBeLessThanOrEqual(MAX_TX_BYTES);
+      sent.push(Transaction.from(wire));
+      return `sig-${sent.length}`;
+    },
+    confirmTransaction: async () => {
+      if (instructionName(sent.at(-1)!.instructions.at(-1)!) === "tesoro_core.open_tournament") await advanceTo(latest + opens);
+      return { value: { err: null } };
+    },
+    getMultipleAccountsInfo: async (keys: PublicKey[]) => keys.map((k) => ({ data: accounts.get(k.toBase58()) })),
+  } as unknown as Connection;
+  const address = PublicKey.findProgramAddressSync([Buffer.from("assign"), match.toBuffer()], game)[0];
+  const pair = (): [PublicKey, PublicKey] => [key(), key()];
+  const assignment = { address, tesoroMatch: match, generation: 0, index: 3, epoch: 9, startDeadline: 0, payer: operator.publicKey, players: pair(), signers: pair(), speed: 0, asset: ASSETS[0] };
+  return { game, chain: new Chain(idl as never, coreIdl, { base }), base, assignment, sent, advanceTo };
+}
+
+describe.each(GAMES)("$name public finalize", (entry) => {
+  it.each(cases)("sponsored, $label", async (shape) => {
+    const { game, chain, assignment } = await fixture(entry, shape);
+    const ixs = (await chain.finalizeIx(relayer.publicKey, assignment))!;
+    const plan = planTransaction(ixs, { relayer: relayer.publicKey, player: wallet.publicKey, isGame: (p) => p.equals(game) });
+    expect(plan.opens).toHaveLength(shape.opens);
+    const keys = ixs.at(-1)!.keys;
+    expect(keys.some((k) => k.pubkey.equals(operator.publicKey) && k.isWritable)).toBe(true);
+    for (const n of [shape.latest + shape.opens, ...(shape.elapsed < shape.grace ? [1] : [])]) {
+      for (const player of [ana, ben]) expect(keys.some((k) => k.pubkey.equals(txpRecordPda(BigInt(n), player)))).toBe(true);
+    }
+    const instructions = sponsoredInstructions({ cu: plan.cu, ixs, assignment: null });
+    const tx = new VersionedTransaction(checkedV0(relayer.publicKey, blockhash, instructions, [table]));
+    tx.sign([relayer]);
+    const bytes = tx.serialize().length;
+    expect(bytes).toBeLessThanOrEqual(MAX_TX_BYTES);
+  });
+
+  it("uses the latest Tournament if another caller advances it during confirmation", async () => {
+    const { chain, base, assignment, sent, advanceTo } = await fixture(entry, threeMissed);
+    base.confirmTransaction = async () => {
+      // Our first transaction opened 2–4. Tournament 4 is already in grace, so another caller can open 5.
+      await advanceTo(5);
+      return { context: { slot: 1 }, value: { err: null } };
+    };
+    await chain.finalize(keypairSigner(wallet), assignment);
+    expect(sent).toHaveLength(2);
+    const keys = sent[1].instructions.at(-1)!.keys;
+    for (const player of [ana, ben]) expect(keys.some((k) => k.pubkey.equals(txpRecordPda(5n, player)))).toBe(true);
+  });
+
+  it("sends nothing further if the Match has closed while the opens confirmed", async () => {
+    const { chain, base, assignment, sent } = await fixture(entry, threeMissed);
+    base.confirmTransaction = async () => {
+      base.getMultipleAccountsInfo = async (keys) => keys.map(() => null);
+      return { context: { slot: 1 }, value: { err: null } };
+    };
+    expect(await chain.finalize(keypairSigner(keeper), assignment)).toBe("");
+    expect(sent).toHaveLength(1);
+  });
+
+  it("does not pay for the same opens again when the RPC still returns the old Config", async () => {
+    const { chain, base, assignment, sent } = await fixture(entry, threeMissed);
+    base.confirmTransaction = async () => ({ context: { slot: 1 }, value: { err: null } });
+    await expect(chain.finalize(keypairSigner(wallet), assignment)).rejects.toThrow("Waiting for the latest Tournament");
+    expect(sent).toHaveLength(1);
+  });
+
+  it("stops before finalize when the Tournament opens fail confirmation", async () => {
+    const { chain, base, assignment, sent } = await fixture(entry, threeMissed);
+    base.confirmTransaction = async () => { throw new Error("open failed"); };
+    await expect(chain.finalize(keypairSigner(wallet), assignment)).rejects.toThrow("open failed");
+    expect(sent).toHaveLength(1);
+    expect(sent[0].instructions.map(instructionName)).toEqual(["compute_budget", ...Array(3).fill("tesoro_core.open_tournament")]);
+  });
+
+  // The sweep uses the keeper payer, which can also be the Table operator when no separate key is configured.
+  for (const [who, caller] of [["wallet", wallet], ["keeper", keeper], ["keeper as operator", operator]] as const) {
+    it.each(cases)(`${who}, $label`, async (shape) => {
+      const { chain, assignment, sent } = await fixture(entry, shape);
+      const sig = await chain.finalize(keypairSigner(caller), assignment);
+      expect(sig).toBe(`sig-${sent.length}`);
+      expect(sent.every((tx) => tx.feePayer?.equals(caller.publicKey) && tx.verifySignatures())).toBe(true);
+      const steps = sent.flatMap((tx) => tx.instructions.map(instructionName)).filter((s) => s !== "compute_budget");
+      expect(steps).toEqual([...Array(shape.opens).fill("tesoro_core.open_tournament"), `${entry.idl.metadata.name}.finalize`]);
+      if (shape.opens === 0 || (shape.opens === 1 && shape.elapsed > shape.grace)) expect(sent).toHaveLength(1);
     });
   }
 });

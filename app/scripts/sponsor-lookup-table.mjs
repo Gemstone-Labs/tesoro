@@ -1,5 +1,5 @@
-// Creates or extends the address lookup table the sponsor server compiles with (TESORO_SPONSOR_LOOKUP_TABLES). It is optional:
-// join + assign fits a plain v0 transaction (kd-02 measurements); the table saves about 28 to 100 bytes.
+// Creates or extends the address lookup table the sponsor server compiles with (TESORO_SPONSOR_LOOKUP_TABLES). Public finalize
+// with missed Tournaments needs these addresses together in one table (finalize-size.test.ts).
 //   node scripts/sponsor-lookup-table.mjs plan   <operatorAddress> [relayerAddress]            print the addresses, send nothing
 //   node scripts/sponsor-lookup-table.mjs create <keyfile.json> <operatorAddress> [relayer]    create a table with them (orchestrator step)
 //   node scripts/sponsor-lookup-table.mjs extend <keyfile.json> <table> <operatorAddress> [relayer]  add the ones it lacks
@@ -16,13 +16,20 @@ const GAMES = {
   vanguard: ["TS3iowavNFV2pMUrHcbmGNC9SW2Vv54i52DqjKebYKH", "tables"],
 };
 
+const TOKEN = new PublicKey("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
+const LOADER = new PublicKey("BPFLoaderUpgradeab1e11111111111111111111111");
+const pda = (program, ...seeds) => PublicKey.findProgramAddressSync(seeds.map((s) => Buffer.from(s)), program)[0];
+
 function addresses(operator, relayer) {
   const out = [CORE, SystemProgram.programId, new PublicKey(operator)];
   if (relayer) out.push(new PublicKey(relayer));
+  out.push(TOKEN, pda(CORE, "__event_authority"));
+  for (const seed of ["config", "authority", "usdo"]) out.push(pda(CORE, "v2", seed));
   for (const [id, config] of Object.values(GAMES)) {
     const program = new PublicKey(id);
-    out.push(program);
-    for (const seed of [config, "authority"]) out.push(PublicKey.findProgramAddressSync([Buffer.from(seed)], program)[0]);
+    out.push(program, pda(program, config), pda(program, "authority"));
+    out.push(pda(CORE, "v2", "game", program.toBuffer()), pda(LOADER, program.toBuffer()));
+    if (id === GAMES["block-puzzle"][0]) out.push(pda(program, "__event_authority"));
   }
   return [...new Map(out.map((k) => [k.toBase58(), k])).values()];
 }

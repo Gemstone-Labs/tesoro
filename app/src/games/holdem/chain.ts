@@ -41,7 +41,7 @@ import {
 } from "@magicblock-labs/ephemeral-rollups-sdk";
 import nacl from "tweetnacl";
 import { gameAccounts } from "../../lib/chain/game-record";
-import { closingAccounts } from "../../lib/chain/core/closing";
+import { closingAccounts, sendLegacyFinalize, type FinalizeInstructions } from "../../lib/chain/core/closing";
 import { accountPda as coreAccountPda, configPda as coreConfigPda } from "../../lib/chain/core/pdas";
 import { MAGICBLOCK } from "../../lib/cluster-settings";
 import { baseRpc } from "../../lib/chain/rpc-config";
@@ -542,7 +542,7 @@ export class HoldemChain {
    * `open_tournament` a public settle needs first, then `finalize` carrying the accounts tesoro_core settles or refunds with.
    * Null when the Match is already settled.
    */
-  async finalizeIx(caller: PublicKey, a: Assignment): Promise<TransactionInstruction[] | null> {
+  async finalizeIx(caller: PublicKey, a: Assignment): Promise<FinalizeInstructions | null> {
     const closing = await closingAccounts(this.base, a.tesoroMatch, caller);
     if (!closing || closing.match.stage !== "active") return null;
     const ix = await this.program.methods
@@ -572,9 +572,7 @@ export class HoldemChain {
    * already settled. Fails with `NoResult` / `MatchNotOver` until the commit has landed.
    */
   async finalize(payer: PlayerSigner, a: Assignment): Promise<string> {
-    const ixs = await this.finalizeIx(payer.publicKey, a);
-    if (!ixs) return "";
-    return this.sendBase("finalize", [ComputeBudgetProgram.setComputeUnitLimit({ units: 400_000 }), ...ixs], [payer]);
+    return sendLegacyFinalize(payer, () => this.finalizeIx(payer.publicKey, a), this.sendBase.bind(this));
   }
 
   /** The refund_untabled instruction with `caller` paying the receipt's rent (the relayer, or the Player's wallet). */

@@ -36,7 +36,7 @@ import {
 } from "../holdem/chain";
 import { decodeArmy, decodeBattle, type ArmyAccount, type Battle } from "./decode";
 import { gameAccounts } from "../../lib/chain/game-record";
-import { closingAccounts } from "../../lib/chain/core/closing";
+import { closingAccounts, sendLegacyFinalize, type FinalizeInstructions } from "../../lib/chain/core/closing";
 import { beginSettled, receiptMetas } from "../../lib/chain/table-clean";
 
 export { keypairSigner, tesoroAccountPda, type PlayerSigner };
@@ -505,7 +505,7 @@ export class VanguardChain {
    * `open_tournament` a public settle needs first, then `finalize` carrying the accounts tesoro_core settles or refunds with.
    * Null when the Match is already settled.
    */
-  async finalizeIx(caller: PublicKey, a: Assignment): Promise<TransactionInstruction[] | null> {
+  async finalizeIx(caller: PublicKey, a: Assignment): Promise<FinalizeInstructions | null> {
     const closing = await closingAccounts(this.base, a.tesoroMatch, caller);
     if (!closing || closing.match.stage !== "active") return null;
     const ix = await this.program.methods
@@ -535,9 +535,7 @@ export class VanguardChain {
    * when it is already settled. Fails with `NoResult` / `MatchNotOver` until the commit has landed.
    */
   async finalize(payer: PlayerSigner, a: Assignment): Promise<string> {
-    const ixs = await this.finalizeIx(payer.publicKey, a);
-    if (!ixs) return "";
-    return this.sendBase("finalize", [ComputeBudgetProgram.setComputeUnitLimit({ units: CU.finalize }), ...ixs], [payer]);
+    return sendLegacyFinalize(payer, () => this.finalizeIx(payer.publicKey, a), this.sendBase.bind(this), CU.finalize);
   }
 
   /** The refund_untabled instruction with `caller` paying the receipt's rent (the relayer, or the Player's wallet). */
