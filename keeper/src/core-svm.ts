@@ -91,6 +91,8 @@ export class CoreSvm {
   now = 1_800_000_000;
   /** Every TXP record the test wrote, by Tournament. */
   recordKeys = new Map<bigint, PublicKey[]>();
+  /** Every transaction that landed, oldest first, with the accounts it named and its logs. */
+  landed: { signature: string; keys: string[]; logs: string[]; at: number }[] = [];
   private constructor(
     private lib: Lib,
     private inner: Inner,
@@ -193,10 +195,23 @@ export class CoreSvm {
     const tx: VersionedTransaction = compileTx(payer.publicKey, this.inner.latestBlockhash(), ixs, units ? { units } : {});
     tx.sign([payer]);
     const r = this.inner.sendVersionedTransaction(tx.serialize());
-    if (r.err?.()) {
-      const logs = r.meta ? r.meta().logs() : (r.logs?.() ?? []);
-      throw new Error(`transaction failed: ${String(r.err())}\n${logs.join("\n")}`);
-    }
+    const logs = r.meta ? r.meta().logs() : (r.logs?.() ?? []);
+    if (r.err?.()) throw new Error(`transaction failed: ${String(r.err())}\n${logs.join("\n")}`);
+    this.landed.push({ signature: anchor.utils.bytes.bs58.encode(tx.signatures[0]), keys: tx.message.staticAccountKeys.map((k) => k.toBase58()), logs, at: this.now });
+  }
+
+  /** The chain as the Tournament history reads it: each account's transactions, newest first, and their logs. */
+  historyChain() {
+    return {
+      signatures: async (address: PublicKey, until: string | null) => {
+        const mine = this.landed.filter((t) => t.keys.includes(address.toBase58())).reverse().map((t) => t.signature);
+        return until ? mine.slice(0, mine.indexOf(until)) : mine;
+      },
+      transaction: async (signature: string) => {
+        const i = this.landed.findIndex((t) => t.signature === signature);
+        return i < 0 ? null : { slot: i + 1, blockTime: this.landed[i].at, err: null, logs: this.landed[i].logs };
+      },
+    };
   }
 
   // ---- Players and TXP ----

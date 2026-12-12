@@ -6,6 +6,8 @@ import { ORAO_NETWORK_STATE, ORAO_UNANSWERED_LAMPORTS, oraoAnswer, oraoTreasury 
 import { CORE_ID, shardOf } from "../../app/src/lib/chain/core/pdas.ts";
 import { readCore, type CoreConfig } from "../../app/src/lib/chain/core/state.ts";
 import { tournamentsToOpen } from "../../app/src/lib/chain/core/tournament.ts";
+import type { Rpc } from "../../app/src/server/history/rpc.ts";
+import { indexTournament, keepSealedRecords, tournamentScan, type TournamentChain } from "../../app/src/server/tournament/history.ts";
 import {
   askMagicblockIx,
   askOraoIx,
@@ -181,6 +183,8 @@ export interface TournamentView {
   shards: () => Promise<(TxpShardState | null)[]>;
   oraoRequest: () => Promise<Pick<AccountInfo<Uint8Array>, "owner" | "data"> | null>;
   triedAsk: (window: bigint) => boolean;
+  /** Whether the history keeps a copy of the sealed records ("check the draw" needs them once they are closed). */
+  recordsKept: () => Promise<boolean>;
 }
 
 const programId = CORE_ID.toBytes();
@@ -228,7 +232,9 @@ export async function planTournament(v: TournamentView): Promise<Step> {
       const shards = (await v.shards()).filter((s): s is TxpShardState => s !== null);
       if (!shards.length) return { do: "done" };
       const records = await v.records();
-      return records.length ? { do: "close_records", records } : { do: "close_shards", shards };
+      if (!records.length) return { do: "close_shards", shards };
+      if (!(await v.recordsKept())) return { do: "wait", why: "its records close once the history keeps a copy of them" };
+      return { do: "close_records", records };
     }
   }
 }
@@ -251,11 +257,24 @@ export interface TournamentDeps {
   alert(key: string, title: string, detail: string): Promise<void>;
   /** Whether `lamports` more would go over the keeper's hourly cap. */
   overBudget(lamports: bigint): boolean;
+  /** The Tournament history (migration 0031); absent without a database, and then no record is ever closed. */
+  history?: TournamentHistory;
+}
+
+/** The keeper's side of the Tournament history (app/src/server/tournament/history.ts). */
+export interface TournamentHistory {
+  /** How many sealed records are kept (null: none yet). */
+  kept(n: bigint): Promise<number | null>;
+  keep(n: bigint, records: TxpRecordState[]): Promise<number>;
+  /** Stores the events of the Tournament's transactions not read yet; `finished` marks it done. */
+  index(n: bigint, finished: boolean): Promise<number>;
+  /** Whether the Tournament is indexed to its end. */
+  done(n: bigint): Promise<boolean>;
 }
 
 type Reader = Pick<Connection, "getMultipleAccountsInfo" | "getProgramAccounts">;
 
-export const realTournamentDeps = (ctx: Ctx, extra: Pick<TournamentDeps, "memo" | "limits" | "alert">): TournamentDeps => {
+export const realTournamentDeps = (ctx: Ctx, extra: Pick<TournamentDeps, "memo" | "limits" | "alert" | "history">): TournamentDeps => {
   const conn = ctx.conn as unknown as Reader;
   return {
     read: () => readCore(conn),
@@ -269,6 +288,32 @@ export const realTournamentDeps = (ctx: Ctx, extra: Pick<TournamentDeps, "memo" 
     ...extra,
   };
 };
+
+/** The history over the keeper's connection and the history database. */
+export function realTournamentHistory(conn: Pick<Connection, "getSignaturesForAddress" | "getTransaction">, rpc: Rpc, warn: (m: string) => void): TournamentHistory {
+  const chain: TournamentChain = {
+    async signatures(address, until) {
+      const out: string[] = [];
+      let before: string | undefined;
+      for (;;) {
+        const page = await conn.getSignaturesForAddress(address, { before, until: until ?? undefined, limit: 1000 }, "finalized");
+        out.push(...page.map((s) => s.signature));
+        if (page.length < 1000) return out;
+        before = page[page.length - 1].signature;
+      }
+    },
+    async transaction(signature) {
+      const tx = await conn.getTransaction(signature, { maxSupportedTransactionVersion: 0, commitment: "finalized" });
+      return tx && { slot: tx.slot, blockTime: tx.blockTime ?? null, err: tx.meta?.err ?? null, logs: tx.meta?.logMessages ?? [] };
+    },
+  };
+  return {
+    kept: async (n) => (await tournamentScan(rpc, n)).records,
+    keep: (n, records) => keepSealedRecords(rpc, n, records),
+    index: (n, finished) => indexTournament(chain, rpc, n, { finished, warn }),
+    done: async (n) => (await tournamentScan(rpc, n)).done,
+  };
+}
 
 /** Every TXP record of Tournament `n`, listed by discriminator and `n` (the keeper's connection pages it: runtime.ts `newConnection`). */
 export async function scanRecords(conn: Pick<Connection, "getProgramAccounts">, n: bigint): Promise<TxpRecordState[]> {
@@ -353,10 +398,40 @@ export async function tournamentRun(ctx: RunCtx, d: TournamentDeps): Promise<num
   const states = await d.tournaments(all);
   for (const t of states) {
     if (!t) continue;
+    const history = ctx.settings.dryRun ? undefined : d.history;
+    if (history && (await history.done(t.n))) continue;
+    if (history) await keepRecords(d, history, t);
     sent += await advance(ctx, d, core.config, t);
+    if (history) await indexHistory(d, history, t.n);
   }
   return sent;
 }
+
+/** A drawn Tournament's sealed records go to the history once: they never change after the draw. */
+async function keepRecords(d: TournamentDeps, history: TournamentHistory, t: TournamentState) {
+  if (!stageAtLeast(t.stage, "drawn")) return;
+  try {
+    if ((await history.kept(t.n)) !== null) return;
+    const records = await d.records(t.n);
+    log("tournament", `n=${t.n}`, `history keeps ${await history.keep(t.n, records)} sealed record(s)`);
+  } catch (e) {
+    log("tournament", `n=${t.n}`, `FAIL keeping the sealed records: ${firstLine(e)}`);
+  }
+}
+
+/** Reads the Tournament's new transactions into the history; finished once closed with every shard closed. */
+async function indexHistory(d: TournamentDeps, history: TournamentHistory, n: bigint) {
+  try {
+    const [t] = await d.tournaments([n]);
+    const finished = t?.stage === "closed" && (await d.shards(n)).every((s) => s === null);
+    const added = await history.index(n, finished);
+    if (added || finished) log("tournament", `n=${n}`, `history: ${added} new event(s)${finished ? ", finished" : ""}`);
+  } catch (e) {
+    log("tournament", `n=${n}`, `FAIL history: ${firstLine(e)}`);
+  }
+}
+
+const firstLine = (e: unknown) => String((e as Error)?.message ?? e).split("\n")[0].slice(0, 300);
 
 /** Opens every Tournament that is due (at most `MAX_OPENS_PER_TX` per transaction). */
 export async function openDue(ctx: RunCtx, d: Pick<TournamentDeps, "send">, core: Awaited<ReturnType<typeof readCore>>): Promise<number> {
@@ -387,6 +462,7 @@ async function advance(ctx: RunCtx, d: TournamentDeps, config: CoreConfig, first
       shards: () => d.shards(n),
       oraoRequest: async () => (await d.infos([cur.req.oraoRequest]))[0],
       triedAsk: (w) => d.memo.tried(n, w),
+      recordsKept: async () => !!d.history && (await d.history.kept(n)) !== null,
     });
     if (step.do === "done") return sent;
     if (step.do === "wait") {

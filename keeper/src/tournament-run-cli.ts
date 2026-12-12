@@ -6,9 +6,9 @@ import { KEEPER_CLI_FLAGS, exitOnUnknownFlag } from "./cli-args.ts";
 import { meter } from "./credits.ts";
 import { loadPayer, settings } from "./env.ts";
 import { heartbeatFrom, HEARTBEAT_ENV } from "./heartbeat.ts";
-import { stateDir } from "./history.ts";
+import { historyRpc, stateDir } from "./history.ts";
 import { buildRuntime, clusterNow, newConnection, solanaFetch } from "./runtime.ts";
-import { drawLimits, fileAskMemo, realTournamentDeps, tournamentRun } from "./tournament-run.ts";
+import { drawLimits, fileAskMemo, realTournamentDeps, realTournamentHistory, tournamentRun } from "./tournament-run.ts";
 
 /**
  * The Tournament run, started by a systemd timer every 5 minutes: opens the next Tournament when the latest has ended, then
@@ -32,7 +32,10 @@ async function main() {
       log("tournament", "-", `ALERT ${title}: ${detail}`);
       if (base && secret && !s.dryRun) await postAlert(base, secret, { kind: "alert", key, title, detail, source: "tournament-run" });
     };
-    const deps = realTournamentDeps(ctx, { memo: fileAskMemo(join(stateDir(), "tournament-asks.json")), limits: drawLimits(), alert });
+    const db = historyRpc();
+    if (!db) log("tournament", "-", "no SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY: no Tournament history, and no TXP record is closed");
+    const history = db ? realTournamentHistory(conn, db, (m) => log("tournament", "-", m)) : undefined;
+    const deps = realTournamentDeps(ctx, { memo: fileAskMemo(join(stateDir(), "tournament-asks.json")), limits: drawLimits(), alert, history });
     const sent = await meter.inJob("tournament-run", () => tournamentRun(ctx, deps));
     log("tournament", "-", `${s.dryRun ? "DRY-RUN " : ""}${sent} transaction(s) sent`);
     for (const line of meter.report()) log("credits", "-", line.replace(/^credits /, ""));

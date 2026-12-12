@@ -5,21 +5,28 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 import { Keypair, type PublicKey } from "@solana/web3.js";
 import { excludeIx, drawCallbackIx } from "../../app/src/lib/chain/core/tournament-ix.ts";
-import { oraoFulfilledData } from "../../app/src/lib/chain/core/orao.ts";
 import { readCore } from "../../app/src/lib/chain/core/state.ts";
 import { CORE_ID, poolPda, rolloverPda, shardPda } from "../../app/src/lib/chain/core/pdas.ts";
-import { ORAO_PROGRAM_ID } from "../../app/src/lib/chain/core/orao.ts";
+import { ORAO_PROGRAM_ID, oraoFulfilledData } from "../../app/src/lib/chain/core/orao.ts";
 import { bigFlag, decodeTxpRecord, readShards, readTournaments, smallIsDone, type TournamentState } from "../../app/src/lib/chain/core/tournament-state.ts";
 import { oraoRandomness, recomputeDraw } from "../../app/src/lib/tournament/draw-check.ts";
+import { indexTournament, keepSealedRecords, keptRecords, tournamentEvents, tournamentScan } from "../../app/src/server/tournament/history.ts";
+import type { Rpc } from "../../app/src/server/history/rpc.ts";
 import { Budget } from "./act.ts";
 import { CoreSvm, SHORT, USDO, coreBuilt, realOrao, type Player } from "./core-svm.ts";
-import { fileAskMemo, memoryAskMemo, tournamentRun, type AskMemo, type DrawLimits, type TournamentDeps } from "./tournament-run.ts";
+import { fileAskMemo, memoryAskMemo, tournamentRun, type AskMemo, type DrawLimits, type TournamentDeps, type TournamentHistory } from "./tournament-run.ts";
 
 /**
  * The Tournament run against the real tesoro_core in LiteSVM (spec Testing Decisions, "Keeper `node --test`"): every step
  * planned from the chain, every step safe after a restart. A "crash" lands a transaction and then throws, as a keeper killed
  * before it saw the confirmation; the next run must plan from what landed.
  */
+
+/** The app's throwaway Postgres (pglite + the history migrations). Loaded by a computed path: it belongs to the app's build, not the keeper's. */
+const testDb = async (): Promise<{ rpc: Rpc }> => {
+  const path = "../../app/src/server/history/test-db.ts";
+  return (await import(path)).testDb();
+};
 
 const SOL = 1_000_000_000n;
 // LiteSVM's rent rate is above mainnet's: ORAO's 749-byte request holds 4,455,160 lamports here (2,258,275 on mainnet), so
@@ -32,7 +39,15 @@ interface Harness {
   keeper: Keypair;
 }
 
-function harness(w: CoreSvm): Harness {
+/** The keeper's history over LiteSVM's transactions and a throwaway Postgres. */
+const svmHistory = (w: CoreSvm, rpc: Rpc): TournamentHistory => ({
+  kept: async (n) => (await tournamentScan(rpc, n)).records,
+  keep: (n, records) => keepSealedRecords(rpc, n, records),
+  index: (n, finished) => indexTournament(w.historyChain(), rpc, n, { finished }),
+  done: async (n) => (await tournamentScan(rpc, n)).done,
+});
+
+function harness(w: CoreSvm, rpc?: Rpc): Harness {
   const keeper = Keypair.generate();
   w.airdrop(keeper.publicKey, 100n * SOL);
   const alerts: string[] = [];
@@ -58,6 +73,7 @@ function harness(w: CoreSvm): Harness {
         limits: o.limits ?? LIMITS,
         alert: async (_key, title) => void alerts.push(title),
         overBudget: () => false,
+        history: rpc && svmHistory(w, rpc),
       };
       const ctx = { settings: { dryRun: false, hourlyCapLamports: 1e15 }, budget: new Budget(1e15), conn: { getBalance: async () => Number(w.lamports(keeper.publicKey)) }, payer: keeper, now: w.now } as never;
       const sent = await tournamentRun(ctx, deps);
@@ -72,7 +88,8 @@ const programId = CORE_ID.toBytes();
 describe("the Tournament run in LiteSVM", { skip: coreBuilt() ? false : "needs target/deploy/tesoro_core.so (or TESORO_CORE_SO)" }, () => {
   it("takes a Tournament from open to closed, the same after a restart in sealing and in the payouts", async () => {
     const w = CoreSvm.create();
-    const k = harness(w);
+    const { rpc } = await testDb();
+    const k = harness(w, rpc);
     const relayer = Keypair.generate().publicKey;
 
     // Open: the run opens Tournament 1 (it starts now).
@@ -178,6 +195,44 @@ describe("the Tournament run in LiteSVM", { skip: coreBuilt() ? false : "needs t
 
     // Nothing is left to do for Tournament 1.
     assert.equal((await k.run()).sent, 0);
+
+    // The history: every event of Tournament 1, each prize once by transaction and instruction position, and the sealed
+    // records kept before they were closed, so "check the draw" still recomputes the same winners from them.
+    assert.equal((await tournamentScan(rpc, 1n)).done, true);
+    const events = await tournamentEvents(rpc, 1n);
+    const count = (name: string) => events.filter((e) => e.name === name).length;
+    assert.deepEqual(
+      ["TournamentOpened", "TournamentSealed", "RecordExcluded", "DrawRequested", "DrawAsked", "TournamentDrawn", "BigPrizeResolved", "SmallPrizePaid", "TournamentRolledOver"].map(count),
+      // roll_over, then close_tournament for anything that reached the Pool after it.
+      [1, 1, 1, 1, 1, 1, 11, 850, 2],
+    );
+    assert.equal(new Set(events.map((e) => `${e.signature}:${e.ix}:${e.seq}`)).size, events.length);
+    const paidEvents = events.filter((e) => e.name === "SmallPrizePaid");
+    assert.deepEqual(new Set(paidEvents.map((e) => Number(e.payload.prize))).size, 850);
+    for (const e of paidEvents.filter((e) => !e.payload.to_rollover)) assert.ok(owed.has(String(e.payload.account)));
+    const kept = await keptRecords(rpc, 1n);
+    assert.equal(kept.length, 34);
+    const again = await recomputeDraw({ programId, n: 1n, randomness: closed.randomness, totalTxp: closed.totalTxp, plan: closed.plan }, kept.map((r) => ({ address: r.record, account: r.account, txp: r.txp, sealedStart: r.sealedStart, excluded: r.excluded })));
+    assert.deepEqual(again, expected);
+  });
+
+  it("closes no TXP record without a history to keep them", async () => {
+    const w = CoreSvm.create();
+    const k = harness(w);
+    await k.run();
+    const t1 = await tournament(w, 1n);
+    const ana = w.player();
+    await w.credit(1n, [{ account: ana.account, txp: 1_000n }], 10n * USDO, w.admin.publicKey);
+    w.setTime(t1.end + SHORT.sealGraceSecs);
+    await k.run();
+    w.setTime((await tournament(w, 1n)).sealedAt + SHORT.reviewSecs);
+    await k.run();
+    w.send([drawCallbackIx(1n, 0n, new Uint8Array(32).fill(1))], w.admin);
+    await k.run();
+    w.setTime((await tournament(w, 1n)).drawnAt + SHORT.claimSecs);
+    await k.run();
+    assert.equal((await tournament(w, 1n)).stage, "closed");
+    assert.equal(w.records(1n).length, 1, "the record waits");
   });
 
   it("rolls a Tournament with no TXP straight over and closes it", async () => {

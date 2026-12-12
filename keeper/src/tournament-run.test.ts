@@ -98,7 +98,7 @@ const tState = (o: Partial<TournamentState>): TournamentState =>
     req: req(), randomness: new Uint8Array(32).fill(2), drawnAt: 0, bigResolved: 0, bigWinners: Array(11).fill(null), bigToRollover: 0, bigPaid: 0, smallDone: new Uint8Array(512), ...o,
   }) as TournamentState;
 const record = (o: Partial<TxpRecordState>): TxpRecordState => ({ address: k(), n: 3n, account: k(), txp: 100n, sealedStart: 0n, sealed: false, excluded: false, payer: k(), ...o });
-const view = (t: TournamentState, o: Partial<TournamentView> = {}): TournamentView => ({ t, previous: "drawing", now: 0, records: async () => [], shards: async () => [], oraoRequest: async () => null, triedAsk: () => false, ...o });
+const view = (t: TournamentState, o: Partial<TournamentView> = {}): TournamentView => ({ t, previous: "drawing", now: 0, records: async () => [], shards: async () => [], oraoRequest: async () => null, triedAsk: () => false, recordsKept: async () => true, ...o });
 
 describe("planning a Tournament", () => {
   it("seals unsealed records from the end of the seal grace, then finishes sealing", async () => {
@@ -141,6 +141,8 @@ describe("planning a Tournament", () => {
     const shard = { address: k(), n: 3n, index: 0, records: 1n, totalTxp: 1n, sealed: 1n, payer: k() };
     const closed = tState({ stage: "closed" });
     assert.equal((await planTournament(view(closed, { shards: async () => [shard], records: async () => [record({})] }))).do, "close_records");
+    const notKept = await planTournament(view(closed, { shards: async () => [shard], records: async () => [record({})], recordsKept: async () => false }));
+    assert.equal(notKept.do, "wait", "no record closes before the history keeps a copy");
     assert.equal((await planTournament(view(closed, { shards: async () => [shard] }))).do, "close_shards");
     assert.equal((await planTournament(view(closed, { shards: async () => Array(16).fill(null) }))).do, "done");
   });
