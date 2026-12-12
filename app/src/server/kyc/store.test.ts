@@ -15,11 +15,20 @@ describe.each(stores)("the ID check store: %s", (_, make) => {
     expect(await s.result("sess-1", "rejected", null)).toBe("wallet-a");
     expect(await s.identity("wallet-a")).toBeNull();
     expect(await s.result("sess-1", "verified", "person-1")).toBe("wallet-a");
-    expect(await s.identity("wallet-a")).toEqual({ person: "person-1" });
+    expect(await s.identity("wallet-a")).toEqual({ person: "person-1", provider: "test" });
     await s.putSession("sess-2", "wallet-a", "test");
     await s.result("sess-2", "verified", "person-2");
-    expect(await s.identity("wallet-a")).toEqual({ person: "person-1" });
+    expect(await s.identity("wallet-a")).toEqual({ person: "person-1", provider: "test" });
     expect(await s.session("sess-2")).toEqual({ wallet: "wallet-a", status: "verified", verified: true });
+  });
+
+  it("issues a person's nullifier for a Tournament once, and keeps it", async () => {
+    const s = await make();
+    const [a, b] = ["a".repeat(64), "b".repeat(64)];
+    expect(await s.nullifier("test", "person-1", 4n, a)).toBe(a);
+    expect(await s.nullifier("test", "person-1", 4n, b)).toBe(a);
+    expect(await s.nullifier("test", "person-1", 5n, b)).toBe(b);
+    expect(await s.nullifier("other", "person-1", 4n, b)).toBe(b);
   });
 
   it("knows no session it did not start, and refuses a verified result without a person", async () => {

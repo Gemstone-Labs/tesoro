@@ -14,14 +14,27 @@ export const MAX_EXPIRY_SECS = 15 * 60;
 const coder = new BorshInstructionCoder(coreIdl as Idl);
 
 export interface CosignDeps {
-  /** The ID-check key (Config `kyc_authority`). It holds no SOL. */
+  /** The ID-check key (Config `kyc_authority`). It should hold no SOL; it signs read-only, so it can never be debited. */
   kyc: Keypair;
-  /** The secret the nullifiers are keyed with. */
+  /** The ID check running now: only identities it verified can claim (never a test identity on another provider). */
+  provider: { name: string } | null;
+  /** The secret new nullifiers are keyed with. */
   nullifierSecret: Uint8Array;
   store: KycStore;
-  /** The KYC key's balance in lamports: the endpoint signs nothing while it holds any. */
+  /** The KYC key's balance in lamports: a warning when it holds any. */
   kycBalance(): Promise<number>;
   now(): number;
+}
+
+type NullifierDeps = Pick<CosignDeps, "provider" | "nullifierSecret" | "store">;
+
+/** The nullifier (hex) of the person verified for `wallet` in Tournament `n`, as first issued. */
+async function personNullifier(deps: NullifierDeps, wallet: string, n: bigint): Promise<string> {
+  if (!deps.provider) throw new DemoHttpError(503, "kyc-off", "The ID check is not available yet.");
+  const identity = await deps.store.identity(wallet);
+  if (!identity || identity.provider !== deps.provider.name) throw new DemoHttpError(403, "not-verified", "Pass the ID check first.");
+  const fresh = Buffer.from(nullifierOf(deps.nullifierSecret, identity.person, n)).toString("hex");
+  return deps.store.nullifier(identity.provider, identity.person, n, fresh);
 }
 
 const refuse = (code: string, message: string): never => {
@@ -46,7 +59,7 @@ export interface CheckedClaim {
  * each; at most one idempotent creation of the winner's USDO account; and exactly one `claim_big`, byte for byte the
  * one rebuilt for the wallet's verified person with this server's nullifier, expiring within `MAX_EXPIRY_SECS`.
  */
-export async function checkClaimTransaction(deps: Pick<CosignDeps, "kyc" | "nullifierSecret" | "store" | "now">, tx: VersionedTransaction): Promise<CheckedClaim> {
+export async function checkClaimTransaction(deps: NullifierDeps & Pick<CosignDeps, "kyc" | "now">, tx: VersionedTransaction): Promise<CheckedClaim> {
   const msg = tx.message;
   if (msg.addressTableLookups.length) refuse("lookup-tables", "The claim cannot use address lookup tables.");
   const keys = msg.staticAccountKeys;
@@ -93,10 +106,8 @@ export async function checkClaimTransaction(deps: Pick<CosignDeps, "kyc" | "null
   const now = deps.now();
   if (expiry <= now || expiry > now + MAX_EXPIRY_SECS) refuse("expiry", `The claim must expire within ${MAX_EXPIRY_SECS / 60} minutes.`);
 
-  const identity = await deps.store.identity(wallet.toBase58());
-  if (!identity) return refuse("not-verified", "This wallet has not passed the ID check.");
-  const nullifier = nullifierOf(deps.nullifierSecret, identity.person, n);
-  if (!Buffer.from(args.nullifier).equals(Buffer.from(nullifier))) refuse("nullifier", "The claim does not carry this person's nullifier.");
+  const nullifier = Buffer.from(await personNullifier(deps, wallet.toBase58(), n), "hex");
+  if (!Buffer.from(args.nullifier).equals(nullifier)) refuse("nullifier", "The claim does not carry this person's nullifier.");
 
   const [expectedAta, expectedClaim] = claimBigIxs({ n, prize: args.prize, wallet, kyc: deps.kyc.publicKey, payer, nullifier, expiry, usdoMint: usdoMintPda() });
   if (!sameKeys(claim, expectedClaim)) refuse("claim-accounts", "The claim names accounts other than the winner's own.");
@@ -113,14 +124,13 @@ export async function cosignClaim(deps: CosignDeps, txBase64: string): Promise<{
     return refuse("malformed", "That is not a transaction.");
   }
   const claim = await checkClaimTransaction(deps, tx);
-  if ((await deps.kycBalance()) > 0) throw new DemoHttpError(503, "kyc-key-funded", "Claims are paused: the ID-check key must hold no SOL.");
+  // Anyone can send it lamports, so a balance never blocks claims: it signs read-only and pays nothing (checked above).
+  if ((await deps.kycBalance().catch(() => 0)) > 0) console.warn(`kyc: the ID-check key ${deps.kyc.publicKey.toBase58()} holds SOL; it should hold none`);
   tx.sign([deps.kyc]);
   return { tx: Buffer.from(tx.serialize()).toString("base64"), claim };
 }
 
 /** What a winner's client needs to build the claim: this person's nullifier for Tournament `n` and an expiry. */
-export async function prepareClaim(deps: Pick<CosignDeps, "kyc" | "nullifierSecret" | "store" | "now">, wallet: string, n: bigint): Promise<{ nullifier: string; expiry: number; kyc: string }> {
-  const identity = await deps.store.identity(wallet);
-  if (!identity) throw new DemoHttpError(403, "not-verified", "Pass the ID check first.");
-  return { nullifier: Buffer.from(nullifierOf(deps.nullifierSecret, identity.person, n)).toString("hex"), expiry: deps.now() + MAX_EXPIRY_SECS - 60, kyc: deps.kyc.publicKey.toBase58() };
+export async function prepareClaim(deps: NullifierDeps & Pick<CosignDeps, "kyc" | "now">, wallet: string, n: bigint): Promise<{ nullifier: string; expiry: number; kyc: string }> {
+  return { nullifier: await personNullifier(deps, wallet, n), expiry: deps.now() + MAX_EXPIRY_SECS - 60, kyc: deps.kyc.publicKey.toBase58() };
 }

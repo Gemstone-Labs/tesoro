@@ -41,7 +41,8 @@ let key: Keypair | null = null;
 function kycKey(): Keypair {
   try {
     return (key ??= solanaKeypair("TESORO_KYC_SECRET_KEY", "TESORO_KYC_KEYPAIR", ".config/tesoro/kyc.json"));
-  } catch {
+  } catch (e) {
+    console.error("kyc: the ID-check key did not load:", e instanceof Error ? e.message.split("\n")[0] : "unknown error");
     throw new DemoHttpError(503, "kyc-off", "The ID check is not available yet.");
   }
 }

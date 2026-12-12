@@ -2,7 +2,9 @@
 -- provider's person reference per wallet, never ID data, and nothing of it goes on chain: a claim carries an
 -- HMAC of the person and the Tournament (the nullifier), which links no two Tournaments.
 -- A wallet keeps the first person verified for it; a later check of the same wallet changes nothing.
--- Undo: drop the functions, then both tables.
+-- The nullifier first issued to a person for a Tournament is kept and issued again, so changing the secret (or two
+-- servers with different ones) can never give one person two nullifiers for one Tournament.
+-- Undo: drop the functions, then the three tables.
 
 create table if not exists public.kyc_sessions (
   session text primary key,
@@ -21,10 +23,21 @@ create table if not exists public.kyc_identities (
   verified_at timestamptz not null default now()
 );
 
+create table if not exists public.kyc_nullifiers (
+  provider text not null,
+  person text not null,
+  n bigint not null,
+  nullifier text not null check (nullifier ~ '^[0-9a-f]{64}$'),
+  issued_at timestamptz not null default now(),
+  primary key (provider, person, n)
+);
+
 alter table public.kyc_sessions enable row level security;
 alter table public.kyc_identities enable row level security;
+alter table public.kyc_nullifiers enable row level security;
 revoke all on public.kyc_sessions from anon, authenticated;
 revoke all on public.kyc_identities from anon, authenticated;
+revoke all on public.kyc_nullifiers from anon, authenticated;
 
 create or replace function public.kyc_session_put(p_session text, p_wallet text, p_provider text) returns boolean
 language sql as $$
@@ -67,7 +80,15 @@ language sql stable as $$
   select jsonb_build_object('person', person, 'provider', provider, 'verified_at', verified_at) from public.kyc_identities where wallet = p_wallet;
 $$;
 
+-- The nullifier of a person for Tournament n: the one issued first, else `p_nullifier`, which is then kept.
+create or replace function public.kyc_nullifier(p_provider text, p_person text, p_n bigint, p_nullifier text) returns text
+language sql as $$
+  insert into public.kyc_nullifiers (provider, person, n, nullifier) values (p_provider, p_person, p_n, p_nullifier) on conflict do nothing;
+  select nullifier from public.kyc_nullifiers where provider = p_provider and person = p_person and n = p_n;
+$$;
+
 revoke all on function public.kyc_session_put(text, text, text) from public, anon, authenticated;
 revoke all on function public.kyc_session_result(text, text, text) from public, anon, authenticated;
 revoke all on function public.kyc_session_of(text) from public, anon, authenticated;
 revoke all on function public.kyc_identity_of(text) from public, anon, authenticated;
+revoke all on function public.kyc_nullifier(text, text, bigint, text) from public, anon, authenticated;

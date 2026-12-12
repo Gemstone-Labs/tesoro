@@ -1,6 +1,6 @@
 import { AddressLookupTableAccount, ComputeBudgetProgram, Keypair, PublicKey, SystemProgram, TransactionMessage, VersionedTransaction, type TransactionInstruction } from "@solana/web3.js";
 import nacl from "tweetnacl";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { usdoMintPda } from "../../lib/chain/core/pdas";
 import { createAtaIdempotentIx } from "../../lib/chain/core/token";
 import { claimBigIxs, resolveBigIx } from "../../lib/chain/core/tournament-ix";
@@ -18,7 +18,7 @@ async function setUp() {
   const sponsor = Keypair.generate();
   await store.putSession("s-ana", ana.publicKey.toBase58(), "test");
   await store.result("s-ana", "verified", "person-ana");
-  const deps: CosignDeps = { kyc: Keypair.generate(), nullifierSecret: SECRET, store, kycBalance: async () => 0, now: () => NOW };
+  const deps: CosignDeps = { kyc: Keypair.generate(), provider: { name: "test" }, nullifierSecret: SECRET, store, kycBalance: async () => 0, now: () => NOW };
   return { deps, store, ana, sponsor };
 }
 
@@ -105,10 +105,21 @@ describe("the KYC co-sign endpoint", () => {
     expect(await refusal(c, tx(c.ana.publicKey, [SystemProgram.transfer({ fromPubkey: c.ana.publicKey, toPubkey: c.sponsor.publicKey, lamports: 1 })]))).toBe("not-for-kyc");
   });
 
-  it("signs nothing while the KYC key holds SOL", async () => {
+  it("still signs when someone sends the KYC key SOL: it signs read-only and pays nothing", async () => {
     const c = await setUp();
     c.deps.kycBalance = async () => 1;
-    expect(await refusal(c, tx(c.ana.publicKey, claim(c)))).toBe("kyc-key-funded");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { tx: signed } = await cosignClaim(c.deps, tx(c.ana.publicKey, claim(c)));
+    expect(VersionedTransaction.deserialize(Buffer.from(signed, "base64")).signatures.some((s) => s.some((b) => b !== 0))).toBe(true);
+    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/holds SOL/));
+    warn.mockRestore();
+  });
+
+  it("signs only for identities the running ID check verified: never a test identity once another provider runs", async () => {
+    const c = await setUp();
+    expect(await refusal({ ...c, deps: { ...c.deps, provider: { name: "real-provider" } } }, tx(c.ana.publicKey, claim(c)))).toBe("not-verified");
+    await expect(prepareClaim({ ...c.deps, provider: { name: "real-provider" } }, c.ana.publicKey.toBase58(), 4n)).rejects.toMatchObject({ code: "not-verified" });
+    await expect(prepareClaim({ ...c.deps, provider: null }, c.ana.publicKey.toBase58(), 4n)).rejects.toMatchObject({ code: "kyc-off" });
   });
 });
 
@@ -124,10 +135,20 @@ describe("the identity nullifier", () => {
     expect(Buffer.from(nullifierOf(new Uint8Array(32).fill(8), "person-ana", 4n)).toString("hex")).not.toBe(a.nullifier);
   });
 
+  it("stays the one first issued when the secret changes: the person gets no second nullifier for the Tournament", async () => {
+    const c = await setUp();
+    const first = await prepareClaim(c.deps, c.ana.publicKey.toBase58(), 4n);
+    const rotated = { ...c.deps, nullifierSecret: new Uint8Array(32).fill(8) };
+    expect((await prepareClaim(rotated, c.ana.publicKey.toBase58(), 4n)).nullifier).toBe(first.nullifier);
+    const { claim: checked } = await cosignClaim(rotated, tx(c.ana.publicKey, claim(c)));
+    expect(checked.n).toBe(4n);
+    expect((await prepareClaim(rotated, c.ana.publicKey.toBase58(), 9n)).nullifier).toBe(Buffer.from(nullifierOf(rotated.nullifierSecret, "person-ana", 9n)).toString("hex"));
+  });
+
   it("keeps the first person verified for a wallet", async () => {
     const c = await setUp();
     await c.store.putSession("s-again", c.ana.publicKey.toBase58(), "test");
     await c.store.result("s-again", "verified", "person-mallory");
-    expect(await c.store.identity(c.ana.publicKey.toBase58())).toEqual({ person: "person-ana" });
+    expect(await c.store.identity(c.ana.publicKey.toBase58())).toEqual({ person: "person-ana", provider: "test" });
   });
 });
