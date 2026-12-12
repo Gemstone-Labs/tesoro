@@ -40,7 +40,7 @@ import {
   type TxpRecordState,
   type TxpShardState,
 } from "../../app/src/lib/chain/core/tournament-state.ts";
-import { lineIsWhole, recordsDigest, recomputeDraw, type DrawnPrize } from "../../app/src/lib/tournament/draw-check.ts";
+import { verifyRecords, recomputeDraw, type DrawnPrize } from "../../app/src/lib/tournament/draw-check.ts";
 import { drawWindow, type DrawWindow } from "../../app/src/lib/tournament/rules.ts";
 import { act, log, type Ctx } from "./act.ts";
 import type { KeeperConnection } from "./runtime.ts";
@@ -416,11 +416,12 @@ async function keepRecords(d: TournamentDeps, history: TournamentHistory, t: Tou
     const records = await d.records(t.n);
     // Only a copy that makes the whole line counts as kept: the records close once it does, and "check the draw" reads it.
     const line = records.map((r) => ({ address: r.address.toBase58(), account: r.account.toBase58(), txp: r.txp, sealedStart: r.sealedStart, excluded: r.excluded }));
-    if (!lineIsWhole(line, t.totalTxp)) {
+    const { whole, verified } = await verifyRecords(line, t);
+    if (!whole) {
       log("tournament", `n=${t.n}`, `FAIL keeping the sealed records: the ${records.length} read do not lay out 0..${t.totalTxp} TXP; trying again next run`);
       return;
     }
-    if (!Buffer.from(await recordsDigest(line)).equals(t.recordsDigest)) {
+    if (!verified) {
       log("tournament", `n=${t.n}`, "FAIL keeping the sealed records: the fingerprint differs from the Tournament’s; trying again next run");
       return;
     }

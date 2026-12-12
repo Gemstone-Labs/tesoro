@@ -2,7 +2,7 @@ import { PublicKey, type AccountInfo } from "@solana/web3.js";
 import { ORAO_PROGRAM_ID, oraoAnswer } from "../chain/core/orao";
 import { CORE_ID, tournamentPda, txpRecordPda } from "../chain/core/pdas";
 import { bigFlag, stageAtLeast, decodeTournamentState, decodeTxpRecord, type TournamentState } from "../chain/core/tournament-state";
-import { lineIsWhole, recordsDigest, oraoRandomness, recomputeDraw, type DrawnPrize, type SealedRecord } from "./draw-check";
+import { verifyRecords, oraoRandomness, recomputeDraw, type DrawnPrize, type SealedRecord } from "./draw-check";
 import type { PastPrize } from "./view";
 
 export interface RecordSource {
@@ -43,19 +43,13 @@ export async function checkDraw(i: CheckInput): Promise<{ ok: boolean; lines: Ch
     lines.push({ label: "The random number came in on chain after everyone’s TXP was laid out", ok: true });
   }
 
-  const whole = lineIsWhole(i.records, t.totalTxp);
+  const { whole, verified } = await verifyRecords(i.records, t);
   lines.push({ label: `The records make one line from 0 to ${t.totalTxp.toLocaleString("en-US")} TXP`, ok: whole });
   const live = i.onChain;
-  let verified = false;
-  try {
-    verified = whole && same(await recordsDigest(i.records), t.recordsDigest);
-  } catch {
-    // A malformed Account in an untrusted copy cannot match the seal.
-  }
   lines.push({
-    label: live ? "The TXP ranges match the on-chain fingerprint" : "The saved copy matches the on-chain fingerprint of every Account’s TXP range",
+    label: live ? "The TXP ranges match the on-chain fingerprint" : "The saved copy matches the on-chain fingerprint made before the draw",
     ok: verified,
-    detail: live ? undefined : "Exclusions happen later. They come from the saved copy and aren’t covered by the fingerprint.",
+    detail: live ? undefined : "This checks each Account’s share of TXP. Later exclusions come from the saved copy and aren’t verified.",
   });
   if (live) {
     const matches = i.records.filter((r) => {
@@ -63,9 +57,11 @@ export async function checkDraw(i: CheckInput): Promise<{ ok: boolean; lines: Ch
       return c && c.account === r.account && c.txp === r.txp && c.sealedStart === r.sealedStart && c.excluded === r.excluded;
     }).length;
     lines.push({
-      label: `${fmt(matches)} of ${fmt(i.records.length)} records still on chain match, including exclusions`,
+      label: live.size < i.records.length
+        ? `Only ${fmt(live.size)} of ${fmt(i.records.length)} records still on chain could be read`
+        : `${fmt(matches)} of ${fmt(i.records.length)} records still on chain match, including exclusions`,
       ok: matches === i.records.length,
-      detail: live.size < i.records.length ? "Some records couldn’t be read. Try again later." : undefined,
+      detail: live.size < i.records.length ? "Try again later to check exclusions." : undefined,
     });
   }
 

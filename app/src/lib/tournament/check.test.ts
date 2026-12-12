@@ -62,6 +62,12 @@ describe("a past Tournament on the page", () => {
   });
 });
 
+async function savedCopy() {
+  const { t, records, drawn } = await drawnTournament();
+  const listed = pastTournament(t, drawn, { small: new Map(), big: new Map() }, 3_100).prizes;
+  return { drawn, input: { t, records, onChain: null, oraoAnswer: null, listed } };
+}
+
 describe("check the draw", () => {
   it("passes on the chain's own data, from MagicBlock or from ORAO", async () => {
     const mb = await drawnTournament();
@@ -77,9 +83,9 @@ describe("check the draw", () => {
   });
 
   it("checks a shuffled copy against the seal even if no prize lands on the changed record", async () => {
-    const { t, records, drawn } = await drawnTournament();
-    const listed = pastTournament(t, drawn, { small: new Map(), big: new Map() }, 3_100).prizes;
-    const check = (copy: SealedRecord[]) => checkDraw({ t, records: copy, onChain: null, oraoAnswer: null, listed });
+    const { input, drawn } = await savedCopy();
+    const { records } = input;
+    const check = (copy: SealedRecord[]) => checkDraw({ ...input, records: copy });
     const result = await check([...records].reverse());
     expect(result.ok).toBe(true);
     expect(result.lines).toContainEqual(expect.objectContaining({ label: expect.stringMatching(/on-chain fingerprint/), ok: true }));
@@ -93,9 +99,8 @@ describe("check the draw", () => {
   });
 
   it("refuses a malformed Account and an unfinished seal", async () => {
-    const { t, records, drawn } = await drawnTournament();
-    const listed = pastTournament(t, drawn, { small: new Map(), big: new Map() }, 3_100).prizes;
-    const input = { t, records, onChain: null, oraoAnswer: null, listed };
+    const { input } = await savedCopy();
+    const { t, records } = input;
     expect((await checkDraw({ ...input, t: { ...t, stage: "running" } })).ok).toBe(false);
     expect((await checkDraw({ ...input, records: [{ ...records[0], account: "bad" }, ...records.slice(1)] })).ok).toBe(false);
   });
