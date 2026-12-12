@@ -1,6 +1,7 @@
+import bs58 from "bs58";
 import { describe, expect, it } from "vitest";
 import vectors from "../../../../crates/tournament_rules/tests/vectors.json";
-import { covering, lineIsWhole, lineOf, oraoRandomness, plannedPrizes, pointOf, recomputeDraw, type SealedRecord } from "./draw-check";
+import { recordsDigest, covering, lineIsWhole, lineOf, oraoRandomness, plannedPrizes, pointOf, recomputeDraw, type SealedRecord } from "./draw-check";
 import { chances, formatChance, livePrizes } from "./odds";
 import { USDO, type PrizePlan, type PrizeRules } from "./rules";
 
@@ -11,6 +12,13 @@ const hex = (b: Uint8Array) => Buffer.from(b).toString("hex");
 const RULES: PrizeRules = { grandBps: 2_500, bigCount: 10, bigBps: 250, smallBps: 5_000, smallPrize: 100n * USDO, maxSmall: 4_096 };
 
 describe("the shared draw code against the Rust vectors", () => {
+  it("hashes the sealed records in start order, including starts above 2^53", async () => {
+    for (const v of vectors.recordsDigest) {
+      const rows = v.records.map((r) => ({ account: bs58.encode(bytes(r.account)), sealedStart: BigInt(r.start), txp: BigInt(r.txp) }));
+      expect(hex(await recordsDigest(rows.reverse()))).toBe(v.digest);
+    }
+  });
+
   // The chain draws every prize once (attempt 0); `rules.test.ts` checks the other attempts' preimages.
   const once = vectors.drawnPoints.filter((v) => v.attempt === 0);
   it("has attempt-0 vectors", () => expect(once.length).toBeGreaterThanOrEqual(10));

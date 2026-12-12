@@ -1,16 +1,14 @@
 import { PublicKey, type AccountInfo } from "@solana/web3.js";
 import { ORAO_PROGRAM_ID, oraoAnswer } from "../chain/core/orao";
-import { CORE_ID, tournamentPda } from "../chain/core/pdas";
-import { bigFlag, decodeTournamentState, decodeTxpRecord, type TournamentState } from "../chain/core/tournament-state";
-import { lineIsWhole, oraoRandomness, recomputeDraw, type DrawnPrize, type SealedRecord } from "./draw-check";
+import { CORE_ID, tournamentPda, txpRecordPda } from "../chain/core/pdas";
+import { bigFlag, stageAtLeast, decodeTournamentState, decodeTxpRecord, type TournamentState } from "../chain/core/tournament-state";
+import { lineIsWhole, recordsDigest, oraoRandomness, recomputeDraw, type DrawnPrize, type SealedRecord } from "./draw-check";
 import type { PastPrize } from "./view";
 
-/**
- * "Check the draw", in the browser: everything is recomputed here with the same code the keeper uses, from the Tournament
- * account read from the chain. The records come from Tesoro's copy (the chain closes them after the claim window), so they
- * are checked against the chain: each record still on chain must match, and laid end to end they must make the Tournament's
- * total TXP exactly.
- */
+export interface RecordSource {
+  from: "copy" | "chain";
+  records: SealedRecord[];
+}
 
 export interface CheckLine {
   label: string;
@@ -21,8 +19,8 @@ export interface CheckLine {
 export interface CheckInput {
   t: TournamentState;
   records: SealedRecord[];
-  /** Records read back from the chain by address (null: closed since). */
-  onChain: Map<string, { account: string; txp: bigint; sealedStart: bigint; excluded: boolean } | null>;
+  /** Null for the saved copy. Missing live addresses could not be read or closed since. */
+  onChain: Map<string, Pick<SealedRecord, "account" | "txp" | "sealedStart" | "excluded">> | null;
   /** ORAO's answer when the draw came from ORAO (null when its account could not be read). */
   oraoAnswer: Uint8Array | null;
   /** What the page lists for this Tournament. */
@@ -34,6 +32,9 @@ const fmt = (n: number) => n.toLocaleString("en-US");
 
 export async function checkDraw(i: CheckInput): Promise<{ ok: boolean; lines: CheckLine[]; drawn: DrawnPrize[] }> {
   const { t } = i;
+  if (!stageAtLeast(t.stage, "drawn")) {
+    return { ok: false, lines: [{ label: "The draw is final", ok: false }], drawn: [] };
+  }
   const lines: CheckLine[] = [];
   if (t.req.asked === "orao") {
     const ok = !!i.oraoAnswer && same(await oraoRandomness(i.oraoAnswer), t.randomness);
@@ -42,22 +43,33 @@ export async function checkDraw(i: CheckInput): Promise<{ ok: boolean; lines: Ch
     lines.push({ label: "The random number came in on chain after everyone’s TXP was laid out", ok: true });
   }
 
-  lines.push({ label: `The records make one line from 0 to ${fmt(Number(t.totalTxp))} TXP`, ok: lineIsWhole(i.records, t.totalTxp) });
-
-  let present = 0;
-  let mismatched = 0;
-  for (const r of i.records) {
-    const c = i.onChain.get(r.address);
-    if (!c) continue;
-    present += 1;
-    if (c.account !== r.account || c.txp !== r.txp || c.sealedStart !== r.sealedStart || c.excluded !== r.excluded) mismatched += 1;
+  const whole = lineIsWhole(i.records, t.totalTxp);
+  lines.push({ label: `The records make one line from 0 to ${t.totalTxp.toLocaleString("en-US")} TXP`, ok: whole });
+  const live = i.onChain;
+  let verified = false;
+  try {
+    verified = whole && same(await recordsDigest(i.records), t.recordsDigest);
+  } catch {
+    // A malformed Account in an untrusted copy cannot match the seal.
   }
   lines.push({
-    label: present
-      ? `${fmt(present - mismatched)} of ${fmt(present)} records still on chain match${i.onChain.size < i.records.length ? ` (the first ${fmt(i.onChain.size)} of ${fmt(i.records.length)} were read)` : ""}`
-      : "Every record is closed on chain: only the total TXP checks Tesoro’s copy of them",
-    ok: mismatched === 0,
+    label: live ? "The TXP ranges match the on-chain fingerprint" : "The saved copy matches the on-chain fingerprint of every Account’s TXP range",
+    ok: verified,
+    detail: live ? undefined : "Exclusions happen later. They come from the saved copy and aren’t covered by the fingerprint.",
   });
+  if (live) {
+    const matches = i.records.filter((r) => {
+      const c = live.get(r.address);
+      return c && c.account === r.account && c.txp === r.txp && c.sealedStart === r.sealedStart && c.excluded === r.excluded;
+    }).length;
+    lines.push({
+      label: `${fmt(matches)} of ${fmt(i.records.length)} records still on chain match, including exclusions`,
+      ok: matches === i.records.length,
+      detail: live.size < i.records.length ? "Some records couldn’t be read. Try again later." : undefined,
+    });
+  }
+
+  if (!verified) return { ok: false, lines, drawn: [] };
 
   const drawn = await recomputeDraw({ programId: CORE_ID.toBytes(), n: t.n, randomness: t.randomness, totalTxp: t.totalTxp, plan: t.plan }, i.records);
   let bigOk = true;
@@ -79,23 +91,23 @@ export async function checkDraw(i: CheckInput): Promise<{ ok: boolean; lines: Ch
 
 type Reader = { getMultipleAccountsInfo(keys: PublicKey[], commitment?: "confirmed"): Promise<(AccountInfo<Buffer> | null)[]> };
 
-/** At most this many records are read back from the chain (100 per request). */
-export const MAX_RECORDS_READ = 1_000;
-
-/** Reads what `checkDraw` needs: the Tournament and ORAO accounts and the records still on chain; the records list comes from `fetchRecords`. */
-export async function runDrawCheck(conn: Reader, n: bigint, listed: PastPrize[], fetchRecords: (n: bigint) => Promise<SealedRecord[]>) {
+/** The saved copy needs just the Tournament fingerprint. Live records also verify the review flags. */
+export async function runDrawCheck(conn: Reader, n: bigint, listed: PastPrize[], fetchRecords: (n: bigint) => Promise<RecordSource>) {
   const [info] = await conn.getMultipleAccountsInfo([tournamentPda(n)], "confirmed");
   if (!info || !info.owner.equals(CORE_ID)) throw new Error(`Tournament ${n} is not on chain.`);
   const t = decodeTournamentState(tournamentPda(n), info.data);
-  const records = await fetchRecords(n);
-  const onChain = new Map<string, { account: string; txp: bigint; sealedStart: bigint; excluded: boolean } | null>();
-  const toRead = records.slice(0, MAX_RECORDS_READ);
-  for (let k = 0; k < toRead.length; k += 100) {
-    const chunk = toRead.slice(k, k + 100);
-    const infos = await conn.getMultipleAccountsInfo(chunk.map((r) => new PublicKey(r.address)), "confirmed");
+  const { records, from } = await fetchRecords(n);
+  const onChain: CheckInput["onChain"] = from === "chain" ? new Map() : null;
+  for (let k = 0; onChain && k < records.length; k += 100) {
+    const chunk = records.slice(k, k + 100);
+    const keys = chunk.map((r) => txpRecordPda(n, new PublicKey(r.account)));
+    // A failed live read leaves the exclusion check incomplete. The seal can still be checked.
+    const infos = await conn.getMultipleAccountsInfo(keys, "confirmed").catch(() => null);
+    if (!infos || infos.length !== keys.length) break;
     infos.forEach((a, j) => {
-      if (!a || !a.owner.equals(CORE_ID)) return onChain.set(chunk[j].address, null);
-      const d = decodeTxpRecord(new PublicKey(chunk[j].address), a.data);
+      if (!a || !a.owner.equals(CORE_ID)) return;
+      const d = decodeTxpRecord(keys[j], a.data);
+      if (!d.sealed || d.n !== n || keys[j].toBase58() !== chunk[j].address) throw new Error("The records don’t match this Tournament.");
       onChain.set(chunk[j].address, { account: d.account.toBase58(), txp: d.txp, sealedStart: d.sealedStart, excluded: d.excluded });
     });
   }

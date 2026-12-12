@@ -120,6 +120,42 @@ fn sealing_lays_the_records_end_to_end_in_batches_and_finishes_once_every_shard_
 }
 
 #[test]
+fn seal_digest_is_independent_of_batches_and_retries() {
+    // Python hashlib.sha256 over the previous 32 bytes, key, and struct.pack("<QQ", start, txp).
+    let expected = [
+        181, 245, 85, 215, 149, 161, 225, 151, 41, 112, 96, 238, 25, 180, 3, 17, 116, 28, 55, 41,
+        98, 249, 142, 157, 174, 216, 78, 106, 135, 246, 124, 196,
+    ];
+    let ana = APk::new_from_array([7; 32]);
+    let ben = APk::new_from_array([3; 32]);
+    for split in [true, false] {
+        let mut env = Env::with_settings(draw_settings());
+        env.crowd_record(1, ana, 500);
+        env.crowd_record(1, ben, 1_000);
+        env.at_seal_start(1);
+        assert_eq!(env.tournament(1).records_digest, [0; 32]);
+        if split {
+            env.seal(1, &[ana]).unwrap();
+            assert_eq!(
+                env.finish_seal(1).map_err(code),
+                Err(te(TesoroError::SealIncomplete))
+            );
+            assert_eq!(
+                env.tournament(1).records_digest,
+                [
+                    7, 45, 51, 5, 219, 93, 142, 129, 204, 122, 102, 83, 225, 148, 186, 86, 142,
+                    126, 228, 17, 208, 184, 219, 193, 13, 108, 118, 224, 208, 81, 70, 113
+                ]
+            );
+        }
+        env.seal(1, &[ana, ben]).unwrap();
+        assert_eq!(env.tournament(1).records_digest, expected);
+        env.finish_seal(1).unwrap();
+        assert_eq!(env.tournament(1).records_digest, expected);
+    }
+}
+
+#[test]
 fn sealing_waits_for_the_seal_grace() {
     let mut f = four();
     let t = f.env.tournament(1);
@@ -160,6 +196,7 @@ fn a_tournament_with_no_records_seals_to_zero_txp() {
     env.at_seal_start(1);
     env.finish_seal(1).unwrap();
     assert_eq!(env.tournament(1).total_txp, 0);
+    assert_eq!(env.tournament(1).records_digest, [0; 32]);
 }
 
 #[test]

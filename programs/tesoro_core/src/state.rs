@@ -517,6 +517,8 @@ pub struct Tournament {
     pub big_paid: BigPrizeFlags,
     /// Bit `k`: small prize `k` was paid (to its winner, or to the Rollover for an excluded record).
     pub small_done: [u8; SMALL_PRIZE_BYTES],
+    /// Running SHA-256 of the TXP allocations in seal order. Final before review.
+    pub records_digest: [u8; 32],
 }
 
 impl Tournament {
@@ -549,7 +551,8 @@ impl Tournament {
         + 32 * BIG_PRIZES
         + 2
         + 2
-        + SMALL_PRIZE_BYTES;
+        + SMALL_PRIZE_BYTES
+        + 32;
 
     /// When sealing may begin: no settle adds TXP from then on.
     pub fn seal_from(&self) -> i64 {
@@ -806,6 +809,7 @@ pub struct TournamentOpened {
 pub struct TournamentSealed {
     pub n: u64,
     pub total_txp: u64,
+    pub records_digest: [u8; 32],
 }
 
 #[event]

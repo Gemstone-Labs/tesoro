@@ -37,7 +37,7 @@ const SOL = 1_000_000_000n;
 const LIMITS: DrawLimits = { magicblockMaxLamports: 1_000_000n, oraoMaxLamports: 10_000_000n };
 
 interface Harness {
-  run(o?: { crashAfter?: number; memo?: AskMemo; limits?: DrawLimits; overBudget?: boolean; missRecord?: boolean }): Promise<{ sent: number; crashed: boolean }>;
+  run(o?: { crashAfter?: number; memo?: AskMemo; limits?: DrawLimits; overBudget?: boolean; missRecord?: boolean; changeAccount?: boolean }): Promise<{ sent: number; crashed: boolean }>;
   alerts: string[];
   keeper: Keypair;
 }
@@ -63,7 +63,11 @@ function harness(w: CoreSvm, rpc?: Rpc): Harness {
       const deps: TournamentDeps = {
         read: () => readCore(w.reader()),
         tournaments: (ns) => readTournaments(w.reader(), ns),
-        records: async (n) => w.records(n).slice(o.missRecord ? 1 : 0).map((k) => decodeTxpRecord(k, w.info(k)!.data)),
+        records: async (n) => {
+          const rows = w.records(n).slice(o.missRecord ? 1 : 0).map((k) => decodeTxpRecord(k, w.info(k)!.data));
+          if (o.changeAccount && rows.length) rows[0].account = keeper.publicKey;
+          return rows;
+        },
         shards: (n) => readShards(w.reader(), n),
         infos: async (keys) => keys.map((k) => w.info(k)),
         async send(ixs, units) {
@@ -229,6 +233,8 @@ describe("the Tournament run in LiteSVM", { skip: coreBuilt() ? false : "needs t
     // records kept before they were closed, so "check the draw" still recomputes the same winners from them.
     assert.equal((await tournamentScan(rpc, 1n)).done, true);
     const events = await tournamentEvents(rpc, 1n);
+    assert.deepEqual(closed.recordsDigest, sealed.recordsDigest);
+    assert.equal(events.find((e) => e.name === "TournamentSealed")?.payload.records_digest, Buffer.from(sealed.recordsDigest).toString("hex"));
     const count = (name: string) => events.filter((e) => e.name === name).length;
     assert.deepEqual(
       ["TournamentOpened", "TournamentSealed", "RecordExcluded", "DrawRequested", "DrawAsked", "TournamentDrawn", "BigPrizeResolved", "BigPrizeClaimed", "SmallPrizePaid", "TournamentRolledOver"].map(count),
@@ -280,6 +286,8 @@ describe("the Tournament run in LiteSVM", { skip: coreBuilt() ? false : "needs t
     // A read that misses a record (an RPC page lost) keeps nothing.
     await k.run({ missRecord: true });
     assert.equal((await tournamentScan(rpc, 1n)).records, null, "a copy short of a record is not kept");
+    await k.run({ changeAccount: true });
+    assert.equal((await tournamentScan(rpc, 1n)).records, null, "a whole line with a different owner is not kept");
     await k.run();
     assert.equal((await tournamentScan(rpc, 1n)).records, 2);
     w.setTime((await tournament(w, 1n)).drawnAt + SHORT.claimSecs);

@@ -94,7 +94,7 @@ const plan = { grand: 50n, bigEach: 10n, bigCount: 2, smallPrize: 5n, smallCount
 const rules = { prize: { grandBps: 2_500, bigCount: 2, bigBps: 250, smallBps: 7_000, smallPrize: 5n, maxSmall: 4_096 }, maxPayoutPerTxp: 19_000n, sealGraceSecs: 60, reviewSecs: 600, claimSecs: 3_600 };
 const tState = (o: Partial<TournamentState>): TournamentState =>
   ({
-    address: k(), n: 3n, start: 0, end: 1_000, rules, stage: "running", totalTxp: 0n, payer: k(), sealCursor: 0n, sealedAt: 0, frozen: 0n, plan, backup: false, drawFrom: 0,
+    address: k(), n: 3n, start: 0, end: 1_000, rules, stage: "running", totalTxp: 0n, payer: k(), sealCursor: 0n, recordsDigest: new Uint8Array(32), sealedAt: 0, frozen: 0n, plan, backup: false, drawFrom: 0,
     req: req(), randomness: new Uint8Array(32).fill(2), drawnAt: 0, bigResolved: 0, bigWinners: Array(11).fill(null), bigToRollover: 0, bigPaid: 0, smallDone: new Uint8Array(512), ...o,
   }) as TournamentState;
 const record = (o: Partial<TxpRecordState>): TxpRecordState => ({ address: k(), n: 3n, account: k(), txp: 100n, sealedStart: 0n, sealed: false, excluded: false, payer: k(), ...o });

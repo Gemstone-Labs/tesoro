@@ -40,7 +40,7 @@ import {
   type TxpRecordState,
   type TxpShardState,
 } from "../../app/src/lib/chain/core/tournament-state.ts";
-import { lineIsWhole, recomputeDraw, type DrawnPrize } from "../../app/src/lib/tournament/draw-check.ts";
+import { lineIsWhole, recordsDigest, recomputeDraw, type DrawnPrize } from "../../app/src/lib/tournament/draw-check.ts";
 import { drawWindow, type DrawWindow } from "../../app/src/lib/tournament/rules.ts";
 import { act, log, type Ctx } from "./act.ts";
 import type { KeeperConnection } from "./runtime.ts";
@@ -418,6 +418,10 @@ async function keepRecords(d: TournamentDeps, history: TournamentHistory, t: Tou
     const line = records.map((r) => ({ address: r.address.toBase58(), account: r.account.toBase58(), txp: r.txp, sealedStart: r.sealedStart, excluded: r.excluded }));
     if (!lineIsWhole(line, t.totalTxp)) {
       log("tournament", `n=${t.n}`, `FAIL keeping the sealed records: the ${records.length} read do not lay out 0..${t.totalTxp} TXP; trying again next run`);
+      return;
+    }
+    if (!Buffer.from(await recordsDigest(line)).equals(t.recordsDigest)) {
+      log("tournament", `n=${t.n}`, "FAIL keeping the sealed records: the fingerprint differs from the Tournament’s; trying again next run");
       return;
     }
     log("tournament", `n=${t.n}`, `history keeps ${await history.keep(t.n, records)} sealed record(s)`);

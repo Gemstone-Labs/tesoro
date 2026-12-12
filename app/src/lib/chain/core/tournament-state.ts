@@ -48,6 +48,7 @@ export interface TournamentState {
   /** Who opened it: the Pool's rent goes back there at `close_tournament`. */
   payer: PublicKey;
   sealCursor: bigint;
+  recordsDigest: Uint8Array;
   sealedAt: number;
   frozen: bigint;
   plan: PrizePlan;
@@ -96,6 +97,7 @@ export function decodeTournamentState(address: PublicKey, data: Uint8Array): Tou
     totalTxp: big(t.total_txp),
     payer: key(t.payer),
     sealCursor: big(t.seal_cursor),
+    recordsDigest: Uint8Array.from(t.records_digest),
     sealedAt: Number(t.sealed_at),
     frozen: big(t.frozen),
     plan: { grand: big(t.plan.grand), bigEach: big(t.plan.big_each), bigCount: t.plan.big_count, smallPrize: big(t.plan.small_prize), smallCount: t.plan.small_count, remainder: big(t.plan.remainder) },

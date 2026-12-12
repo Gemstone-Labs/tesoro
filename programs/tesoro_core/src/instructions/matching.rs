@@ -468,6 +468,8 @@ pub(crate) fn credit_txp<'info>(
     winner: &Pubkey,
     txp: u64,
 ) -> Result<u64> {
+    // A record must advance the seal cursor so start order identifies seal order.
+    require!(txp > 0, TesoroError::WrongRecord);
     let ts = now()?;
     let paired = tournament_of(infos, tournament)?.window();
     let latest = if paired.takes_txp(ts) || config.latest_tournament == tournament {

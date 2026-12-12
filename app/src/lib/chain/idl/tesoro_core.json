@@ -9494,6 +9494,18 @@
                 512
               ]
             }
+          },
+          {
+            "name": "records_digest",
+            "docs": [
+              "Running SHA-256 of the TXP allocations in seal order. Final before review."
+            ],
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
           }
         ]
       }
@@ -9602,6 +9614,15 @@
           {
             "name": "total_txp",
             "type": "u64"
+          },
+          {
+            "name": "records_digest",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
           }
         ]
       }

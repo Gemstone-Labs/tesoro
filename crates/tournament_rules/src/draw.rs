@@ -7,7 +7,18 @@
 //! sha256), so this crate stays free of hashing code. Modulo bias is below
 //! 2^-64 because the total fits in 64 bits.
 
-/// Domain separator, first in every preimage.
+/// Hash once per newly sealed record, starting from 32 zero bytes. The Account owns
+/// the range. Exclusions happen later, during review, so they are outside this hash.
+pub fn record_preimage(previous: &[u8; 32], account: &[u8; 32], start: u64, txp: u64) -> [u8; 80] {
+    let mut bytes = [0; 80];
+    bytes[..32].copy_from_slice(previous);
+    bytes[32..64].copy_from_slice(account);
+    bytes[64..72].copy_from_slice(&start.to_le_bytes());
+    bytes[72..].copy_from_slice(&txp.to_le_bytes());
+    bytes
+}
+
+/// Domain separator for drawn points.
 pub const DRAW_DOMAIN: &[u8; 14] = b"tesoro-draw-v1";
 
 /// Length of [`drawn_point_preimage`]'s output.
