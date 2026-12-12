@@ -12,7 +12,6 @@
       "games-trading-grid--head-start",
       "games-vanguard--practice",
       "screens-account--own",
-      "screens-backing--board",
       "screens-docs--overview",
       "screens-help--default",
       "screens-invite-entry--empty",
@@ -27,7 +26,9 @@
       "screens-play-home--signed-in",
       "screens-review--flags",
       "screens-vanguard-resilience--reconnecting-phone",
-      "screens-wallet--with-gemas-usdo-and-txp"
+      "screens-wallet--with-gemas-usdo-and-txp",
+      "screens-wallet--new-player",
+      "screens-wallet--under-one-usdo"
     ]
   },
   "clock": "2026-11-27T12:00:00Z"

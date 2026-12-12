@@ -67,9 +67,6 @@ export const selfExclusionLabel = (months: number) => (months % 12 === 0 ? `${mo
 
 /** The confirm step's wording: what starts, until when, and that it cannot be undone. */
 export function confirmText(kind: "break" | "self-exclusion", until: number): string {
-  const what =
-    kind === "break"
-      ? "You will not be able to enter Matches, post Requests or Offers, or be backed"
-      : "You will not be able to enter Matches, post Requests or Offers, be backed, take an Advance or Extend one";
-  return `${what} until ${at(until)}. This cannot be undone or shortened, not even by support. Matches already paired play out. Your waiting Matches, Requests and Offers are withdrawn. You can still Redeem, Unlock and pay back what you owe.`;
+  const label = kind === "break" ? "Break" : "Self-Exclusion";
+  return `Your ${label} lasts until ${at(until)}. You cannot enter Matches or buy Gemas during this time. This cannot be undone or shortened, not even by support. Matches already paired play out. You can still cash out USDO.`;
 }

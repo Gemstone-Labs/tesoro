@@ -26,7 +26,7 @@ import time
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
-PROGRAMS = ('tesoro_core', 'sim_lst', 'block_puzzle', 'holdem', 'trading_duel', 'vanguard', 'tesoro_bridge')
+PROGRAMS = ('tesoro_core', 'block_puzzle', 'holdem', 'trading_duel', 'vanguard', 'railcar')
 
 
 
@@ -35,13 +35,13 @@ def sha(path):
 
 
 def program_dir(name):
-    return ROOT / ('bridge/programs' if name == 'tesoro_bridge' else 'programs') / name
+    return ROOT / 'programs' / name
 
 
 def inputs():
-    paths = set(ROOT.glob('programs/*/src/**/*.rs')) | set(ROOT.glob('crates/*/src/**/*.rs')) | set(ROOT.glob('bridge/programs/*/src/**/*.rs'))
-    paths |= set(ROOT.glob('programs/*/Cargo.toml')) | set(ROOT.glob('crates/*/Cargo.toml')) | set(ROOT.glob('bridge/programs/*/Cargo.toml'))
-    paths |= {ROOT / p for p in ('Cargo.toml', 'Cargo.lock', 'bridge/Cargo.toml', 'bridge/Cargo.lock', 'scripts/predeploy-probe.rs')}
+    paths = set(ROOT.glob('programs/*/src/**/*.rs')) | set(ROOT.glob('crates/*/src/**/*.rs'))
+    paths |= set(ROOT.glob('programs/*/Cargo.toml')) | set(ROOT.glob('crates/*/Cargo.toml'))
+    paths |= {ROOT / p for p in ('Cargo.toml', 'Cargo.lock', 'scripts/predeploy-probe.rs')}
     return sorted(p for p in paths if p.is_file())
 
 
@@ -53,7 +53,7 @@ def fingerprint():
 
 
 def artifact_paths(name):
-    target = ROOT / ('bridge/target' if name == 'tesoro_bridge' else 'target')
+    target = ROOT / 'target'
     return target / 'deploy' / (name + '.so'), target / 'idl' / (name + '.json')
 
 
@@ -64,8 +64,6 @@ def collect(name, metadata_only=False):
             raise ValueError(f'{name}: rebuild SBF after the layout probe/source changes before sealing')
     before = fingerprint()
     cargo = ['cargo', 'test', '--locked']
-    if name == 'tesoro_bridge':
-        cargo += ['--manifest-path', str(ROOT / 'bridge/Cargo.toml')]
     cargo += ['-p', name, '--lib', 'predeploy_layouts::emit_layouts', '--', '--exact', '--nocapture']
     proc = subprocess.run(cargo, cwd=ROOT, text=True, capture_output=True)
     logs = ROOT / 'target/account-layouts'
@@ -81,7 +79,7 @@ def collect(name, metadata_only=False):
         declared.update(re.findall(r'#\[account(?:\([^\]]*\))?\]\s*(?:#\[[^\]]+\]\s*)*pub struct (\w+)', source.read_text()))
     expected = {a['name']: a['discriminator'] for a in doc['accounts']} if doc else None
     actual = {r['type']: r['discriminator'] for r in rows}
-    # Anchor also lists accounts owned by CPI dependencies (core's IDL includes sim_lst::Pool).
+    # Anchor also lists accounts owned by CPI dependencies.
     # Conversely unchecked zero-copy accounts need not appear in its IDL. Own Rust declarations are authoritative.
     if not rows or not program_id or set(actual) != declared or (expected is not None and any(actual[n] != expected[n] for n in actual.keys() & expected.keys())):
         raise ValueError(f'{name}: probe/source/IDL account coverage differs; add every new account type to its Rust probe')
@@ -167,8 +165,6 @@ def rust_decoder(name):
         path = logs / (name + '.decode-input.tsv')
         path.write_text(''.join(f'{t}\t{a}\t{d.hex()}\n' for t, a, d in items))
         cargo = ['cargo', 'test', '--locked']
-        if name == 'tesoro_bridge':
-            cargo += ['--manifest-path', str(ROOT / 'bridge/Cargo.toml')]
         cargo += ['-p', name, '--lib', 'predeploy_layouts::emit_layouts', '--', '--exact', '--nocapture']
         proc = subprocess.run(cargo, cwd=ROOT, text=True, capture_output=True, env={**os.environ, 'TESORO_DECODE_INPUT': str(path)})
         if proc.returncode:

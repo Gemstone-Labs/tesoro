@@ -1,0 +1,5 @@
+.limit-note { margin: 0; font-size: var(--fs-12); color: var(--fg-2); }
+.limit-settings { display: grid; gap: 8px; }
+.limit-settings .note { margin: 0; }
+.limit-settings-row { display: flex; align-items: center; gap: 10px; }
+.limit-settings-row .cut { flex: 1; }

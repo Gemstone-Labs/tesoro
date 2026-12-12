@@ -8,6 +8,8 @@ import { describe, expect, it } from "vitest";
  * This test reads every source file and fails when text a Player can see uses an old word.
  */
 const OLD_WORDS: [RegExp, string][] = [
+  [/\b(?:Advances?|Locks?|Seasons?|Tickets?|Redeem|Instant Redeem|Backing|Leaderboard)\b|never wager your deposit/i, "buy Gemas, play for TXP or Gemas, cash out USDO"],
+  [/\b(?:HyperEVM|LayerZero|staking|yield)\b/i, "Solana and USDC"],
   [/\badd-me links?\b/i, "Friend link / Friend links"],
   [/\bOpen (a|an|your) Position\b/, "Get Gemas"],
   [/\bPositions?\b/, "Lock / Locks"],
@@ -18,15 +20,18 @@ const OLD_WORDS: [RegExp, string][] = [
   [/\bsimSOL\b/, "test SOL"],
 ];
 
-/** Text that keeps an old word on purpose, as `path: substring of the text`. Say why. */
+/** Text that keeps an old word on purpose, as `path: exact text`. Say why. */
 const ALLOW: { file: string; text: string; why: string }[] = [
+  { file: "lib/chain/demo-client.ts", text: "/api/demo-advance", why: "demo route path" },
+  { file: "games/trading-duel/GridScreen.tsx", text: "tg-strip-lock", why: "CSS class" },
+  ...["components/friends/FriendLinkCard.tsx", "lib/chain/invite-client.ts", "server/friends/routes.ts", "server/invite/redeem.ts"].map(file => ({ file, text: "redeem", why: "signed invite action" })),
+  { file: "lib/chain/invite-client.ts", text: "/api/invite/redeem", why: "invite route path" },
   { file: "components/match/MatchSpectate.tsx", text: "Positions", why: "Trading Duel trade positions, not a Lock" },
 ];
 
 const ROOT = join(__dirname);
 const SKIP_DIRS = ["lib/chain/idl"];
-/** Developer docs name on-chain accounts in code font: "a Lock (the `Position` account)". */
-const CODE_DOCS = "app/(docs)/docs/developers/";
+
 
 function files(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
@@ -75,18 +80,18 @@ describe("plain money words", () => {
     const hits: string[] = [];
     for (const path of files(ROOT)) {
       const rel = relative(ROOT, path);
-      if (rel.startsWith(CODE_DOCS)) continue;
+
       for (const { text, line } of playerText(path)) {
         for (const [re, use] of OLD_WORDS) {
           if (!re.test(text)) continue;
-          if (ALLOW.some((a) => a.file === rel && text.includes(a.text))) continue;
+          if (ALLOW.some((a) => a.file === rel && text === a.text)) continue;
           hits.push(`${rel}:${line}  "${text.trim().slice(0, 90)}"  → use ${use}`);
         }
       }
     }
     expect(
       hits,
-      "Player-facing text uses an old money word (see CONTEXT.md: Players read Lock, Locked amount, Left to pay back, Length, Earned, test SOL). " +
+      "Player-facing text uses an old money word (see CONTEXT.md: see Paid entry). " +
         "Reword it; if the string is code a Player never sees, add it to ALLOW in src/plain-words.test.ts with a reason.",
     ).toEqual([]);
   }, 60_000);
@@ -98,6 +103,7 @@ describe("plain money words", () => {
  */
 const WALLET_PATHS = ["app/(app)/wallet/page.tsx", "components/wallet", "components/deposit", "lib/wallet"];
 const WALLET_WORDS: [RegExp, string][] = [
+  [/\b(?:ETH|Ethereum|HYPE|EVM)\b/i, "Solana and USDC"],
   [/\bstak(e|es|ed|ing)\b/i, "(nothing: money is dollars)"],
   [/\bAPY\b/i, "(nothing)"],
   [/\byield\b/i, "(nothing)"],

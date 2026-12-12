@@ -1,4 +1,4 @@
-import { configuredRpc } from "@/server/history/season-wins";
+import { configuredRpc } from "@/server/history/configured-rpc";
 import { sealedRecords } from "@/server/tournament/view";
 
 export const runtime = "nodejs";

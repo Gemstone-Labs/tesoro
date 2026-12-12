@@ -2,7 +2,7 @@ import { AnchorProvider, BN, Program, type Idl } from "@coral-xyz/anchor";
 import { Connection, Keypair, PublicKey } from "@solana/web3.js";
 import { describe, expect, it } from "vitest";
 import coreIdl from "./idl/tesoro_core.json";
-import { matchPda } from "./basket";
+import { matchPda } from "./core/pdas";
 import { canJoinSeat, chainMatchFromPage, toChainMatch } from "./read";
 import type { MatchPage } from "@/server/history/reads";
 

@@ -1,5 +1,6 @@
 "use client";
 
+import "./limits.css";
 import { useState } from "react";
 import { Button, Select } from "@/components/ui";
 import { fmtWhen } from "@/lib/format";
@@ -97,12 +98,12 @@ function EntryLimitControl({ view, busy, onSet }: { view: EntryLimitView; busy: 
   const pick = picked ?? view.limit ?? 0;
   const change = entryLimitChange(view, pick);
   return (
-    <div className="ext-limit">
+    <div className="limit-settings">
       <p className="note"><b>{entryLimitSummary(view)}</b></p>
       {view.pending && <p className="note">{entryPendingNote(view.pending)}</p>}
       <div className="field">
         <label className="label" htmlFor="entry-limit-pick">Change your limit</label>
-        <div className="ext-limit-row">
+        <div className="limit-settings-row">
           <Select
             id="entry-limit-pick"
             value={pick}
@@ -111,7 +112,7 @@ function EntryLimitControl({ view, busy, onSet }: { view: EntryLimitView; busy: 
           />
           <Button size="sm" disabled={busy || change === "same"} onClick={() => { onSet(pick); setPicked(null); }}>{busy ? "Saving…" : "Set limit"}</Button>
         </div>
-        <p className="adv-fee">{CHANGE_NOTE[change]}</p>
+        <p className="limit-note">{CHANGE_NOTE[change]}</p>
       </div>
     </div>
   );
@@ -142,14 +143,14 @@ function AwayControl({
   const pick = picked !== null && options.includes(picked) ? picked : (options[0] ?? null);
   const name = kind === "break" ? "Break" : "Self-Exclusion";
   return (
-    <div className="ext-limit">
+    <div className="limit-settings">
       {inForce !== null && (
         <p className="note"><b>{kind === "break" ? "On a Break" : "Self-Excluded"} until {fmtEnd(inForce)}.</b> It cannot be ended early{options.length ? ", only made longer." : "."}</p>
       )}
       {options.length === 0 ? null : confirming && pick !== null ? (
         <div className="stack" role="group" aria-label={`Confirm ${name}`}>
           <p className="note">{confirmText(kind, end(pick))}</p>
-          <div className="ext-limit-row">
+          <div className="limit-settings-row">
             <Button size="sm" disabled={busy} onClick={() => { onStart(pick); setConfirming(false); setPicked(null); }}>{busy ? "Saving…" : `Start ${name} until ${fmtEnd(end(pick))}`}</Button>
             <Button size="sm" variant="neutral" disabled={busy} onClick={() => setConfirming(false)}>Back</Button>
           </div>
@@ -157,11 +158,11 @@ function AwayControl({
       ) : (
         <div className="field">
           <label className="label" htmlFor={id}>{inForce !== null ? "Make it longer" : `Start a ${name}`}</label>
-          <div className="ext-limit-row">
+          <div className="limit-settings-row">
             <Select id={id} value={pick ?? -1} options={options.map((n) => ({ value: n, label: label(n) }))} onChange={setPicked} />
             <Button size="sm" disabled={busy || pick === null} onClick={() => setConfirming(true)}>Continue</Button>
           </div>
-          {pick !== null && <p className="adv-fee">Ends {fmtEnd(end(pick))}.</p>}
+          {pick !== null && <p className="limit-note">Ends {fmtEnd(end(pick))}.</p>}
         </div>
       )}
     </div>

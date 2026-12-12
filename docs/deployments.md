@@ -26,6 +26,49 @@ Regression commands: `cargo test -p tesoro_core --lib predeploy_layouts -- --noc
 
 A Railcar upgrade is not done until `pnpm --filter @tesoro/keeper exec tsx scripts/railcar-setup.ts --check` passes (exit 0, every setup step done). tesoro_core lists a Game by the deploy slot and hash of the build it approved, so every upgrade leaves `list-game` to do until the admin re-lists the new build (`railcar-setup.ts --send`, the founder's word on devnet); the upgrades of 2026-11-11 and 2026-11-24 skipped it and Railcar earned no Points, sponsored nothing and took no Backing for 13 days (ticket 38). The check sends nothing; a nonzero exit names the steps left.
 
+## Paid entry 05 · Devnet rehearsal prepared 2026-12-12
+
+**No deployment or live draw yet.** The RPC at `https://rpc.magicblock.app/devnet` returned the devnet genesis and an initialized six-decimal SPL mint at `4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU`. The keeper dry run found no v2 Config and sent zero transactions. The unsigned setup was 760 bytes. No production credentials were used.
+
+### What the rehearsal should pay
+
+Ana and Ben each buy 180 Gemas. Cy, Dee and Eli each buy 10. At the proposed 15% Purchase Fee the five wallets pay 390 devnet USDC, the fee account receives 58.5 and the Pool receives 331.5 USDO. The Reserve and USDO supply both increase by 331.5.
+
+Ana and Ben play three decisive public Matches at 10 Gemas and one private Challenge at 5 in each of the four table Games. The twelve public wins earn 12,000 TXP. Private wins pay 10 Gemas and earn no TXP. A five-rider Railcar with three finishers adds 151, 62 and 37 TXP. With 12,250 TXP, the 0.019 cap freezes 232.75 USDO. This pays one automatic 100 USDO prize, a 58.1875 grand prize and ten 5.81875 big prizes. Results depend on actual finishes and any other Players.
+
+In the five-bot LiteSVM test the grand winner passes test KYC and claims. The other ten claims expire. After cashing out the small and grand prizes, 173.3125 remains in Rollover, Reserve and supply. The test uses fixture TXP and a simulated MagicBlock callback. It does not prove live gameplay or delivery by either randomness provider.
+
+### Before the orchestrator starts
+
+- Confirm the coordinated release window. Production and the VPS keeper share devnet. Keep admissions paused through the cutover. Use a build that includes tickets 12 and 13 (integration fc58e730). Build with the deployment keys in the release environment and run the account-size preflight below. Test builds made with `--throwaway-keys` are for LiteSVM only.
+- Confirm the settings with the founders. The rehearsal uses 15% purchase and 5% cash-out, 25% grand, ten at 2.5% each, 50% in whole 100 USDO prizes up to 4,096, and 19,000 millionths per TXP. The clock is one hour, 60 seconds of grace, ten minutes of review and two hours to claim. These are test values. Only the payout cap has been confirmed in the plan.
+- Coordinate Core, the four table Games, Railcar, keeper and app. Apply history migrations 0029 through 0032 in order. Configure the test KYC signer and provider, history and the Tournament timer. Prepare fresh bot wallets with SOL for rent and fees and the devnet USDC above. Keep bot and KYC keys separate from the admin.
+- Using ticket 12's script, run `node app/scripts/sponsor-lookup-table.mjs extend <payer-file> <table> <operator>`. Verify every address from `plan <operator>` in that table, list it first in `TESORO_SPONSOR_LOOKUP_TABLES`, and restart the sponsor or wait five minutes before enabling settlement. Check registered Games, listings, Tables, permissions, operator funds and price feeds.
+
+### Commands and evidence
+
+From `keeper/`, run the following checks before any send. The first command reads devnet and uses disposable public keys by default. The second sizes all 16 pairs offline.
+
+```sh
+pnpm exec tsx src/paid-devnet-cli.ts --dry-run
+pnpm exec tsx src/paid-bots-cli.ts --dry-run
+pnpm exec tsx src/tournament-run-cli.ts --dry-run
+```
+
+For the approved window only, capture stdout and the full confirmed signatures. Setup creates the admin's fee account, Config, USDO mint, Reserve and Rollover, selects ORAO backup and opens Tournament 1 and its Pool atomically. The hour starts immediately. The bot runner expects five dedicated test keys named `bot-0.json` through `bot-4.json` in a private directory. Use each index once and check the receipt before retrying.
+
+```sh
+pnpm exec tsx src/paid-devnet-cli.ts --send --keypair "$ADMIN_FILE" --kyc "$TEST_KYC_ADDRESS"
+pnpm exec tsx src/paid-bots-cli.ts --send --keys "$BOT_DIR" --buy "$BOT_INDEX"
+pnpm exec tsx src/paid-bots-cli.ts --send --keys "$BOT_DIR" --pair "$ROUND_INDEX"
+pnpm exec tsx src/paid-bots-cli.ts --send --keys "$BOT_DIR" --cash-out "$WINNER_INDEX"
+pnpm exec tsx src/paid-devnet-cli.ts --check-reserve
+```
+
+The pair command opens and joins a Match for bots 0 and 1 in one transaction, with wallets as seat signers. It prints the Match key. Complete and settle that Game before the next index (0–15). Drive the five riders separately, then verify actual TXP before sealing. The CLI does not control the game clients, ride or ID check.
+
+Save every purchase, pair, gameplay, ride, settlement, seal, draw request, provider answer, payout, claim, rollover and cash-out signature with its slot. Check the recomputed winners, the test-provider claim and the final Reserve and supply from a single bank. Record actual balances here. For ticket 07, capture a separate eligible backup window when MagicBlock has not answered for an hour. Verify a real 137-byte fulfilled ORAO account, `draw_from_orao`, and that `BackupAlreadyAsked` waits. A successful primary draw cannot also prove fallback. Keep the worktrees and build evidence until the live checks are complete.
+
 ## Seat keys 14: the seat key alone spends a bound Entry Ticket (2026-11-27)
 
 The founder approved the window on 2026-11-27 (seat-keys ticket 14). Railcar and tesoro_core. A Ticket names its target Match (`target_tag`), and the seat key alone opens, joins, boards and opens a car with a complete Ticket bound to that Match; a Ticket with tag 0 still needs the wallet. No account size changes.

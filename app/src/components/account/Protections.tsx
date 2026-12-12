@@ -59,7 +59,7 @@ export function Protections() {
       <h2 id="pa-prot-h" className="pa-lab">
         Protections
         <InfoTip label="About Protections" align="start">
-          Limits you set on yourself: how many Gemas you can enter in 7 days, and time away from playing. Redeem and Unlock always work.
+          Limits you set on yourself: how many Gemas you can enter in 7 days, and time away from playing. You can still cash out USDO.
         </InfoTip>
       </h2>
       <ul>

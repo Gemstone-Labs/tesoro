@@ -6,7 +6,7 @@
  * page by page and the car closes). The finish goes through `finishRide`, as a page's does. Reads only; `send` sends.
  */
 import { PublicKey, type TransactionInstruction } from "@solana/web3.js";
-import { settledPda } from "../../lib/chain/basket";
+import { receiptPda as settledPda } from "../../lib/chain/core/pdas";
 import { boardingEnds, decodeCar, type CarView } from "../../lib/chain/many-seat";
 import type { Reader } from "../../lib/chain/tx-fit";
 import { carPda, checkDepartureIx, closeRailcarCarIx, commitTableIx, configPda, decodeCarAccount, decodeConfig, decodeTable, signalIx, skipCarIx, startRideIx, tablePda, type CarAccountView, type TableView } from "./chain";

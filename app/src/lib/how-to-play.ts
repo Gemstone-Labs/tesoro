@@ -30,7 +30,7 @@ export const GUIDE_STEPS: Record<GuideGame, readonly GuideStep[]> = {
   "trading-duel": [
     { title: "A live price", line: "12 columns of 10 seconds, after a 30-second head start." },
     { title: "Pick one box per column", line: "Guess where the price line will pass." },
-    { title: "Picks stay hidden", line: "Your opponent sees them only when each column locks." },
+    { title: "Picks stay hidden", line: "Your opponent sees them only when each column closes." },
     { title: "The line hits your box", line: "That scores 100 points." },
     { title: "More points wins", line: "After the last column, the higher score wins." },
   ],

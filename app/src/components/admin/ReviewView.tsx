@@ -50,22 +50,22 @@ function FlagCard({ flag }: { flag: Flag }) {
   );
 }
 
-/** Flagged Accounts for the Season in progress and the one in its 48-hour payout window. Shows nothing without the admin's data. */
+/** Flagged Accounts for the Tournament in progress and the one in its review window. Shows nothing without the admin's data. */
 export function ReviewView({ review, error = null, signedOut = false }: ReviewViewProps) {
   return (
     <div className="stack rv">
       <h1 className="page-title">Review</h1>
-      <p className="meta">Flags only point at an Account. Open its page and its Matches, then decide on a void inside the payout window.</p>
+      <p className="meta">Flags only point at an Account. Open its page and its Matches, then decide on an exclusion inside the review window.</p>
       {signedOut && <p role="status">Sign in with a review wallet to see this page.</p>}
       {error && <p role="alert">{error}</p>}
       {!signedOut && !error && !review && <p role="status">Loading…</p>}
-      {review?.seasons.map((s) => {
-        const flags = review.flags.filter((f) => f.season === s.number);
+      {review?.tournaments.map((s) => {
+        const flags = review.flags.filter((f) => f.tournament === s.number);
         return (
-          <section key={s.number} className="stack" aria-label={`Season ${s.number}`}>
+          <section key={s.number} className="stack" aria-label={`Tournament ${s.number}`}>
             <h2>
-              Season {s.number}{" "}
-              <span className="meta">{s.phase === "current" ? "in progress" : `payout window until ${when(s.windowEnds ?? 0)}`}</span>
+              Tournament {s.number}{" "}
+              <span className="meta">{s.phase === "current" ? "in progress" : `review window until ${when(s.windowEnds ?? 0)}`}</span>
             </h2>
             {flags.length === 0 ? (
               <p className="meta">Nothing flagged.</p>

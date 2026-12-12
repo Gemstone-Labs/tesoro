@@ -10,6 +10,6 @@ export async function POST(request: Request) {
   } catch (e) {
     if (e instanceof DemoHttpError) return Response.json({ error: e.message, code: e.code }, { status: e.status });
     console.error("demo-advance", e);
-    return Response.json({ error: "Demo Advance failed.", code: "error" }, { status: 500 });
+    return Response.json({ error: "Test SOL top-up failed.", code: "error" }, { status: 500 });
   }
 }

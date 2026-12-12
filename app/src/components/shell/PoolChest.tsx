@@ -9,7 +9,7 @@ import { art } from "@/lib/art";
 import { USDO } from "@/lib/tournament/rules";
 import { useTournament } from "@/lib/tournament/useTournament";
 import { usd } from "@/lib/tournament/words";
-import "./season-plate.css";
+import "./tournament-plate.css";
 
 const POP_MS = 1600;
 const PRIZE = "Win public Matches to earn TXP: the more you have, the better your chances in the draw at the end of the Tournament";

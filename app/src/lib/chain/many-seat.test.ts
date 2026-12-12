@@ -2,7 +2,7 @@ import { Keypair, PublicKey } from "@solana/web3.js";
 import { describe, expect, it } from "vitest";
 import idl from "./idl/tesoro_core.json";
 import { carFieldAt, carLen, closeCarIx, closeSeatMarkIx, closeSeatPageIx, decodeCar, decodeSeatMark, decodeSeatPage, joinPage, joinSeatIx, refundSeatPageIx, seatMarkPda, seatPagePda, stepOffIx, type SeatView } from "./many-seat";
-import { TESORO_CORE, matchPda } from "./basket";
+import { CORE_ID as TESORO_CORE, matchPda } from "./core/pdas";
 
 const key = () => Keypair.generate().publicKey;
 const DISC = 8;

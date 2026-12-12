@@ -18,8 +18,6 @@ function props(game: GameId, end: "won" | "lost" | "draw" | "refunded", o: { pri
     outcome: end,
     delta: r.delta,
     entry,
-    role: "player",
-    backed: false,
     isPrivate: !!o.private,
     txp: r.txp,
     playAgainHref: `/play/queue?entry=${entry}`,
@@ -37,7 +35,6 @@ const meta = {
   argTypes: {
     game: { control: "inline-radio", options: ["block-puzzle", "holdem", "trading-duel"] },
     outcome: { control: "inline-radio", options: ["won", "lost", "draw", "refunded"] },
-    split: { control: false },
     children: { control: false },
   },
 } satisfies Meta<typeof MatchResult>;

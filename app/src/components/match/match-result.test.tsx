@@ -10,7 +10,7 @@ import { MatchResult, resultShareText, type MatchResultProps } from "./MatchResu
 const SNAP = { matches: [], accountKey: { toBase58: () => "me" } };
 const OPP = "6qPLGMP5pY9KXQ8PVr8V8cjiWNdy3tzfKnf85e5wQmoZ";
 // A public $5 win (the spec's worked example): the entry is burned, the winner earns 500 TXP.
-const base: MatchResultProps = { game: "block-puzzle", outcome: "won", delta: -5, entry: 5, role: "player", backed: false, playAgainHref: "/play/queue", opponent: OPP, isPrivate: false, txp: 500, matchId: "7" };
+const base: MatchResultProps = { game: "block-puzzle", outcome: "won", delta: -5, entry: 5, playAgainHref: "/play/queue", opponent: OPP, isPrivate: false, txp: 500, matchId: "7" };
 const html = (over: Partial<MatchResultProps> = {}) => renderToStaticMarkup(<MatchResult {...base} {...over} />);
 
 describe("the result screen", () => {
@@ -83,7 +83,7 @@ describe("the result screen", () => {
     });
     it("is not shown after a refund, to a Backer, or without a known opponent", () => {
       acct.snapshot = SNAP;
-      for (const over of [{ outcome: "refunded" as const, delta: 0 }, { role: "backer" as const }, { opponent: null }]) expect(html(over)).not.toContain("Challenge");
+      for (const over of [{ outcome: "refunded" as const, delta: 0 }, { opponent: null }]) expect(html(over)).not.toContain("Challenge");
     });
   });
   it("shows no tiles at all after a refund: no TXP, no Fee", () => {

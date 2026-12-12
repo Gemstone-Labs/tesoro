@@ -1,7 +1,7 @@
 // The Railcar numbers Players read in Help, Docs, Risks and Terms (rules round 2, decisions Q40).
 // Every figure comes from the engine, so a page can never drift from the rules.
-import { railcarTxp, TXP_PER_GEMA_BURNED } from "../../lib/tournament/rules";
-import { BOLT_LEAD, BOLT_SHOWS, BRAKE_MS, MAX_CRASH_MS, MEDIAN_MS, MIN_CRASH_MS, SCREW_LEAD, SPARK_LEAD, SPARK_SHOWS, placeSharesBps } from "./engine";
+import { RAILCAR_SHARES_BPS, railcarTxp, TXP_PER_GEMA_BURNED } from "../../lib/tournament/rules";
+import { BOLT_LEAD, BOLT_SHOWS, BRAKE_MS, MAX_CRASH_MS, MEDIAN_MS, MIN_CRASH_MS, SCREW_LEAD, SPARK_LEAD, SPARK_SHOWS } from "./engine";
 
 export const ENTRY_GEMAS = 1n;
 export const MIN_PLAYERS = 5;
@@ -68,9 +68,9 @@ export const placeTxp = (seats: number, placed = 3): bigint[] => railcarTxp(seat
 
 export function payoutRows(): [string, string][] {
   const fmt = (placed: number) =>
-    placeSharesBps(placed)
+    RAILCAR_SHARES_BPS[placed - 1]
       .filter((b) => b > 0)
-      .map((b) => `${b / 100}%`)
+      .map((b) => `${Number(b) / 100}%`)
       .join(" / ");
   return [
     ["Three or more", fmt(3)],

@@ -1,6 +1,6 @@
 import { Keypair, PublicKey, type TransactionInstruction } from "@solana/web3.js";
 import { describe, expect, it } from "vitest";
-import { matchPda } from "@/lib/chain/basket";
+import { matchPda } from "@/lib/chain/core/pdas";
 import { accountPda } from "@/lib/chain/core/pdas";
 import { closeCarIx, closeSeatMarkIx, closeSeatPageIx, joinSeatIx, refundCarIx, stepOffIx } from "@/lib/chain/many-seat";
 import { RAILCAR_PROGRAM_ID, checkDepartureIx, finalizeIx, openCarIx, revealRideIx } from "@/games/railcar/chain";

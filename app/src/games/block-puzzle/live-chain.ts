@@ -25,7 +25,7 @@ import * as coreV2 from "../../lib/chain/core/pdas";
 import { closingAccounts, sendLegacyFinalize, type FinalizeInstructions } from "../../lib/chain/core/closing";
 import { decodeMatch, type CoreMatch } from "../../lib/chain/core/state";
 import { openTeeConnection } from "../../lib/chain/tee-auth";
-import { TESORO_CORE, settledPda } from "../../lib/chain/basket";
+import { CORE_ID as TESORO_CORE, receiptPda as settledPda } from "../../lib/chain/core/pdas";
 import { u64 } from "../../lib/chain/bytes";
 import * as anchor from "@coral-xyz/anchor";
 import { ComputeBudgetProgram, Connection, Keypair, PublicKey, Transaction, TransactionInstruction } from "@solana/web3.js";

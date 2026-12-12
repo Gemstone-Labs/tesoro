@@ -6,7 +6,7 @@ import { PHASE as DUEL_PHASE, decodeTable as decodeDuelTable } from "../../games
 import { TABLE_PHASE as VANGUARD_PHASE, battlePda, decodeTable as decodeVanguardTable } from "../../games/vanguard/chain";
 import { STATUS as BATTLE_STATUS, decodeBattle } from "../../games/vanguard/decode";
 import { gameOfProgram } from "../../lib/chain/games";
-import { matchPda } from "../../lib/chain/basket";
+import { matchPda } from "../../lib/chain/core/pdas";
 import blockPuzzleIdl from "../../lib/chain/idl/block_puzzle.json";
 import holdemIdl from "../../lib/chain/idl/holdem.json";
 import duelIdl from "../../lib/chain/idl/trading_duel.json";

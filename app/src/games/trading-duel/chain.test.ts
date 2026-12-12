@@ -1,4 +1,4 @@
-import { matchPda } from "../../lib/chain/basket";
+import { matchPda } from "../../lib/chain/core/pdas";
 import type { TradingDuel } from "../../lib/chain/idl/trading_duel.types";
 import { describe, expect, it } from "vitest";
 import { Keypair, PublicKey, type TransactionInstruction } from "@solana/web3.js";

@@ -1,7 +1,6 @@
 import { useState } from "react";
 import type { Meta, StoryObj } from "@storybook/nextjs-vite";
 import { Select, Sheet } from "@/components/ui";
-import "@/app/(app)/backing/backing.css";
 
 const LIMITS = [0, 500, 1_000, 2_500, 5_000, 10_000, 25_000, 50_000].map((g) => ({ value: g, label: g === 0 ? "No limit" : `${g.toLocaleString("en-US")} Gemas` }));
 const GAMES = [
@@ -59,7 +58,7 @@ export const Sort: Story = {
   render: function Render() {
     const [sort, setSort] = useState("recent");
     return (
-      <div className="cut cut-card bk-sort sel-host" style={{ width: "fit-content" }}>
+      <div className="cut cut-card sel-host" style={{ width: "fit-content" }}>
         <span aria-hidden="true">Sort by</span>
         <Select framed={false} aria-label="Sort by" value={sort} options={SORTS} onChange={setSort} />
       </div>

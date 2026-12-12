@@ -8,7 +8,7 @@ import { GemaMark } from "@/components/ui";
 import { CATALOGUE } from "@/lib/catalogue";
 import { art } from "@/lib/art";
 import { commitPendingKey } from "@/lib/chain/commit-pending";
-import { matchFee } from "@/lib/chain/ledger";
+import { winOf, winText } from "@/lib/tournament/win";
 import { delayedLine, matchStanding } from "@/lib/chain/match-status";
 import { resultOf, type ChainMatch } from "@/lib/chain/read";
 import { fmtGemas } from "@/lib/format";
@@ -140,7 +140,7 @@ export function ContinueRail({
                   <span>
                     <GemaMark size={13} /> {fmtGemas(m.entry)}
                   </span>
-                  {s.key !== "cancelled" && <span>Win {fmtGemas(m.entry * 2 - matchFee(m))}</span>}
+                  {s.key !== "cancelled" && <span>Win {winText(winOf(m.entry, m.challenge))}</span>}
                   {s.key !== "paying" && s.key !== "cancelled" && (
                     <span className="continue-time">
                       <Clock aria-hidden="true" /> {timeLeft(m.deadline - now)}

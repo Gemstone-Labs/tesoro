@@ -5,7 +5,7 @@ import { MatchResult, type MatchResultProps } from "./MatchResult";
 import { MatchStage } from "./MatchStage";
 import { winOf } from "@/lib/tournament/win";
 
-const result: MatchResultProps = { game: "block-puzzle", outcome: "refunded", delta: 0, entry: 500, role: "player", backed: false, playAgainHref: "/play/queue", opponent: null };
+const result: MatchResultProps = { game: "block-puzzle", outcome: "refunded", delta: 0, entry: 500, playAgainHref: "/play/queue", opponent: null };
 
 describe("refunded result reason", () => {
   it("says the Player cancelled when this page sent the cancel", () => {

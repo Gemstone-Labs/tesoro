@@ -60,7 +60,7 @@ export class Budget {
   exhausted() {
     return this.spentLastHour() >= this.capLamports;
   }
-  /** Records a known spend (e.g. a LayerZero fee) in the same units as the cap. */
+  /** Records a known spend (e.g. a draw request fee) in the same units as the cap. */
   record(amount: number) {
     this.spends.push({ at: Date.now(), lamports: amount });
   }

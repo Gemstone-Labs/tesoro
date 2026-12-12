@@ -10,7 +10,6 @@ import { FriendLinkButton } from "@/components/friends/FriendLinkButton";
 import { AccountFacts } from "./AccountFacts";
 import { art } from "@/lib/art";
 import { ago } from "@/lib/catalogue";
-import type { ChainRequest } from "@/lib/chain/backing";
 import type { PlayerSummary } from "@/lib/chain/player-account";
 import type { GameId } from "@/lib/mock";
 import type { NameSuffix } from "@/lib/identity/display";
@@ -27,7 +26,6 @@ interface Props {
   /** Registry names the title does not already show. */
   otherNames: { suffix: NameSuffix; name: string }[];
   /** The Player's live Requests (the Backing tile shows the first). */
-  requests: ChainRequest[];
   onChallenge: () => void;
 }
 
@@ -36,7 +34,7 @@ interface Props {
  * facts (Playing since, Record, Backing), the Games, then the buttons: Edit profile and Friend link
  * on your own Account, Challenge and Add friend on anyone else's.
  */
-export function AccountHero({ address, own, visitor, s, games, now, otherNames, requests, onChallenge }: Props) {
+export function AccountHero({ address, own, visitor, s, games, now, otherNames, onChallenge }: Props) {
   const [copied, setCopied] = useState(false);
   const copyKey = () => {
     void navigator.clipboard?.writeText(address).then(() => {
@@ -85,7 +83,7 @@ export function AccountHero({ address, own, visitor, s, games, now, otherNames, 
         </div>
       </div>
 
-      <AccountFacts s={s} games={games} now={now} visitor={visitor} requests={requests} />
+      <AccountFacts s={s} games={games} />
 
       <div className="pa-actions">
         {own ? (

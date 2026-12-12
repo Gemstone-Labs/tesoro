@@ -171,7 +171,7 @@ export interface Duel {
   lastTick: number;
   /** What the line did in each column so far. */
   track: Track;
-  /** Per seat, the band picked for each column (signed, i16); `NO_PICK` until the column locks. */
+  /** Per seat, the band picked for each column (signed, i16); `NO_PICK` until the column closes. */
   revealed: [number[], number[]];
   /** Points of the columns that are finished (all of them once over). */
   scores: [number, number];
@@ -683,7 +683,7 @@ export class TradingDuelChain {
 
   // -- rollup: playing -----------------------------------------------------------------------
 
-  /** Rollup. Picks `band` (signed, 0 starts at the anchor) for `column`, or clears the pick with `NO_PICK`. Only until the column locks. */
+  /** Rollup. Picks `band` (signed, 0 starts at the anchor) for `column`, or clears the pick with `NO_PICK`. Only until the column closes. */
   async setPick(player: PlayerSigner, a: TableRef, seat: 0 | 1, column: number, band: number): Promise<string> {
     const table = tablePda(a.generation, a.index);
     const ix = await this.program.methods

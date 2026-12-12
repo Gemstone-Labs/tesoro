@@ -6,7 +6,7 @@ import * as coreV2 from "@/lib/chain/core/pdas";
 import { closingAccounts } from "@/lib/chain/core/closing";
 import { onlyCurrentLayouts } from "../../lib/chain/account-sizes";
 import { matchAddressOf } from "../../lib/chain/match-id";
-import { TESORO_CORE, settledPda } from "../../lib/chain/basket";
+import { CORE_ID as TESORO_CORE, receiptPda as settledPda } from "../../lib/chain/core/pdas";
 import { gameAccounts } from "../../lib/chain/game-record";
 import { checkLegacy } from "../../lib/chain/tx-size";
 import { AnchorProvider, Program, type Idl } from "@coral-xyz/anchor";
@@ -107,13 +107,6 @@ export class BlockPuzzleChain {
 
   static coreAccount(authority: PublicKey) {
     return coreV2.accountPda(authority);
-  }
-  /** An Account's basket and spill (ticket 08): PDAs of the Account, made by `create_account`. */
-  static basket(account: PublicKey) {
-    return PublicKey.findProgramAddressSync([Buffer.from("basket"), account.toBuffer()], TESORO_CORE_PROGRAM_ID)[0];
-  }
-  static spill(account: PublicKey) {
-    return PublicKey.findProgramAddressSync([Buffer.from("spill"), account.toBuffer()], TESORO_CORE_PROGRAM_ID)[0];
   }
   /** The tesoro_core Match a key names: `matchKey` is `<opener Account>-<n>` (the Match is `["match", opener, n]`), or the Match address itself. */
   static addresses(matchKey: string | PublicKey) {

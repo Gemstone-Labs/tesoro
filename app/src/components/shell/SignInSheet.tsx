@@ -19,7 +19,7 @@ export function SignInSheet({
   onClose: () => void;
   onSignedIn: () => void;
   /** Hands over to the wallet picker for one chain family. */
-  onWallet: (family: "solana" | "evm") => void;
+  onWallet: (family: "solana") => void;
 }) {
   return (
     <Sheet
@@ -35,7 +35,7 @@ export function SignInSheet({
 }
 
 /** Email is the main path; wallets sit under it as a pair. */
-function SignInForm({ onSignedIn, onWallet }: { onSignedIn: () => void; onWallet: (family: "solana" | "evm") => void }) {
+function SignInForm({ onSignedIn, onWallet }: { onSignedIn: () => void; onWallet: (family: "solana") => void }) {
   const { sendCode, loginWithCode, state } = useLoginWithEmail();
   const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
@@ -131,10 +131,6 @@ function SignInForm({ onSignedIn, onWallet }: { onSignedIn: () => void; onWallet
             <Button onClick={() => onWallet("solana")}>
               <ChainGlyph asset={0} /> Solana
             </Button>
-            {/* one address serves Ethereum and HyperEVM, so the Ethereum button carries both marks */}
-            <Button onClick={() => onWallet("evm")}>
-              <span className="signin-marks"><ChainGlyph asset={1} /><ChainGlyph asset={2} /></span> Ethereum
-            </Button>
           </div>
         </>
       )}
@@ -147,7 +143,7 @@ function SignInForm({ onSignedIn, onWallet }: { onSignedIn: () => void; onWallet
         By continuing you agree to the <Link href="/terms" target="_blank">Terms</Link> and <Link href="/privacy" target="_blank">Privacy Policy</Link>.
       </p>
       <p className="signin-foot">
-        One Account works on Solana, Ethereum and HYPE.
+        Play with one Account on Solana.
         <br />
         Browsing needs no sign-in · Test mode
       </p>

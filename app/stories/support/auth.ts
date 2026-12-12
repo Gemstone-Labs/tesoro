@@ -1,6 +1,6 @@
 import { UNCONFIGURED } from "@/lib/auth/context";
 import type { AuthState } from "@/lib/auth/types";
-import { DEMO_EVM, DEMO_ME, type AuthMode } from "./data";
+import { DEMO_ME, type AuthMode } from "./data";
 
 const noop = () => {};
 
@@ -9,7 +9,7 @@ export const SIGNED_IN: AuthState = {
   ...UNCONFIGURED,
   status: "signed-in",
   email: "ana@example.com",
-  addresses: { solana: DEMO_ME, evm: DEMO_EVM },
+  addresses: { solana: DEMO_ME },
   linked: [{ family: "solana", address: "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM", client: "phantom" }],
   gate: (_reason, action) => action(),
   openSignIn: noop,

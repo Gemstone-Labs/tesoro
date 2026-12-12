@@ -5,7 +5,7 @@ import * as burstChain from "../../app/src/games/block-puzzle/live-chain.ts";
 import * as holdemChain from "../../app/src/games/holdem/chain.ts";
 import * as duelChain from "../../app/src/games/trading-duel/chain.ts";
 import * as vanguardChain from "../../app/src/games/vanguard/chain.ts";
-import { settledPda } from "../../app/src/lib/chain/basket.ts";
+import { receiptPda as settledPda } from "../../app/src/lib/chain/core/pdas.ts";
 import { log, type Ctx } from "./act.ts";
 import { burstEndState, duelEndState, holdemEndState, vanguardEndState } from "./end-state.ts";
 import { burstTableFacts, burstTableStep } from "./burst.ts";

@@ -29,7 +29,7 @@ export default function Privacy() {
 
       <Section id="public" title="Read this first: blockchains are public">
         <p>
-          {BRAND.name} is built on public blockchains. Your wallet addresses, your Locks, Advances, Gemas, Matches, Backings, Season results, and your Profile name and
+          {BRAND.name} is built on public blockchains. Your wallet addresses, your Gemas, Matches, TXP and Tournament results, and your Profile name and
           picture are written on chain. Anyone can read them, forever, and nobody, including us, can edit or erase them. If someone links an address to your
           identity, they can see everything it has done. Choose your Profile name and picture with that in mind, and never put personal details in them.
         </p>
@@ -40,7 +40,8 @@ export default function Privacy() {
           head={["Data", "Where it comes from", "Why we use it"]}
           rows={[
             ["Email address", "The waitlist, your Invite, or sign-in by email.", "To sign you in, send your Invite and run the waitlist."],
-            ["Wallet addresses and on-chain activity", "Your wallets and the blockchains. Public.", "To run your Account: Locks, Gemas, Matches, payouts, Seasons."],
+            ["Wallet addresses and on-chain activity", "Your wallets and the blockchains. Public.", "To run your Account: Gemas, Matches, payouts, Tournaments."],
+            ["Big prize claims", "ID check results from the verification provider", "To verify eligibility and enforce one big prize per person per Tournament."],
             ["Match history", "Public records the ledger writes when a Match settles, copied into our database.", "To show your Matches, win cards, recent wins and Backings fast, and to rebuild them if the database is lost. The same facts stay public on chain."],
             ["Sponsored-cost records", "Our server, when we pay a network cost for you.", "To enforce limits per Account and in total, and to keep the sponsoring budget safe from abuse."],
             ["Game listing applications", "A Studio that applies to list a Game.", "To review the application and run the listing."],
@@ -57,7 +58,7 @@ export default function Privacy() {
 
       <Section id="use" title="How we use it">
         <ul>
-          <li>To provide {BRAND.name}: sign-in, Accounts, Matches, redemptions, Seasons and payouts.</li>
+          <li>To provide {BRAND.name}: sign-in, Accounts, Matches, purchases, Tournaments and payouts.</li>
           <li>To send Invites and service notices.</li>
           <li>To keep {BRAND.name} safe: finding bots, multiple Accounts and cheating, and handling disputes.</li>
           <li>To follow the law and protect our rights.</li>
@@ -79,9 +80,7 @@ export default function Privacy() {
             ["Resend", "Sending email", "Your email address and the message."],
             ["Vercel", "Hosting our website", "Requests to our site, including your IP address and logs."],
             ["MagicBlock", "Rollups that run Matches, and price feeds", "Wallet addresses and the Match activity sent to its network."],
-            ["LayerZero", "Cross-chain messages for Ethereum and HyperEVM Locks", "Wallet addresses and Lock messages, public on chain."],
-            ["Pyth and MagicBlock price feeds", "Prices for Advances", "Nothing about you."],
-            ["Staking providers (Jito, Lido, Kinetiq)", "Staking tokens for Locks", "On-chain activity of the Lock, public."],
+            ["Pyth and MagicBlock price feeds", "Trading Duel prices", "Nothing about you."],
             ["Blockchains and wallets", "Everything on chain", "Public by design."],
           ]}
         />

@@ -6,10 +6,9 @@ import { usePlayerLabel } from "@/components/account/Player";
 import { shownIdentity } from "@/lib/identity/display";
 import { useAccount } from "@/lib/account";
 import { useMatchSigner } from "@/lib/seat/useMatchSigner";
-import { matchDelta, matchFee, settledOutcome } from "@/lib/chain/ledger";
+import { matchDelta, settledOutcome } from "@/lib/chain/ledger";
 import { winOf } from "@/lib/tournament/win";
 import { refundMatch } from "@/lib/chain/match-flow";
-import { BackingSplit } from "@/components/match/BackingSplit";
 import { MatchResult } from "@/components/match/MatchResult";
 import { MatchSpectate } from "@/components/match/MatchSpectate";
 import { CANCELLING_NOTE, delayedOf } from "@/lib/chain/match-status";
@@ -72,8 +71,6 @@ export function TradingDuelMatchView({ matchId }: { matchId: string }) {
         delta={delta}
         entry={m.entry}
         asset={m.asset}
-        role="player"
-        backed={!!m.backing}
         scoreNote={duel?.status === STATUS.over ? `${asset.symbol} ended at ${usdMid(duel.track.last ?? duel.anchor, asset)}${isDraw(duel) ? " · no winner: both entries refunded" : ""}` : undefined}
         momentKey={m.id.toString()}
         matchId={m.id.toString()}
@@ -81,7 +78,6 @@ export function TradingDuelMatchView({ matchId }: { matchId: string }) {
         opponent={m.opponent}
         isPrivate={m.challenge}
         txp={m.settled?.txp}
-        split={m.backing ? <BackingSplit m={m} /> : undefined}
       >
         {view.error && <p className="status err" role="alert">{view.error}</p>}
         <p className="note td-note">Live market prices.</p>
@@ -107,7 +103,6 @@ export function TradingDuelMatchView({ matchId }: { matchId: string }) {
         delayed={kind === "closing" ? delayedOf(m, nowSecs) : null}
         deadline={m.deadline || undefined}
         challengeLink={m.challenge && kind === "waiting" ? link : null}
-        backedShareBps={m.backing && m.seat !== null ? m.backing.shareBps : null}
         error={view.error}
         actions={
           (kind === "waiting" || view.refundable) && (
@@ -146,7 +141,7 @@ export function TradingDuelMatchView({ matchId }: { matchId: string }) {
           me={meSide}
           opponent={foeSide}
           entry={m?.entry}
-          pot={m ? m.entry * 2 - matchFee(m) : undefined}
+          win={m ? winOf(m.entry, m.challenge) : undefined}
           error={view.error}
           clockOffsetMs={view.clockOffsetMs}
           payingOut={stage === "closing" && duel.status === STATUS.over}

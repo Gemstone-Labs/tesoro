@@ -43,8 +43,8 @@ describe("ends and options", () => {
   it("says it cannot be undone and what still works", () => {
     const t = confirmText("self-exclusion", NOW + 180 * DAY_SECS);
     expect(t).toMatch(/cannot be undone/);
-    expect(t).toMatch(/Advance/);
-    expect(t).toMatch(/Redeem, Unlock and pay back what you owe/);
-    expect(confirmText("break", NOW + DAY_SECS)).not.toMatch(/Advance/);
+    expect(t).toMatch(/buy Gemas/);
+    expect(t).toMatch(/cash out USDO/);
+    expect(confirmText("break", NOW + DAY_SECS)).toMatch(/buy Gemas/);
   });
 });

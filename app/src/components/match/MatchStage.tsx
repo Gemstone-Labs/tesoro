@@ -9,12 +9,12 @@ import { CANCELLING_NOTE, NO_TABLE_NOTE, UNBEGUN_NOTE, refundByText, tableWaitLi
 import { enteredHint } from "@/lib/chain/entered-hint";
 import { fmtGemas } from "@/lib/format";
 import { GAME_NAMES, type GameId } from "@/lib/mock";
-import { winOf, type WinOf } from "@/lib/tournament/win";
+import { winOf, winText, type WinOf } from "@/lib/tournament/win";
 import { markPotCounted, potCountFrom } from "./pot-count";
 import "./match-stage.css";
 
 /** Where a Match is before or after play: what the arena shows, not the chain phase behind it. */
-export type StageKind = "waiting" | "waiting-run" | "setup" | "ready" | "saving-run" | "awaiting" | "closing" | "backer-watch";
+export type StageKind = "waiting" | "waiting-run" | "setup" | "ready" | "saving-run" | "awaiting" | "closing";
 
 export interface StageInfo {
   game: GameId;
@@ -36,8 +36,6 @@ export interface StageInfo {
   /** Unix seconds: an unpaired Match can be refunded after this. */
   deadline?: number;
   challengeLink?: string | null;
-  /** The Player is backed: their Backer funded the entry. */
-  backedShareBps?: number | null;
   /** Closing: the opponent never showed up, so their side stays idle instead of showing a finished run. */
   opponentAbsent?: boolean;
   /** Closing: the result is in and waiting to be committed to the chain. */
@@ -104,8 +102,6 @@ function stock(m: StageInfo): { kicker: string; title: string; line: string } {
     case "closing":
       if (m.commit) return { kicker: `${g} · Match over`, ...commitCopy(m.commit) };
       return { kicker: `${g} · Match over`, title: m.win.kind === "txp" ? "Recording the result" : "Paying the winner", line: "Saving the result. A few seconds." };
-    case "backer-watch":
-      return { kicker: `${g} · you back this Player`, title: "Your Player is in", line: "You can watch, not play. The result pays out on its own." };
   }
 }
 
@@ -114,14 +110,12 @@ const GAME_ICON: Record<GameId, LucideIcon> = { "block-puzzle": Puzzle, holdem: 
 
 function details(m: StageInfo): { icon: LucideIcon; title: string; text: string }[] {
   const out = [
-    m.backedShareBps != null
-      ? { icon: Lock, title: "Your entry", text: `Your Backer's ${fmtGemas(m.entry)} Gemas are your entry. Win and you keep ${m.backedShareBps / 100}% of what is won above it; lose and it costs you nothing.` }
-      : { icon: Lock, title: "Your entry", text: m.win.kind === "txp" ? `Your ${fmtGemas(m.entry)} Gemas are held for the Match. A decided public Match burns both entries, and the winner earns ${winText(m.win)}: chances in this Tournament's prize draw. A draw refunds both.` : `Your ${fmtGemas(m.entry)} Gemas are held for the Match. The winner takes both entries, ${winText(m.win)}.` },
+    { icon: Lock, title: "Your entry", text: m.win.kind === "txp" ? `Your ${fmtGemas(m.entry)} Gemas are held for the Match. A decided public Match burns both entries, and the winner earns ${winText(m.win)}: chances in this Tournament's prize draw. A draw refunds both.` : `Your ${fmtGemas(m.entry)} Gemas are held for the Match. The winner takes both entries, ${winText(m.win)}.` },
   ];
   const play = {
     "block-puzzle": "You and your opponent play the same pieces at the same time for 90 seconds. You see their last score until the final 10 seconds, when both scores are hidden. Higher score wins.",
     holdem: "1,500 Chips each, blinds rise every hand, 30 seconds per action. Your cards stay hidden from your opponent, and from us.",
-    "trading-duel": "Pick a box in each of 12 columns; the live line passing through it scores 100 points. More points wins. Your picks stay hidden until each column locks.",
+    "trading-duel": "Pick a box in each of 12 columns; the live line passing through it scores 100 points. More points wins. Your picks stay hidden until each column closes.",
     vanguard: "Blitz Stratego: 20 pieces each, 10 seconds a move, every rank has a power, capture the enemy Supply Truck to win. Only you can see your pieces' ranks; an enemy piece shows its rank only once it has fought.",
   }[m.game];
   out.push({ icon: GAME_ICON[m.game], title: "The game", text: play });
@@ -131,7 +125,6 @@ function details(m: StageInfo): { icon: LucideIcon; title: string; text: string 
 }
 
 /** "500 TXP" or "10 Gemas". */
-const winText = (w: WinOf) => (w.kind === "txp" ? `${w.txp.toLocaleString("en-US")} TXP` : `${fmtGemas(w.gemas)} Gemas`);
 
 function PotCount({ value, matchId }: { value: number; matchId?: string }) {
   const [from] = useState(() => potCountFrom(matchId, value));
@@ -186,12 +179,6 @@ function Facts({ m, now }: { m: StageInfo; now: number }) {
           Refund in <b className="tnum">{left(m.deadline, now)}</b>
         </li>
       ) : null}
-      {m.backedShareBps != null && (
-        <li>
-          <Lock aria-hidden="true" />
-          Backed · you keep {m.backedShareBps / 100}%
-        </li>
-      )}
     </ul>
   );
 }
@@ -253,8 +240,6 @@ function arenaMotion(m: StageInfo): { me: SeatState; opp: SeatState; left: RailF
       return { me: "working", opp: opp ? "idle" : "seeking", left: "in", right: opp ? "lit" : "off", fountain: false };
     case "awaiting":
       return { me: "done", opp: opp ? "playing" : "seeking", left: "lit", right: opp ? "in" : "scan", fountain: false };
-    case "backer-watch":
-      return { me: "playing", opp: opp ? "playing" : "seeking", left: "lit", right: opp ? "in" : "scan", fountain: false };
     case "closing":
       return m.opponentAbsent
         ? { me: "done", opp: "idle", left: "lit", right: "off", fountain: true }
@@ -360,7 +345,7 @@ export function MatchStage({
         {c.line && <p className="stage-line">{c.line}</p>}
       </header>
       <div className="stage-arena">
-        <ArenaSeat account={m.me} label={m.kind === "backer-watch" ? "Your Player" : "You"} state={mo.me} side="l" score={you} />
+        <ArenaSeat account={m.me} label="You" state={mo.me} side="l" score={you} />
         <Rail flow={mo.left} side="l" game={m.game} />
         <div className="stage-pot">
           <div className="cut cut-card stage-plaque">

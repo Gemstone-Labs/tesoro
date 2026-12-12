@@ -8,8 +8,7 @@ export default function Page() {
   return (
     <DocPage href="/docs/developers/list">
       <p>
-        Any Game can register with Tesoro. A <b>listed</b> Game also earns Points, takes part in Backed Matches, gets its Studio Fee paid first and has its
-        Players’ transaction costs covered.
+        Any Game can register with Tesoro. Only a <b>listed</b> Game can offer public Matches that earn TXP.
       </p>
 
       <H2 id="how">How listing works</H2>

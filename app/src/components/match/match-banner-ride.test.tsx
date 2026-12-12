@@ -47,3 +47,11 @@ describe("a Railcar ride in the Matches history", () => {
     expect(html).not.toContain("mb-av-wrap\"><img");
   });
 });
+
+it("shows TXP for a public win even when the Gema entry was spent", () => {
+  const r = ride({ game: "block-puzzle", ride: undefined, entry: 5, delta: -5, txp: 500 });
+  const html = renderToStaticMarkup(<MatchBanner r={r} account={ME} me={ME} now={NOW} />);
+  expect(text(html)).toContain("+500 TXP");
+  expect(text(html)).not.toContain("−5 Gemas");
+  expect(html).toContain("mb-fig won");
+});

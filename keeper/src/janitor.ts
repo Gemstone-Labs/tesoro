@@ -1,5 +1,5 @@
 import { PublicKey } from "@solana/web3.js";
-import { settledPda } from "../../app/src/lib/chain/basket.ts";
+import { receiptPda as settledPda } from "../../app/src/lib/chain/core/pdas.ts";
 import { act, log, type Ctx } from "./act.ts";
 import { refreshListingIx } from "./core-ix.ts";
 import { shortKey } from "./env.ts";

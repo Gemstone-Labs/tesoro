@@ -53,7 +53,6 @@ export const PrivateWaiting: Story = { args: stage("block-puzzle", "waiting", { 
 /** Pieces are dealt out to both seats. */
 export const GettingReady: Story = { args: stage("block-puzzle", "setup") };
 export const Ready: Story = { args: stage("block-puzzle", "ready") };
-export const ReadyBacked: Story = { args: stage("block-puzzle", "ready", { backedShareBps: 5000 }) };
 export const SavingRun: Story = { args: stage("block-puzzle", "saving-run") };
 export const AwaitingOpponent: Story = { args: stage("block-puzzle", "awaiting") };
 export const TimeRanOut: Story = {
@@ -66,7 +65,6 @@ export const TimeRanOut: Story = {
     ),
   }),
 };
-export const BackerWatching: Story = { args: stage("block-puzzle", "backer-watch", { score: null }) };
 export const HoldemWaiting: Story = { args: stage("holdem", "waiting") };
 /** Card backs are dealt. */
 export const HoldemSetup: Story = { args: stage("holdem", "setup") };

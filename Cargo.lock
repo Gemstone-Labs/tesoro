@@ -3035,16 +3035,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "sim_lst"
-version = "0.1.0"
-dependencies = [
- "anchor-lang",
- "anchor-spl",
- "litesvm",
- "solana-sdk",
-]
-
-[[package]]
 name = "simdutf8"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"

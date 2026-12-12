@@ -18,7 +18,7 @@ import { accountOfSigner, keypairSigner, walletOf, type ChainSigner } from "@/ga
 import { useAccount } from "@/lib/account";
 import { plainError } from "@/lib/errors";
 import { ReadHealth } from "./read-health";
-import { matchPda, settledPda } from "@/lib/chain/basket";
+import { matchPda, receiptPda as settledPda } from "@/lib/chain/core/pdas";
 import { getChain } from "@/lib/chain/client";
 import { accountPda } from "@/lib/chain/core/pdas";
 import { decodeAccount } from "@/lib/chain/core/state";

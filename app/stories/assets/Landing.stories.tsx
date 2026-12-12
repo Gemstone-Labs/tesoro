@@ -96,7 +96,6 @@ export const Loops: Story = {
 };
 
 const GemCanvas = lazy(() => import("@/components/landing/gem/GemCanvas"));
-const ChainsCanvas = lazy(() => import("@/components/landing/chains/ChainsCanvas"));
 
 function Bytes({ path }: { path: string }) {
   const [text, setText] = useState("…");
@@ -131,9 +130,6 @@ export const GemaModel: Story = {
           <Tile path="/art/landing/gem-poster.webp" ground="dark" maxH={260} />
           <Tile path="/art/landing/gem-poster-light.webp" ground="light" maxH={260} />
         </div>
-      </Section>
-      <Section title="Multichain scene (ChainsCanvas)">
-        <Live height={360}><ChainsCanvas active layout="wide" /></Live>
       </Section>
     </Kit>
   ),

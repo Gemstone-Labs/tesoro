@@ -1,7 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/nextjs-vite";
 import { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
-import "@/app/(app)/backing/backing.css";
 import { Button, Sheet } from "@/components/ui";
 import { SidebarBody } from "@/components/shell/Sidebar";
 import { useTiming } from "./lab";
@@ -57,46 +56,12 @@ function MenuDrawerDemo() {
   );
 }
 
-function OfferDrawerDemo() {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDialogElement>(null);
-  const { panel, rule } = useTiming({ dur: 320, ease: "cubic-bezier(0.2, 0.8, 0.2, 1)" }, "Offer modal");
-  useEffect(() => {
-    const d = ref.current;
-    if (!d) return;
-    if (open && !d.open) d.showModal();
-    if (!open && d.open) d.close();
-  }, [open]);
-  return (
-    <section className="sbm-panel">
-      <h3>Offer modal</h3>
-      <p className="meta">The Backing Offer modal: a dialog centred over the page at every width, rising with sheet-in (backing.css).</p>
-      <style>{rule("dialog.bk-drawer[open]")}</style>
-      {panel}
-      <div className="sbm-row">
-        <Button variant="money" onClick={() => setOpen(true)}>Open Offer modal</Button>
-      </div>
-      <dialog ref={ref} className="cut cut-frame bk-drawer" aria-label="Make an Offer" onClose={() => setOpen(false)} onClick={(e) => e.target === e.currentTarget && setOpen(false)}>
-        <div className="bk-drawer-in">
-          <div className="bk-drawer-head">
-            <h2>Make an Offer</h2>
-            <button type="button" className="cut icon-btn" aria-label="Close" onClick={() => setOpen(false)}>
-              <X aria-hidden="true" />
-            </button>
-          </div>
-          <p className="meta">Close it, then open it again to replay.</p>
-        </div>
-      </dialog>
-    </section>
-  );
-}
 
 function Demo() {
   return (
     <div className="sbm" style={{ maxWidth: 760 }}>
       <SheetDemo />
       <MenuDrawerDemo />
-      <OfferDrawerDemo />
     </div>
   );
 }

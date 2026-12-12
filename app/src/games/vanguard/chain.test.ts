@@ -1,5 +1,5 @@
 import { world } from "../../lib/chain/core/match-fixture";
-import { matchPda } from "../../lib/chain/basket";
+import { matchPda } from "../../lib/chain/core/pdas";
 import type { Vanguard } from "../../lib/chain/idl/vanguard.types";
 import { ComputeBudgetProgram, Keypair, Message, PublicKey, Transaction, type TransactionInstruction } from "@solana/web3.js";
 import { DELEGATION_PROGRAM_ID, permissionPdaFromAccount } from "@magicblock-labs/ephemeral-rollups-sdk";

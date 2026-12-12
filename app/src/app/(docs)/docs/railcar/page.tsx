@@ -36,8 +36,7 @@ export default function Page() {
       <p>
         Railcar is a Game for {MIN_PLAYERS} to {MAX_PLAYERS} Players. Everyone pays the same <b>entry of {g(ENTRY_GEMAS)} Gema</b> and boards one car with a <b>Bomb</b> hidden
         inside it. Nobody knows when it goes off. Each Player chooses when to <b>Jump</b>. The last three Players off before the Bomb goes off (<b>Impact</b>) earn
-        <b>TXP</b>. Everyone else earns nothing: a Player who Jumps earlier loses their entry, the same as a Player still aboard at Impact. What you
-        Lock is never at stake, only your entry.
+        <b>TXP</b>. Everyone else earns nothing: a Player who Jumps earlier loses their entry, the same as a Player still aboard at Impact.
       </p>
       <p>
         <Link href="/play/railcar">Play Railcar</Link> or try it first with <Link href="/play/practice?game=railcar">Practice free</Link>.

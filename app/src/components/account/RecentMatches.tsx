@@ -6,7 +6,7 @@ import { ChevronRight } from "lucide-react";
 import { GemaMark } from "@/components/ui";
 import { PlayerAvatar, usePlayerLabel } from "@/components/account/Player";
 import { thumbOf } from "@/lib/art";
-import { historyGameName, matchHref } from "@/lib/chain/history";
+import { amountText, historyGameName, matchHref } from "@/lib/chain/history";
 import { ago } from "@/lib/catalogue";
 import { signed, type PlayedRow } from "@/lib/chain/player-account";
 
@@ -63,9 +63,8 @@ function RecentRow({ r, now }: { r: PlayedRow; now: number }) {
       ) : (
         <span className="pa-recent-opp" aria-hidden="true" />
       )}
-      <span className={`pa-recent-delta${r.delta > 0 ? " won" : r.delta < 0 ? " lost" : ""}`}>
-        <GemaMark size={14} />
-        {signed(r.delta)}
+      <span className={`pa-recent-delta${r.txp || r.delta > 0 ? " won" : r.delta < 0 ? " lost" : ""}`}>
+        {r.txp ? amountText(r) : <><GemaMark size={14} />{signed(r.delta)}</>}
       </span>
       <time>{ago(r.at, now).replace(" ago", "")}</time>
     </Link>

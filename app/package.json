@@ -17,11 +17,7 @@
   "dependencies": {
     "@bonfida/spl-name-service": "^4.0.1",
     "@coral-xyz/anchor": "0.31.1",
-    "@layerzerolabs/lz-solana-sdk-v2": "^3.0.168",
     "@magicblock-labs/ephemeral-rollups-sdk": "0.17.3",
-    "@metaplex-foundation/umi": "^0.9.2",
-    "@metaplex-foundation/umi-bundle-defaults": "^0.9.2",
-    "@metaplex-foundation/umi-web3js-adapters": "^0.9.2",
     "@privy-io/react-auth": "^3.46.0",
     "@react-three/drei": "^10.7.9",
     "@react-three/fiber": "^9.8.1",
@@ -41,8 +37,7 @@
     "react": "19.2.8",
     "react-dom": "19.2.8",
     "three": "^0.186.1",
-    "tweetnacl": "^1.0.3",
-    "viem": "^2.57.1"
+    "tweetnacl": "^1.0.3"
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.5.10",

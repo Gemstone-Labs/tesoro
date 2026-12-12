@@ -1,8 +1,6 @@
-import { LockIcon } from "@/components/ui/icons";
 import { art } from "@/lib/art";
 import { landingArt, type LandingKey } from "@/lib/landing/art";
 import { Picture } from "./Picture";
-import { BRAND } from "@/lib/brand";
 
 /** The diagram's coordinate space (px); nodes and labels are placed in % of it so it scales with the column. */
 const W = 1240;
@@ -12,10 +10,10 @@ const pct = (x: number, y: number) => ({ left: `${(x / W) * 100}%`, top: `${(y /
 type Node = { id: string; x: number; y: number; art?: LandingKey | "back"; title: string; sub?: string; small?: boolean; label: [number, number] };
 
 const NODES: Node[] = [
-  { id: "position", x: 92, y: 220, art: "step1", title: "Get Gemas", sub: "Lock SOL · ETH · HYPE", label: [92, 312] },
-  { id: "advance", x: 332, y: 220, art: "step2", title: "Take an Advance", sub: "1–12 months of projected yield, today, as Gemas", label: [332, 312] },
-  { id: "play", x: 592, y: 92, art: "step4", title: "Play yourself", label: [592, 182] },
-  { id: "back", x: 592, y: 372, art: "back", title: "Back a Player", sub: "Fund a stronger Player’s entry", label: [592, 462] },
+  { id: "position", x: 92, y: 220, art: "step1", title: "Buy Gemas", sub: "$1 each · USDC or USDO", label: [92, 312] },
+  { id: "entry", x: 332, y: 220, art: "step2", title: "Pick your entry", sub: "1, 5 or 10 Gemas", label: [332, 312] },
+  { id: "play", x: 592, y: 92, art: "step4", title: "Public Queue", label: [592, 182] },
+  { id: "back", x: 592, y: 372, art: "back", title: "Private Challenge", sub: "Play a friend", label: [592, 462] },
   { id: "settle", x: 800, y: 232, title: "Settle", small: true, label: [0, 0] },
 ];
 
@@ -44,8 +42,8 @@ function NodeArt({ node }: { node: Node }) {
 
 /** Win and Lose: the result in a line, then the small print. */
 const OUTCOMES = {
-  win: { line: "Take the loser’s Gemas.", note: "Paid out as their yield lands." },
-  lose: { line: "Your Gemas go to the winner.", note: "Your Lock unlocks once its yield repays the Advance." },
+  win: { line: "Earn TXP or Gemas.", note: "Public wins earn TXP. Private wins take both entries." },
+  lose: { line: "Spend your entry.", note: "Keep your remaining Gemas for another Match." },
 };
 
 function Outcome({ win }: { win?: boolean }) {
@@ -103,12 +101,12 @@ function MNode({ node, size = "" }: { node: Node; size?: string }) {
 
 /** The same flow, drawn top to bottom for phones. */
 function FlowPhone() {
-  const [position, advance, play, back] = NODES;
+  const [position, entry, play, back] = NODES;
   return (
     <div className="lp-flow-phone" data-reveal>
       <MNode node={position} />
       <Link shape="straight" />
-      <MNode node={advance} />
+      <MNode node={entry} />
       <Link shape="split" />
       <div className="lp-m-pair">
         <MNode node={play} size="sm" />
@@ -160,12 +158,12 @@ export function HowItWorks() {
               How it works
             </h2>
             <p className="lp-lede lp-measure" data-reveal>
-              What you lock earns yield. {BRAND.name} hands you that yield now, as Gemas, and the yield pays it back while you play.
+              Join the Queue to earn TXP for the Tournament draw. Challenge a friend to play for Gemas.
             </p>
           </div>
         </header>
 
-        <figure className="lp-flowmap" data-reveal aria-label="Lock SOL, ETH or HYPE, take an Advance as Gemas, then play yourself or back a Player. At settlement the winner takes the loser's Gemas, paid out as their yield lands; the loser's Lock unlocks once its yield repays the Advance. What you lock is never played.">
+        <figure className="lp-flowmap" data-reveal aria-label="Buy Gemas and choose a public Match for TXP or a private Challenge for Gemas.">
           <svg viewBox={`0 0 ${W} ${H}`} fill="none" strokeLinecap="round" aria-hidden>
             <defs>
               <filter id="lp-tube-glow" x="-10%" y="-40%" width="120%" height="180%">
@@ -201,16 +199,13 @@ export function HowItWorks() {
               {n.sub && <span>{n.sub}</span>}
             </div>
           ))}
-          <span className="lp-flow-lock mono" style={pct(92, 132)}>
-            <LockIcon width={12} height={12} /> Never played
-          </span>
           <Outcome win />
           <Outcome />
         </figure>
         <FlowPhone />
         <p className="lp-flow-foot" data-reveal>
           <span className="lp-hold k-foot">
-            <b>What you lock is never played.</b> Only future yield moves.
+            <b>Draws return both entries.</b> No Match fee.
           </span>
         </p>
       </div>

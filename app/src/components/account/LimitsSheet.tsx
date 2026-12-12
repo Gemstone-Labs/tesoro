@@ -12,7 +12,6 @@ import { useNowSecs } from "@/lib/chain/useNowSecs";
 import { plainError } from "@/lib/errors";
 import { setLimitsOpen, useLimitsOpen } from "@/lib/identity/limits-sheet";
 import { LimitsView } from "./Limits";
-import "@/app/(app)/wallet/advance-sheet.css";
 
 /** Mounted once in the shell, opened from the Account menu. */
 export function LimitsSheet() {

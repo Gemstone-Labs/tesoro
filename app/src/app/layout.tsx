@@ -26,7 +26,7 @@ const plexMono = IBM_Plex_Mono({
   display: "swap",
 });
 
-const DESCRIPTION = "Play now with yield you haven't earned yet. Skill games on Solana; what you lock is never played.";
+const DESCRIPTION = "Buy Gemas, play skill games on Solana and earn TXP for the USDO prize draw.";
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),

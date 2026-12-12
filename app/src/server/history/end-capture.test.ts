@@ -8,7 +8,7 @@ import holdemIdl from "../../lib/chain/idl/holdem.json";
 import duelIdl from "../../lib/chain/idl/trading_duel.json";
 import vanguardIdl from "../../lib/chain/idl/vanguard.json";
 import layout from "../../games/vanguard/chain-layout.json";
-import { matchPda } from "../../lib/chain/basket";
+import { matchPda } from "../../lib/chain/core/pdas";
 import { captureEndStates, type BaseReader } from "./end-capture";
 import { closeEvents, withCoreEvents } from "./fixtures/core-delivery";
 import { endStateOf } from "./end-state";

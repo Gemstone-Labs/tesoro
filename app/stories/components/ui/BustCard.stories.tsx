@@ -16,7 +16,7 @@ const meta = {
     ),
   },
   argTypes: {
-    bust: { control: "select", options: ["himWelcome", "himExplain", "himWin", "himLose", "himWaiting", "herBacking", "herEmpty", "herWaitingCrosschain", "duoHero", "duoWin"] },
+    bust: { control: "select", options: ["himWelcome", "himExplain", "himWin", "himLose", "himWaiting", "herEmpty", "herWaitingCrosschain", "duoHero", "duoWin"] },
     size: { control: { type: "range", min: 80, max: 260 } },
     children: { control: false },
   },
@@ -26,5 +26,5 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const Default: Story = {};
-export const Flipped: Story = { args: { flip: true, bust: "herBacking" } };
+export const Flipped: Story = { args: { flip: true, bust: "herEmpty" } };
 export const Large: Story = { args: { size: 200, bust: "himWin" } };

@@ -41,7 +41,7 @@ const GAMES: LandingGame[] = ([
     facts: [
       ["Pace", "Real-time"],
       ["Length", "2½ min"],
-      ["Picks", "Private until they lock"],
+      ["Picks", "Private until picks close"],
       ["Price", "Live, never delayed"],
     ],
     art: art.tradingDuelHero,

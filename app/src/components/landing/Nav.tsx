@@ -11,7 +11,7 @@ import { BRAND } from "@/lib/brand";
 const LINKS = [
   ["How it works", "#how-it-works"],
   ["Games", "#games"],
-  ["Backing", "#backing"],
+  ["Gemas", "#gemas"],
   ["Studios", "#studios"],
 ] as const;
 

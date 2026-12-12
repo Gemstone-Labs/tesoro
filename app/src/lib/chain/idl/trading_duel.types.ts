@@ -3793,7 +3793,7 @@ export type TradingDuel = {
       "docs": [
         "Rollup. Picks `band` (signed; 0 starts at the anchor) for `column`, or clears the pick with",
         "`NO_PICK`. Only a Player, only until 10 seconds before the column starts. The pick stays in",
-        "the Player's own Book until the column locks."
+        "the Player's own Book until the column closes."
       ],
       "discriminator": [
         150,

@@ -8,8 +8,10 @@ import { claimBigIxs, drawCallbackIx, excludeIx } from "../../app/src/lib/chain/
 import { compileTx } from "../../app/src/lib/chain/tx-fit.ts";
 import { cosignClaim, prepareClaim, type CosignDeps } from "../../app/src/server/kyc/cosign.ts";
 import { MemoryKycStore } from "../../app/src/server/kyc/store.ts";
-import { readCore } from "../../app/src/lib/chain/core/state.ts";
-import { CORE_ID, poolPda, rolloverPda, shardPda, usdoMintPda } from "../../app/src/lib/chain/core/pdas.ts";
+import { checkReserve, devnetSetup, USDC } from "./paid-devnet.ts";
+import { BOT_PURCHASES, botScores, botPurchase, botCashOut } from "./paid-bots.ts";
+import { readWallet, readCore } from "../../app/src/lib/chain/core/state.ts";
+import { CORE_ID, reservePda, poolPda, rolloverPda, shardPda, usdoMintPda } from "../../app/src/lib/chain/core/pdas.ts";
 import { ORAO_PROGRAM_ID, oraoFulfilledData } from "../../app/src/lib/chain/core/orao.ts";
 import { bigFlag, decodeTxpRecord, readShards, readTournaments, smallIsDone, type TournamentState } from "../../app/src/lib/chain/core/tournament-state.ts";
 import { oraoRandomness, recomputeDraw } from "../../app/src/lib/tournament/draw-check.ts";
@@ -93,6 +95,76 @@ const tournament = async (w: CoreSvm, n: bigint): Promise<TournamentState> => (a
 const programId = CORE_ID.toBytes();
 
 describe("the Tournament run in LiteSVM", { skip: coreBuilt() ? false : "needs target/deploy/tesoro_core.so (or TESORO_CORE_SO)" }, () => {
+  it("rehearses five bot purchases, a $100 payout, a big claim, rollover and cash-outs with the devnet setup", async () => {
+    const w = CoreSvm.beforeSetup(USDC);
+    const setup = devnetSetup(w.admin.publicKey, w.kyc.publicKey, w.blockhash());
+    setup.sign([w.admin]);
+    w.sendSigned(setup);
+    const { rpc } = await testDb();
+    const k = harness(w, rpc);
+    const players = BOT_PURCHASES.map(() => w.player());
+    const balances = () => checkReserve(w.info(reservePda()), w.info(usdoMintPda()));
+    for (const [i, player] of players.entries()) {
+      const wallet = player.wallet.publicKey;
+      const amount = BOT_PURCHASES[i] * USDO;
+      w.fundUsdc(wallet, amount);
+      w.send(botPurchase(await readWallet(w.reader(), wallet), wallet, i, w.now), player.wallet);
+      const after = await readWallet(w.reader(), wallet);
+      assert.equal(after.account!.gemas, amount);
+      assert.equal(after.usdc, 0n);
+    }
+    const pool = 331_500_000n;
+    assert.equal(w.pool(1n), pool);
+    assert.deepEqual(balances(), { reserve: pool, supply: pool });
+
+    // Fixture boundary: the Games' individual settlement suites exercise these wins. No live games or VRF here.
+    const scores = botScores();
+    assert.deepEqual(scores, [6000n, 6000n, 151n, 62n, 37n]);
+    await w.credit(1n, players.map((p, i) => ({ account: p.account, txp: scores[i] })), pool, w.admin.publicKey);
+    const t = await tournament(w, 1n);
+    assert.equal(t.backup, true);
+    w.setTime(t.end + t.rules.sealGraceSecs);
+    await k.run();
+    const sealed = await tournament(w, 1n);
+    assert.equal(sealed.totalTxp, 12_250n);
+    w.setTime(sealed.sealedAt + t.rules.reviewSecs);
+    await k.run();
+    assert.equal((await tournament(w, 1n)).req.asked, "magicblock");
+    w.send([drawCallbackIx(1n, 0n, new Uint8Array(32).fill(42))], w.admin);
+    await k.run();
+    const drawn = await tournament(w, 1n);
+    assert.equal(drawn.frozen, 232_750_000n);
+    assert.equal(drawn.plan.smallCount, 1);
+    assert.ok(smallIsDone(drawn, 0));
+    const paid = () => players.reduce((sum, p) => sum + w.usdo(p.wallet.publicKey), 0n);
+    assert.equal(paid(), 100n * USDO);
+
+    const winner = players.find((p) => p.account.equals(drawn.bigWinners[0]!))!;
+    const wallet = winner.wallet.publicKey;
+    const deps: CosignDeps = { kyc: w.kyc, provider: { name: "test" }, nullifierSecret: new Uint8Array(32).fill(3), store: new MemoryKycStore(), kycBalance: async () => Number(w.lamports(w.kyc.publicKey)), now: () => w.now };
+    await deps.store.putSession("bot", wallet.toBase58(), "test");
+    await deps.store.result("bot", "verified", "bot");
+    const prep = await prepareClaim(deps, wallet.toBase58(), 1n);
+    const claim = claimBigIxs({ n: 1n, prize: 0, wallet, kyc: w.kyc.publicKey, payer: wallet, nullifier: Buffer.from(prep.nullifier, "hex"), expiry: prep.expiry, usdoMint: usdoMintPda() });
+    const unsigned = compileTx(wallet, w.blockhash(), claim, { units: 200_000 });
+    const signed = VersionedTransaction.deserialize(Buffer.from((await cosignClaim(deps, Buffer.from(unsigned.serialize()).toString("base64"))).tx, "base64"));
+    signed.sign([winner.wallet]);
+    w.sendSigned(signed);
+    assert.equal(paid(), 158_187_500n);
+    w.setTime(drawn.drawnAt + t.rules.claimSecs + 1);
+    await k.run();
+    assert.equal(w.rollover(), pool - paid());
+    for (const player of players) {
+      const key = player.wallet.publicKey;
+      const amount = w.usdo(key);
+      if (!amount) continue;
+      w.send(botCashOut(await readWallet(w.reader(), key), key), player.wallet);
+      assert.equal((await readWallet(w.reader(), key)).usdc, amount * 95n / 100n);
+    }
+    assert.equal(paid(), 0n);
+    assert.deepEqual(balances(), { reserve: 173_312_500n, supply: 173_312_500n });
+  });
+
   it("takes a Tournament from open to closed, the same after a restart in sealing and in the payouts", async () => {
     const w = CoreSvm.create();
     const { rpc } = await testDb();
