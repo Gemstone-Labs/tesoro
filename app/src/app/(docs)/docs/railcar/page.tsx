@@ -1,3 +1,5 @@
+import { TrainFront, Timer, Trophy } from "lucide-react";
+import { Pipeline } from "@/components/docs/visual";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -31,7 +33,11 @@ export default function Page() {
   const p = w.txp;
   const pastMinute = Math.round(odds.pastMinuteOneIn / 10) * 10;
   return (
-    <DocPage href="/docs/railcar">
+    <DocPage href="/docs/railcar" hero={<Pipeline label="Board then Jump then Earn TXP" items={[
+      { icon: TrainFront, title: "Board", body: "Spend Gemas to ride.", tone: "sapphire" },
+      { icon: Timer, title: "Jump", body: "Get off before Impact.", tone: "violet" },
+      { icon: Trophy, title: "Earn TXP", body: "Finish among the last three to Jump.", tone: "amber" },
+    ]} />}>
       <H2 id="ride">A ride</H2>
       <p>
         Railcar is a Game for {MIN_PLAYERS} to {MAX_PLAYERS} Players. Everyone pays the same <b>entry of {g(ENTRY_GEMAS)} Gema</b> and boards one car with a <b>Bomb</b> hidden

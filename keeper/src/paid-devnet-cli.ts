@@ -3,7 +3,7 @@ import { Connection, Keypair, PublicKey } from "@solana/web3.js";
 import { parseArgs } from "node:util";
 import { configPda, reservePda, tournamentPda, usdoMintPda } from "../../app/src/lib/chain/core/pdas.ts";
 import { assertCluster, clusterOf, exitOnUnknownFlag, loadKeypair } from "./cli-args.ts";
-import { checkReserve, devnetSetup, isMint, rehearsal, USDC } from "./paid-devnet.ts";
+import { checkReserve, devnetSetup, isMint, rehearsal, sendRehearsal, USDC } from "./paid-devnet.ts";
 
 exitOnUnknownFlag(process.argv.slice(2), { bare: ["dry-run", "check-reserve", "send"], valued: ["rpc", "keypair", "admin", "kyc"] },
   "Usage: paid-devnet-cli [--dry-run [--admin ADDRESS] [--kyc ADDRESS] | --check-reserve | --send --keypair ADMIN_FILE --kyc ADDRESS] [--rpc URL]");
@@ -38,10 +38,7 @@ if (a["check-reserve"]) {
   }).map(([k, v]) => [k, v.toBase58()])));
   if (signer) {
     tx.sign([signer]);
-    const signature = await conn.sendTransaction(tx, { preflightCommitment: "confirmed" });
-    console.log("setup signature", signature);
-    const confirmation = await conn.confirmTransaction({ signature, ...lifetime }, "confirmed");
-    if (confirmation.value.err) throw new Error(JSON.stringify(confirmation.value.err));
-    await verify(confirmation.context.slot);
+    const slot = await sendRehearsal(conn, tx, lifetime, "setup");
+    await verify(slot);
   }
 }

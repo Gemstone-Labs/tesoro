@@ -1,3 +1,5 @@
+import { FilePlus2, Search, ShieldCheck } from "lucide-react";
+import { Pipeline } from "@/components/docs/visual";
 import type { Metadata } from "next";
 import { ApplyForm } from "@/components/docs/ApplyForm";
 import { DocPage, H2 } from "@/components/docs/prose";
@@ -6,7 +8,11 @@ export const metadata: Metadata = { title: "List your Game", alternates: { canon
 
 export default function Page() {
   return (
-    <DocPage href="/docs/developers/list">
+    <DocPage href="/docs/developers/list" hero={<Pipeline label="Apply then Review then Listing" items={[
+      { icon: FilePlus2, title: "Apply", body: "Send us the program ID.", tone: "sapphire" },
+      { icon: Search, title: "Review", body: "We check the build.", tone: "violet" },
+      { icon: ShieldCheck, title: "Listing", body: "Applies to the approved version.", tone: "amber" },
+    ]} />}>
       <p>
         Any Game can register with Tesoro. Only a <b>listed</b> Game can offer public Matches that earn TXP.
       </p>

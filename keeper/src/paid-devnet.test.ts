@@ -52,3 +52,20 @@ it("prepares 12 public and four private two-signer Matches, each inside one pack
     assert.ok(tx.serialize().length <= 1232);
   }
 });
+
+it("reports the transaction's slot and rejects failed confirmations", async () => {
+  const { sendRehearsal } = await import("./paid-devnet.ts");
+  const [admin, signer] = [Keypair.generate(), Keypair.generate()];
+  const lifetime = { blockhash: admin.publicKey.toBase58(), lastValidBlockHeight: 100 };
+  const tx = devnetSetup(admin.publicKey, signer.publicKey, lifetime.blockhash);
+  tx.sign([admin]);
+  const conn = {
+    sendTransaction: async () => "test-signature",
+    confirmTransaction: async () => ({ context: { slot: 90 }, value: { err: null } }),
+    getSignatureStatus: async () => ({ context: { slot: 91 }, value: { slot: 87, confirmations: 1, err: null } }),
+  };
+  assert.equal(await sendRehearsal(conn, tx, lifetime, "setup"), 87);
+  await assert.rejects(sendRehearsal({ ...conn, confirmTransaction: async () => ({
+    context: { slot: 90 }, value: { err: "test failure" },
+  }) }, tx, lifetime, "setup"), /test failure/);
+});

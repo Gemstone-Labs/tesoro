@@ -6,6 +6,7 @@ import { accountPda } from "../../app/src/lib/chain/core/pdas.ts";
 import { readWallet } from "../../app/src/lib/chain/core/state.ts";
 import { compileTx } from "../../app/src/lib/chain/tx-fit.ts";
 import { assertCluster, clusterOf, exitOnUnknownFlag, loadKeypair } from "./cli-args.ts";
+import { sendRehearsal } from "./paid-devnet.ts";
 import { BOT_PURCHASES, botCashOut, botPair, botPurchase, botScores, configFor, rounds } from "./paid-bots.ts";
 
 exitOnUnknownFlag(process.argv.slice(2), { bare: ["dry-run", "send"], valued: ["rpc", "keys", "buy", "pair", "cash-out"] },
@@ -50,9 +51,6 @@ if (!a.send) {
   const lifetime = await conn.getLatestBlockhash();
   const tx = compileTx(wallet, lifetime.blockhash, ixs, { units: 500_000 });
   tx.sign(signers);
-  const signature = await conn.sendTransaction(tx, { preflightCommitment: "confirmed" });
-  console.log("devnet", a.pair !== undefined ? "pair" : a.buy !== undefined ? "buy" : "cash-out", index, signature);
-  const confirmation = await conn.confirmTransaction({ ...lifetime, signature }, "confirmed");
-  if (confirmation.value.err) throw new Error(JSON.stringify(confirmation.value.err));
-  console.log("confirmed slot", confirmation.context.slot);
+  const action = a.pair !== undefined ? "pair" : a.buy !== undefined ? "buy" : "cash-out";
+  await sendRehearsal(conn, tx, lifetime, `${action} ${index}`);
 }

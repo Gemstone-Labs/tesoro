@@ -42,7 +42,7 @@ export default function Privacy() {
             ["Email address", "The waitlist, your Invite, or sign-in by email.", "To sign you in, send your Invite and run the waitlist."],
             ["Wallet addresses and on-chain activity", "Your wallets and the blockchains. Public.", "To run your Account: Gemas, Matches, payouts, Tournaments."],
             ["Big prize claims", "ID check results from the verification provider", "To verify eligibility and enforce one big prize per person per Tournament."],
-            ["Match history", "Public records the ledger writes when a Match settles, copied into our database.", "To show your Matches, win cards, recent wins and Backings fast, and to rebuild them if the database is lost. The same facts stay public on chain."],
+            ["Match history", "Public records the ledger writes when a Match settles, copied into our database.", "To show your Matches, win cards and recent wins fast, and to rebuild them if the database is lost. The same facts stay public on chain."],
             ["Sponsored-cost records", "Our server, when we pay a network cost for you.", "To enforce limits per Account and in total, and to keep the sponsoring budget safe from abuse."],
             ["Game listing applications", "A Studio that applies to list a Game.", "To review the application and run the listing."],
             ["Profile name and picture", "You choose them. Public, kept on chain.", "To show you to other Players."],

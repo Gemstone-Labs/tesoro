@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
  * This test reads every source file and fails when text a Player can see uses an old word.
  */
 const OLD_WORDS: [RegExp, string][] = [
-  [/\b(?:Advances?|Locks?|Seasons?|Tickets?|Redeem|Instant Redeem|Backing|Leaderboard)\b|never wager your deposit/i, "buy Gemas, play for TXP or Gemas, cash out USDO"],
+  [/\b(?:Advances?|Locks?|Seasons?|Tickets?|Redeem|Instant Redeem|Backings?|Leaderboard)\b|never wager your deposit/i, "buy Gemas, play for TXP or Gemas, cash out USDO"],
   [/\b(?:HyperEVM|LayerZero|staking|yield)\b/i, "Solana and USDC"],
   [/\badd-me links?\b/i, "Friend link / Friend links"],
   [/\bOpen (a|an|your) Position\b/, "Get Gemas"],

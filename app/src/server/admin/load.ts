@@ -3,11 +3,11 @@ import { Connection } from "@solana/web3.js";
 import { matchAddressOf, parseMatchKey } from "@/lib/chain/match-id";
 import { supabaseRpc } from "@/server/history/db";
 import { endStateOf } from "@/server/history/end-state";
-import { matchPage } from "@/server/history/reads";
-import { tournamentWins } from "@/server/history/reads";
-import { readCore } from "@/lib/chain/core/state";
-import { readTournaments } from "@/lib/chain/core/tournament-state";
-import { baseRpc } from "@/lib/chain/rpc-config";
+import { matchPage, tournamentWins } from "@/server/history/reads";
+import bs58 from "bs58";
+import { CORE_ID } from "@/lib/chain/core/pdas";
+import { TOURNAMENT_DISCRIMINATOR, decodeTournamentState } from "@/lib/chain/core/tournament-state";
+import { gpaRpc } from "@/lib/chain/rpc-config";
 import { runsFromEndState } from "@/server/admin/runs";
 import type { RunBatches, TournamentInput } from "@/lib/review/flags";
 
@@ -38,11 +38,10 @@ async function loadRuns(matchIds: string[]): Promise<RunBatches[]> {
 }
 
 let conn: Connection | null = null;
-const connection = () => (conn ??= new Connection(baseRpc(process.env.TESORO_BASE_RPC), { commitment: "confirmed" }));
+const connection = () => (conn ??= new Connection(gpaRpc(process.env.TESORO_GPA_RPC), { commitment: "confirmed" }));
 
 /** Public chain reads for the given Tournaments: their wins and the Block Burst runs of those Matches. */
 export async function loadTournaments(tournaments: number[]): Promise<TournamentInput[]> {
-
   return Promise.all(
     tournaments.map(async (tournament) => {
       const wins = await tournamentWins(supabaseRpc, tournament);
@@ -53,9 +52,10 @@ export async function loadTournaments(tournaments: number[]): Promise<Tournament
 }
 
 export async function reviewWindows() {
-  const c = connection();
-  const n = (await readCore(c)).config?.latestTournament ?? 0n;
-  if (!n) return [];
-  const states = await readTournaments(c, n === 1n ? [n] : [n, n - 1n]);
-  return states.filter((t) => t !== null);
+  // Sealing can happen late, so the latest number cannot bound the open reviews.
+  const rows = await connection().getProgramAccounts(CORE_ID, {
+    filters: [{ memcmp: { offset: 0, bytes: bs58.encode(TOURNAMENT_DISCRIMINATOR) } }],
+  });
+  return rows.map(({ pubkey, account }) => decodeTournamentState(pubkey, account.data))
+    .sort((a, b) => Number(b.n - a.n));
 }

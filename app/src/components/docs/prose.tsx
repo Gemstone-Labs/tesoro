@@ -111,8 +111,6 @@ export function Addr({ label, value, href, note }: { label: string; value: strin
 }
 
 export const explorer = (addr: string) => `https://explorer.solana.com/address/${addr}?cluster=devnet`;
-export const hoodi = (addr: string) => `https://hoodi.etherscan.io/address/${addr}`;
-export const purrsec = (addr: string) => `https://testnet.purrsec.com/address/${addr}`;
 
 /** Numbered steps with a big figure on the left. */
 export function Steps({ items }: { items: { title: string; body: ReactNode }[] }) {

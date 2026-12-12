@@ -1,3 +1,5 @@
+import { Gem, Swords, Trophy } from "lucide-react";
+import { Pipeline } from "@/components/docs/visual";
 import type { Metadata } from "next";
 import { DocPage, H2 } from "@/components/docs/prose";
 
@@ -5,7 +7,11 @@ export const metadata: Metadata = { title: "How Tesoro works", alternates: { can
 
 export default function Page() {
   return (
-    <DocPage href="/docs/how-it-works">
+    <DocPage href="/docs/how-it-works" hero={<Pipeline label="Buy Gemas then Play a Match then Follow the draw" items={[
+      { icon: Gem, title: "Buy Gemas", body: "Pay with USDC or USDO.", tone: "sapphire" },
+      { icon: Swords, title: "Play a Match", body: "Win TXP in public or Gemas in private.", tone: "violet" },
+      { icon: Trophy, title: "Follow the draw", body: "Check the Tournament for prizes.", tone: "amber" },
+    ]} />}>
       <H2 id="buy">Buy Gemas</H2>
       <p>Ana buys 20 Gemas with 20 USDC. Ben buys 10 with 10 USDC. With a 15% Purchase Fee, Tesoro receives 4.50 USDC and 25.50 USDO goes into the Tournament Pool. The Wallet shows the actual fee before you buy.</p>
       <H2 id="public">Play for TXP</H2>

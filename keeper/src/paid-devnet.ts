@@ -1,4 +1,4 @@
-import { PublicKey, type AccountInfo } from "@solana/web3.js";
+import { PublicKey, type AccountInfo, type BlockhashWithExpiryBlockHeight, type Connection, type VersionedTransaction } from "@solana/web3.js";
 import { coreIx } from "../../app/src/lib/chain/core-ix.ts";
 import { openTournamentIx } from "../../app/src/lib/chain/core/ix.ts";
 import { authorityPda, configPda, reservePda, rolloverPda, usdoMintPda } from "../../app/src/lib/chain/core/pdas.ts";
@@ -51,4 +51,21 @@ export function checkReserve(account: Info, mint: Info) {
   const supply = mint.data.readBigUInt64LE(36);
   if (reserve < supply) throw new Error(`Reserve ${reserve} below USDO supply ${supply}`);
   return { reserve, supply };
+}
+
+/** The confirmation context can be several slots after the transaction. Keep the signature even if confirmation fails. */
+export async function sendRehearsal(
+  conn: Pick<Connection, "sendTransaction" | "confirmTransaction" | "getSignatureStatus">,
+  tx: VersionedTransaction,
+  lifetime: BlockhashWithExpiryBlockHeight,
+  action: string,
+) {
+  const signature = await conn.sendTransaction(tx, { preflightCommitment: "confirmed" });
+  console.log("devnet", action, signature);
+  const confirmation = await conn.confirmTransaction({ ...lifetime, signature }, "confirmed");
+  if (confirmation.value.err) throw new Error(JSON.stringify(confirmation.value.err));
+  const { value } = await conn.getSignatureStatus(signature, { searchTransactionHistory: true });
+  if (!value || value.err) throw new Error("Check the recorded signature before continuing");
+  console.log("transaction slot", value.slot);
+  return value.slot;
 }

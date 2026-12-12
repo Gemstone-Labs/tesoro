@@ -1,0 +1,109 @@
+/** Start with pnpm --filter @tesoro/keeper exec tsx ../app/scripts/paid-play.mjs --dry-run */
+import { createRequire } from "node:module";
+import { parseArgs } from "node:util";
+import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { Connection } from "@solana/web3.js";
+import bs58 from "bs58";
+import { assertCluster, clusterOf, loadKeypair } from "../../keeper/src/cli-args.ts";
+import { BOT_PURCHASES, configFor, rounds } from "../../keeper/src/paid-bots.ts";
+import { accountPda, matchPda } from "../src/lib/chain/core/pdas.ts";
+import { decodeMatch, readWallet } from "../src/lib/chain/core/state.ts";
+import { bigClaimable, readTournaments } from "../src/lib/chain/core/tournament-state.ts";
+import { GAME_IDS } from "../src/lib/chain/games.ts";
+import { claimGrand, localOrigin, playTurn, ride } from "./paid-controls.mjs";
+
+const { values: a } = parseArgs({ options: {
+  send: { type: "boolean" }, "dry-run": { type: "boolean" }, app: { type: "string" }, keys: { type: "string" },
+  play: { type: "string" }, ride: { type: "boolean" }, "claim-grand": { type: "boolean" },
+} });
+if (!a.send) {
+  if (Object.keys(a).some(k => k !== "dry-run")) throw new Error("Offline plan needs no keys or actions");
+  console.table(rounds);
+  console.log("Board five riders, attempt three Jumps, then claim the drawn grand prize through the test ID check.");
+} else {
+  if (a["dry-run"] || !a.app || !a.keys || [a.play !== undefined, a.ride, a["claim-grand"]].filter(Boolean).length !== 1) {
+    throw new Error("Use --send --app http://127.0.0.1:PORT --keys DIR and one of --play I, --ride or --claim-grand");
+  }
+  const origin = localOrigin(a.app);
+  const conn = new Connection("https://rpc.magicblock.app/devnet", "confirmed");
+  await assertCluster(conn, clusterOf("test"));
+  const bots = BOT_PURCHASES.map((_, i) => loadKeypair(join(a.keys, `bot-${i}.json`)));
+  const accounts = bots.map(b => accountPda(b.publicKey));
+  if (new Set(accounts.map(k => k.toBase58())).size !== bots.length) throw new Error("Use five distinct test wallets");
+  const before = await readWallet(conn, bots[0].publicKey);
+  configFor(before);
+  const [t] = await readTournaments(conn, [1n]);
+  if (!t) throw new Error("Missing rehearsal Tournament");
+  const slot = await conn.getSlot();
+  const now = await conn.getBlockTime(slot);
+  if (!a["claim-grand"] && (!now || before.tournament?.n !== 1n || now >= t.end)) throw new Error("Tournament 1 is not open");
+  const { chromium } = createRequire(import.meta.url)(process.env.PW ?? "playwright-core");
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM });
+  const watched = new Map();
+  const watch = key => watched.set(key.toBase58(), key);
+  async function open(i, path) {
+    // Disposable dev wallets only. Isolate each browser and never persist the context.
+    watch(accounts[i]);
+    watch(bots[i].publicKey);
+    const page = await browser.newPage({ storageState: { cookies: [], origins: [{
+      origin, localStorage: [{ name: "tesoro-dev-wallet:1", value: bs58.encode(bots[i].secretKey) }],
+    }] } });
+    await page.goto(origin + path, { waitUntil: "domcontentloaded", timeout: 90000 });
+    return page;
+  }
+  try {
+    if (a["claim-grand"]) {
+      const winner = accounts.findIndex(k => t.bigWinners[0]?.equals(k));
+      if (winner < 0 || !bigClaimable(t, 0)) throw new Error("No claimable Tournament 1 grand prize for these bots");
+      watch(t.address);
+      const page = await open(winner, "/tournament/claim?n=1&prize=0");
+      console.log("test claim", winner, await claimGrand(page, winner));
+      const [paid] = await readTournaments(conn, [1n]);
+      if (!(paid.bigPaid & 1)) throw new Error("Grand prize payment not confirmed");
+    } else if (a.ride) {
+      const pages = await Promise.all(bots.map((_, i) => open(i, "/play/railcar")));
+      await ride(pages);
+      await Promise.all(pages.map(p => p.getByRole("button", { name: /Play again/i }).first().waitFor({ timeout: 180000 })));
+      console.log("Ride results", await Promise.all(pages.map(p => p.getByLabel("Railcar result").innerText())));
+    } else {
+      const round = rounds[a.play];
+      if (!/^\d+$/.test(a.play) || !round) throw new Error("Invalid round");
+      const address = matchPda(accounts[0], BigInt(a.play));
+      const info = await conn.getAccountInfo(address);
+      const m = info && decodeMatch(info.data);
+      if (!m || m.stage !== "active" || m.tournament !== 1n || !m.game.equals(GAME_IDS[round.game]) ||
+          m.private !== round.privateMatch || !m.a.signer.equals(bots[0].publicKey) || !m.b?.signer.equals(bots[1].publicKey)) {
+        throw new Error("Pair the two rehearsal wallets for this round first");
+      }
+      watch(address);
+      const pages = await Promise.all([0, 1].map(i => open(i, `/play/match/${accounts[0]}-${a.play}`)));
+      const deadline = Date.now() + 600000;
+      for (let step = 0; ; step++) {
+        if (Date.now() > deadline) throw new Error("Match did not settle within ten minutes");
+        if (step % 6 === 0) {
+          const current = await conn.getAccountInfo(address);
+          if (!current || decodeMatch(current.data).stage === "closed") break;
+        }
+        await Promise.all(pages.map((p, i) => playTurn(p, round.game, i)));
+        await sleep(round.game === "block-puzzle" ? 240 : 650);
+      }
+      console.log("Closed Match", address.toBase58());
+    }
+    for (const bot of bots) {
+      const { txp, usdo, account } = await readWallet(conn, bot.publicKey);
+      console.log(bot.publicKey.toBase58(), { txp, usdo, gemas: account?.gemas });
+    }
+  } finally {
+    await browser.close();
+    // Include failed attempts and sponsored transactions. Cross-check with the keeper and rollup logs.
+    const seen = new Set();
+    for (const key of watched.values()) {
+      for (const r of await conn.getSignaturesForAddress(key, { limit: 1000 }, "confirmed")) {
+        if (r.slot < slot || seen.has(r.signature)) continue;
+        seen.add(r.signature);
+        console.log("devnet", r.slot, r.signature, r.err ?? "ok");
+      }
+    }
+  }
+}
