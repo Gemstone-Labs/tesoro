@@ -22,7 +22,7 @@
  * (indistinguishable from "does not exist"), never an RPC error. The Vault is not readable by anyone.
  */
 import * as coreV2 from "../../lib/chain/core/pdas";
-import { closingAccounts } from "../../lib/chain/core/closing";
+import { closingAccounts, sendLegacyFinalize } from "../../lib/chain/core/closing";
 import { decodeMatch, type CoreMatch } from "../../lib/chain/core/state";
 import { openTeeConnection } from "../../lib/chain/tee-auth";
 import { TESORO_CORE, settledPda } from "../../lib/chain/basket";
@@ -731,7 +731,7 @@ export class BlockBurstChain {
   async finalize(payer: PlayerSigner, a: Assignment): Promise<string> {
     const ixs = await this.finalizeIx(payer.publicKey, a);
     if (!ixs) return "";
-    return this.sendBase("finalize", [ComputeBudgetProgram.setComputeUnitLimit({ units: 400_000 }), ...ixs], [payer]);
+    return sendLegacyFinalize(payer.publicKey, ixs, 400_000, (step, instructions) => this.sendBase(step, instructions, [payer]));
   }
 
   /** The refund_untabled instruction with `caller` paying the receipt's rent (the relayer, or the Player's wallet). */

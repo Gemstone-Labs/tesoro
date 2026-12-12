@@ -38,7 +38,7 @@ import {
 import { MAGICBLOCK } from "../../lib/cluster-settings";
 import { COLUMNS, type Track } from "./grid";
 import { gameAccounts } from "../../lib/chain/game-record";
-import { closingAccounts } from "../../lib/chain/core/closing";
+import { closingAccounts, sendLegacyFinalize } from "../../lib/chain/core/closing";
 import { beginSettled, receiptMetas } from "../../lib/chain/table-clean";
 
 export { keypairSigner, type PlayerSigner } from "../holdem/chain";
@@ -570,7 +570,7 @@ export class TradingDuelChain {
   async finalize(payer: PlayerSigner, a: Assignment): Promise<string> {
     const ixs = await this.finalizeIx(payer.publicKey, a);
     if (!ixs) return "";
-    return this.sendBase("finalize", [ComputeBudgetProgram.setComputeUnitLimit({ units: 400_000 }), ...ixs], [payer]);
+    return sendLegacyFinalize(payer.publicKey, ixs, 400_000, (step, instructions) => this.sendBase(step, instructions, [payer]));
   }
 
   /** The refund_untabled instruction with `caller` paying the receipt's rent (the relayer, or the Player's wallet). */

@@ -3,7 +3,8 @@
  * around its instruction: the `open_tournament` steps a public settle needs first, and the remaining accounts
  * (`settle.ts`). One read of the Match, Config and the Tournaments involved.
  */
-import type { AccountMeta, Connection, PublicKey, TransactionInstruction } from "@solana/web3.js";
+import { ComputeBudgetProgram, type AccountMeta, type Connection, type PublicKey, type TransactionInstruction } from "@solana/web3.js";
+import { checkLegacy, fitsTx } from "../tx-size";
 import { tournamentOpens } from "./ix";
 import { configPda, tournamentPda } from "./pdas";
 import { GRACE_MARGIN_SECS, closeRemaining } from "./settle";
@@ -11,7 +12,7 @@ import { decodeConfig, decodeMatch, decodeTournament, type CoreMatch } from "./s
 
 export interface Closing {
   match: CoreMatch;
-  /** `open_tournament` instructions to send before the closing instruction, in the same transaction. */
+  /** `open_tournament` instructions to send before the closing instruction. */
   prefix: TransactionInstruction[];
   remaining: AccountMeta[];
 }
@@ -45,4 +46,27 @@ export async function closingAccounts(conn: Pick<Connection, "getMultipleAccount
     prefix: opens.ixs,
     remaining: closeRemaining({ private: false, a: decoded.a, b: decoded.b, paired: pairedWindow, latest: opens.latest }, now),
   };
+}
+
+/**
+ * A wallet or the keeper sends a legacy transaction without the sponsor's lookup table. Keep the opens
+ * with finalize when they fit. Otherwise confirm the opens first, retaining both possible TXP destinations
+ * on finalize across the grace boundary. A retry reads Config again and skips any opens already confirmed.
+ */
+export async function sendLegacyFinalize(
+  payer: PublicKey,
+  ixs: TransactionInstruction[],
+  units: number,
+  send: (step: string, instructions: TransactionInstruction[]) => Promise<string>,
+): Promise<string> {
+  const budget = ComputeBudgetProgram.setComputeUnitLimit({ units });
+  const together = [budget, ...ixs];
+  if (fitsTx(payer, together, { legacy: true })) return send("finalize", together);
+
+  const opens = [budget, ...ixs.slice(0, -1)];
+  const finalize = [budget, ixs.at(-1)!];
+  checkLegacy(payer, opens);
+  checkLegacy(payer, finalize);
+  await send("open_tournament", opens);
+  return send("finalize", finalize);
 }

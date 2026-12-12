@@ -36,7 +36,7 @@ import {
 } from "../holdem/chain";
 import { decodeArmy, decodeBattle, type ArmyAccount, type Battle } from "./decode";
 import { gameAccounts } from "../../lib/chain/game-record";
-import { closingAccounts } from "../../lib/chain/core/closing";
+import { closingAccounts, sendLegacyFinalize } from "../../lib/chain/core/closing";
 import { beginSettled, receiptMetas } from "../../lib/chain/table-clean";
 
 export { keypairSigner, tesoroAccountPda, type PlayerSigner };
@@ -537,7 +537,7 @@ export class VanguardChain {
   async finalize(payer: PlayerSigner, a: Assignment): Promise<string> {
     const ixs = await this.finalizeIx(payer.publicKey, a);
     if (!ixs) return "";
-    return this.sendBase("finalize", [ComputeBudgetProgram.setComputeUnitLimit({ units: CU.finalize }), ...ixs], [payer]);
+    return sendLegacyFinalize(payer.publicKey, ixs, CU.finalize, (step, instructions) => this.sendBase(step, instructions, [payer]));
   }
 
   /** The refund_untabled instruction with `caller` paying the receipt's rent (the relayer, or the Player's wallet). */

@@ -41,7 +41,7 @@ import {
 } from "@magicblock-labs/ephemeral-rollups-sdk";
 import nacl from "tweetnacl";
 import { gameAccounts } from "../../lib/chain/game-record";
-import { closingAccounts } from "../../lib/chain/core/closing";
+import { closingAccounts, sendLegacyFinalize } from "../../lib/chain/core/closing";
 import { accountPda as coreAccountPda, configPda as coreConfigPda } from "../../lib/chain/core/pdas";
 import { MAGICBLOCK } from "../../lib/cluster-settings";
 import { baseRpc } from "../../lib/chain/rpc-config";
@@ -574,7 +574,7 @@ export class HoldemChain {
   async finalize(payer: PlayerSigner, a: Assignment): Promise<string> {
     const ixs = await this.finalizeIx(payer.publicKey, a);
     if (!ixs) return "";
-    return this.sendBase("finalize", [ComputeBudgetProgram.setComputeUnitLimit({ units: 400_000 }), ...ixs], [payer]);
+    return sendLegacyFinalize(payer.publicKey, ixs, 400_000, (step, instructions) => this.sendBase(step, instructions, [payer]));
   }
 
   /** The refund_untabled instruction with `caller` paying the receipt's rent (the relayer, or the Player's wallet). */
