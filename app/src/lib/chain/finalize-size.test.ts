@@ -22,6 +22,7 @@ const key = () => Keypair.generate().publicKey;
 const operator = Keypair.generate();
 const relayer = Keypair.generate();
 const wallet = Keypair.generate();
+const keeper = Keypair.generate();
 const blockhash = key().toBase58();
 
 // Read the rollout script's actual address list. A second copy can pass while the deployed table misses a Game.
@@ -47,13 +48,14 @@ const GAMES = [
 ];
 
 const HOUR = 3600;
+const threeMissed = { label: "three missed", opens: 3, latest: 1, grace: HOUR, elapsed: 3 * HOUR + 600 };
 const cases = [
   { label: "running", opens: 0, latest: 1, grace: HOUR, elapsed: -HOUR },
   { label: "grace boundary with the next Tournament open", opens: 0, latest: 2, grace: HOUR, elapsed: HOUR - 60 },
   { label: "grace boundary", opens: 1, latest: 1, grace: HOUR, elapsed: HOUR - 60 },
   { label: "one missed", opens: 1, latest: 1, grace: HOUR, elapsed: HOUR + 600 },
   { label: "two missed", opens: 2, latest: 1, grace: HOUR, elapsed: 2 * HOUR + 600 },
-  { label: "three missed", opens: 3, latest: 1, grace: HOUR, elapsed: 3 * HOUR + 600 },
+  threeMissed,
   // A long grace was snapshotted at pairing. Tournament 2 has a shorter grace, so 3–5 can be due while
   // either 1 or 5 may still receive TXP. Tournament 2 also costs a distinct previous key in the first open.
   { label: "three missed at the grace boundary", opens: 3, latest: 2, grace: 4.5 * HOUR, elapsed: 4.5 * HOUR - 60 },
@@ -64,18 +66,26 @@ const ana = new PublicKey(new Uint8Array(32).fill(1));
 const ben = new PublicKey(new Uint8Array(32).fill(32));
 const side = (p: PublicKey) => ({ player: [...p.toBytes()], signer: [...key().toBytes()], limit_from: new BN(1) });
 
-async function fixture(game: PublicKey, { latest, grace, elapsed }: typeof cases[number]) {
+async function fixture({ idl, Chain }: typeof GAMES[number], { latest, grace, elapsed, opens }: typeof cases[number]) {
+  const game = new PublicKey(idl.address);
   const match = key();
   const end = Math.floor(Date.now() / 1000) - elapsed;
   const tournament = (n: number, seconds: number) => encodeWith("Tournament", {
     n: new BN(n), end: new BN(end + (n - 1) * HOUR), rules: { seal_grace_secs: new BN(seconds) },
   });
+  const config = (n: number) => encodeWith("Config", {
+    usdo_mint: usdoMintPda(), latest_tournament: new BN(n), settings: { tournament_secs: new BN(HOUR), seal_grace_secs: new BN(HOUR) },
+  });
   const accounts = new Map([
     [match.toBase58(), await encodeWith("MatchState", { inner: { stage: { Active: {} }, tournament: new BN(1), a: side(ana), b: side(ben) } })],
-    [configPda().toBase58(), await encodeWith("Config", { usdo_mint: usdoMintPda(), latest_tournament: new BN(latest), settings: { tournament_secs: new BN(HOUR), seal_grace_secs: new BN(HOUR) } })],
+    [configPda().toBase58(), await config(latest)],
     [tournamentPda(1n).toBase58(), await tournament(1, grace)],
     [tournamentPda(2n).toBase58(), await tournament(2, HOUR)],
   ]);
+  async function advanceTo(n: number) {
+    accounts.set(configPda().toBase58(), await config(n));
+    accounts.set(tournamentPda(BigInt(n)).toBase58(), await tournament(n, HOUR));
+  }
   const sent: Transaction[] = [];
   const base = {
     getLatestBlockhash: async () => ({ blockhash, lastValidBlockHeight: 100 }),
@@ -84,20 +94,21 @@ async function fixture(game: PublicKey, { latest, grace, elapsed }: typeof cases
       sent.push(Transaction.from(wire));
       return `sig-${sent.length}`;
     },
-    confirmTransaction: async () => ({ value: { err: null } }),
+    confirmTransaction: async () => {
+      if (instructionName(sent.at(-1)!.instructions.at(-1)!) === "tesoro_core.open_tournament") await advanceTo(latest + opens);
+      return { value: { err: null } };
+    },
     getMultipleAccountsInfo: async (keys: PublicKey[]) => keys.map((k) => ({ data: accounts.get(k.toBase58()) })),
   } as unknown as Connection;
   const address = PublicKey.findProgramAddressSync([Buffer.from("assign"), match.toBuffer()], game)[0];
   const pair = (): [PublicKey, PublicKey] => [key(), key()];
   const assignment = { address, tesoroMatch: match, generation: 0, index: 3, epoch: 9, startDeadline: 0, payer: operator.publicKey, players: pair(), signers: pair(), speed: 0, asset: ASSETS[0] };
-  return { base, assignment, sent };
+  return { game, chain: new Chain(idl as never, coreIdl, { base }), base, assignment, sent, advanceTo };
 }
 
-describe.each(GAMES)("$name public finalize", ({ idl, Chain }) => {
+describe.each(GAMES)("$name public finalize", (entry) => {
   it.each(cases)("sponsored, $label", async (shape) => {
-    const game = new PublicKey(idl.address);
-    const { base, assignment } = await fixture(game, shape);
-    const chain = new Chain(idl as never, coreIdl, { base });
+    const { game, chain, assignment } = await fixture(entry, shape);
     const ixs = (await chain.finalizeIx(relayer.publicKey, assignment))!;
     const plan = planTransaction(ixs, { relayer: relayer.publicKey, player: wallet.publicKey, isGame: (p) => p.equals(game) });
     expect(plan.opens).toHaveLength(shape.opens);
@@ -113,24 +124,53 @@ describe.each(GAMES)("$name public finalize", ({ idl, Chain }) => {
     expect(bytes).toBeLessThanOrEqual(MAX_TX_BYTES);
   });
 
+  it("uses the latest Tournament if another caller advances it during confirmation", async () => {
+    const { chain, base, assignment, sent, advanceTo } = await fixture(entry, threeMissed);
+    base.confirmTransaction = async () => {
+      // Our first transaction opened 2–4. Tournament 4 is already in grace, so another caller can open 5.
+      await advanceTo(5);
+      return { context: { slot: 1 }, value: { err: null } };
+    };
+    await chain.finalize(keypairSigner(wallet), assignment);
+    expect(sent).toHaveLength(2);
+    const keys = sent[1].instructions.at(-1)!.keys;
+    for (const player of [ana, ben]) expect(keys.some((k) => k.pubkey.equals(txpRecordPda(5n, player)))).toBe(true);
+  });
+
+  it("sends nothing further if the Match has closed while the opens confirmed", async () => {
+    const { chain, base, assignment, sent } = await fixture(entry, threeMissed);
+    base.confirmTransaction = async () => {
+      base.getMultipleAccountsInfo = async (keys) => keys.map(() => null);
+      return { context: { slot: 1 }, value: { err: null } };
+    };
+    expect(await chain.finalize(keypairSigner(keeper), assignment)).toBe("");
+    expect(sent).toHaveLength(1);
+  });
+
+  it("does not pay for the same opens again when the RPC still returns the old Config", async () => {
+    const { chain, base, assignment, sent } = await fixture(entry, threeMissed);
+    base.confirmTransaction = async () => ({ context: { slot: 1 }, value: { err: null } });
+    await expect(chain.finalize(keypairSigner(wallet), assignment)).rejects.toThrow("Waiting for the latest Tournament");
+    expect(sent).toHaveLength(1);
+  });
+
   it("stops before finalize when the Tournament opens fail confirmation", async () => {
-    const { base, assignment, sent } = await fixture(new PublicKey(idl.address), cases.at(-1)!);
+    const { chain, base, assignment, sent } = await fixture(entry, threeMissed);
     base.confirmTransaction = async () => { throw new Error("open failed"); };
-    const chain = new Chain(idl as never, coreIdl, { base });
     await expect(chain.finalize(keypairSigner(wallet), assignment)).rejects.toThrow("open failed");
     expect(sent).toHaveLength(1);
     expect(sent[0].instructions.map(instructionName)).toEqual(["compute_budget", ...Array(3).fill("tesoro_core.open_tournament")]);
   });
 
-  for (const [who, caller] of [["wallet", wallet], ["keeper", operator]] as const) {
+  // The sweep uses the keeper payer, which can also be the Table operator when no separate key is configured.
+  for (const [who, caller] of [["wallet", wallet], ["keeper", keeper], ["keeper as operator", operator]] as const) {
     it.each(cases)(`${who}, $label`, async (shape) => {
-      const { base, assignment, sent } = await fixture(new PublicKey(idl.address), shape);
-      const chain = new Chain(idl as never, coreIdl, { base });
+      const { chain, assignment, sent } = await fixture(entry, shape);
       const sig = await chain.finalize(keypairSigner(caller), assignment);
       expect(sig).toBe(`sig-${sent.length}`);
       expect(sent.every((tx) => tx.feePayer?.equals(caller.publicKey) && tx.verifySignatures())).toBe(true);
       const steps = sent.flatMap((tx) => tx.instructions.map(instructionName)).filter((s) => s !== "compute_budget");
-      expect(steps).toEqual([...Array(shape.opens).fill("tesoro_core.open_tournament"), `${idl.metadata.name}.finalize`]);
+      expect(steps).toEqual([...Array(shape.opens).fill("tesoro_core.open_tournament"), `${entry.idl.metadata.name}.finalize`]);
       if (shape.opens === 0 || (shape.opens === 1 && shape.elapsed > shape.grace)) expect(sent).toHaveLength(1);
     });
   }

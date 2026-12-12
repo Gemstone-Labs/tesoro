@@ -22,7 +22,7 @@
  * (indistinguishable from "does not exist"), never an RPC error. The Vault is not readable by anyone.
  */
 import * as coreV2 from "../../lib/chain/core/pdas";
-import { closingAccounts, sendLegacyFinalize } from "../../lib/chain/core/closing";
+import { closingAccounts, sendLegacyFinalize, type FinalizeInstructions } from "../../lib/chain/core/closing";
 import { decodeMatch, type CoreMatch } from "../../lib/chain/core/state";
 import { openTeeConnection } from "../../lib/chain/tee-auth";
 import { TESORO_CORE, settledPda } from "../../lib/chain/basket";
@@ -697,7 +697,7 @@ export class BlockBurstChain {
    * `open_tournament` a public settle needs first, then `finalize` carrying the accounts tesoro_core settles with. Null when the
    * Match is already settled.
    */
-  async finalizeIx(caller: PublicKey, a: Assignment): Promise<TransactionInstruction[] | null> {
+  async finalizeIx(caller: PublicKey, a: Assignment): Promise<FinalizeInstructions | null> {
     const closing = await closingAccounts(this.base, a.tesoroMatch, caller);
     if (!closing || closing.match.stage !== "active") return null;
     const ix = await this.program.methods
@@ -729,9 +729,7 @@ export class BlockBurstChain {
    * already settled. Fails with `NoResult` / `MatchNotOver` until the commit has landed.
    */
   async finalize(payer: PlayerSigner, a: Assignment): Promise<string> {
-    const ixs = await this.finalizeIx(payer.publicKey, a);
-    if (!ixs) return "";
-    return sendLegacyFinalize(payer.publicKey, ixs, 400_000, (step, instructions) => this.sendBase(step, instructions, [payer]));
+    return sendLegacyFinalize(payer, () => this.finalizeIx(payer.publicKey, a), this.sendBase.bind(this));
   }
 
   /** The refund_untabled instruction with `caller` paying the receipt's rent (the relayer, or the Player's wallet). */

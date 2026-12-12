@@ -48,25 +48,35 @@ export async function closingAccounts(conn: Pick<Connection, "getMultipleAccount
   };
 }
 
+/** Zero or more Tournament opens followed by exactly one Game finalize. */
+export type FinalizeInstructions = [...opens: TransactionInstruction[], finalize: TransactionInstruction];
+
 /**
  * A wallet or the keeper sends a legacy transaction without the sponsor's lookup table. Keep the opens
- * with finalize when they fit. Otherwise confirm the opens first, retaining both possible TXP destinations
- * on finalize across the grace boundary. A retry reads Config again and skips any opens already confirmed.
+ * with finalize when they fit. Otherwise confirm the opens and read the Match and Config again, since
+ * another caller may already have opened a later Tournament or finished the Match.
  */
-export async function sendLegacyFinalize(
-  payer: PublicKey,
-  ixs: TransactionInstruction[],
-  units: number,
-  send: (step: string, instructions: TransactionInstruction[]) => Promise<string>,
+export async function sendLegacyFinalize<P extends { publicKey: PublicKey }>(
+  payer: P,
+  build: () => Promise<FinalizeInstructions | null>,
+  sendBase: (step: string, instructions: TransactionInstruction[], signers: P[]) => Promise<string>,
+  units = 400_000,
 ): Promise<string> {
+  const ixs = await build();
+  if (!ixs) return "";
   const budget = ComputeBudgetProgram.setComputeUnitLimit({ units });
   const together = [budget, ...ixs];
-  if (fitsTx(payer, together, { legacy: true })) return send("finalize", together);
+  if (fitsTx(payer.publicKey, together, { legacy: true })) return sendBase("finalize", together, [payer]);
 
   const opens = [budget, ...ixs.slice(0, -1)];
-  const finalize = [budget, ixs.at(-1)!];
-  checkLegacy(payer, opens);
-  checkLegacy(payer, finalize);
-  await send("open_tournament", opens);
-  return send("finalize", finalize);
+  checkLegacy(payer.publicKey, opens);
+  checkLegacy(payer.publicKey, [budget, ixs.at(-1)!]);
+  await sendBase("open_tournament", opens, [payer]);
+
+  const refreshed = await build();
+  if (!refreshed) return "";
+  if (refreshed.length > 1) throw new Error("Waiting for the latest Tournament. Try again in a moment.");
+  const finalize = [budget, ...refreshed];
+  checkLegacy(payer.publicKey, finalize);
+  return sendBase("finalize", finalize, [payer]);
 }
