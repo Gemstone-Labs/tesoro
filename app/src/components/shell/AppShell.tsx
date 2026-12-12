@@ -10,6 +10,7 @@ import { ToastHost } from "@/components/ui/Toast";
 import { GuideBanner, GuideOverlay, GuideProvider } from "@/components/guide/Guide";
 import { SidebarBody, isHere, useNavItems } from "./Sidebar";
 import { DepositHost } from "@/components/deposit/DepositSheet";
+import { PrizeNotices } from "@/components/tournament/PrizeNotices";
 import { SiteFooter } from "./SiteFooter";
 import { TopBar } from "./TopBar";
 import { useAccount } from "@/lib/account";
@@ -79,6 +80,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         </div>
 
         <ToastHost />
+        <PrizeNotices />
 
         <nav className="bottom-nav" aria-label="Main">
           {nav.map(({ href, label, Icon }) => {

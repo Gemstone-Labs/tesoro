@@ -1,14 +1,6 @@
-import { Suspense } from "react";
-import type { Metadata } from "next";
-import { Leaderboard } from "@/components/leaderboard/Leaderboard";
-import { BRAND } from "@/lib/brand";
+import { redirect } from "next/navigation";
 
-export const metadata: Metadata = { title: `Leaderboard · ${BRAND.name}` };
-
+/** The Leaderboard became the Tournament page. */
 export default function LeaderboardPage() {
-  return (
-    <Suspense>
-      <Leaderboard />
-    </Suspense>
-  );
+  redirect("/tournament");
 }
