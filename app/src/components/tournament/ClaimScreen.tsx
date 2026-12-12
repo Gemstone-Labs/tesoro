@@ -2,12 +2,14 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui";
+import { plainError } from "@/lib/errors";
 import { useAccount } from "@/lib/account";
 import { accountKeyOf } from "@/lib/chain/account-key";
 import { claimBigPrize, idCheckStatus, startIdCheck, type IdCheckStatus } from "@/lib/tournament/claim-client";
 import { useTournament } from "@/lib/tournament/useTournament";
 import type { PastPrize, PastTournament } from "@/lib/tournament/view";
-import { prizeName, txLink, usd, when } from "@/lib/tournament/words";
+import { txLink } from "@/lib/tournament/links";
+import { prizeName, usd, when } from "@/lib/tournament/words";
 import "./tournament.css";
 
 const POLL_MS = 5_000;
@@ -59,7 +61,7 @@ export function ClaimScreen() {
     try {
       await startIdCheck(auth.signer, auth.getAccessToken);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "The ID check couldn’t start.");
+      setError(plainError(e));
       setBusy(null);
     }
   };
@@ -77,7 +79,7 @@ export function ClaimScreen() {
     } catch (e) {
       const code = (e as { code?: string }).code;
       if (code === "not-verified") setStatus("none");
-      setError(e instanceof Error ? e.message : "The claim didn’t go through.");
+      setError(plainError(e));
     } finally {
       setBusy(null);
     }

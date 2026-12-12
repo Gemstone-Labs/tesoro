@@ -1,4 +1,3 @@
-import { CLUSTER } from "../cluster-settings";
 import type { TournamentStage } from "../chain/core/tournament-state";
 import type { PastPrize } from "./view";
 import { USDO } from "./rules";
@@ -53,9 +52,6 @@ export const STATE_WORDS: Record<PastPrize["state"], string> = {
   waiting: "Being paid",
 };
 
-const devnet = CLUSTER.id !== "mainnet";
-export const txLink = (sig: string) => `https://explorer.solana.com/tx/${sig}${devnet ? "?cluster=devnet" : ""}`;
-export const addressLink = (addr: string) => `https://explorer.solana.com/address/${addr}${devnet ? "?cluster=devnet" : ""}`;
 export const short = (s: string) => `${s.slice(0, 4)}…${s.slice(-4)}`;
 
 /** A date and time for people: "Dec 16, 2026, 10:34 PM". */

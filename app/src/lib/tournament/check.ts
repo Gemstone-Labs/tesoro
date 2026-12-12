@@ -37,9 +37,9 @@ export async function checkDraw(i: CheckInput): Promise<{ ok: boolean; lines: Ch
   const lines: CheckLine[] = [];
   if (t.req.asked === "orao") {
     const ok = !!i.oraoAnswer && same(await oraoRandomness(i.oraoAnswer), t.randomness);
-    lines.push({ label: "The randomness is sha256 of ORAO's 64 bytes", ok, detail: i.oraoAnswer ? undefined : "ORAO's answer could not be read." });
+    lines.push({ label: "The random number is the sha256 of the 64-byte answer recorded on chain", ok, detail: i.oraoAnswer ? undefined : "The answer could not be read." });
   } else {
-    lines.push({ label: "The randomness came from MagicBlock's VRF, accepted on chain for the latest request", ok: true });
+    lines.push({ label: "The random number came in on chain after everyone’s TXP was laid out", ok: true });
   }
 
   lines.push({ label: `The records make one line from 0 to ${fmt(Number(t.totalTxp))} TXP`, ok: lineIsWhole(i.records, t.totalTxp) });
@@ -53,7 +53,9 @@ export async function checkDraw(i: CheckInput): Promise<{ ok: boolean; lines: Ch
     if (c.account !== r.account || c.txp !== r.txp || c.sealedStart !== r.sealedStart || c.excluded !== r.excluded) mismatched += 1;
   }
   lines.push({
-    label: present ? `${fmt(present - mismatched)} of ${fmt(present)} records still on chain match` : "Every record is closed on chain; the total TXP checks the copy",
+    label: present
+      ? `${fmt(present - mismatched)} of ${fmt(present)} records still on chain match${i.onChain.size < i.records.length ? ` (the first ${fmt(i.onChain.size)} of ${fmt(i.records.length)} were read)` : ""}`
+      : "Every record is closed on chain: only the total TXP checks Tesoro’s copy of them",
     ok: mismatched === 0,
   });
 
@@ -63,13 +65,14 @@ export async function checkDraw(i: CheckInput): Promise<{ ok: boolean; lines: Ch
     if (p.kind === "small" || p.arg >= t.bigResolved) continue;
     const winner = t.bigWinners[p.arg]?.toBase58() ?? null;
     const rolled = bigFlag(t.bigToRollover, p.arg);
-    if (p.to === "winner" ? winner !== p.record?.account || rolled : !rolled || winner !== null) bigOk = false;
+    // A winner stays recorded when the admin voids the prize afterwards (it then rolls over too): the draw still chose them.
+    if (p.to === "winner" ? winner !== p.record?.account : !rolled || winner !== null) bigOk = false;
   }
-  lines.push({ label: "The grand and big prizes went where the chain says", ok: bigOk });
+  lines.push({ label: "The grand and big prizes went to the winners the chain recorded", ok: bigOk });
 
   const byNumber = new Map(i.listed.map((p) => [p.number, p]));
   const listedOk = drawn.length === i.listed.length && drawn.every((p) => byNumber.get(p.number)?.point === p.point.toString() && (byNumber.get(p.number)?.account ?? null) === (p.record?.account ?? null));
-  lines.push({ label: `All ${fmt(drawn.length)} drawn points match this page`, ok: listedOk });
+  lines.push({ label: `All ${fmt(drawn.length)} prizes on this page match the recomputed draw`, ok: listedOk });
 
   return { ok: lines.every((l) => l.ok), lines, drawn };
 }

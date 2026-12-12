@@ -87,8 +87,11 @@ describe("check the draw", () => {
     expect(await failing({ records: swapped })).toEqual(expect.arrayContaining([expect.stringMatching(/still on chain match/)]));
     // The chain gave the grand prize to someone else.
     const other = { ...t, bigWinners: t.bigWinners.map((w, i) => (i === 0 ? Keypair.generate().publicKey : w)) };
-    expect(await failing({ t: other })).toEqual([expect.stringMatching(/went where the chain says/)]);
+    expect(await failing({ t: other })).toEqual([expect.stringMatching(/winners the chain recorded/)]);
+    // A big prize the admin voided after the draw keeps its winner and rolls over: the draw still checks out.
+    const voided = { ...t, bigToRollover: t.bigToRollover | (t.bigWinners[1] ? 1 << 1 : 0) };
+    expect(await failing({ t: voided })).toEqual([]);
     // The page shows a different winner.
-    expect(await failing({ listed: listed.map((p, i) => (i === 0 ? { ...p, account: key() } : p)) })).toEqual([expect.stringMatching(/match this page/)]);
+    expect(await failing({ listed: listed.map((p, i) => (i === 0 ? { ...p, account: key() } : p)) })).toEqual([expect.stringMatching(/prizes on this page match/)]);
   });
 });

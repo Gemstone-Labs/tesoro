@@ -59,7 +59,7 @@ describe("Tournament page", () => {
     const html = renderToStaticMarkup(<TournamentPage />);
     expect(html).toContain("You won the grand prize of Tournament 7: $42,500.");
     expect(html).toContain('href="/tournament/claim?n=7&amp;prize=0"');
-    expect(html).toContain("ORAO (backup)");
+    expect(html).not.toMatch(/ORAO|VRF|MagicBlock/);
     expect(html).toContain("Check the draw");
     expect(html).toContain("4,999,999");
     expect(html).toContain('href="https://explorer.solana.com/tx/sigBen?cluster=devnet"');

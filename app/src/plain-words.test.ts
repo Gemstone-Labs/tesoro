@@ -42,6 +42,7 @@ function isCode(node: ts.Node): boolean {
     if (ts.isImportDeclaration(n) || ts.isExportDeclaration(n) || ts.isTypeNode(n) || ts.isLiteralTypeNode(n)) return true;
     if (ts.isPropertyAssignment(n) && n.name === node) return true;
     if (ts.isElementAccessExpression(n) && n.argumentExpression === node) return true;
+    if (ts.isBinaryExpression(n) && [ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken].includes(n.operatorToken.kind)) return true;
     if (ts.isCallExpression(n)) {
       const callee = n.expression.getText();
       if (/^(console\.\w+|log\.\w+|logger\.\w+|require|s|Buffer\.from|new TextEncoder\(\)\.encode)$/.test(callee)) return true;
@@ -124,5 +125,35 @@ describe("wallet words", () => {
       }
     }
     expect(hits, "The Wallet uses a retired money word: say Gemas, USDO, TXP, Tournament, Pool, Purchase Fee, Cash out.").toEqual([]);
+  }, 60_000);
+});
+
+/**
+ * The Tournament page, the claim screen and the top-bar plate: never the random draw's source or other plumbing (DESIGN.md
+ * "Plain words, no plumbing"), never the retired Season words, and TXP is never "points" or "tickets" (CONTEXT.md).
+ */
+const TOURNAMENT_PATHS = ["app/(app)/tournament", "components/tournament", "components/shell/PoolChest.tsx", "lib/tournament/words.ts", "lib/tournament/notices.ts", "lib/tournament/check.ts"];
+const TOURNAMENT_WORDS: [RegExp, string][] = [
+  [/\bVRF\b|\bORAO\b|magic ?block|\boracle\b/i, "(nothing: \"the random number\", \"the answer recorded on chain\")"],
+  [/\bkeeper\b|\bprogram\b|\binstruction\b|\bdevnet\b/i, "(nothing)"],
+  [/\bseasons?\b|\bleaderboard\b/i, "Tournament"],
+  [/\bpoints\b/i, "TXP"],
+  [/\btickets?\b/i, "TXP"],
+];
+
+describe("tournament words", () => {
+  it("the Tournament page, the claim screen and the top-bar plate use plain words", () => {
+    const hits: string[] = [];
+    for (const target of TOURNAMENT_PATHS) {
+      const path = join(ROOT, target);
+      for (const file of /\.tsx?$/.test(target) ? [path] : files(path)) {
+        for (const { text, line } of playerText(file)) {
+          for (const [re, use] of TOURNAMENT_WORDS) {
+            if (re.test(text)) hits.push(`${relative(ROOT, file)}:${line}  "${text.trim().slice(0, 90)}"  → use ${use}`);
+          }
+        }
+      }
+    }
+    expect(hits, "Tournament copy names plumbing or a retired word: see DESIGN.md \"Plain words, no plumbing\" and CONTEXT.md TXP.").toEqual([]);
   }, 60_000);
 });

@@ -12,7 +12,7 @@ import { usd } from "@/lib/tournament/words";
 import "./season-plate.css";
 
 const POP_MS = 1600;
-const PRIZE = "Every TXP you earn is a point in the draw at the end of the Tournament";
+const PRIZE = "Win public Matches to earn TXP: the more you have, the better your chances in the draw at the end of the Tournament";
 const dollars = (n: number) => `$${n.toLocaleString("en-US")}`;
 const compact = (n: number) => (n < 10_000 ? dollars(n) : `$${SHORT.format(n)}`);
 const SHORT = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });

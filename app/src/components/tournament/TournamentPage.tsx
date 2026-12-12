@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { AccountLink } from "@/components/account/AccountLink";
 import { Button } from "@/components/ui";
+import { plainError } from "@/lib/errors";
 import { useAccount } from "@/lib/account";
 import { accountKeyOf } from "@/lib/chain/account-key";
 import { getChain } from "@/lib/chain/client";
@@ -11,7 +12,8 @@ import { runDrawCheck, type CheckLine } from "@/lib/tournament/check";
 import { chances, formatChance } from "@/lib/tournament/odds";
 import { useServerNow, useTournament } from "@/lib/tournament/useTournament";
 import { planOf, type CurrentTournament, type PastPrize, type PastTournament } from "@/lib/tournament/view";
-import { STATE_WORDS, addressLink, left, prizeName, short, stageLine, txLink, txp, usd, when, day } from "@/lib/tournament/words";
+import { addressLink, txLink } from "@/lib/tournament/links";
+import { STATE_WORDS, left, prizeName, short, stageLine, txp, usd, when, day } from "@/lib/tournament/words";
 import "./tournament.css";
 
 const SMALL_PAGE = 50;
@@ -137,7 +139,7 @@ function Current({ c, now, myTxp, signedIn }: { c: CurrentTournament; now: numbe
               <p className="meta">Estimates: the Pool and everyone’s TXP keep moving until the draw.</p>
             </>
           ) : (
-            <p className="meta">{signedIn ? "Win public Matches to earn TXP: every 1 TXP is one more point on the line." : "Sign in to see your TXP and your estimated chances."}</p>
+            <p className="meta">{signedIn ? "Win public Matches to earn TXP: the more TXP you have, the better your chances in the draw." : "Sign in to see your TXP and your estimated chances."}</p>
           )}
         </section>
       </div>
@@ -179,7 +181,7 @@ function Past({ t, me, open }: { t: PastTournament; me: string | null; open: boo
       const r = await runDrawCheck(getChain().base, BigInt(t.n), t.prizes, fetchRecords);
       setCheck({ state: "done", lines: r.lines, ok: r.ok });
     } catch (e) {
-      setCheck({ state: "failed", lines: [], error: e instanceof Error ? e.message : "The check couldn’t run." });
+      setCheck({ state: "failed", lines: [], error: plainError(e) });
     }
   };
 
@@ -188,7 +190,7 @@ function Past({ t, me, open }: { t: PastTournament; me: string | null; open: boo
       <summary>
         <span className="tn-past-title">Tournament {t.n}</span>
         <span className="meta">
-          {txp(t.totalTxp)} TXP · drawn {day(t.drawnAt)} by {t.from === "orao" ? "ORAO (backup)" : "MagicBlock VRF"}
+          {txp(t.totalTxp)} TXP · drawn {day(t.drawnAt)}
           {myWins > 0 && <> · <b>you won {myWins === 1 ? "a prize" : `${myWins} prizes`}</b></>}
         </span>
       </summary>
@@ -197,7 +199,7 @@ function Past({ t, me, open }: { t: PastTournament; me: string | null; open: boo
         <Button size="sm" onClick={run} disabled={check.state === "running"}>
           {check.state === "running" ? "Checking…" : "Check the draw"}
         </Button>
-        <span className="meta">Recomputes every prize in your browser from the chain, with the same code that drew them.</span>
+        <span className="meta">Recomputes every prize in your browser, with the same code that drew them, from the draw recorded on chain and the Tournament’s records.</span>
         {check.state === "done" && (
           <div className={`tn-check-out ${check.ok ? "ok" : "bad"}`} role="status">
             <b>{check.ok ? "The draw checks out." : "Something doesn’t match."}</b>
@@ -210,8 +212,8 @@ function Past({ t, me, open }: { t: PastTournament; me: string | null; open: boo
               ))}
             </ul>
             <p className="meta">
-              Randomness <code>{t.randomness}</code>
-              {t.oraoRequest && <> from ORAO request <a href={addressLink(t.oraoRequest)} target="_blank" rel="noreferrer">{short(t.oraoRequest)}</a></>}.
+              Random number <code>{t.randomness}</code>
+              {t.oraoRequest && <> (<a href={addressLink(t.oraoRequest)} target="_blank" rel="noreferrer">the answer on chain</a>)</>}.
             </p>
           </div>
         )}
