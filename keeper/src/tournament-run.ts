@@ -40,7 +40,7 @@ import {
   type TxpRecordState,
   type TxpShardState,
 } from "../../app/src/lib/chain/core/tournament-state.ts";
-import { recomputeDraw, type DrawnPrize } from "../../app/src/lib/tournament/draw-check.ts";
+import { lineIsWhole, recomputeDraw, type DrawnPrize } from "../../app/src/lib/tournament/draw-check.ts";
 import { drawWindow, type DrawWindow } from "../../app/src/lib/tournament/rules.ts";
 import { act, log, type Ctx } from "./act.ts";
 import type { KeeperConnection } from "./runtime.ts";
@@ -142,7 +142,8 @@ export function fileAskMemo(path: string): AskMemo {
   const read = (): Record<string, string> => {
     try {
       return existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : {};
-    } catch {
+    } catch (e) {
+      log("tournament", "asks", `the ask memo ${path} is unreadable (${firstLine(e)}); starting it afresh`);
       return {};
     }
   };
@@ -413,6 +414,12 @@ async function keepRecords(d: TournamentDeps, history: TournamentHistory, t: Tou
   try {
     if ((await history.kept(t.n)) !== null) return;
     const records = await d.records(t.n);
+    // Only a copy that makes the whole line counts as kept: the records close once it does, and "check the draw" reads it.
+    const line = records.map((r) => ({ address: r.address.toBase58(), account: r.account.toBase58(), txp: r.txp, sealedStart: r.sealedStart, excluded: r.excluded }));
+    if (!lineIsWhole(line, t.totalTxp)) {
+      log("tournament", `n=${t.n}`, `FAIL keeping the sealed records: the ${records.length} read do not lay out 0..${t.totalTxp} TXP; trying again next run`);
+      return;
+    }
     log("tournament", `n=${t.n}`, `history keeps ${await history.keep(t.n, records)} sealed record(s)`);
   } catch (e) {
     log("tournament", `n=${t.n}`, `FAIL keeping the sealed records: ${firstLine(e)}`);
@@ -495,6 +502,11 @@ async function runStep(ctx: RunCtx, d: TournamentDeps, config: CoreConfig, t: To
     }
     return { ok: true, sent };
   };
+  // A draw ask that fails or is skipped alerts once per window; the draw waits for the next window meanwhile.
+  const askFailed = async (window: bigint, r: { ok: boolean; sent: number }, what: string) => {
+    if (!r.ok && !ctx.settings.dryRun) await d.alert(`draw-ask:${n}:${window}`, `Tournament ${n}: a draw ask failed`, `Window ${window}: ${what}. The keeper tries again in the next window.`);
+    return r;
+  };
   switch (step.do) {
     case "seal": {
       let sent = 0;
@@ -512,13 +524,14 @@ async function runStep(ctx: RunCtx, d: TournamentDeps, config: CoreConfig, t: To
       // Alone: an ask in the same transaction would roll the freeze back if the provider refused it.
       return one("request_draw", [requestDrawIx(n)], 80_000);
     case "ask_magicblock": {
-      if (d.overBudget(d.limits.magicblockMaxLamports)) return skipBudget(subject, "ask_magicblock");
-      return one(`ask_magicblock window ${step.window}`, [askMagicblockIx(n, payer, d.limits.magicblockMaxLamports, step.latestOrao)], 120_000);
+      if (d.overBudget(d.limits.magicblockMaxLamports)) return askFailed(step.window, skipBudget(subject, "ask_magicblock"), "ask_magicblock was not sent: it could go over the hourly spend cap");
+      const r = await one(`ask_magicblock window ${step.window}`, [askMagicblockIx(n, payer, d.limits.magicblockMaxLamports, step.latestOrao)], 120_000);
+      return askFailed(step.window, r, `ask_magicblock failed (see the keeper log; a fee over ${d.limits.magicblockMaxLamports} lamports fails as FeeTooHigh)`);
     }
     case "commit_orao":
-      return one(`commit_orao window ${step.window}`, [commitOraoIx(n, step.latestOrao)], 40_000);
+      return askFailed(step.window, await one(`commit_orao window ${step.window}`, [commitOraoIx(n, step.latestOrao)], 40_000), "commit_orao failed (see the keeper log)");
     case "ask_orao": {
-      if (d.overBudget(ORAO_UNANSWERED_LAMPORTS)) return skipBudget(subject, "ask_orao");
+      if (d.overBudget(ORAO_UNANSWERED_LAMPORTS)) return askFailed(step.window, skipBudget(subject, "ask_orao"), "ask_orao was not sent: it could go over the hourly spend cap");
       const [state] = await d.infos([ORAO_NETWORK_STATE]);
       const treasury = oraoTreasury(state);
       // Once per window, whatever happens: a failed ask waits for the next window's request.

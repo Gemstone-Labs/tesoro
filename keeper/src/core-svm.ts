@@ -194,6 +194,16 @@ export class CoreSvm {
     this.inner.expireBlockhash();
     const tx: VersionedTransaction = compileTx(payer.publicKey, this.inner.latestBlockhash(), ixs, units ? { units } : {});
     tx.sign([payer]);
+    this.sendSigned(tx);
+  }
+
+  blockhash(): string {
+    this.inner.expireBlockhash();
+    return this.inner.latestBlockhash();
+  }
+
+  /** Sends a transaction already signed by everyone it needs (signatures are not checked here, but must be in place). */
+  sendSigned(tx: VersionedTransaction): void {
     const r = this.inner.sendVersionedTransaction(tx.serialize());
     const logs = r.meta ? r.meta().logs() : (r.logs?.() ?? []);
     if (r.err?.()) throw new Error(`transaction failed: ${String(r.err())}\n${logs.join("\n")}`);

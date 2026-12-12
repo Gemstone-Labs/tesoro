@@ -34,7 +34,7 @@ Alert emails go to both founders through the app (`POST <NOTIFY_URL>alert` with 
 | A Match is stuck | safety sweep | a Match the sweep sent to twice is still in the same place |
 | The database missed a Match | safety sweep | a Match that needed the sweep was found only by the hourly chain scan |
 | A janitor part failed | janitor | one of its parts threw |
-| A draw ask failed | Tournament run | `ask_orao` failed (for example its cost over `KEEPER_DRAW_ORAO_MAX_LAMPORTS`), ORAO's network state is unreadable, or an ask is over the hourly cap |
+| A draw ask failed | Tournament run | `ask_magicblock`, `commit_orao` or `ask_orao` failed (for example a cost over `KEEPER_DRAW_*_MAX_LAMPORTS`), ORAO's network state is unreadable, or an ask was not sent because it could go over the hourly cap; once per Tournament and window |
 
 ## Dead-keeper monitor
 

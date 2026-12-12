@@ -3,10 +3,13 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import { Keypair, type PublicKey } from "@solana/web3.js";
-import { excludeIx, drawCallbackIx } from "../../app/src/lib/chain/core/tournament-ix.ts";
+import { Keypair, VersionedTransaction, type PublicKey } from "@solana/web3.js";
+import { claimBigIxs, drawCallbackIx, excludeIx } from "../../app/src/lib/chain/core/tournament-ix.ts";
+import { compileTx } from "../../app/src/lib/chain/tx-fit.ts";
+import { cosignClaim, prepareClaim, type CosignDeps } from "../../app/src/server/kyc/cosign.ts";
+import { MemoryKycStore } from "../../app/src/server/kyc/store.ts";
 import { readCore } from "../../app/src/lib/chain/core/state.ts";
-import { CORE_ID, poolPda, rolloverPda, shardPda } from "../../app/src/lib/chain/core/pdas.ts";
+import { CORE_ID, poolPda, rolloverPda, shardPda, usdoMintPda } from "../../app/src/lib/chain/core/pdas.ts";
 import { ORAO_PROGRAM_ID, oraoFulfilledData } from "../../app/src/lib/chain/core/orao.ts";
 import { bigFlag, decodeTxpRecord, readShards, readTournaments, smallIsDone, type TournamentState } from "../../app/src/lib/chain/core/tournament-state.ts";
 import { oraoRandomness, recomputeDraw } from "../../app/src/lib/tournament/draw-check.ts";
@@ -34,7 +37,7 @@ const SOL = 1_000_000_000n;
 const LIMITS: DrawLimits = { magicblockMaxLamports: 1_000_000n, oraoMaxLamports: 10_000_000n };
 
 interface Harness {
-  run(o?: { crashAfter?: number; memo?: AskMemo; limits?: DrawLimits }): Promise<{ sent: number; crashed: boolean }>;
+  run(o?: { crashAfter?: number; memo?: AskMemo; limits?: DrawLimits; overBudget?: boolean; missRecord?: boolean }): Promise<{ sent: number; crashed: boolean }>;
   alerts: string[];
   keeper: Keypair;
 }
@@ -60,7 +63,7 @@ function harness(w: CoreSvm, rpc?: Rpc): Harness {
       const deps: TournamentDeps = {
         read: () => readCore(w.reader()),
         tournaments: (ns) => readTournaments(w.reader(), ns),
-        records: async (n) => w.records(n).map((k) => decodeTxpRecord(k, w.info(k)!.data)),
+        records: async (n) => w.records(n).slice(o.missRecord ? 1 : 0).map((k) => decodeTxpRecord(k, w.info(k)!.data)),
         shards: (n) => readShards(w.reader(), n),
         infos: async (keys) => keys.map((k) => w.info(k)),
         async send(ixs, units) {
@@ -72,7 +75,7 @@ function harness(w: CoreSvm, rpc?: Rpc): Harness {
         memo: o.memo ?? sharedMemo,
         limits: o.limits ?? LIMITS,
         alert: async (_key, title) => void alerts.push(title),
-        overBudget: () => false,
+        overBudget: () => o.overBudget ?? false,
         history: rpc && svmHistory(w, rpc),
       };
       const ctx = { settings: { dryRun: false, hourlyCapLamports: 1e15 }, budget: new Budget(1e15), conn: { getBalance: async () => Number(w.lamports(keeper.publicKey)) }, payer: keeper, now: w.now } as never;
@@ -179,6 +182,32 @@ describe("the Tournament run in LiteSVM", { skip: coreBuilt() ? false : "needs t
     // Inside the claim window the big prizes wait for their winners: nothing more to send.
     assert.equal((await k.run()).sent, 0);
 
+    // A big-prize winner claims through the server's co-sign check (server/kyc/cosign.ts); the same person through
+    // another winning Account is refused on chain by the nullifier.
+    const kycDeps: CosignDeps = { kyc: w.kyc, provider: { name: "test" }, nullifierSecret: new Uint8Array(32).fill(3), store: new MemoryKycStore(), kycBalance: async () => Number(w.lamports(w.kyc.publicKey)), now: () => w.now };
+    const byAccount = new Map([ana, ben, cy, dee, ...crowd].map((p) => [p.account.toBase58(), p]));
+    const winners = [...new Set(drawn.bigWinners.filter((a): a is PublicKey => a !== null).map((a) => a.toBase58()))].map((a) => byAccount.get(a)!);
+    assert.ok(winners.length >= 2, "two Accounts won big prizes");
+    for (const [i, p] of winners.slice(0, 2).entries()) {
+      await kycDeps.store.putSession(`s${i}`, p.wallet.publicKey.toBase58(), "test");
+      await kycDeps.store.result(`s${i}`, "verified", "one-person");
+    }
+    const claim = async (p: Player) => {
+      const prize = drawn.bigWinners.findIndex((a) => a?.equals(p.account));
+      const prep = await prepareClaim(kycDeps, p.wallet.publicKey.toBase58(), 1n);
+      const ixs = claimBigIxs({ n: 1n, prize, wallet: p.wallet.publicKey, kyc: w.kyc.publicKey, payer: p.wallet.publicKey, nullifier: Buffer.from(prep.nullifier, "hex"), expiry: prep.expiry, usdoMint: usdoMintPda() });
+      const unsigned = compileTx(p.wallet.publicKey, w.blockhash(), ixs, { units: 200_000 });
+      const { tx } = await cosignClaim(kycDeps, Buffer.from(unsigned.serialize()).toString("base64"));
+      const signed = VersionedTransaction.deserialize(Buffer.from(tx, "base64"));
+      signed.sign([p.wallet]);
+      w.sendSigned(signed);
+      return prize === 0 ? drawn.plan.grand : drawn.plan.bigEach;
+    };
+    const before = w.usdo(winners[0].wallet.publicKey);
+    const bigPaid = await claim(winners[0]);
+    assert.equal(w.usdo(winners[0].wallet.publicKey) - before, bigPaid);
+    await assert.rejects(claim(winners[1]), /already in use/);
+
     // After the claim window: roll over, close the Tournament, then its records and shards (rent back to the relayer).
     const relayerBefore = w.lamports(relayer);
     w.setTime(drawn.drawnAt + SHORT.claimSecs);
@@ -190,7 +219,7 @@ describe("the Tournament run in LiteSVM", { skip: coreBuilt() ? false : "needs t
     for (let s = 0; s < 16; s++) assert.equal(w.info(shardPda(1n, s)), null, `shard ${s} is closed`);
     assert.equal(w.lamports(relayer) - relayerBefore, relayerRent, "the records' and shards' rent went back to who paid it");
     const paidOut = [...owed.values()].reduce((a, b) => a + b, 0n);
-    assert.equal(w.rollover() - rolloverBefore + paidOut, 170_000n * USDO - drawn0.plan.remainder, "every promised USDO was paid to a winner or rolled over");
+    assert.equal(w.rollover() - rolloverBefore + paidOut + bigPaid, 170_000n * USDO - drawn0.plan.remainder, "every promised USDO was paid to a winner or rolled over");
     assert.ok(w.info(rolloverPda()));
 
     // Nothing is left to do for Tournament 1.
@@ -202,9 +231,9 @@ describe("the Tournament run in LiteSVM", { skip: coreBuilt() ? false : "needs t
     const events = await tournamentEvents(rpc, 1n);
     const count = (name: string) => events.filter((e) => e.name === name).length;
     assert.deepEqual(
-      ["TournamentOpened", "TournamentSealed", "RecordExcluded", "DrawRequested", "DrawAsked", "TournamentDrawn", "BigPrizeResolved", "SmallPrizePaid", "TournamentRolledOver"].map(count),
+      ["TournamentOpened", "TournamentSealed", "RecordExcluded", "DrawRequested", "DrawAsked", "TournamentDrawn", "BigPrizeResolved", "BigPrizeClaimed", "SmallPrizePaid", "TournamentRolledOver"].map(count),
       // roll_over, then close_tournament for anything that reached the Pool after it.
-      [1, 1, 1, 1, 1, 1, 11, 850, 2],
+      [1, 1, 1, 1, 1, 1, 11, 1, 850, 2],
     );
     assert.equal(new Set(events.map((e) => `${e.signature}:${e.ix}:${e.seq}`)).size, events.length);
     const paidEvents = events.filter((e) => e.name === "SmallPrizePaid");
@@ -233,6 +262,30 @@ describe("the Tournament run in LiteSVM", { skip: coreBuilt() ? false : "needs t
     await k.run();
     assert.equal((await tournament(w, 1n)).stage, "closed");
     assert.equal(w.records(1n).length, 1, "the record waits");
+  });
+
+  it("keeps no copy of the records that misses one; the records close only after a whole copy", async () => {
+    const w = CoreSvm.create();
+    const { rpc } = await testDb();
+    const k = harness(w, rpc);
+    await k.run();
+    const t1 = await tournament(w, 1n);
+    const [ana, ben] = [w.player(), w.player()];
+    await w.credit(1n, [{ account: ana.account, txp: 1_000n }, { account: ben.account, txp: 500n }], 10n * USDO, w.admin.publicKey);
+    w.setTime(t1.end + SHORT.sealGraceSecs);
+    await k.run();
+    w.setTime((await tournament(w, 1n)).sealedAt + SHORT.reviewSecs);
+    await k.run();
+    w.send([drawCallbackIx(1n, 0n, new Uint8Array(32).fill(1))], w.admin);
+    // A read that misses a record (an RPC page lost) keeps nothing.
+    await k.run({ missRecord: true });
+    assert.equal((await tournamentScan(rpc, 1n)).records, null, "a copy short of a record is not kept");
+    await k.run();
+    assert.equal((await tournamentScan(rpc, 1n)).records, 2);
+    w.setTime((await tournament(w, 1n)).drawnAt + SHORT.claimSecs);
+    await k.run();
+    assert.equal((await tournament(w, 1n)).stage, "closed");
+    assert.equal(w.records(1n).length, 0);
   });
 
   it("rolls a Tournament with no TXP straight over and closes it", async () => {
@@ -269,6 +322,16 @@ async function drawingWithBackup() {
 }
 
 describe("the draw step with the ORAO backup", { skip: coreBuilt() ? false : "needs target/deploy/tesoro_core.so (or TESORO_CORE_SO)" }, () => {
+  it("a draw ask the spend cap holds back raises an alert, and the next run asks", async () => {
+    const { w, k, drawFrom } = await drawingWithBackup();
+    w.setTime(drawFrom + 150 + 5);
+    assert.equal((await k.run({ overBudget: true })).sent, 0);
+    assert.deepEqual(k.alerts, ["Tournament 1: a draw ask failed"]);
+    assert.equal((await tournament(w, 1n)).req.window, 0n);
+    await k.run();
+    assert.deepEqual([(await tournament(w, 1n)).req.window, k.alerts.length], [1n, 1]);
+  });
+
   it("in ORAO's window commits the seed and asks ORAO, then consumes its answer", async () => {
     const { w, k, drawFrom } = await drawingWithBackup();
     w.setTime(drawFrom + 3_600 + 5);
