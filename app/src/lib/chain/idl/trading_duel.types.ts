@@ -716,8 +716,9 @@ export type TradingDuel = {
     {
       "name": "closeAssignment",
       "docs": [
-        "Base, permissionless. Closes an Assignment once tesoro_core has frozen its Match (the",
-        "receipt exists) or the Match account is gone; the rent goes back to whoever paid it."
+        "Base, permissionless. The backstop for an Assignment `finalize` did not close (tesoro_core",
+        "refunded its Match directly): closes it once the receipt exists or the Match account is",
+        "gone; the rent goes back to whoever paid it."
       ],
       "discriminator": [
         180,
@@ -2371,7 +2372,8 @@ export type TradingDuel = {
         "table's ring, by CPI signed by this Game's `authority` PDA. Without a result it refunds",
         "only when the table has demonstrably moved past the Assignment's epoch without the Match.",
         "Remaining accounts go to tesoro_core as they are: both Players' Accounts and, for a public",
-        "win, the Tournaments, the winner's TXP record and its shard."
+        "win, the Tournaments, the winner's TXP record and its shard.",
+        "Closes the Assignment in the same step: its rent goes back to its `payer`."
       ],
       "discriminator": [
         171,
@@ -2394,6 +2396,10 @@ export type TradingDuel = {
         },
         {
           "name": "assignment",
+          "docs": [
+            "Closed here, once the Match is settled or refunded: its rent goes back to `payer`."
+          ],
+          "writable": true,
           "pda": {
             "seeds": [
               {
@@ -2821,6 +2827,10 @@ export type TradingDuel = {
         {
           "name": "tesoroProgram",
           "address": "AR9c426k5531GhYNSvQAz3YhpBvCc5x22YaKCesTAckh"
+        },
+        {
+          "name": "payer",
+          "writable": true
         }
       ],
       "args": []

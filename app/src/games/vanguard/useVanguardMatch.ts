@@ -252,7 +252,8 @@ export function useVanguardMatch(id: string | null, signer: ChainSigner | null, 
       if (!finalRead.current) {
         finalRead.current = true;
         // The board of a Match whose table was reused is gone from base: the screen then shows the core result alone.
-        const a = await vg.readAssignment(mk!);
+        // `finalize` closed the Assignment: the one this page saw while the Match ran names the table.
+        const a = assignRef.current ?? (await vg.readAssignment(mk!));
         const b = a ? await vg.readBattleOnBase(a) : null;
         if (b && b.tesoroMatch.equals(mk!)) setView((v) => ({ ...v, battle: b }));
       }

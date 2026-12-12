@@ -1088,8 +1088,9 @@
     {
       "name": "close_assignment",
       "docs": [
-        "Base, permissionless. Closes an Assignment once tesoro_core has frozen its Match (the",
-        "receipt exists) or the Match account is gone; the rent goes back to whoever paid it."
+        "Base, permissionless. The backstop for an Assignment `finalize` did not close (tesoro_core",
+        "refunded its Match directly): closes it once the receipt exists or the Match account is",
+        "gone; the rent goes back to whoever paid it."
       ],
       "discriminator": [
         180,
@@ -2082,7 +2083,8 @@
         "PDA. A void run or a missing Seed is refunded; without a result it refunds only when the",
         "table has demonstrably moved past the Assignment's epoch without the Match. Remaining accounts go to tesoro_core as they are:",
         "both Players' Accounts and, for a public win, the Tournaments, the winner's TXP record and",
-        "its shard."
+        "its shard.",
+        "Closes the Assignment in the same step: its rent goes back to its `payer`."
       ],
       "discriminator": [
         171,
@@ -2105,6 +2107,10 @@
         },
         {
           "name": "assignment",
+          "docs": [
+            "Closed here, once the Match is settled or refunded: its rent goes back to `payer`."
+          ],
+          "writable": true,
           "pda": {
             "seeds": [
               {
@@ -2532,6 +2538,10 @@
         {
           "name": "tesoro_program",
           "address": "AR9c426k5531GhYNSvQAz3YhpBvCc5x22YaKCesTAckh"
+        },
+        {
+          "name": "payer",
+          "writable": true
         },
         {
           "name": "event_authority",

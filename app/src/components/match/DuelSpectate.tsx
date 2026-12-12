@@ -1,10 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Connection } from "@solana/web3.js";
 import { DELEGATION_PROGRAM_ID } from "@magicblock-labs/ephemeral-rollups-sdk";
 import { TEE_RPC } from "@/games/holdem/chain";
-import { STATUS, TRADING_DUEL_PROGRAM_ID, assetOfIndex, decodeDuel, decodeTable, tablePda, type Duel } from "@/games/trading-duel/chain";
+import { STATUS, TRADING_DUEL_PROGRAM_ID, assetOfIndex, decodeDuel, decodeTable, tablePda, type Assignment, type Duel } from "@/games/trading-duel/chain";
 import { COLUMNS, NO_PICK, lockAt } from "@/games/trading-duel/grid";
 import { getTradingDuel } from "@/lib/chain/client";
 import type { ChainMatch } from "@/lib/chain/read";
@@ -26,6 +26,8 @@ export function DuelSpectate({ m }: { m: ChainMatch }) {
   const finished = m.status === "settled" || m.status === "refunded";
   // The table's committed copy holds the board only until the next Match on that table commits; then the history has it.
   const end = useEndState(m.address.toBase58(), finished && chainDone && !duel, "trading-duel");
+  // `finalize` closes the Assignment: a Match watched while it ran is read through the one seen then.
+  const seen = useRef<Assignment | null>(null);
 
   useEffect(() => {
     let live = true;
@@ -33,7 +35,8 @@ export function DuelSpectate({ m }: { m: ChainMatch }) {
     const read = async () => {
       const chain = getTradingDuel();
       try {
-        const a = await chain.readAssignment(m.address);
+        const a = (finished && seen.current) || (await chain.readAssignment(m.address));
+        if (a) seen.current = a;
         if (finished) {
           const d = a ? await chain.readDuelOnBase(a) : null;
           if (live) {

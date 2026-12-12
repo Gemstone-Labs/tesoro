@@ -639,8 +639,9 @@ pub mod holdem {
         Ok(())
     }
 
-    /// Base, permissionless. Closes an Assignment once tesoro_core has frozen its Match (the
-    /// receipt exists) or the Match account is gone; the rent goes back to whoever paid it.
+    /// Base, permissionless. The backstop for an Assignment `finalize` did not close (tesoro_core
+    /// refunded its Match directly): closes it once the receipt exists or the Match account is
+    /// gone; the rent goes back to whoever paid it.
     pub fn close_assignment(ctx: Context<CloseAssignment>) -> Result<()> {
         let key = ctx.accounts.assignment.tesoro_match;
         require!(
@@ -656,6 +657,7 @@ pub mod holdem {
     /// only when the table has demonstrably moved past the Assignment's epoch without the Match.
     /// Remaining accounts go to tesoro_core as they are: both Players' Accounts and, for a public
     /// win, the Tournaments, the winner's TXP record and its shard.
+    /// Closes the Assignment in the same step: its rent goes back to its `payer`.
     pub fn finalize<'info>(ctx: Context<'_, '_, 'info, 'info, Finalize<'info>>) -> Result<()> {
         let now = Clock::get()?.unix_timestamp;
         let assignment = &ctx.accounts.assignment;
@@ -1628,7 +1630,11 @@ pub struct Finalize<'info> {
     /// Pays the settlement receipt's rent in tesoro_core.
     #[account(mut)]
     pub caller: Signer<'info>,
-    #[account(seeds = [ASSIGN_SEED, assignment.tesoro_match.as_ref()], bump = assignment.bump)]
+    /// Closed here, once the Match is settled or refunded: its rent goes back to `payer`.
+    #[account(
+        mut, close = payer,
+        seeds = [ASSIGN_SEED, assignment.tesoro_match.as_ref()], bump = assignment.bump
+    )]
     pub assignment: Account<'info, Assignment>,
     /// CHECK: the table, read by hand: its address, owner (the delegation program or this
     /// program) and contents are checked in `finalize`.
@@ -1670,6 +1676,9 @@ pub struct Finalize<'info> {
     #[account(seeds = [b"__event_authority"], bump, seeds::program = tesoro_core::ID)]
     pub event_authority: UncheckedAccount<'info>,
     pub tesoro_program: Program<'info, tesoro_core::program::TesoroCore>,
+    /// CHECK: receives the Assignment's rent; must be the key that paid for it.
+    #[account(mut, address = assignment.payer)]
+    pub payer: UncheckedAccount<'info>,
 }
 
 #[derive(Accounts)]

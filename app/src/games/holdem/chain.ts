@@ -550,6 +550,8 @@ export class HoldemChain {
       .accountsPartial({
         caller,
         assignment: a.address,
+        // The Assignment closes in the same step; its rent goes back to the operator that paid it.
+        payer: a.payer,
         table: tablePda(a.generation, a.index),
         tesoroMatch: a.tesoroMatch,
         config: tesoroConfigPda(),

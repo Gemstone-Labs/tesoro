@@ -217,9 +217,11 @@ export function useHoldemMatch(id: string | null, signer: ChainSigner | null, on
       setStage("settled");
       if (!finalRead.current) {
         finalRead.current = true;
-        const a = await hd.readAssignment(mk!);
+        // `finalize` closed the Assignment: the one this page saw while the Match ran names the table, which shows this Match
+        // only until the table runs its next one.
+        const a = assignRef.current ?? (await hd.readAssignment(mk!));
         const t = a ? await hd.readTableOnBase(a) : null;
-        if (t) setView((v) => ({ ...v, table: t }));
+        if (a && t && tableOf(a, t)) setView((v) => ({ ...v, table: t }));
       }
       if (!settledSeen.current) {
         settledSeen.current = true;

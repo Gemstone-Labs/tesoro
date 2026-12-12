@@ -232,7 +232,8 @@ export function useDuelMatch(id: string | null, signer: ChainSigner | null, onSe
       setStage("settled");
       if (!finalRead.current) {
         finalRead.current = true;
-        const a = await td.readAssignment(mk!);
+        // `finalize` closed the Assignment: the one this page saw while the Match ran names the table.
+        const a = assignRef.current ?? (await td.readAssignment(mk!));
         const d = a ? await td.readDuelOnBase(a) : null;
         setView((v) => ({ ...v, duel: d ?? v.duel }));
       }

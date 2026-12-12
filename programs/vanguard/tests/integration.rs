@@ -780,6 +780,7 @@ impl Env {
                 system_program: anchor_lang::system_program::ID,
                 event_authority: tpda(&[b"__event_authority"]),
                 tesoro_program: tesoro_core::ID,
+                payer: a(self.operator.pubkey()),
             },
             vanguard::instruction::Finalize {},
             remaining,
@@ -6597,6 +6598,11 @@ fn a_match_that_never_began_is_refunded_promptly_by_skipping_its_epoch() {
     assert_eq!(custom_code(&env.skip().unwrap_err()), vcode(CannotSkip));
     env.set_time(T0 + vanguard::START_WINDOW_SECS + 1);
     env.skip().expect("skip");
+    assert_eq!(
+        custom_code(&env.skip().unwrap_err()),
+        vcode(RingFull),
+        "once per Match"
+    );
     let t = env.table();
     assert_eq!((t.phase, t.epoch), (vanguard::TABLE_IDLE, 0));
     assert!(t.dirty);
@@ -6611,13 +6617,18 @@ fn a_match_that_never_began_is_refunded_promptly_by_skipping_its_epoch() {
         vcode(NoResult)
     );
     env.commit_standin();
+    let held = env.assignment_rent_and_operator();
     env.finalize(true).expect("refund from the committed Draw");
+    env.assert_assignment_closed_into_operator(held);
     assert_eq!(
         (env.gemas(&env.alice), env.gemas(&env.bob)),
         (before.0 + ENTRY, before.1 + ENTRY)
     );
-    // Once per Match, and once settled it cannot be refunded again.
-    assert_eq!(custom_code(&env.skip().unwrap_err()), vcode(RingFull));
+    // Finalize closed the Assignment: nothing can skip or settle this Match again.
+    assert_eq!(
+        custom_code(&env.skip().unwrap_err()),
+        anchor_lang::error::ErrorCode::AccountNotInitialized as u32
+    );
     assert!(env.finalize_start().is_err());
 }
 
@@ -6902,4 +6913,141 @@ fn begin_voids_a_table_stuck_on_a_match_core_already_froze() {
     env.begin().expect("reset, then begin");
     assert_eq!(env.table().epoch, 1);
     assert_eq!(env.table().phase, vanguard::TABLE_WAITING);
+}
+
+// --- The Assignment closes with its Match (ticket 11) ---------------------------------------
+
+impl Env {
+    /// `close_assignment` (the backstop for an Assignment `finalize` did not close), sent by anyone.
+    fn close_assignment(&mut self) -> Result<(), Failed> {
+        let caller = self.oracle.insecure_clone();
+        let ixn = ix(
+            vanguard::ID,
+            vanguard::accounts::CloseAssignment {
+                caller: a(caller.pubkey()),
+                assignment: assign_addr(self.tmatch),
+                payer: a(self.operator.pubkey()),
+                receipt: tpda(&[V2, RECEIPT_SEED, self.tmatch.as_ref()]),
+                match_state: self.tmatch,
+            },
+            vanguard::instruction::CloseAssignment {},
+            vec![],
+        );
+        self.send(&[ixn], &caller, &[])
+    }
+
+    /// The Assignment's rent and the operator's balance, before the step that should close it.
+    fn assignment_rent_and_operator(&self) -> (u64, u64) {
+        let rent = self
+            .svm
+            .get_balance(&s(assign_addr(self.tmatch)))
+            .unwrap_or(0);
+        assert!(rent > 0, "the Assignment exists");
+        (
+            rent,
+            self.svm.get_balance(&s(a(self.operator.pubkey()))).unwrap(),
+        )
+    }
+
+    /// The Assignment is gone and its rent went to the operator, nobody else.
+    fn assert_assignment_closed_into_operator(&self, (rent, before): (u64, u64)) {
+        let asg = self.svm.get_account(&s(assign_addr(self.tmatch)));
+        assert!(
+            asg.is_none_or(|x| x.lamports == 0),
+            "the Assignment is closed"
+        );
+        assert_eq!(
+            self.svm.get_balance(&s(a(self.operator.pubkey()))).unwrap(),
+            before + rent
+        );
+    }
+
+    /// `finalize` with another key than the operator as the rent's receiver.
+    fn finalize_paying(&mut self, payer: APk) -> Result<(), Failed> {
+        let caller = self.oracle.insecure_clone();
+        let mut ixn = self.finalize_ix(a(caller.pubkey()));
+        let op = s(a(self.operator.pubkey()));
+        let at = ixn
+            .accounts
+            .iter()
+            .position(|m| m.pubkey == op)
+            .expect("payer");
+        ixn.accounts[at].pubkey = s(payer);
+        let table = self.table;
+        self.on_base(table, |env| env.send(&[ixn], &caller, &[]))
+    }
+
+    /// The keeper's finalize: the operator that paid for the Assignment also sends it, so one key is both caller and payer.
+    fn finalize_by_operator(&mut self) -> Result<(), Failed> {
+        let operator = self.operator.insecure_clone();
+        let ixn = self.finalize_ix(a(operator.pubkey()));
+        let table = self.table;
+        self.on_base(table, |env| env.send(&[ixn], &operator, &[]))
+    }
+}
+
+/// A Match won and committed, ready for `finalize`.
+fn won_match() -> Env {
+    let mut env = Env::new();
+    env.ensure_deployed();
+    env.open_and_join_as(ENTRY, true);
+    let epoch = env.table_at(table_addr(0, 0)).epoch;
+    env.assign(0, 0, epoch).expect("assign");
+    env.begin().expect("begin");
+    env.seat_players_standin();
+    env.check_in(0).unwrap();
+    env.set_time(env.table().start_deadline + 1);
+    let anyone = env.oracle.insecure_clone();
+    env.claim_timeout_declare(&anyone).expect("cancel");
+    env.ensure_committed();
+    env
+}
+
+#[test]
+fn finalizing_a_won_match_closes_its_assignment_and_returns_the_rent_to_the_operator() {
+    let mut env = won_match();
+    let held = env.assignment_rent_and_operator();
+    let caller = a(env.oracle.pubkey());
+    assert_eq!(
+        custom_code(&env.finalize_paying(caller).unwrap_err()),
+        anchor_lang::error::ErrorCode::ConstraintAddress as u32,
+        "only the key that paid for the Assignment gets its rent"
+    );
+    env.finalize_start().expect("settle");
+    env.assert_assignment_closed_into_operator(held);
+    // Every client sends finalize with a 400,000 CU limit.
+    println!("finalize with the Assignment's close: {} CU", env.last_cu);
+    assert!(env.last_cu <= 400_000);
+}
+
+#[test]
+fn the_keepers_finalize_closes_the_assignment_with_the_operator_as_caller_and_payer() {
+    let mut env = won_match();
+    env.assignment_rent_and_operator();
+    env.finalize_by_operator().expect("settle");
+    let asg = env.svm.get_account(&s(assign_addr(env.tmatch)));
+    assert!(
+        asg.is_none_or(|x| x.lamports == 0),
+        "the Assignment is closed"
+    );
+}
+
+#[test]
+fn an_assignment_core_refunded_without_finalize_is_closed_by_close_assignment_into_the_operator() {
+    use vanguard::VanguardError as GameErr;
+    let mut env = Env::new();
+    env.next_match_on(0);
+    assert_eq!(
+        custom_code(&env.close_assignment().unwrap_err()),
+        vcode(GameErr::NoReceipt)
+    );
+    env.set_time(env.now + vanguard::TABLE_WINDOW_SECS + 1);
+    {
+        let caller = env.oracle.insecure_clone();
+        let ixn = env.core_refund_ix(a(caller.pubkey()));
+        env.send(&[ixn], &caller, &[]).expect("core refund");
+    }
+    let held = env.assignment_rent_and_operator();
+    env.close_assignment().expect("close");
+    env.assert_assignment_closed_into_operator(held);
 }

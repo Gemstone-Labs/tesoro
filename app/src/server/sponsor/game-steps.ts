@@ -41,8 +41,8 @@ const eventAuthority = (program: PublicKey) => PublicKey.findProgramAddressSync(
 
 /**
  * What every account of `step` must be, from the Game, the relayer and the Match alone. A null key is left to the program
- * (the table, which only the Assignment's contents name; the operator `payer`, which close_assignment checks against the
- * Assignment). Returns null when the program is not a Game we know or the Match is not in the list yet.
+ * (the table, which only the Assignment's contents name; the operator `payer`, which finalize and close_assignment check
+ * against the Assignment). Returns null when the program is not a Game we know or the Match is not in the list yet.
  */
 export function stepSlots(program: PublicKey, step: StepName, matchAt: number, keys: PublicKey[], relayer: PublicKey): { slot: Slot; expect: PublicKey | null }[] | null {
   const layout = LAYOUTS.get(program.toBase58())?.[step];

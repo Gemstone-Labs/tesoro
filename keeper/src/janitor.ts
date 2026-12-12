@@ -4,9 +4,11 @@ import { act, log, type Ctx } from "./act.ts";
 import { refreshListingIx } from "./core-ix.ts";
 import { shortKey } from "./env.ts";
 import { gameRecordOf } from "./kit.ts";
-import { assignmentClosable } from "./scheduler.ts";
 import { closeOldPairs, closeOldReceipts, groupsOf } from "./reclaim.ts";
 import { listedGameOf, listingOutcome, listingStep, type SweepDeps } from "./sweeps.ts";
+
+/** Can an Assignment be closed: tesoro_core froze its Match (receipt) or the Match account is gone. */
+export const assignmentClosable = (matchExists: boolean, receiptExists: boolean) => receiptExists || !matchExists;
 
 /**
  * The daily janitor: Tesoro's own rent and Listings. One run reads what is due, sends it and exits (a timer starts it
@@ -60,6 +62,7 @@ const pairs: Part = async (ctx, d) => {
   return { actions: r.actions, note: r.due ? undefined : "no pair record due" };
 };
 
+/** The backstop for Assignments `finalize` did not close: their Match was refunded by tesoro_core directly, or predates that upgrade. */
 const assignments: Part = async (ctx, d) => {
   let actions = 0;
   let closable = 0;

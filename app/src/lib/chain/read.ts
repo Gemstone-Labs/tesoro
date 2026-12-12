@@ -291,7 +291,15 @@ export async function fetchMatch(id: string, me: PublicKey | null): Promise<Chai
   if (game === null) return null;
   const finished = enumKey(state.inner.stage) === "closed";
   // Hold'em, Trading Duel and Vanguard play on reused tables: the winner is in tesoro_core's record, there is no per-Match account to read.
-  return game !== "block-puzzle" ? toChainMatch(state, me, null) : toChainMatch(state, me, finished ? await burstSession(address) : null);
+  return game !== "block-puzzle" ? toChainMatch(state, me, null) : toChainMatch(state, me, finished ? await finishedBurstSession(id, address, me) : null);
+}
+
+/**
+ * A finished Block Burst Match's scores. `finalize` closes the Assignment that names its table, so they come from the history
+ * unless the Assignment is still there (a Match tesoro_core refunded without `finalize`). The winner always comes from the core account.
+ */
+async function finishedBurstSession(id: string, address: PublicKey, me: PublicKey | null): Promise<BurstSession | null> {
+  return (await burstSession(address)) ?? (await fetchClosedMatch(id, me))?.session ?? null;
 }
 
 /** How a Match whose account is closed ended, as tesoro_core's settlement receipt keeps it (for 14 days). A no-show counts as a refund, as everywhere in the app. */

@@ -2,8 +2,8 @@
  * The account Block Burst keeps for one Match, derived from the address of the tesoro_core Match
  * (`["match", opener, n]`). Hold'em, Trading Duel and Vanguard play on persistent tables: a table is
  * not a Match's account, so they have no address here. A table is found through the Match's
- * Assignment (`readAssignment` in each Game's chain client), and a finished Match's winner is in
- * tesoro_core's record (`RunKind::Win`).
+ * Assignment (`readAssignment` in each Game's chain client) until `finalize` closes it, and a finished
+ * Match's winner is in tesoro_core's record (`RunKind::Win`).
  */
 import { PublicKey } from "@solana/web3.js";
 

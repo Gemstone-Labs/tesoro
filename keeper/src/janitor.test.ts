@@ -5,7 +5,7 @@ import { Connection, Keypair, PublicKey } from "@solana/web3.js";
 import { settledPda } from "../../app/src/lib/chain/basket.ts";
 import { Budget, type Ctx } from "./act.ts";
 import { accountBytes, chainOf, ixNameOf } from "./fixtures.ts";
-import { janitor, PARTS, type AssignmentSource, type JanitorDeps } from "./janitor.ts";
+import { assignmentClosable, janitor, PARTS, type AssignmentSource, type JanitorDeps } from "./janitor.ts";
 import { loadIdl } from "./runtime.ts";
 import type { Info } from "./reader.ts";
 import { PAIR_RECORD_LEN, PAIR_WINDOW_SECS, RECEIPT_KEEP_SECS } from "./reclaim.ts";
@@ -133,5 +133,13 @@ describe("a failing part", () => {
     const r = await janitor(w.ctx, w.d);
     assert.equal(r.parts.find((p) => p.name === "pairs")?.error, "rpc down");
     assert.equal(r.parts.find((p) => p.name === "receipts")?.actions, 1);
+  });
+});
+
+describe("the Assignment backstop", () => {
+  it("knows what an Assignment may be closed on", () => {
+    assert.ok(assignmentClosable(true, true));
+    assert.ok(assignmentClosable(false, false));
+    assert.ok(!assignmentClosable(true, false));
   });
 });

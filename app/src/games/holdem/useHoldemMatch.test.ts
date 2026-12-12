@@ -126,3 +126,26 @@ describe("Hold'em timeout claim", () => {
     expect(claimTimeout).not.toHaveBeenCalled();
   });
 });
+
+describe("Hold'em, the settled page after finalize closed the Assignment (ticket 11)", () => {
+  it("reads the final table through the Assignment it saw while the Match ran", async () => {
+    vi.useFakeTimers();
+    const idle = decodeTable(key, coder.decode("table", Buffer.from(fixture.idle_table, "hex")));
+    const table = { ...idle, status: 1, tablePhase: 2, phase: 2, toAct: 1, deadline: Date.now() / 1000 + 600 };
+    const assignment = { ...decodeAssignment(key, coder.decode("assignment", Buffer.from(fixture.assignment, "hex"))), generation: table.generation, index: table.index, epoch: table.epoch, tesoroMatch: table.tesoroMatch };
+    // Finalize closed the Assignment: it reads as missing from the moment the Match is settled.
+    const readAssignment = vi.fn().mockResolvedValueOnce(assignment).mockResolvedValue(null);
+    const readTableOnBase = vi.fn().mockResolvedValue(table);
+    mocks.getHoldem.mockReturnValue({ readAssignment, readTable: vi.fn().mockResolvedValue(table), readTableOnBase });
+    mocks.fetchMatch
+      .mockResolvedValueOnce({ status: "active", seat: 1, deadline: Date.now() / 1000 + 600 })
+      .mockResolvedValue({ status: "settled", seat: 1, deadline: Date.now() / 1000 + 600, winner: "joiner" });
+    useHoldemMatch(`${key.toBase58()}-0`, { publicKey: key } as never);
+    for (const effect of mocks.effects) {
+      const cleanup = effect();
+      if (cleanup) cleanups.push(cleanup);
+    }
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(readTableOnBase).toHaveBeenCalledWith(assignment);
+  });
+});

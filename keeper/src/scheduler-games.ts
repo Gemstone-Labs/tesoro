@@ -117,7 +117,6 @@ export const duelAdapter: GameAdapter = {
   setup: (ctx, step, ref, init) => sendSetup(ctx, ctx.duel.program, step, ref, holdemChain.TEE_VALIDATOR, init, duelChain.fuelPda),
   sponsorBalance: async (ctx) => (await (await ctx.duel.teeConnection(ctx.osigner)).getBalance(duelChain.sponsorPda()).catch(() => null)),
   refill: (ctx, fuel, amount) => ctx.duel.refillSponsor(ctx.osigner, fuel, amount),
-  assignmentMatches: async (ctx) => ((await (ctx.duel.program.account as any).assignment.all()) as any[]).map((x) => x.account.tesoroMatch as PublicKey),
   refundUntabled: (ctx, m) => ctx.duel.refundUntabled(ctx.osigner, m),
   skip: async (ctx, m) => {
     const a = await ctx.duel.readAssignment(m);
@@ -179,7 +178,6 @@ export const holdemAdapter: GameAdapter = {
   setup: (ctx, step, ref, init) => (step.do === "init_seats" ? ctx.holdem.initSeats(ctx.osigner, { generation: ref.generation, index: step.index }) : sendSetup(ctx, ctx.holdem.program, step, ref, holdemChain.TEE_VALIDATOR, init, holdemChain.fuelPda)),
   sponsorBalance: async (ctx) => (await (await ctx.holdem.teeConnection(ctx.osigner)).getBalance(holdemChain.sponsorPda()).catch(() => null)),
   refill: (ctx, fuel, amount) => ctx.holdem.refillSponsor(ctx.osigner, fuel, amount),
-  assignmentMatches: async (ctx) => ((await (ctx.holdem.program.account as any).assignment.all()) as any[]).map((x) => x.account.tesoroMatch as PublicKey),
   refundUntabled: (ctx, m) => ctx.holdem.refundUntabled(ctx.osigner, m),
   skip: async (ctx, m) => {
     const a = await ctx.holdem.readAssignment(m);
@@ -241,7 +239,6 @@ export const burstAdapter: GameAdapter = {
   setup: (ctx, step, ref, init) => (step.do === "init_seats" ? ctx.burst.initSeats(ctx.osigner, { generation: ref.generation, index: step.index }) : sendSetup(ctx, ctx.burst.program, step, ref, burstChain.TEE_VALIDATOR, init, burstChain.fuelPda)),
   sponsorBalance: async (ctx) => (await (await ctx.burst.teeConnection(ctx.osigner)).getBalance(burstChain.sponsorPda()).catch(() => null)),
   refill: (ctx, fuel, amount) => ctx.burst.refillSponsor(ctx.osigner, fuel, amount),
-  assignmentMatches: async (ctx) => ((await (ctx.burst.program.account as any).assignment.all()) as any[]).map((x) => x.account.tesoroMatch as PublicKey),
   refundUntabled: (ctx, m) => ctx.burst.refundUntabled(ctx.osigner, m),
   skip: async (ctx, m) => {
     const a = await ctx.burst.readAssignment(m);
@@ -310,7 +307,6 @@ export const vanguardAdapter: GameAdapter = {
       : sendSetup(ctx, ctx.vanguard.program, step, ref, (await ctx.vanguard.readConfig()).teeValidator, init, vanguardChain.fuelPda),
   sponsorBalance: async (ctx) => (await (await ctx.vanguard.teeConnection(ctx.osigner)).getBalance(vanguardChain.sponsorPda()).catch(() => null)),
   refill: (ctx, fuel, amount) => ctx.vanguard.refillSponsor(ctx.osigner, fuel, amount),
-  assignmentMatches: async (ctx) => ((await (ctx.vanguard.program.account as any).assignment.all()) as any[]).map((x) => x.account.tesoroMatch as PublicKey),
   refundUntabled: (ctx, m) => ctx.vanguard.refundUntabled(ctx.osigner, m),
   skip: async (ctx, m) => {
     const a = await ctx.vanguard.readAssignment(m);

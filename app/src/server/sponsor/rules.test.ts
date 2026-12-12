@@ -350,6 +350,16 @@ describe("a listed Game's permissionless steps with the relayer as caller (the w
     expect(byName.get("receipt")).toEqual(PublicKey.findProgramAddressSync([Buffer.from("v2"), Buffer.from("settled"), match.toBuffer()], CORE_ID)[0]);
     expect(byName.get("game_record")).toEqual(PublicKey.findProgramAddressSync([Buffer.from("v2"), Buffer.from("game"), BURST.toBuffer()], CORE_ID)[0]);
   });
+  it("a finalize names the operator that paid for the Assignment, writable, and leaves which key it is to the program (ticket 11)", () => {
+    for (const program of GAMES) {
+      const ix = gameStepIx(program, "finalize", key(), relayer);
+      const slots = stepSlots(program, "finalize", matchIndexOf(program, "finalize"), ix.keys.map((x) => x.pubkey), relayer)!;
+      const payer = slots.find((x) => x.slot.name === "payer");
+      expect(payer).toMatchObject({ slot: { writable: true, signer: false }, expect: null });
+      expect(slots.find((x) => x.slot.name === "assignment")?.slot.writable).toBe(true);
+      expect(planFor([ix]).spend.refundable).toBe(GAME_STEPS.finalize.rent);
+    }
+  });
   it("pins the signer and writable flag of every account", () => {
     for (const step of STEPS) {
       const ix = gameStepIx(BURST, step, key(), relayer);

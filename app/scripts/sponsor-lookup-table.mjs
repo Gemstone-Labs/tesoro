@@ -12,6 +12,7 @@ const CORE = new PublicKey("AR9c426k5531GhYNSvQAz3YhpBvCc5x22YaKCesTAckh");
 const GAMES = {
   "block-puzzle": ["5WVV5k7ZrLP4LQ6mTpToLppF41cq2kasmW2bTnXVo7dj", "config"],
   holdem: ["CjhY1WkwetHYx56uvqRGGA3XuyShXrALSZkB3GjVusbE", "config"],
+  "trading-duel": ["CNETsX9Gc78iApRNiGyAtiERKiHeD1yhHS8MwrfBAYyj", "config"],
   vanguard: ["TS3iowavNFV2pMUrHcbmGNC9SW2Vv54i52DqjKebYKH", "tables"],
 };
 
