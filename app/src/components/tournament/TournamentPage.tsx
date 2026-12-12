@@ -7,8 +7,7 @@ import { plainError } from "@/lib/errors";
 import { useAccount } from "@/lib/account";
 import { accountKeyOf } from "@/lib/chain/account-key";
 import { getChain } from "@/lib/chain/client";
-import type { SealedRecord } from "@/lib/tournament/draw-check";
-import { runDrawCheck, type CheckLine } from "@/lib/tournament/check";
+import { runDrawCheck, type RecordSource, type CheckLine } from "@/lib/tournament/check";
 import { chances, formatChance } from "@/lib/tournament/odds";
 import { useServerNow, useTournament } from "@/lib/tournament/useTournament";
 import { planOf, type CurrentTournament, type PastPrize, type PastTournament } from "@/lib/tournament/view";
@@ -160,11 +159,11 @@ function PlanRow({ count, name, amount, note }: { count: number; name: string; a
   );
 }
 
-async function fetchRecords(n: bigint): Promise<SealedRecord[]> {
+async function fetchRecords(n: bigint): Promise<RecordSource> {
   const res = await fetch(`/api/tournament/records?n=${n}`);
   if (!res.ok) throw new Error("The records couldn’t be read.");
-  const { records } = (await res.json()) as { records: { address: string; account: string; txp: string; sealedStart: string; excluded: boolean }[] };
-  return records.map((r) => ({ ...r, txp: BigInt(r.txp), sealedStart: BigInt(r.sealedStart) }));
+  const { from, records } = (await res.json()) as { from: RecordSource["from"]; records: { address: string; account: string; txp: string; sealedStart: string; excluded: boolean }[] };
+  return { from, records: records.map((r) => ({ ...r, txp: BigInt(r.txp), sealedStart: BigInt(r.sealedStart) })) };
 }
 
 function Past({ t, me, open }: { t: PastTournament; me: string | null; open: boolean }) {

@@ -20,7 +20,7 @@ use ephemeral_rollups_sdk::vrf::instructions::{
 };
 use ephemeral_rollups_sdk::vrf::types::SerializableAccountMeta;
 use tournament_rules::draw::{
-    draw_window, drawn_point, drawn_point_preimage, DrawWindow, Provider,
+    draw_window, drawn_point, drawn_point_preimage, record_preimage, DrawWindow, Provider,
 };
 use tournament_rules::plan::{frozen_prize_money, prize_plan, Prize};
 
@@ -124,6 +124,13 @@ pub(crate) fn seal<'info>(ctx: Context<'_, '_, 'info, 'info, Seal<'info>>, n: u6
             .find(|(_, s)| s.index == k)
             .ok_or_else(|| error!(TesoroError::MissingAccount))?;
         record.sealed_start = cursor;
+        t.records_digest = hash(&record_preimage(
+            &t.records_digest,
+            &record.account.to_bytes(),
+            cursor,
+            record.txp,
+        ))
+        .to_bytes();
         record.sealed = true;
         cursor = cursor.checked_add(record.txp).ok_or_else(overflow)?;
         shard.sealed = shard.sealed.checked_add(1).ok_or_else(overflow)?;
@@ -181,7 +188,8 @@ pub(crate) fn finish_seal(ctx: Context<FinishSeal>, n: u64) -> Result<()> {
     t.stage = TournamentStage::Sealed;
     emit!(TournamentSealed {
         n,
-        total_txp: total
+        total_txp: total,
+        records_digest: t.records_digest,
     });
     Ok(())
 }

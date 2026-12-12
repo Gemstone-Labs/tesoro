@@ -41,9 +41,11 @@ describe("the Tournament's draw state", () => {
       big_to_rollover: [0b10],
       big_paid: [0],
       small_done: smallDone,
+      records_digest: Array(32).fill(7),
     });
     const t = decodeTournamentState(tournamentPda(7n), data);
     expect(t).toMatchObject({ n: 7n, stage: "drawn", totalTxp: 10_000_000n, frozen: 170_000_000_000n, backup: true, drawFrom: 100_000, bigResolved: 2, bigToRollover: 2, bigPaid: 0 });
+    expect(t.recordsDigest).toEqual(new Uint8Array(32).fill(7));
     expect(t.rules).toEqual({ prize: { grandBps: 2_500, bigCount: 10, bigBps: 250, smallBps: 5_000, smallPrize: 100_000_000n, maxSmall: 4_096 }, maxPayoutPerTxp: 19_000n, sealGraceSecs: 3_600, reviewSecs: 86_400, claimSecs: 604_800 });
     expect(t.plan).toEqual({ grand: 42_500_000_000n, bigEach: 4_250_000_000n, bigCount: 10, smallPrize: 100_000_000n, smallCount: 850, remainder: 0n });
     expect(t.req).toMatchObject({ asked: "orao", window: 24n, end: 104_200, pending: false });

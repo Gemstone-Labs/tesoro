@@ -3,6 +3,7 @@
  * prize landed and who it went to, by the published rule (`rules.ts`, the same bytes as `crates/tournament_rules`). The keeper
  * uses the same code to pick the record each `resolve_big` and `pay_small` must name, and the page to check the chain's answer.
  */
+import bs58 from "bs58";
 import { drawnPoint, drawnPointPreimage, prizeNumber, type PrizePlan } from "./rules";
 
 /** sha256 with Web Crypto: the browser, Node and the keeper all have it. */
@@ -54,8 +55,30 @@ export interface SealedRecord {
   excluded: boolean;
 }
 
+type Allocation = Pick<SealedRecord, "account" | "sealedStart" | "txp">;
+const byStart = (a: Allocation, b: Allocation) => (a.sealedStart < b.sealedStart ? -1 : a.sealedStart > b.sealedStart ? 1 : 0);
+
+/** The chain hashes only the allocation. Review can change exclusions after the seal. */
+export const recordsDigest = (records: readonly Allocation[]) => hashLine([...records].sort(byStart));
+
+async function hashLine(line: readonly Allocation[]): Promise<Uint8Array> {
+  const input = new Uint8Array(80);
+  const view = new DataView(input.buffer);
+  for (const r of line) {
+    const account = bs58.decode(r.account);
+    if (account.length !== 32 || r.txp <= 0n || r.txp >= 1n << 64n || r.sealedStart < 0n || r.sealedStart >= 1n << 64n) {
+      throw new Error("Invalid sealed record.");
+    }
+    input.set(account, 32);
+    view.setBigUint64(64, r.sealedStart, true);
+    view.setBigUint64(72, r.txp, true);
+    input.set(await sha256(input));
+  }
+  return input.slice(0, 32);
+}
+
 /** Records sorted by where sealing laid them, for `covering`. Records with no TXP cover nothing and are dropped. */
-export const lineOf = <R extends SealedRecord>(records: R[]): R[] => records.filter((r) => r.txp > 0n).sort((a, b) => (a.sealedStart < b.sealedStart ? -1 : a.sealedStart > b.sealedStart ? 1 : 0));
+export const lineOf = <R extends SealedRecord>(records: R[]): R[] => records.filter((r) => r.txp > 0n).sort(byStart);
 
 /** The record whose stretch `start ≤ point < start + txp` holds `point`, from a `lineOf` list; null when none does. */
 export function covering<R extends SealedRecord>(line: R[], point: bigint): R | null {
@@ -109,11 +132,28 @@ export async function recomputeDraw(d: DrawInput, records: SealedRecord[]): Prom
 }
 
 /** The line is whole when the records laid end to end run from 0 to `totalTxp` with no gap or overlap. */
-export function lineIsWhole(records: SealedRecord[], totalTxp: bigint): boolean {
+export const lineIsWhole = (records: readonly Allocation[], totalTxp: bigint) => wholeLine(records, totalTxp) !== null;
+
+function wholeLine(records: readonly Allocation[], totalTxp: bigint): Allocation[] | null {
+  const line = [...records].sort(byStart);
   let at = 0n;
-  for (const r of lineOf(records)) {
-    if (r.sealedStart !== at) return false;
+  for (const r of line) {
+    if (r.txp <= 0n || r.sealedStart !== at) return null;
     at += r.txp;
   }
-  return at === totalTxp;
+  return at === totalTxp ? line : null;
+}
+
+/** The keeper and browser accept exactly the same allocation. Check coverage before hashing. */
+export async function verifyRecords(records: readonly Allocation[], seal: { totalTxp: bigint; recordsDigest: Uint8Array }) {
+  const line = wholeLine(records, seal.totalTxp);
+  if (!line) return { whole: false, verified: false };
+  try {
+    const digest = await hashLine(line);
+    const verified = digest.length === seal.recordsDigest.length && digest.every((byte, i) => byte === seal.recordsDigest[i]);
+    return { whole: true, verified };
+  } catch {
+    // A malformed Account in an untrusted copy cannot match the seal.
+    return { whole: true, verified: false };
+  }
 }

@@ -193,11 +193,27 @@ fn vectors() -> Value {
         })
         .collect();
 
+    // Include values above JavaScript's safe integer range, both as TXP and as a start.
+    let mut digest = [0u8; 32];
+    let mut start = 0u64;
+    let mut records = vec![];
+    let mut digests = vec![json!({ "records": records, "digest": hex(&digest) })];
+    for (i, txp) in [500, (1u64 << 54) + 1, 100].into_iter().enumerate() {
+        let account: [u8; 32] = Sha256::digest([b'r', i as u8]).into();
+        let pre = tournament_rules::draw::record_preimage(&digest, &account, start, txp);
+        digest = Sha256::digest(pre).into();
+        records.push(
+            json!({ "account": hex(&account), "start": start.to_string(), "txp": txp.to_string() }),
+        );
+        digests.push(json!({ "records": records, "digest": hex(&digest) }));
+        start += txp;
+    }
+
     let wins: Vec<Value> = [1u64, 5, 10]
         .iter()
         .map(|e| json!({ "entryGemas": e, "txp": public_win_txp(*e) }))
         .collect();
-    json!({ "wins": wins, "railcar": railcar, "plans": plans, "frozen": frozen, "drawnPoints": drawn_points, "drawWindows": draw_windows, "oraoInputs": orao_inputs })
+    json!({ "wins": wins, "railcar": railcar, "plans": plans, "frozen": frozen, "drawnPoints": drawn_points, "drawWindows": draw_windows, "oraoInputs": orao_inputs, "recordsDigest": digests })
 }
 
 #[test]

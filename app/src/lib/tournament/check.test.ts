@@ -1,9 +1,11 @@
+import { BN } from "@coral-xyz/anchor";
 import { Keypair, PublicKey } from "@solana/web3.js";
 import { describe, expect, it } from "vitest";
-import { CORE_ID } from "../chain/core/pdas";
+import { encodeWith } from "../chain/core/idl-fixture";
+import { CORE_ID, tournamentPda, txpRecordPda } from "../chain/core/pdas";
 import type { TournamentState } from "../chain/core/tournament-state";
-import { checkDraw } from "./check";
-import { oraoRandomness, recomputeDraw, type SealedRecord } from "./draw-check";
+import { checkDraw, runDrawCheck } from "./check";
+import { oraoRandomness, recordsDigest, recomputeDraw, type SealedRecord } from "./draw-check";
 import { prizePlan } from "./rules";
 import { pastTournament } from "./view";
 
@@ -37,7 +39,7 @@ async function drawnTournament(o: { orao?: Uint8Array } = {}) {
   const smallDone = new Uint8Array(512).fill(0xff);
   const t = {
     address: Keypair.generate().publicKey, n: 1n, start: 0, end: 1_000, rules: { prize: rules, maxPayoutPerTxp: 19_000n, sealGraceSecs: 60, reviewSecs: 600, claimSecs: 3_600 },
-    stage: "drawn", totalTxp, payer: Keypair.generate().publicKey, sealCursor: 0n, sealedAt: 2_000, frozen: 170_000n * USDO, plan, backup: !!o.orao, drawFrom: 2_600,
+    stage: "drawn", totalTxp, recordsDigest: await recordsDigest(records), payer: Keypair.generate().publicKey, sealCursor: 0n, sealedAt: 2_000, frozen: 170_000n * USDO, plan, backup: !!o.orao, drawFrom: 2_600,
     req: { asked: o.orao ? "orao" : "magicblock", window: o.orao ? 24n : 0n, end: 0, pending: false, oraoSeed: new Uint8Array(32), oraoRequest: Keypair.generate().publicKey },
     randomness, drawnAt: 3_000, bigResolved: 11, bigWinners, bigToRollover, bigPaid: 0b10, smallDone,
   } as TournamentState;
@@ -60,6 +62,12 @@ describe("a past Tournament on the page", () => {
   });
 });
 
+async function savedCopy() {
+  const { t, records, drawn } = await drawnTournament();
+  const listed = pastTournament(t, drawn, { small: new Map(), big: new Map() }, 3_100).prizes;
+  return { drawn, input: { t, records, onChain: null, oraoAnswer: null, listed } };
+}
+
 describe("check the draw", () => {
   it("passes on the chain's own data, from MagicBlock or from ORAO", async () => {
     const mb = await drawnTournament();
@@ -70,8 +78,74 @@ describe("check the draw", () => {
     const answer = new Uint8Array(64).fill(5);
     const orao = await drawnTournament({ orao: answer });
     const oListed = pastTournament(orao.t, orao.drawn, { small: new Map(), big: new Map() }, 3_100).prizes;
-    expect((await checkDraw({ t: orao.t, records: orao.records, onChain: new Map(), oraoAnswer: answer, listed: oListed })).ok).toBe(true);
-    expect((await checkDraw({ t: orao.t, records: orao.records, onChain: new Map(), oraoAnswer: new Uint8Array(64).fill(6), listed: oListed })).ok).toBe(false);
+    expect((await checkDraw({ t: orao.t, records: orao.records, onChain: null, oraoAnswer: answer, listed: oListed })).ok).toBe(true);
+    expect((await checkDraw({ t: orao.t, records: orao.records, onChain: null, oraoAnswer: new Uint8Array(64).fill(6), listed: oListed })).ok).toBe(false);
+  });
+
+  it("checks a shuffled copy against the seal even if no prize lands on the changed record", async () => {
+    const { input, drawn } = await savedCopy();
+    const { records } = input;
+    const check = (copy: SealedRecord[]) => checkDraw({ ...input, records: copy });
+    const result = await check([...records].reverse());
+    expect(result.ok).toBe(true);
+    expect(result.lines).toContainEqual(expect.objectContaining({ label: expect.stringMatching(/on-chain fingerprint/), ok: true }));
+    const untouched = records.find((r) => !drawn.some((p) => p.record === r))!;
+    expect(untouched).toBeDefined();
+    for (const copy of [records.map((r) => r === untouched ? { ...r, account: key() } : r), records.filter((r) => r !== untouched)]) {
+      const bad = await check(copy);
+      expect(bad.ok).toBe(false);
+      expect(bad.lines).toContainEqual(expect.objectContaining({ label: expect.stringMatching(/on-chain fingerprint/), ok: false }));
+    }
+  });
+
+  it("refuses a malformed Account and an unfinished seal", async () => {
+    const { input } = await savedCopy();
+    const { t, records } = input;
+    expect((await checkDraw({ ...input, t: { ...t, stage: "running" } })).ok).toBe(false);
+    expect((await checkDraw({ ...input, records: [{ ...records[0], account: "bad" }, ...records.slice(1)] })).ok).toBe(false);
+  });
+
+  it("still reports the fingerprint if the live record RPC is unavailable", async () => {
+    const n = 1n;
+    const account = new PublicKey(1);
+    const records = [{ address: txpRecordPda(n, account).toBase58(), account: account.toBase58(), txp: 1n, sealedStart: 0n, excluded: false }];
+    const data = await encodeWith("Tournament", {
+      n: new BN(1), stage: { Drawn: {} }, total_txp: new BN(1), records_digest: Array.from(await recordsDigest(records)),
+    });
+    const conn = { getMultipleAccountsInfo: async ([key]: PublicKey[]) => {
+      if (!key.equals(tournamentPda(n))) throw new Error("Rate limited");
+      return [{ data, owner: CORE_ID, executable: false, lamports: 1 }];
+    } };
+    const live = await runDrawCheck(conn, n, [], async () => ({ records, from: "chain" }));
+    expect(live.lines.find((l) => l.label.includes("fingerprint"))?.ok).toBe(true);
+    expect(live.lines.find((l) => l.label.includes("still on chain"))?.ok).toBe(false);
+    expect(live.ok).toBe(false);
+  });
+
+  it("needs no record RPC for the copy and checks even the 1,001st live record", async () => {
+    const n = 1n;
+    const data = new Map<string, Buffer>();
+    const records: SealedRecord[] = [];
+    for (let i = 0; i <= 1_000; i++) {
+      const account = new PublicKey(i + 1);
+      const address = txpRecordPda(n, account).toBase58();
+      records.push({ address, account: account.toBase58(), txp: 1n, sealedStart: BigInt(i), excluded: false });
+      data.set(address, await encodeWith("TxpRecord", { n: new BN(1), account, txp: new BN(1), sealed_start: new BN(i), sealed: true, excluded: i === 1_000 }));
+    }
+    data.set(tournamentPda(n).toBase58(), await encodeWith("Tournament", {
+      n: new BN(1), stage: { Closed: {} }, total_txp: new BN(records.length), records_digest: Array.from(await recordsDigest(records)),
+    }));
+    const reads: number[] = [];
+    const conn = { getMultipleAccountsInfo: async (keys: PublicKey[]) => {
+      reads.push(keys.length);
+      return keys.map((k) => ({ data: data.get(k.toBase58())!, owner: CORE_ID, executable: false, lamports: 1 }));
+    } };
+    const copy = await runDrawCheck(conn, n, [], async () => ({ records, from: "copy" }));
+    expect(copy.lines.find((l) => l.label.includes("fingerprint"))?.ok).toBe(true);
+    expect(reads).toEqual([1]);
+    const live = await runDrawCheck(conn, n, [], async () => ({ records, from: "chain" }));
+    expect(live.lines.find((l) => l.label.includes("still on chain"))?.ok).toBe(false);
+    expect(reads.slice(1)).toEqual([1, ...Array(10).fill(100), 1]);
   });
 
   it("fails when the copy of the records, the chain or the page disagree", async () => {
