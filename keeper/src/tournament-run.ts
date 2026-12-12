@@ -1,27 +1,60 @@
-import type { Connection, TransactionInstruction } from "@solana/web3.js";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
+import { PublicKey, type AccountInfo, type Connection, type TransactionInstruction } from "@solana/web3.js";
 import { openTournamentIx, MAX_OPENS_PER_TX } from "../../app/src/lib/chain/core/ix.ts";
-import { readCore } from "../../app/src/lib/chain/core/state.ts";
+import { ORAO_NETWORK_STATE, ORAO_UNANSWERED_LAMPORTS, oraoAnswer, oraoTreasury } from "../../app/src/lib/chain/core/orao.ts";
+import { CORE_ID, shardOf } from "../../app/src/lib/chain/core/pdas.ts";
+import { readCore, type CoreConfig } from "../../app/src/lib/chain/core/state.ts";
 import { tournamentsToOpen } from "../../app/src/lib/chain/core/tournament.ts";
+import type { Rpc } from "../../app/src/server/history/rpc.ts";
+import { indexTournament, keepSealedRecords, tournamentScan, type TournamentChain } from "../../app/src/server/tournament/history.ts";
+import {
+  askMagicblockIx,
+  askOraoIx,
+  closeRecordIx,
+  closeShardIx,
+  closeTournamentIx,
+  commitOraoIx,
+  drawFromOraoIx,
+  finishSealIx,
+  paySmallIxs,
+  requestDrawIx,
+  resolveBigIx,
+  rollOverIx,
+  SEAL_BATCH,
+  sealIx,
+} from "../../app/src/lib/chain/core/tournament-ix.ts";
+import {
+  claimUntil,
+  readShards,
+  readTournaments,
+  recordFilters,
+  reviewUntil,
+  sealFrom,
+  smallIsDone,
+  stageAtLeast,
+  decodeTxpRecord,
+  accountAuthority,
+  type TournamentStage,
+  type TournamentState,
+  type TxpRecordState,
+  type TxpShardState,
+} from "../../app/src/lib/chain/core/tournament-state.ts";
+import { lineIsWhole, recomputeDraw, type DrawnPrize } from "../../app/src/lib/tournament/draw-check.ts";
+import { drawWindow, type DrawWindow } from "../../app/src/lib/tournament/rules.ts";
 import { act, log, type Ctx } from "./act.ts";
-import { sendIxs } from "./send.ts";
+import type { KeeperConnection } from "./runtime.ts";
+import { fits, sendIxs } from "./send.ts";
 
 /**
- * The Tournament run (spec "Keeper"): stateless, every step reads the chain, every step is permissionless. Anyone can send
- * the same steps, so the keeper is a convenience and not a trust point. This file has the first step, `open_tournament`:
- * purchases go to the latest Tournament's Pool while it sells and settles credit it while it takes TXP, so when the
- * latest has ended the next one must exist. (A purchase or a public settle that finds none opens it itself, in its own
- * transaction; the run keeps that from being the Player's cost.)
+ * The Tournament run (spec "Keeper", ticket 07): open, seal, draw after review, resolve, pay small prizes, roll over, close.
+ * Stateless: every step is planned from the chain as it reads now, so a restart in the middle of any step plans the same step
+ * again, and the chain refuses whatever already happened. Every step is permissionless (anyone can run the same code; the keeper
+ * is a convenience, not a trust point). The only thing kept between runs is which windows an `ask_orao` was already tried in, so
+ * a failing ask is not repeated inside its window; losing it costs at most one more failed simulation.
  */
 
-export interface TournamentDeps {
-  read(): Promise<Awaited<ReturnType<typeof readCore>>>;
-  send(ixs: TransactionInstruction[]): Promise<string>;
-}
-
-export const realTournamentDeps = (ctx: Ctx): TournamentDeps => ({
-  read: () => readCore(ctx.conn as Pick<Connection, "getMultipleAccountsInfo">),
-  send: (ixs) => sendIxs(ctx.conn, ctx.payer, ixs, { units: 100_000 + 100_000 * ixs.length }),
-});
+// ---- Open ---------------------------------------------------------------------------------------------------------
 
 /** The Tournament numbers still to open now, oldest first: the one that sells is the one that must exist. */
 export function missedTournaments(core: Awaited<ReturnType<typeof readCore>>, now: number): bigint[] {
@@ -29,22 +62,516 @@ export function missedTournaments(core: Awaited<ReturnType<typeof readCore>>, no
   return tournamentsToOpen(core.tournament, core.config, now, "sells");
 }
 
-/** Opens every Tournament that is due (at most `MAX_OPENS_PER_TX` per transaction). Returns the number of transactions sent. */
-export async function openTournaments(ctx: Pick<Ctx, "settings" | "budget" | "conn" | "payer" | "now">, d: TournamentDeps): Promise<number> {
+// ---- The draw step (backup-vrf-design.md "Keeper") ----------------------------------------------------------------
+
+/** A MagicBlock request is made only with this much of its window left (`MAGICBLOCK_ASK_MARGIN_SECS` in the program). */
+export const MAGICBLOCK_ASK_MARGIN_SECS = 30n;
+
+/** What the keeper signs as the most a provider may take from it per request. */
+export interface DrawLimits {
+  /** MagicBlock's base-layer queue charges 500,000 lamports (800,000 at high priority). */
+  magicblockMaxLamports: bigint;
+  /** ORAO charges its fee plus the request account's rent: 2,758,275 lamports while unanswered on mainnet. */
+  oraoMaxLamports: bigint;
+}
+
+export function drawLimits(env: NodeJS.ProcessEnv = process.env): DrawLimits {
+  return {
+    magicblockMaxLamports: BigInt(env.KEEPER_DRAW_MAGICBLOCK_MAX_LAMPORTS ?? 1_000_000),
+    oraoMaxLamports: BigInt(env.KEEPER_DRAW_ORAO_MAX_LAMPORTS ?? 3_000_000),
+  };
+}
+
+export type DrawStep =
+  | { do: "draw_from_orao"; request: PublicKey }
+  | { do: "ask_magicblock"; window: bigint; latestOrao: PublicKey | null }
+  | { do: "commit_orao"; window: bigint; latestOrao: PublicKey | null }
+  | { do: "ask_orao"; window: bigint; request: PublicKey }
+  | { do: "wait"; why: string };
+
+export interface DrawInputs {
+  t: Pick<TournamentState, "n" | "stage" | "backup" | "drawFrom" | "req">;
+  now: number;
+  /** The latest ORAO candidate's request account, as read now (null when it does not exist). */
+  oraoRequest: Pick<AccountInfo<Uint8Array>, "owner" | "data"> | null;
+  /** True when an `ask_orao` was already tried for this Tournament in `window`. */
+  triedAsk: (window: bigint) => boolean;
+}
+
+/** The window the draw is in now. */
+export const currentWindow = (t: DrawInputs["t"], now: number): DrawWindow | null => drawWindow(BigInt(now - t.drawFrom), t.backup);
+
+/**
+ * The next draw step of a Drawing Tournament, from chain state only: (1) consume a valid ORAO answer to the latest candidate;
+ * (2) the current window's request, if nobody asked in it (MagicBlock only with 30 s or more left; ORAO by committing the seed,
+ * then creating ORAO's request); (3) `ask_orao` for a candidate committed in the current window whose request account is
+ * still empty, once per window; never a late `ask_orao` (the next window's request is preferred); (4) otherwise wait.
+ */
+export function drawStep(i: DrawInputs): DrawStep {
+  const { t, now } = i;
+  if (t.stage !== "drawing") return { do: "wait", why: `stage ${t.stage}` };
+  const pendingOrao = t.req.asked === "orao" && t.req.pending;
+  if (pendingOrao && oraoAnswer(i.oraoRequest, t.req.oraoSeed)) return { do: "draw_from_orao", request: t.req.oraoRequest };
+  const w = currentWindow(t, now);
+  if (!w) return { do: "wait", why: "the draw has not started" };
+  const latestOrao = pendingOrao ? t.req.oraoRequest : null;
+  const askedHere = t.req.asked !== "nobody" && t.req.window === w.index;
+  if (!askedHere) {
+    if (w.provider === "orao") return { do: "commit_orao", window: w.index, latestOrao };
+    const left = BigInt(t.drawFrom) + w.end - BigInt(now);
+    if (left >= MAGICBLOCK_ASK_MARGIN_SECS) return { do: "ask_magicblock", window: w.index, latestOrao };
+    return { do: "wait", why: `window ${w.index} has ${left} s left, under the ${MAGICBLOCK_ASK_MARGIN_SECS} s a MagicBlock ask needs` };
+  }
+  if (t.req.asked === "orao" && t.req.pending && !i.oraoRequest && !i.triedAsk(w.index)) return { do: "ask_orao", window: w.index, request: t.req.oraoRequest };
+  return { do: "wait", why: `window ${w.index} asked ${t.req.asked === "orao" ? "ORAO" : "MagicBlock"}; waiting for the answer` };
+}
+
+/** Which windows an `ask_orao` was tried in, per Tournament. */
+export interface AskMemo {
+  tried(n: bigint, window: bigint): boolean;
+  mark(n: bigint, window: bigint): void;
+}
+
+export function memoryAskMemo(): AskMemo {
+  const seen = new Set<string>();
+  return { tried: (n, w) => seen.has(`${n}:${w}`), mark: (n, w) => void seen.add(`${n}:${w}`) };
+}
+
+/** Keeps the latest window per Tournament in a file (the keeper's state dir), so a restart does not repeat a failed ask. */
+export function fileAskMemo(path: string): AskMemo {
+  const read = (): Record<string, string> => {
+    try {
+      return existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : {};
+    } catch (e) {
+      log("tournament", "asks", `the ask memo ${path} is unreadable (${firstLine(e)}); starting it afresh`);
+      return {};
+    }
+  };
+  return {
+    tried: (n, w) => read()[n.toString()] === w.toString(),
+    mark(n, w) {
+      const v = read();
+      v[n.toString()] = w.toString();
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, JSON.stringify(v));
+    },
+  };
+}
+
+// ---- Planning a Tournament ------------------------------------------------------------------------------------------
+
+export type Step =
+  | { do: "wait"; why: string }
+  | { do: "done" }
+  | { do: "seal"; records: TxpRecordState[] }
+  | { do: "finish_seal" }
+  | { do: "request_draw" }
+  | DrawStep
+  | { do: "resolve_big"; prizes: { prize: number; record: PublicKey | null }[] }
+  | { do: "pay_small"; prizes: { prize: number; record: TxpRecordState }[] }
+  | { do: "roll_over" }
+  | { do: "close_tournament" }
+  | { do: "close_records"; records: TxpRecordState[] }
+  | { do: "close_shards"; shards: TxpShardState[] };
+
+export interface TournamentView {
+  t: TournamentState;
+  /** Tournament `n − 1`'s stage (null for Tournament 1). */
+  previous: TournamentStage | null;
+  now: number;
+  /** Every TXP record of the Tournament (read only when the stage needs them). */
+  records: () => Promise<TxpRecordState[]>;
+  shards: () => Promise<(TxpShardState | null)[]>;
+  oraoRequest: () => Promise<Pick<AccountInfo<Uint8Array>, "owner" | "data"> | null>;
+  triedAsk: (window: bigint) => boolean;
+  /** Whether the history keeps a copy of the sealed records ("check the draw" needs them once they are closed). */
+  recordsKept: () => Promise<boolean>;
+}
+
+const programId = CORE_ID.toBytes();
+
+/** Big prizes still to resolve, in order, each with the record its point falls on (null for a prize with no money). */
+export function bigsToResolve(t: Pick<TournamentState, "bigResolved" | "plan">, drawn: DrawnPrize[]): { prize: number; record: PublicKey | null }[] {
+  const out: { prize: number; record: PublicKey | null }[] = [];
+  for (let prize = t.bigResolved; prize <= t.plan.bigCount; prize++) {
+    const p = drawn.find((d) => d.kind !== "small" && d.arg === prize);
+    out.push({ prize, record: p?.record ? new PublicKey(p.record.address) : null });
+  }
+  return out;
+}
+
+/** The next step for one Tournament. */
+export async function planTournament(v: TournamentView): Promise<Step> {
+  const { t, now } = v;
+  switch (t.stage) {
+    case "running": {
+      if (now < sealFrom(t)) return { do: "wait", why: `takes TXP until ${iso(sealFrom(t))}` };
+      const unsealed = (await v.records()).filter((r) => !r.sealed);
+      return unsealed.length ? { do: "seal", records: unsealed } : { do: "finish_seal" };
+    }
+    case "sealed": {
+      if (now < reviewUntil(t)) return { do: "wait", why: `in review until ${iso(reviewUntil(t))}` };
+      if (t.n > 1n && (!v.previous || !stageAtLeast(v.previous, "drawing"))) return { do: "wait", why: `Tournament ${t.n - 1n} draws first` };
+      return { do: "request_draw" };
+    }
+    case "drawing":
+      return drawStep({ t, now, oraoRequest: t.req.asked === "orao" && t.req.pending ? await v.oraoRequest() : null, triedAsk: v.triedAsk });
+    case "drawn": {
+      const records = await v.records();
+      const drawn = await recomputeDraw({ programId, n: t.n, randomness: t.randomness, totalTxp: t.totalTxp, plan: t.plan }, records.map(sealed));
+      if (t.bigResolved <= t.plan.bigCount) return { do: "resolve_big", prizes: bigsToResolve(t, drawn) };
+      if (now >= claimUntil(t)) return { do: "roll_over" };
+      const byAddress = new Map(records.map((r) => [r.address.toBase58(), r]));
+      const prizes = drawn
+        .filter((d) => d.kind === "small" && !smallIsDone(t, d.arg) && d.record)
+        .map((d) => ({ prize: d.arg, record: byAddress.get(d.record!.address)! }));
+      return prizes.length ? { do: "pay_small", prizes } : { do: "wait", why: `big prizes are claimed until ${iso(claimUntil(t))}` };
+    }
+    case "rolledOver":
+      return { do: "close_tournament" };
+    case "closed": {
+      const shards = (await v.shards()).filter((s): s is TxpShardState => s !== null);
+      if (!shards.length) return { do: "done" };
+      const records = await v.records();
+      if (!records.length) return { do: "close_shards", shards };
+      if (!(await v.recordsKept())) return { do: "wait", why: "its records close once the history keeps a copy of them" };
+      return { do: "close_records", records };
+    }
+  }
+}
+
+const sealed = (r: TxpRecordState) => ({ address: r.address.toBase58(), account: r.account.toBase58(), txp: r.txp, sealedStart: r.sealedStart, excluded: r.excluded });
+const iso = (s: number) => new Date(s * 1000).toISOString();
+
+// ---- Running it ------------------------------------------------------------------------------------------------------
+
+export interface TournamentDeps {
+  read(): Promise<Awaited<ReturnType<typeof readCore>>>;
+  tournaments(ns: bigint[]): Promise<(TournamentState | null)[]>;
+  records(n: bigint): Promise<TxpRecordState[]>;
+  shards(n: bigint): Promise<(TxpShardState | null)[]>;
+  infos(keys: PublicKey[]): Promise<(AccountInfo<Uint8Array> | null)[]>;
+  send(ixs: TransactionInstruction[], units: number): Promise<string>;
+  memo: AskMemo;
+  limits: DrawLimits;
+  /** One alert per key (the founders' mail); never throws. */
+  alert(key: string, title: string, detail: string): Promise<void>;
+  /** Whether `lamports` more would go over the keeper's hourly cap. */
+  overBudget(lamports: bigint): boolean;
+  /** The Tournament history (migration 0031); absent without a database, and then no record is ever closed. */
+  history?: TournamentHistory;
+}
+
+/** The keeper's side of the Tournament history (app/src/server/tournament/history.ts). */
+export interface TournamentHistory {
+  /** How many sealed records are kept (null: none yet). */
+  kept(n: bigint): Promise<number | null>;
+  keep(n: bigint, records: TxpRecordState[]): Promise<number>;
+  /** Stores the events of the Tournament's transactions not read yet; `finished` marks it done. */
+  index(n: bigint, finished: boolean): Promise<number>;
+  /** Whether the Tournament is indexed to its end. */
+  done(n: bigint): Promise<boolean>;
+}
+
+type Reader = Pick<Connection, "getMultipleAccountsInfo" | "getProgramAccounts">;
+
+export const realTournamentDeps = (ctx: Ctx, extra: Pick<TournamentDeps, "memo" | "limits" | "alert" | "history">): TournamentDeps => {
+  const conn = ctx.conn as unknown as Reader;
+  return {
+    read: () => readCore(conn),
+    tournaments: (ns) => readTournaments(conn, ns),
+    records: (n) => scanRecords(conn, n),
+    shards: (n) => readShards(conn, n),
+    infos: (keys) => conn.getMultipleAccountsInfo(keys, "confirmed"),
+    // The keeper's connection shares list reads for 5 s; a step changes what the next one lists.
+    send: (ixs, units) => sendIxs(ctx.conn, ctx.payer, ixs, { units }).finally(() => (ctx.conn as KeeperConnection).forgetLists?.()),
+    overBudget: (lamports) => ctx.budget.spentLastHour() + Number(lamports) > ctx.settings.hourlyCapLamports,
+    ...extra,
+  };
+};
+
+/** The history over the keeper's connection and the history database. */
+export function realTournamentHistory(conn: Pick<Connection, "getSignaturesForAddress" | "getTransaction">, rpc: Rpc, warn: (m: string) => void): TournamentHistory {
+  const chain: TournamentChain = {
+    async signatures(address, until) {
+      const out: string[] = [];
+      let before: string | undefined;
+      for (;;) {
+        const page = await conn.getSignaturesForAddress(address, { before, until: until ?? undefined, limit: 1000 }, "finalized");
+        out.push(...page.map((s) => s.signature));
+        if (page.length < 1000) return out;
+        before = page[page.length - 1].signature;
+      }
+    },
+    async transaction(signature) {
+      const tx = await conn.getTransaction(signature, { maxSupportedTransactionVersion: 0, commitment: "finalized" });
+      return tx && { slot: tx.slot, blockTime: tx.blockTime ?? null, err: tx.meta?.err ?? null, logs: tx.meta?.logMessages ?? [] };
+    },
+  };
+  return {
+    kept: async (n) => (await tournamentScan(rpc, n)).records,
+    keep: (n, records) => keepSealedRecords(rpc, n, records),
+    index: (n, finished) => indexTournament(chain, rpc, n, { finished, warn }),
+    done: async (n) => (await tournamentScan(rpc, n)).done,
+  };
+}
+
+/** Every TXP record of Tournament `n`, listed by discriminator and `n` (the keeper's connection pages it: runtime.ts `newConnection`). */
+export async function scanRecords(conn: Pick<Connection, "getProgramAccounts">, n: bigint): Promise<TxpRecordState[]> {
+  const rows = await conn.getProgramAccounts(CORE_ID, { commitment: "confirmed", filters: recordFilters(n) });
+  return rows.map((r) => decodeTxpRecord(r.pubkey, r.account.data));
+}
+
+/** The wallet (authority) of each TesoroAccount, read in batches of 100. */
+async function walletsOf(d: TournamentDeps, accounts: PublicKey[]): Promise<Map<string, PublicKey>> {
+  const out = new Map<string, PublicKey>();
+  const unique = [...new Map(accounts.map((a) => [a.toBase58(), a])).values()];
+  for (let i = 0; i < unique.length; i += 100) {
+    const chunk = unique.slice(i, i + 100);
+    const infos = await d.infos(chunk);
+    infos.forEach((info, j) => {
+      if (info) out.set(chunk[j].toBase58(), accountAuthority(info.data));
+    });
+  }
+  return out;
+}
+
+/** Compute units a transaction of `count` such instructions gets. */
+const UNITS: Record<string, [number, number]> = {
+  seal: [20_000, 6_000],
+  resolve_big: [10_000, 12_000],
+  pay_small: [10_000, 45_000],
+  close_record: [5_000, 8_000],
+  close_shard: [5_000, 8_000],
+};
+const unitsFor = (kind: string, count: number) => Math.min(1_400_000, UNITS[kind][0] + UNITS[kind][1] * count);
+
+/** Packs instruction groups into as few transactions as fit (size, accounts and compute). */
+export function pack(payer: PublicKey, kind: string, groups: TransactionInstruction[][], maxPerTx = 64): { ixs: TransactionInstruction[]; count: number }[] {
+  const out: { ixs: TransactionInstruction[]; count: number }[] = [];
+  let cur: TransactionInstruction[] = [];
+  let count = 0;
+  for (const g of groups) {
+    const next = [...cur, ...g];
+    if (count > 0 && (count >= maxPerTx || !fits(payer, next, { units: unitsFor(kind, count + 1) }))) {
+      out.push({ ixs: cur, count });
+      cur = [...g];
+      count = 1;
+    } else {
+      cur = next;
+      count += 1;
+    }
+  }
+  if (count) out.push({ ixs: cur, count });
+  return out;
+}
+
+/** Records split into `seal` batches: as many as one transaction holds with their shards, at most `SEAL_BATCH`. */
+export function sealBatches(payer: PublicKey, n: bigint, records: TxpRecordState[]): TxpRecordState[][] {
+  const out: TxpRecordState[][] = [];
+  let cur: TxpRecordState[] = [];
+  for (const r of records) {
+    const next = [...cur, r];
+    if (cur.length && (next.length > SEAL_BATCH || !fits(payer, [sealIx(n, next, shardOf)], { units: unitsFor("seal", next.length) }))) {
+      out.push(cur);
+      cur = [r];
+    } else cur = next;
+  }
+  if (cur.length) out.push(cur);
+  return out;
+}
+
+type RunCtx = Pick<Ctx, "settings" | "budget" | "conn" | "payer" | "now">;
+
+/** Most steps one Tournament takes in one run (each step re-reads the chain). */
+const MAX_STEPS = 40;
+
+/** Runs the Tournament run once: opens what is due, then takes every Tournament as far as it goes now. Returns transactions sent. */
+export async function tournamentRun(ctx: RunCtx, d: TournamentDeps): Promise<number> {
   const core = await d.read();
   if (!core.config) {
-    log("tournament", "-", "tesoro_core has no Config on this cluster: nothing to open");
+    log("tournament", "-", "tesoro_core has no Config on this cluster: nothing to do");
     return 0;
   }
+  let sent = await openDue(ctx, d, core);
+  const latest = (await d.read()).config?.latestTournament ?? 0n;
+  const all = Array.from({ length: Number(latest) }, (_, i) => BigInt(i + 1));
+  const states = await d.tournaments(all);
+  for (const t of states) {
+    if (!t) continue;
+    const history = ctx.settings.dryRun ? undefined : d.history;
+    if (history && (await history.done(t.n))) continue;
+    if (history) await keepRecords(d, history, t);
+    sent += await advance(ctx, d, core.config, t);
+    if (history) await indexHistory(d, history, t.n);
+  }
+  return sent;
+}
+
+/** A drawn Tournament's sealed records go to the history once: they never change after the draw. */
+async function keepRecords(d: TournamentDeps, history: TournamentHistory, t: TournamentState) {
+  if (!stageAtLeast(t.stage, "drawn")) return;
+  try {
+    if ((await history.kept(t.n)) !== null) return;
+    const records = await d.records(t.n);
+    // Only a copy that makes the whole line counts as kept: the records close once it does, and "check the draw" reads it.
+    const line = records.map((r) => ({ address: r.address.toBase58(), account: r.account.toBase58(), txp: r.txp, sealedStart: r.sealedStart, excluded: r.excluded }));
+    if (!lineIsWhole(line, t.totalTxp)) {
+      log("tournament", `n=${t.n}`, `FAIL keeping the sealed records: the ${records.length} read do not lay out 0..${t.totalTxp} TXP; trying again next run`);
+      return;
+    }
+    log("tournament", `n=${t.n}`, `history keeps ${await history.keep(t.n, records)} sealed record(s)`);
+  } catch (e) {
+    log("tournament", `n=${t.n}`, `FAIL keeping the sealed records: ${firstLine(e)}`);
+  }
+}
+
+/** Reads the Tournament's new transactions into the history; finished once closed with every shard closed. */
+async function indexHistory(d: TournamentDeps, history: TournamentHistory, n: bigint) {
+  try {
+    const [t] = await d.tournaments([n]);
+    const finished = t?.stage === "closed" && (await d.shards(n)).every((s) => s === null);
+    const added = await history.index(n, finished);
+    if (added || finished) log("tournament", `n=${n}`, `history: ${added} new event(s)${finished ? ", finished" : ""}`);
+  } catch (e) {
+    log("tournament", `n=${n}`, `FAIL history: ${firstLine(e)}`);
+  }
+}
+
+const firstLine = (e: unknown) => String((e as Error)?.message ?? e).split("\n")[0].slice(0, 300);
+
+/** Opens every Tournament that is due (at most `MAX_OPENS_PER_TX` per transaction). */
+export async function openDue(ctx: RunCtx, d: Pick<TournamentDeps, "send">, core: Awaited<ReturnType<typeof readCore>>): Promise<number> {
   const due = missedTournaments(core, ctx.now);
-  if (!due.length) return 0;
   let sent = 0;
   for (let i = 0; i < due.length; i += MAX_OPENS_PER_TX) {
     const chunk = due.slice(i, i + MAX_OPENS_PER_TX);
-    const r = await act(ctx, "tournament", `n=${chunk.join(",")}`, `open_tournament x${chunk.length}`, () => d.send(chunk.map((n) => openTournamentIx(n, ctx.payer.publicKey, core.config!))));
+    const r = await act(ctx, "tournament", `n=${chunk.join(",")}`, `open_tournament x${chunk.length}`, () => d.send(chunk.map((n) => openTournamentIx(n, ctx.payer.publicKey, core.config!)), 100_000 + 100_000 * chunk.length));
     if (!r.ok) break;
     sent += +(r.detail !== "dry-run");
   }
   return sent;
 }
 
+/** Takes one Tournament step by step until it waits, is done, or a step fails. */
+async function advance(ctx: RunCtx, d: TournamentDeps, config: CoreConfig, first: TournamentState): Promise<number> {
+  let t: TournamentState | null = first;
+  let sent = 0;
+  for (let i = 0; i < MAX_STEPS && t; i++) {
+    const cur: TournamentState = t;
+    const n = cur.n;
+    const [prev] = n > 1n ? await d.tournaments([n - 1n]) : [null];
+    const step = await planTournament({
+      t: cur,
+      previous: prev?.stage ?? null,
+      now: ctx.now,
+      records: () => d.records(n),
+      shards: () => d.shards(n),
+      oraoRequest: async () => (await d.infos([cur.req.oraoRequest]))[0],
+      triedAsk: (w) => d.memo.tried(n, w),
+      recordsKept: async () => !!d.history && (await d.history.kept(n)) !== null,
+    });
+    if (step.do === "done") return sent;
+    if (step.do === "wait") {
+      log("tournament", `n=${n}`, `wait: ${step.why}`);
+      return sent;
+    }
+    const r = await runStep(ctx, d, config, cur, step);
+    sent += r.sent;
+    if (!r.ok || ctx.settings.dryRun) return sent;
+    [t] = await d.tournaments([n]);
+  }
+  return sent;
+}
+
+/** Sends one step's transactions. `ok` false stops this Tournament for this run. */
+async function runStep(ctx: RunCtx, d: TournamentDeps, config: CoreConfig, t: TournamentState, step: Exclude<Step, { do: "wait" } | { do: "done" }>): Promise<{ ok: boolean; sent: number }> {
+  const n = t.n;
+  const subject = `n=${n}`;
+  const payer = ctx.payer.publicKey;
+  const one = async (what: string, ixs: TransactionInstruction[], units: number) => {
+    const r = await act(ctx, "tournament", subject, what, () => d.send(ixs, units));
+    return { ok: r.ok, sent: +(r.ok && r.detail !== "dry-run") };
+  };
+  const many = async (kind: string, groups: TransactionInstruction[][], what: (count: number) => string, maxPerTx?: number) => {
+    let sent = 0;
+    for (const tx of pack(payer, kind, groups, maxPerTx)) {
+      const r = await one(what(tx.count), tx.ixs, unitsFor(kind, tx.count));
+      sent += r.sent;
+      if (!r.ok) return { ok: false, sent };
+    }
+    return { ok: true, sent };
+  };
+  // A draw ask that fails or is skipped alerts once per window; the draw waits for the next window meanwhile.
+  const askFailed = async (window: bigint, r: { ok: boolean; sent: number }, what: string) => {
+    if (!r.ok && !ctx.settings.dryRun) await d.alert(`draw-ask:${n}:${window}`, `Tournament ${n}: a draw ask failed`, `Window ${window}: ${what}. The keeper tries again in the next window.`);
+    return r;
+  };
+  switch (step.do) {
+    case "seal": {
+      let sent = 0;
+      for (const batch of sealBatches(payer, n, step.records)) {
+        const r = await one(`seal ${batch.length} of ${step.records.length} record(s)`, [sealIx(n, batch, shardOf)], unitsFor("seal", batch.length));
+        sent += r.sent;
+        if (!r.ok) return { ok: false, sent };
+      }
+      return { ok: true, sent };
+    }
+    case "finish_seal":
+      // It derives the 16 shard addresses: 57 bump tries at worst over Tournaments 1 to 2,000 (~86,000 CU).
+      return one("finish_seal", [finishSealIx(n)], 200_000);
+    case "request_draw":
+      // Alone: an ask in the same transaction would roll the freeze back if the provider refused it.
+      return one("request_draw", [requestDrawIx(n)], 80_000);
+    case "ask_magicblock": {
+      if (d.overBudget(d.limits.magicblockMaxLamports)) return askFailed(step.window, skipBudget(subject, "ask_magicblock"), "ask_magicblock was not sent: it could go over the hourly spend cap");
+      const r = await one(`ask_magicblock window ${step.window}`, [askMagicblockIx(n, payer, d.limits.magicblockMaxLamports, step.latestOrao)], 120_000);
+      return askFailed(step.window, r, `ask_magicblock failed (see the keeper log; a fee over ${d.limits.magicblockMaxLamports} lamports fails as FeeTooHigh)`);
+    }
+    case "commit_orao":
+      return askFailed(step.window, await one(`commit_orao window ${step.window}`, [commitOraoIx(n, step.latestOrao)], 40_000), "commit_orao failed (see the keeper log)");
+    case "ask_orao": {
+      if (d.overBudget(ORAO_UNANSWERED_LAMPORTS)) return askFailed(step.window, skipBudget(subject, "ask_orao"), "ask_orao was not sent: it could go over the hourly spend cap");
+      const [state] = await d.infos([ORAO_NETWORK_STATE]);
+      const treasury = oraoTreasury(state);
+      // Once per window, whatever happens: a failed ask waits for the next window's request.
+      if (!ctx.settings.dryRun) d.memo.mark(n, step.window);
+      if (!treasury) {
+        await d.alert(`draw-ask-orao:${n}:${step.window}`, `Tournament ${n}: ORAO's network state is unreadable`, `ask_orao for window ${step.window} was not sent: ${ORAO_NETWORK_STATE.toBase58()} is missing or not ORAO's. The draw moves to the next window.`);
+        return { ok: false, sent: 0 };
+      }
+      const r = await one(`ask_orao window ${step.window}`, [askOraoIx(n, payer, step.request, treasury, d.limits.oraoMaxLamports)], 80_000);
+      if (!r.ok && !ctx.settings.dryRun)
+        await d.alert(`draw-ask-orao:${n}:${step.window}`, `Tournament ${n}: the ORAO ask failed`, `ask_orao for window ${step.window} failed (see the keeper log; a fee over ${d.limits.oraoMaxLamports} lamports fails as FeeTooHigh). The keeper waits for the next window's request.`);
+      return r;
+    }
+    case "draw_from_orao":
+      return one("draw_from_orao", [drawFromOraoIx(n, step.request)], 60_000);
+    case "resolve_big":
+      return many(
+        "resolve_big",
+        step.prizes.map((p) => [resolveBigIx(n, p.prize, p.record)]),
+        (c) => `resolve_big x${c}`,
+      );
+    case "pay_small": {
+      const wallets = await walletsOf(d, step.prizes.map((p) => p.record.account));
+      const groups = step.prizes.map((p) =>
+        paySmallIxs({ n, prize: p.prize, record: p.record.address, account: p.record.account, wallet: wallets.get(p.record.account.toBase58()) ?? PublicKey.default, excluded: p.record.excluded, usdoMint: config.usdoMint, payer }),
+      );
+      return many("pay_small", groups, (c) => `pay_small x${c} (${step.prizes.length} due)`);
+    }
+    case "roll_over":
+      return one("roll_over", [rollOverIx(n)], 60_000);
+    case "close_tournament":
+      return one("close_tournament", [closeTournamentIx(n, t.payer)], 60_000);
+    case "close_records":
+      return many("close_record", step.records.map((r) => [closeRecordIx(n, r.address, r.payer)]), (c) => `close_record x${c}`);
+    case "close_shards":
+      return many("close_shard", step.shards.map((s) => [closeShardIx(n, s.index, s.payer)]), (c) => `close_shard x${c}`);
+  }
+}
+
+function skipBudget(subject: string, what: string) {
+  log("tournament", subject, `SKIP ${what}: its most-it-can-cost would go over the hourly spend cap`);
+  return { ok: false, sent: 0 };
+}

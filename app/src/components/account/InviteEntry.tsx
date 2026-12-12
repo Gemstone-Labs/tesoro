@@ -64,7 +64,7 @@ export function InviteEntryView({ code, onCode, onSubmit, busy = null, error = n
   );
 }
 
-const OPEN_PREFIXES = ["/leaderboard", "/help", "/account"];
+const OPEN_PREFIXES = ["/tournament", "/leaderboard", "/help", "/account"];
 
 /** Wraps the app: while the Invite gate is on and the signed-in wallet has no Account, shows the Invite screen instead of the page. */
 export function InviteGate({ children }: { children: ReactNode }) {

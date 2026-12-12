@@ -1,62 +1,167 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { Keypair } from "@solana/web3.js";
-import { Budget } from "./act.ts";
-import { missedTournaments, openTournaments, type TournamentDeps } from "./tournament-run.ts";
+import { Keypair, PublicKey } from "@solana/web3.js";
+import { ORAO_PROGRAM_ID, oraoFulfilledData } from "../../app/src/lib/chain/core/orao.ts";
+import { recordFilters, type TournamentState, type TxpRecordState } from "../../app/src/lib/chain/core/tournament-state.ts";
+import { drawStep, memoryAskMemo, missedTournaments, planTournament, scanRecords, sealBatches, type DrawInputs, type TournamentView } from "./tournament-run.ts";
 
 const NOW = 1_800_000_000;
 const DAY = 86_400;
 const config = { tournamentSecs: 7 * DAY, sealGraceSecs: DAY, usdoMint: Keypair.generate().publicKey } as never;
-const tournament = (n: bigint, end: number) => ({ n, end, sealGraceSecs: DAY }) as never;
-const read = (core: { config: unknown; tournament: unknown }) => ({ ...core }) as Awaited<ReturnType<TournamentDeps["read"]>>;
+const window = (n: bigint, end: number) => ({ n, end, sealGraceSecs: DAY }) as never;
+const read = (core: { config: unknown; tournament: unknown }) => ({ ...core }) as Parameters<typeof missedTournaments>[0];
 
 describe("which Tournaments are missed", () => {
-  it("none when tesoro_core has no Config", () => {
-    assert.deepEqual(missedTournaments(read({ config: null, tournament: null }), NOW), []);
+  it("none when tesoro_core has no Config", () => assert.deepEqual(missedTournaments(read({ config: null, tournament: null }), NOW), []));
+  it("Tournament 1 when none was ever opened", () => assert.deepEqual(missedTournaments(read({ config, tournament: null }), NOW), [1n]));
+  it("nothing while the latest still sells", () => assert.deepEqual(missedTournaments(read({ config, tournament: window(4n, NOW + 1) }), NOW), []));
+  it("the next one once the latest has ended", () => assert.deepEqual(missedTournaments(read({ config, tournament: window(4n, NOW) }), NOW), [5n]));
+  it("every one that was missed, oldest first", () => assert.deepEqual(missedTournaments(read({ config, tournament: window(4n, NOW - 15 * DAY) }), NOW), [5n, 6n, 7n]));
+});
+
+// ---- The draw step (backup-vrf-design.md, "Keeper") ----------------------------------------------------------------
+
+const FROM = 1_000_000;
+const SEED = new Uint8Array(32).fill(5);
+const CANDIDATE = Keypair.generate().publicKey;
+type Req = DrawInputs["t"]["req"];
+const req = (o: Partial<Req> = {}): Req => ({ asked: "nobody", window: 0n, end: 0, pending: false, oraoSeed: SEED, oraoRequest: CANDIDATE, ...o });
+const t = (r: Partial<Req> = {}, backup = true): DrawInputs["t"] => ({ n: 5n, stage: "drawing", backup, drawFrom: FROM, req: req(r) });
+const at = (secs: number) => FROM + secs;
+const step = (x: Partial<DrawInputs> & Pick<DrawInputs, "t" | "now">) => drawStep({ oraoRequest: null, triedAsk: () => false, ...x });
+const answered = { owner: ORAO_PROGRAM_ID, data: oraoFulfilledData(SEED, new Uint8Array(64).fill(1)) };
+
+describe("the draw step", () => {
+  it("asks MagicBlock in window 0 and then waits for it", () => {
+    assert.deepEqual(step({ t: t(), now: at(5) }), { do: "ask_magicblock", window: 0n, latestOrao: null });
+    assert.equal(step({ t: t({ asked: "magicblock", window: 0n, pending: true }), now: at(60) }).do, "wait");
   });
-  it("Tournament 1 when none was ever opened", () => {
-    assert.deepEqual(missedTournaments(read({ config, tournament: null }), NOW), [1n]);
+
+  it("asks again in the next MagicBlock window, but never with under 30 s left in it", () => {
+    const asked0 = t({ asked: "magicblock", window: 0n, pending: true });
+    assert.deepEqual(step({ t: asked0, now: at(150) }), { do: "ask_magicblock", window: 1n, latestOrao: null });
+    assert.deepEqual(step({ t: asked0, now: at(270) }), { do: "ask_magicblock", window: 1n, latestOrao: null });
+    assert.equal(step({ t: asked0, now: at(271) }).do, "wait");
+    assert.deepEqual(step({ t: t({ asked: "magicblock", window: 22n, pending: true }), now: at(3_570) }), { do: "ask_magicblock", window: 23n, latestOrao: null });
+    assert.equal(step({ t: t({ asked: "magicblock", window: 22n, pending: true }), now: at(3_571) }).do, "wait");
   });
-  it("nothing while the latest still sells", () => {
-    assert.deepEqual(missedTournaments(read({ config, tournament: tournament(4n, NOW + 1) }), NOW), []);
+
+  it("commits ORAO's seed in window 24, then creates ORAO's request once", () => {
+    const mb23 = t({ asked: "magicblock", window: 23n, pending: true });
+    assert.deepEqual(step({ t: mb23, now: at(3_600) }), { do: "commit_orao", window: 24n, latestOrao: null });
+    const committed = t({ asked: "orao", window: 24n, pending: true });
+    assert.deepEqual(step({ t: committed, now: at(3_610) }), { do: "ask_orao", window: 24n, request: CANDIDATE });
+    assert.equal(step({ t: committed, now: at(3_610), triedAsk: () => true }).do, "wait", "already tried in this window");
+    assert.equal(step({ t: committed, now: at(3_610), oraoRequest: { owner: ORAO_PROGRAM_ID, data: new Uint8Array(749) } }).do, "wait", "ORAO's request exists: wait for its answer");
   });
-  it("the next one once the latest has ended", () => {
-    assert.deepEqual(missedTournaments(read({ config, tournament: tournament(4n, NOW) }), NOW), [5n]);
+
+  it("without the backup, MagicBlock keeps its 150 s windows after the hour", () => {
+    assert.deepEqual(step({ t: t({ asked: "magicblock", window: 23n, pending: true }, false), now: at(3_600) }), { do: "ask_magicblock", window: 24n, latestOrao: null });
   });
-  it("every one that was missed, oldest first", () => {
-    assert.deepEqual(missedTournaments(read({ config, tournament: tournament(4n, NOW - 15 * DAY) }), NOW), [5n, 6n, 7n]);
+
+  it("consumes a valid ORAO answer first, in any window", () => {
+    const committed = t({ asked: "orao", window: 24n, pending: true });
+    assert.deepEqual(step({ t: committed, now: at(3_610), oraoRequest: answered }), { do: "draw_from_orao", request: CANDIDATE });
+    assert.deepEqual(step({ t: committed, now: at(4_300), oraoRequest: answered }), { do: "draw_from_orao", request: CANDIDATE });
+    assert.equal(step({ t: committed, now: at(4_300), oraoRequest: { owner: Keypair.generate().publicKey, data: answered.data } }).do, "ask_magicblock", "an answer not owned by ORAO is no answer");
+  });
+
+  it("restart case: empty window-24 request, the fee cap fails it again and again, window 25 asks MagicBlock", () => {
+    const memo = memoryAskMemo();
+    const committed = t({ asked: "orao", window: 24n, pending: true });
+    const tried = (w: bigint) => memo.tried(5n, w);
+    // First run in window 24: ask_orao (it fails on the chain: FeeTooHigh), and the keeper marks the window.
+    assert.equal(step({ t: committed, now: at(3_610), triedAsk: tried }).do, "ask_orao");
+    memo.mark(5n, 24n);
+    // A restart in window 24 with the memo: nothing.
+    assert.equal(step({ t: committed, now: at(3_900), triedAsk: tried }).do, "wait");
+    // A restart that lost the memo repeats the ask, never more than once per window it runs in.
+    assert.equal(step({ t: committed, now: at(3_900), triedAsk: () => false }).do, "ask_orao");
+    // Window 25 (MagicBlock): never a late ask_orao; the MagicBlock ask names the still-empty candidate.
+    assert.deepEqual(step({ t: committed, now: at(4_205), triedAsk: () => false }), { do: "ask_magicblock", window: 25n, latestOrao: CANDIDATE });
+  });
+
+  it("in window 26 a fresh ORAO commit names the previous candidate", () => {
+    assert.deepEqual(step({ t: t({ asked: "orao", window: 24n, pending: true }), now: at(4_350) }), { do: "commit_orao", window: 26n, latestOrao: CANDIDATE });
+    assert.deepEqual(step({ t: t({ asked: "magicblock", window: 25n, pending: true }), now: at(4_350) }), { do: "commit_orao", window: 26n, latestOrao: null });
   });
 });
 
-describe("opening them", () => {
-  const ctx = (dryRun = false) => ({ settings: { dryRun }, budget: new Budget(1e15), conn: { getBalance: async () => 1e9 }, payer: Keypair.generate(), now: NOW }) as never;
-  const deps = (core: { config: unknown; tournament: unknown }, sent: number[]): TournamentDeps => ({
-    read: async () => read(core),
-    send: async (ixs) => (sent.push(ixs.length), "sig"),
+// ---- Planning by stage --------------------------------------------------------------------------------------------
+
+const k = () => Keypair.generate().publicKey;
+const plan = { grand: 50n, bigEach: 10n, bigCount: 2, smallPrize: 5n, smallCount: 3, remainder: 0n };
+const rules = { prize: { grandBps: 2_500, bigCount: 2, bigBps: 250, smallBps: 7_000, smallPrize: 5n, maxSmall: 4_096 }, maxPayoutPerTxp: 19_000n, sealGraceSecs: 60, reviewSecs: 600, claimSecs: 3_600 };
+const tState = (o: Partial<TournamentState>): TournamentState =>
+  ({
+    address: k(), n: 3n, start: 0, end: 1_000, rules, stage: "running", totalTxp: 0n, payer: k(), sealCursor: 0n, sealedAt: 0, frozen: 0n, plan, backup: false, drawFrom: 0,
+    req: req(), randomness: new Uint8Array(32).fill(2), drawnAt: 0, bigResolved: 0, bigWinners: Array(11).fill(null), bigToRollover: 0, bigPaid: 0, smallDone: new Uint8Array(512), ...o,
+  }) as TournamentState;
+const record = (o: Partial<TxpRecordState>): TxpRecordState => ({ address: k(), n: 3n, account: k(), txp: 100n, sealedStart: 0n, sealed: false, excluded: false, payer: k(), ...o });
+const view = (t: TournamentState, o: Partial<TournamentView> = {}): TournamentView => ({ t, previous: "drawing", now: 0, records: async () => [], shards: async () => [], oraoRequest: async () => null, triedAsk: () => false, recordsKept: async () => true, ...o });
+
+describe("planning a Tournament", () => {
+  it("seals unsealed records from the end of the seal grace, then finishes sealing", async () => {
+    const rs = [record({}), record({ sealed: true })];
+    assert.equal((await planTournament(view(tState({}), { now: 1_059, records: async () => rs }))).do, "wait");
+    const s = await planTournament(view(tState({}), { now: 1_060, records: async () => rs }));
+    assert.equal(s.do, "seal");
+    assert.deepEqual(s.do === "seal" && s.records, [rs[0]]);
+    assert.equal((await planTournament(view(tState({}), { now: 1_060, records: async () => [record({ sealed: true })] }))).do, "finish_seal");
   });
 
-  it("sends nothing when no Tournament is due", async () => {
-    const sent: number[] = [];
-    assert.equal(await openTournaments(ctx(), deps({ config, tournament: tournament(4n, NOW + DAY) }, sent)), 0);
-    assert.deepEqual(sent, []);
+  it("requests the draw after review, and only once the previous Tournament has requested its own", async () => {
+    const sealed = tState({ stage: "sealed", sealedAt: 2_000 });
+    assert.equal((await planTournament(view(sealed, { now: 2_599 }))).do, "wait");
+    assert.equal((await planTournament(view(sealed, { now: 2_600, previous: "sealed" }))).do, "wait");
+    assert.equal((await planTournament(view(sealed, { now: 2_600, previous: "rolledOver" }))).do, "request_draw");
+    assert.equal((await planTournament(view(tState({ n: 1n, stage: "sealed", sealedAt: 2_000 }), { now: 2_600, previous: null }))).do, "request_draw");
   });
 
-  it("sends nothing without a Config", async () => {
-    const sent: number[] = [];
-    assert.equal(await openTournaments(ctx(), deps({ config: null, tournament: null }, sent)), 0);
-    assert.deepEqual(sent, []);
+  it("resolves the big prizes in order from the next unresolved one, then pays the small ones, then rolls over", async () => {
+    const ana = record({ txp: 1_000n, sealed: true });
+    const drawn = tState({ stage: "drawn", totalTxp: 1_000n, drawnAt: 5_000 });
+    const s = await planTournament(view(drawn, { now: 5_000, records: async () => [ana] }));
+    assert.equal(s.do, "resolve_big");
+    assert.deepEqual(s.do === "resolve_big" && s.prizes.map((p) => [p.prize, p.record?.toBase58()]), [0, 1, 2].map((i) => [i, ana.address.toBase58()]));
+    const resolved = tState({ ...drawn, bigResolved: 3 });
+    const pay = await planTournament(view(resolved, { now: 5_000, records: async () => [ana] }));
+    assert.deepEqual(pay.do === "pay_small" && pay.prizes.map((p) => p.prize), [0, 1, 2]);
+    const smallDone = new Uint8Array(512);
+    smallDone[0] = 0b101;
+    const some = await planTournament(view(tState({ ...resolved, smallDone }), { now: 5_000, records: async () => [ana] }));
+    assert.deepEqual(some.do === "pay_small" && some.prizes.map((p) => p.prize), [1]);
+    smallDone[0] = 0b111;
+    assert.equal((await planTournament(view(tState({ ...resolved, smallDone }), { now: 5_000, records: async () => [ana] }))).do, "wait", "big prizes wait for their claims");
+    assert.equal((await planTournament(view(resolved, { now: 8_600, records: async () => [ana] }))).do, "roll_over", "after the claim window, unpaid prizes roll over");
   });
 
-  it("opens the missed ones, three to a transaction", async () => {
-    const sent: number[] = [];
-    // ended 29 days ago: Tournaments 5 to 8 are due
-    assert.equal(await openTournaments(ctx(), deps({ config, tournament: tournament(4n, NOW - 22 * DAY) }, sent)), 2);
-    assert.deepEqual(sent, [3, 1]);
+  it("closes the Tournament, then its records, then its shards", async () => {
+    assert.equal((await planTournament(view(tState({ stage: "rolledOver" })))).do, "close_tournament");
+    const shard = { address: k(), n: 3n, index: 0, records: 1n, totalTxp: 1n, sealed: 1n, payer: k() };
+    const closed = tState({ stage: "closed" });
+    assert.equal((await planTournament(view(closed, { shards: async () => [shard], records: async () => [record({})] }))).do, "close_records");
+    const notKept = await planTournament(view(closed, { shards: async () => [shard], records: async () => [record({})], recordsKept: async () => false }));
+    assert.equal(notKept.do, "wait", "no record closes before the history keeps a copy");
+    assert.equal((await planTournament(view(closed, { shards: async () => [shard] }))).do, "close_shards");
+    assert.equal((await planTournament(view(closed, { shards: async () => Array(16).fill(null) }))).do, "done");
+  });
+});
+
+describe("transactions", () => {
+  it("seal batches fit a transaction and hold at most 18 records", () => {
+    const records = Array.from({ length: 40 }, () => record({}));
+    const payer = k();
+    const batches = sealBatches(payer, 3n, records);
+    assert.deepEqual(batches.flat(), records);
+    for (const b of batches) assert.ok(b.length <= 18);
+    assert.ok(batches.length >= 3);
   });
 
-  it("sends nothing on a dry run", async () => {
-    const sent: number[] = [];
-    assert.equal(await openTournaments(ctx(true), deps({ config, tournament: tournament(4n, NOW - DAY) }, sent)), 0);
-    assert.deepEqual(sent, []);
+  it("lists a Tournament's records by discriminator and number", async () => {
+    let asked: unknown;
+    const conn = { getProgramAccounts: async (_p: PublicKey, c: unknown) => ((asked = c), []) } as never;
+    assert.deepEqual(await scanRecords(conn, 3n), []);
+    assert.deepEqual((asked as { filters: unknown }).filters, recordFilters(3n));
   });
 });

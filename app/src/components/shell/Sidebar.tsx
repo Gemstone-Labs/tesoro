@@ -16,7 +16,7 @@ const PLAY: NavItem = { href: "/play", label: "Play", Icon: Gamepad2 };
 const MATCHES: NavItem = { href: "/matches", label: "Matches", Icon: Swords };
 const FRIENDS: NavItem = { href: "/friends", label: "Friends", Icon: Users };
 const BACKING: NavItem = { href: "/backing", label: "Backing", Icon: HandCoins };
-const BOARD: NavItem = { href: "/leaderboard", label: "Leaderboard", Icon: Trophy };
+const BOARD: NavItem = { href: "/tournament", label: "Tournament", Icon: Trophy };
 const WALLET: NavItem = { href: "/wallet", label: "Wallet", Icon: Wallet };
 
 /** The phone bottom nav: Play in the centre. Backing has no tab: it is in the drawer. */
@@ -26,7 +26,7 @@ export const NAV: NavItem[] = [MATCHES, FRIENDS, PLAY, BOARD, WALLET];
 const GROUPS: { title: string; items: NavItem[] }[] = [
   { title: "Play", items: [PLAY, MATCHES, FRIENDS] },
   { title: "Money", items: [WALLET, BACKING] },
-  { title: "Season", items: [BOARD] },
+  { title: "Prizes", items: [BOARD] },
 ];
 
 /** The nav lists: one money item, the Wallet. */

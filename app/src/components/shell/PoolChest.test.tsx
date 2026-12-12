@@ -1,43 +1,44 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const state = vi.hoisted(() => ({ pool: 1200 as number | null | undefined, me: null as string | null }));
-const row = (rank: number, points: number) => ({ rank, account: `p${rank}`, points, wins: 1 });
-const board = { now: 0, season: { number: 4, start: 0, end: 1 }, poolGemas: 237, feeBps: 100, standings: [row(1, 20), row(2, 15), row(3, 10)], players: 3, last: null, settling: null, me: null };
-vi.mock("@/lib/chain/usePool", () => ({ usePool: () => state.pool }));
+const current = { n: 7, stage: "running", start: 0, end: 10, sealFrom: 0, reviewUntil: 0, claimUntil: 0, totalTxp: "10000000", pool: "170000000000", rollover: "0", promised: "170000000000", carried: "0", plan: { grand: "0", bigEach: "0", bigCount: 0, smallPrize: "0", smallCount: 0, remainder: "0" }, maxPayoutPerTxp: "19000" };
+const state = vi.hoisted(() => ({ data: undefined as unknown, error: false, me: false }));
+vi.mock("@/lib/tournament/useTournament", () => ({ useTournament: () => ({ data: state.data ?? null, error: state.error, retry: () => {} }) }));
 vi.mock("@/lib/account", () => ({
-  useAccount: () => (state.me ? { auth: { status: "signed-in", addresses: {} }, snapshot: { accountKey: { toBase58: () => state.me } } } : { auth: { status: "signed-out" }, snapshot: null }),
+  useAccount: () => (state.me ? { auth: { status: "signed-in", addresses: {} }, wallet: { tournament: { n: 7n }, txp: 1_500n } } : { auth: { status: "signed-out" }, wallet: null }),
 }));
-vi.mock("@/lib/chain/useLeaderboard", () => ({ useLeaderboard: () => (state.me ? { data: board, forMe: state.me, error: null } : { data: null, forMe: null, error: null }) }));
 const { PoolChest, Chest } = await import("./PoolChest");
 
 describe("PoolChest", () => {
-  beforeEach(() => { state.pool = 1200; state.me = null; });
+  beforeEach(() => {
+    state.data = { now: 0, current, past: [] };
+    state.error = false;
+    state.me = false;
+  });
 
-  it("uses the Leaderboard chest art in the top bar and keeps its accessible link", () => {
+  it("shows this Tournament's prizes in the top bar and links to the Tournament page", () => {
     const html = renderToStaticMarkup(<PoolChest />);
     expect(html).toContain("pool-chest-cut.webp");
-    expect(html).toContain('class="pc-chest-image"');
-    expect(html).toContain('alt=""');
-    expect(html).toContain('href="/leaderboard"');
-    expect(html).toContain('aria-label="Leaderboard Pool:');
-    expect(html).toContain("Open Leaderboard");
-    expect(html).not.toContain('class="chest"');
+    expect(html).toContain('href="/tournament"');
+    expect(html).toContain('aria-label="Prizes this Tournament: $170,000.');
+    expect(html).toContain("Prizes · Tournament 7");
+    expect(html).not.toContain("TXP</small>");
   });
 
-  it("keeps the loading skeleton and hides an unavailable Pool", () => {
-    state.pool = undefined;
+  it("adds your TXP when signed in", () => {
+    state.me = true;
+    const html = renderToStaticMarkup(<PoolChest />);
+    expect(html).toContain("You have 1,500 TXP.");
+    expect(html).toContain("<small>TXP</small>");
+  });
+
+  it("keeps the loading skeleton and hides the plate with no Tournament or no data", () => {
+    state.data = null;
     expect(renderToStaticMarkup(<PoolChest />)).toContain('class="cut cut-card pchest skel"');
-    state.pool = null;
+    state.error = true;
     expect(renderToStaticMarkup(<PoolChest />)).toBe("");
-  });
-
-  it("shows your rank and points with no line under them, at any rank", () => {
-    for (const me of ["p1", "p3"]) {
-      state.me = me;
-      const you = renderToStaticMarkup(<PoolChest />).split('class="pc-you-txt"')[1].split("</div>")[0];
-      expect(you).toMatch(/pts<\/small><\/strong>$/);
-    }
+    state.data = { now: 0, current: null, past: [] };
+    expect(renderToStaticMarkup(<PoolChest />)).toBe("");
   });
 
   it("keeps the standalone SVG Chest export", () => {

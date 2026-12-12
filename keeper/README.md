@@ -6,7 +6,7 @@ Off-chain service for what no Player transaction can carry (ADR 0016). Every ste
 
 | Run | Started by | What it does |
 |---|---|---|
-| Tournament run | `deploy/tesoro-tournament-run.timer` (5 min) | `open_tournament` for every Tournament the latest one's end makes due (`src/tournament-run.ts`); later steps of the run belong to the Tournament ticket |
+| Tournament run | `deploy/tesoro-tournament-run.timer` (5 min) | opens every Tournament that is due, then takes each Tournament as far as the chain allows: seal, draw, prizes, rollover, closes (`src/tournament-run.ts`, below) |
 | Safety sweep | `deploy/tesoro-safety-sweep.timer` (5 min) | refunds an Open Match nobody joined past its deadline, finalizes an Active Match whose committed Table holds a result, refunds a joined Match that got no table in 5 minutes, closes a Closed Match (`close_match`, rent back to its payer); hourly balance check |
 | Janitor | `deploy/tesoro-janitor.timer` (daily 03:30 UTC) | receipts, pair records, Assignments, Listings |
 | Table-pool repair | `deploy/tesoro-table-pool.timer` (15 min) | republishes each Table's live epoch to `table_pool`, Sponsor balance alerts |
@@ -34,6 +34,7 @@ Alert emails go to both founders through the app (`POST <NOTIFY_URL>alert` with 
 | A Match is stuck | safety sweep | a Match the sweep sent to twice is still in the same place |
 | The database missed a Match | safety sweep | a Match that needed the sweep was found only by the hourly chain scan |
 | A janitor part failed | janitor | one of its parts threw |
+| A draw ask failed | Tournament run | `ask_magicblock`, `commit_orao` or `ask_orao` failed (for example a cost over `KEEPER_DRAW_*_MAX_LAMPORTS`), ORAO's network state is unreadable, or an ask was not sent because it could go over the hourly cap; once per Tournament and window |
 
 ## Dead-keeper monitor
 
@@ -56,6 +57,25 @@ The sponsor server assigns each joining Player's Match to a table in the join's 
 
 
 
+
+## Tournament run
+
+`src/tournament-run-cli.ts` reads every Tournament from 1 to the latest and plans its next step from chain state alone (`planTournament`), so a run killed half way resumes on the next timer with nothing repeated. It sends until a Tournament has to wait (at most 40 transactions per Tournament per run), then exits.
+
+| Stage | What the run sends |
+|---|---|
+| Running, seal grace over | `seal` in batches of up to 18 records, then `finish_seal` |
+| Sealed, review over, previous Tournament drawing or later | `request_draw`, alone in its transaction |
+| Drawing | the draw step (below) |
+| Drawn | `resolve_big` in order; then `pay_small` for every small prize not paid (creating the winner's USDO account: ~0.00204 SOL rent for each new winner, so a big Tournament's payouts spread over several hours of the keeper's cap); after the claim window, `roll_over` |
+| Rolled over | `close_tournament` |
+| Closed | `close_record` for every TXP record, then `close_shard`; rent goes back to whoever paid it |
+
+The draw step follows `backup-vrf-design.md` "Keeper": consume a valid ORAO answer first (`draw_from_orao`); else ask the current window's provider once (`ask_magicblock` with 30 s or more left in its window, or `commit_orao` then `ask_orao`); `ask_orao` only in the window its seed was committed in, at most once per window (the window last tried is kept in `<KEEPER_STATE_DIR>/tournament-asks.json`; a failure alerts and waits for the next window). Each ask signs its most: `KEEPER_DRAW_MAGICBLOCK_MAX_LAMPORTS` (1,000,000) and `KEEPER_DRAW_ORAO_MAX_LAMPORTS` (3,000,000; an unanswered ORAO request costs 2,758,275 on mainnet), and is refused before sending when that price would pass the hourly cap.
+
+History (migration 0031, `app/src/server/tournament/history.ts`): tesoro_core logs each Tournament step as a plain event, so after each Tournament's steps the run reads that Tournament account's new transactions and stores every event tesoro_core logged (attributed by the runtime's invoke stack) keyed by signature and instruction position, with a cursor per Tournament. Once a Tournament is drawn, its sealed records are copied to `tournament_records`; no `close_record` is sent before that copy exists (so without `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY` records are never closed), because "check the draw" needs them after the claim window.
+
+Tests: `src/tournament-run.test.ts` (the planner and the draw step) and `src/tournament-run.litesvm.test.ts` (a whole Tournament against `target/deploy/tesoro_core.so`, killed mid-seal and mid-payout). Its fee-cap restart case runs ORAO's own program: set `ORAO_SO` and `ORAO_NETWORK_STATE_BIN` to ORAO's devnet build and network state (dumped with `solana program dump` / `solana account`; closed source, never committed); without them that case is skipped.
 
 ## Daily janitor
 

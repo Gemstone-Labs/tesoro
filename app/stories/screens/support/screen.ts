@@ -13,6 +13,8 @@ import type { GameId } from "@/lib/mock";
 export interface ScreenData {
   /** Leaderboard page: a live season, the pool not open yet, a season waiting to be paid, still loading, or failed. */
   leaderboard?: "live" | "deep" | "empty" | "upgrade" | "settling" | "paying" | "carried" | "outside" | "loading" | "error";
+  /** Tournament page and top-bar plate: a Tournament running, Ana with a grand prize to claim, the review before the draw, the first Tournament, loading, or failed. */
+  tournament?: import("./tournament").TournamentKind;
   /** Backing page: still loading, or the read failed. Default: the demo board. */
   board?: "loading" | "error";
   /** Leaderboard Pool in the top bar: its Gemas (null hides it), and a Match fee landing every `growMs`. */
