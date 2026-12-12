@@ -1,0 +1,287 @@
+import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, it } from "node:test";
+import { Keypair, type PublicKey } from "@solana/web3.js";
+import { excludeIx, drawCallbackIx } from "../../app/src/lib/chain/core/tournament-ix.ts";
+import { oraoFulfilledData } from "../../app/src/lib/chain/core/orao.ts";
+import { readCore } from "../../app/src/lib/chain/core/state.ts";
+import { CORE_ID, poolPda, rolloverPda, shardPda } from "../../app/src/lib/chain/core/pdas.ts";
+import { ORAO_PROGRAM_ID } from "../../app/src/lib/chain/core/orao.ts";
+import { bigFlag, decodeTxpRecord, readShards, readTournaments, smallIsDone, type TournamentState } from "../../app/src/lib/chain/core/tournament-state.ts";
+import { oraoRandomness, recomputeDraw } from "../../app/src/lib/tournament/draw-check.ts";
+import { Budget } from "./act.ts";
+import { CoreSvm, SHORT, USDO, coreBuilt, realOrao, type Player } from "./core-svm.ts";
+import { fileAskMemo, memoryAskMemo, tournamentRun, type AskMemo, type DrawLimits, type TournamentDeps } from "./tournament-run.ts";
+
+/**
+ * The Tournament run against the real tesoro_core in LiteSVM (spec Testing Decisions, "Keeper `node --test`"): every step
+ * planned from the chain, every step safe after a restart. A "crash" lands a transaction and then throws, as a keeper killed
+ * before it saw the confirmation; the next run must plan from what landed.
+ */
+
+const SOL = 1_000_000_000n;
+// LiteSVM's rent rate is above mainnet's: ORAO's 749-byte request holds 4,455,160 lamports here (2,258,275 on mainnet), so
+// a real ORAO ask costs ~4.76M lamports in these tests and the keeper's mainnet cap (3,000,000) would refuse it.
+const LIMITS: DrawLimits = { magicblockMaxLamports: 1_000_000n, oraoMaxLamports: 10_000_000n };
+
+interface Harness {
+  run(o?: { crashAfter?: number; memo?: AskMemo; limits?: DrawLimits }): Promise<{ sent: number; crashed: boolean }>;
+  alerts: string[];
+  keeper: Keypair;
+}
+
+function harness(w: CoreSvm): Harness {
+  const keeper = Keypair.generate();
+  w.airdrop(keeper.publicKey, 100n * SOL);
+  const alerts: string[] = [];
+  const sharedMemo = memoryAskMemo();
+  return {
+    keeper,
+    alerts,
+    async run(o = {}) {
+      let landed = 0;
+      const deps: TournamentDeps = {
+        read: () => readCore(w.reader()),
+        tournaments: (ns) => readTournaments(w.reader(), ns),
+        records: async (n) => w.records(n).map((k) => decodeTxpRecord(k, w.info(k)!.data)),
+        shards: (n) => readShards(w.reader(), n),
+        infos: async (keys) => keys.map((k) => w.info(k)),
+        async send(ixs, units) {
+          w.send(ixs, keeper, units);
+          landed += 1;
+          if (o.crashAfter !== undefined && landed >= o.crashAfter) throw new Error("keeper killed after the transaction landed");
+          return `sig-${landed}`;
+        },
+        memo: o.memo ?? sharedMemo,
+        limits: o.limits ?? LIMITS,
+        alert: async (_key, title) => void alerts.push(title),
+        overBudget: () => false,
+      };
+      const ctx = { settings: { dryRun: false, hourlyCapLamports: 1e15 }, budget: new Budget(1e15), conn: { getBalance: async () => Number(w.lamports(keeper.publicKey)) }, payer: keeper, now: w.now } as never;
+      const sent = await tournamentRun(ctx, deps);
+      return { sent, crashed: o.crashAfter !== undefined && landed >= o.crashAfter };
+    },
+  };
+}
+
+const tournament = async (w: CoreSvm, n: bigint): Promise<TournamentState> => (await readTournaments(w.reader(), [n]))[0]!;
+const programId = CORE_ID.toBytes();
+
+describe("the Tournament run in LiteSVM", { skip: coreBuilt() ? false : "needs target/deploy/tesoro_core.so (or TESORO_CORE_SO)" }, () => {
+  it("takes a Tournament from open to closed, the same after a restart in sealing and in the payouts", async () => {
+    const w = CoreSvm.create();
+    const k = harness(w);
+    const relayer = Keypair.generate().publicKey;
+
+    // Open: the run opens Tournament 1 (it starts now).
+    await k.run();
+    const t1 = await tournament(w, 1n);
+    assert.equal(t1.stage, "running");
+
+    // The worked example's shape: four named Players and a crowd, 10,000,000 TXP over 34 records, a 170,000 USDO Pool.
+    const [ana, ben, cy, dee] = [w.player(), w.player(), w.player(), w.player()];
+    const crowd: Player[] = Array.from({ length: 30 }, () => w.player());
+    const txp = [
+      { account: ana.account, txp: 5_000_000n },
+      { account: ben.account, txp: 3_000_000n },
+      { account: cy.account, txp: 1_500_000n },
+      { account: dee.account, txp: 410_000n },
+      ...crowd.map((p) => ({ account: p.account, txp: 3_000n })),
+    ];
+    await w.credit(1n, txp, 170_000n * USDO, relayer);
+    const relayerRent = w.records(1n).reduce((a, r) => a + w.lamports(r), 0n) + (await readShards(w.reader(), 1n)).reduce((a, s) => a + (s ? w.lamports(s.address) : 0n), 0n);
+
+    // Before the seal grace ends nothing happens to Tournament 1 (Tournament 2 opens: 1 has stopped selling).
+    w.setTime(t1.end + 30);
+    assert.equal((await k.run()).sent, 1);
+    assert.equal((await tournament(w, 1n)).stage, "running");
+
+    // Sealing: the keeper dies after the first batch landed; the next run seals the rest and finishes.
+    w.setTime(t1.end + SHORT.sealGraceSecs);
+    assert.equal((await k.run({ crashAfter: 1 })).crashed, true, "the first seal batch landed");
+    assert.equal((await tournament(w, 1n)).stage, "running");
+    await k.run();
+    const sealed = await tournament(w, 1n);
+    assert.equal(sealed.stage, "sealed");
+    assert.equal(sealed.totalTxp, 10_000_000n);
+    assert.equal((await tournament(w, 2n)).stage, "running", "Tournament 2 opened when 1 ended");
+
+    // Review: the admin excludes Dee; the draw waits for review to end.
+    w.send([excludeIx(1n, w.admin.publicKey, dee.account)], w.admin);
+    await k.run();
+    assert.equal((await tournament(w, 1n)).stage, "sealed");
+
+    // The draw: request_draw alone, then MagicBlock in window 0, then the keeper waits for the answer.
+    w.setTime(sealed.sealedAt + SHORT.reviewSecs);
+    await k.run();
+    const drawing = await tournament(w, 1n);
+    assert.equal(drawing.stage, "drawing");
+    assert.deepEqual([drawing.req.asked, drawing.req.window, drawing.req.pending], ["magicblock", 0n, true]);
+    assert.equal(drawing.frozen, 170_000n * USDO);
+    assert.equal((await k.run()).sent, 0, "a second run in the same window sends nothing");
+
+    // MagicBlock answers.
+    const randomness = new Uint8Array(32).map((_, i) => (i * 7 + 3) & 0xff);
+    w.send([drawCallbackIx(1n, 0n, randomness)], w.admin);
+    const drawn0 = await tournament(w, 1n);
+    assert.equal(drawn0.stage, "drawn");
+
+    // Resolve and pay: the keeper dies mid-way through the 850 small prizes, then finishes.
+    const rolloverBefore = w.rollover();
+    const r1 = await k.run({ crashAfter: 40 });
+    assert.equal(r1.crashed, true);
+    const mid = await tournament(w, 1n);
+    assert.equal(mid.bigResolved, 11);
+    const paidMid = Array.from({ length: 850 }, (_, i) => smallIsDone(mid, i)).filter(Boolean).length;
+    assert.ok(paidMid > 0 && paidMid < 850, `${paidMid} paid before the crash`);
+    await k.run();
+    const drawn = await tournament(w, 1n);
+    assert.equal(Array.from({ length: 850 }, (_, i) => smallIsDone(drawn, i)).filter(Boolean).length, 850);
+
+    // Every prize went where the published rule sends it.
+    const records = w.records(1n).map((key) => decodeTxpRecord(key, w.info(key)!.data));
+    const expected = await recomputeDraw({ programId, n: 1n, randomness, totalTxp: drawn.totalTxp, plan: drawn.plan }, records.map((r) => ({ address: r.address.toBase58(), account: r.account.toBase58(), txp: r.txp, sealedStart: r.sealedStart, excluded: r.excluded })));
+    const owed = new Map<string, bigint>();
+    let toRollover = 0n;
+    for (const p of expected) {
+      if (p.kind === "small") {
+        if (p.to === "winner") owed.set(p.record!.account, (owed.get(p.record!.account) ?? 0n) + p.amount);
+        else toRollover += p.amount;
+      } else {
+        const i = p.arg;
+        assert.equal(bigFlag(drawn.bigToRollover, i), p.to === "rollover", `big prize ${i}`);
+        if (p.to === "winner") assert.equal(drawn.bigWinners[i]?.toBase58(), p.record!.account);
+      }
+    }
+    for (const p of [ana, ben, cy, dee, ...crowd]) assert.equal(w.usdo(p.wallet.publicKey), owed.get(p.account.toBase58()) ?? 0n, `USDO of ${p.account.toBase58()}`);
+    assert.equal(w.usdo(dee.wallet.publicKey), 0n, "the excluded Account is paid nothing");
+    assert.equal(w.rollover() - rolloverBefore, toRollover, "an excluded record's small prizes went to the Rollover");
+
+    // Inside the claim window the big prizes wait for their winners: nothing more to send.
+    assert.equal((await k.run()).sent, 0);
+
+    // After the claim window: roll over, close the Tournament, then its records and shards (rent back to the relayer).
+    const relayerBefore = w.lamports(relayer);
+    w.setTime(drawn.drawnAt + SHORT.claimSecs);
+    await k.run();
+    const closed = await tournament(w, 1n);
+    assert.equal(closed.stage, "closed");
+    assert.equal(w.info(poolPda(1n)), null, "the Pool is closed");
+    assert.equal(w.records(1n).length, 0, "every TXP record is closed");
+    for (let s = 0; s < 16; s++) assert.equal(w.info(shardPda(1n, s)), null, `shard ${s} is closed`);
+    assert.equal(w.lamports(relayer) - relayerBefore, relayerRent, "the records' and shards' rent went back to who paid it");
+    const paidOut = [...owed.values()].reduce((a, b) => a + b, 0n);
+    assert.equal(w.rollover() - rolloverBefore + paidOut, 170_000n * USDO - drawn0.plan.remainder, "every promised USDO was paid to a winner or rolled over");
+    assert.ok(w.info(rolloverPda()));
+
+    // Nothing is left to do for Tournament 1.
+    assert.equal((await k.run()).sent, 0);
+  });
+
+  it("rolls a Tournament with no TXP straight over and closes it", async () => {
+    const w = CoreSvm.create();
+    const k = harness(w);
+    await k.run();
+    const t1 = await tournament(w, 1n);
+    await w.credit(1n, [], 25n * USDO, w.admin.publicKey);
+    w.setTime(t1.end + SHORT.sealGraceSecs);
+    await k.run();
+    w.setTime((await tournament(w, 1n)).sealedAt + SHORT.reviewSecs);
+    await k.run();
+    assert.equal((await tournament(w, 1n)).stage, "closed");
+    assert.equal(w.rollover(), 25n * USDO);
+  });
+});
+
+/** A Tournament with the ORAO backup, drawing from `draw_from`; the keeper has asked MagicBlock in window 0. */
+async function drawingWithBackup() {
+  const w = CoreSvm.create({ backupOrao: true });
+  const k = harness(w);
+  await k.run();
+  const t1 = await tournament(w, 1n);
+  assert.equal(t1.backup, true);
+  const ana = w.player();
+  await w.credit(1n, [{ account: ana.account, txp: 1_000n }], 10n * USDO, w.admin.publicKey);
+  w.setTime(t1.end + SHORT.sealGraceSecs);
+  await k.run();
+  w.setTime((await tournament(w, 1n)).sealedAt + SHORT.reviewSecs);
+  await k.run();
+  const t = await tournament(w, 1n);
+  assert.deepEqual([t.stage, t.req.asked, t.req.window], ["drawing", "magicblock", 0n]);
+  return { w, k, drawFrom: t.drawFrom };
+}
+
+describe("the draw step with the ORAO backup", { skip: coreBuilt() ? false : "needs target/deploy/tesoro_core.so (or TESORO_CORE_SO)" }, () => {
+  it("in ORAO's window commits the seed and asks ORAO, then consumes its answer", async () => {
+    const { w, k, drawFrom } = await drawingWithBackup();
+    w.setTime(drawFrom + 3_600 + 5);
+    await k.run();
+    const asked = await tournament(w, 1n);
+    assert.deepEqual([asked.req.asked, asked.req.window, asked.req.pending], ["orao", 24n, true]);
+    const request: PublicKey = asked.req.oraoRequest;
+    if (realOrao()) assert.equal(w.info(request)?.owner.toBase58(), ORAO_PROGRAM_ID.toBase58(), "ORAO's request exists");
+    assert.equal((await k.run()).sent, 0, "nothing while ORAO has not answered");
+
+    // ORAO answers (written where ORAO writes it); the next run draws from it.
+    const answer = new Uint8Array(64).map((_, i) => (i * 13 + 1) & 0xff);
+    w.set(request, { data: oraoFulfilledData(asked.req.oraoSeed, answer), owner: ORAO_PROGRAM_ID });
+    await k.run();
+    const drawn = await tournament(w, 1n);
+    assert.equal(drawn.stage, "drawn");
+    assert.deepEqual(drawn.randomness, await oraoRandomness(answer));
+  });
+
+  it("an ORAO answer left unconsumed is drawn from before any MagicBlock ask in the next window", async () => {
+    const { w, k, drawFrom } = await drawingWithBackup();
+    w.setTime(drawFrom + 3_600 + 5);
+    await k.run();
+    const asked = await tournament(w, 1n);
+    const answer = new Uint8Array(64).fill(9);
+    w.set(asked.req.oraoRequest, { data: oraoFulfilledData(asked.req.oraoSeed, answer), owner: ORAO_PROGRAM_ID });
+    w.setTime(drawFrom + 3_600 + 600 + 5);
+    await k.run();
+    const drawn = await tournament(w, 1n);
+    assert.equal(drawn.stage, "drawn");
+    assert.deepEqual(drawn.randomness, await oraoRandomness(answer));
+  });
+
+  it(
+    "a failing ORAO ask is not repeated in its window, raises an alert, and window 25's MagicBlock ask goes ahead",
+    { skip: realOrao() ? false : "needs ORAO_SO and ORAO_NETWORK_STATE_BIN (ORAO's devnet build) for a real FeeTooHigh" },
+    async () => {
+      const { w, k, drawFrom } = await drawingWithBackup();
+      const tight: DrawLimits = { ...LIMITS, oraoMaxLamports: 1_000_000n };
+      const memo = fileAskMemo(join(mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "asks-")), "asks.json"));
+
+      // Window 24: the seed is committed, ORAO's request costs more than the keeper signs: FeeTooHigh, one alert.
+      w.setTime(drawFrom + 3_600 + 5);
+      await k.run({ memo, limits: tight });
+      const t24 = await tournament(w, 1n);
+      assert.deepEqual([t24.req.asked, t24.req.window, t24.req.pending], ["orao", 24n, true]);
+      assert.equal(w.info(t24.req.oraoRequest), null, "ORAO's request account was never created");
+      assert.equal(k.alerts.length, 1);
+
+      // A restart later in window 24 remembers the try: no repeat, no new alert.
+      w.setTime(drawFrom + 3_600 + 300);
+      assert.equal((await k.run({ memo, limits: tight })).sent, 0);
+      assert.equal(k.alerts.length, 1);
+
+      // A restart that lost its memory tries once more and fails the same way (repeated fee-cap failure).
+      await k.run({ memo: memoryAskMemo(), limits: tight });
+      assert.equal(k.alerts.length, 2);
+      assert.equal((await tournament(w, 1n)).req.window, 24n);
+
+      // Window 25 is MagicBlock's: the keeper asks it, naming the empty ORAO candidate; no late ask_orao.
+      w.setTime(drawFrom + 3_600 + 600 + 5);
+      await k.run({ memo, limits: tight });
+      const t25 = await tournament(w, 1n);
+      assert.deepEqual([t25.req.asked, t25.req.window, t25.req.pending], ["magicblock", 25n, true]);
+      assert.equal(k.alerts.length, 2);
+
+      w.send([drawCallbackIx(1n, 25n, new Uint8Array(32).fill(4))], w.admin);
+      assert.equal((await tournament(w, 1n)).stage, "drawn");
+    },
+  );
+});

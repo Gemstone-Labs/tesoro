@@ -154,6 +154,9 @@ export function decodeTxpShard(address: PublicKey, data: Uint8Array): TxpShardSt
   return { address, n: big(s.n), index: s.index, records: big(s.records), totalTxp: big(s.total_txp), sealed: big(s.sealed), payer: key(s.payer) };
 }
 
+/** The wallet (authority) of a TesoroAccount: small prizes go to its USDO account. */
+export const accountAuthority = (data: Uint8Array): PublicKey => key((coder.decode("TesoroAccount", Buffer.from(data)) as Raw).authority);
+
 const discriminator = (name: string) => Uint8Array.from(coder.accountDiscriminator(name));
 export const TXP_RECORD_DISCRIMINATOR = discriminator("TxpRecord");
 export const TXP_SHARD_DISCRIMINATOR = discriminator("TxpShard");
