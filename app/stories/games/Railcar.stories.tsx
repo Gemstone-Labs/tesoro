@@ -279,3 +279,71 @@ export const RidingBrakeReadyLaptop: StoryObj = { ...RidingBrakeReady, ...laptop
 export const RidingBrakeReady390: StoryObj = { ...RidingBrakeReady, ...phone };
 export const RidingBrakeReady1440: StoryObj = { ...RidingBrakeReady, ...desk };
 export const PracticeRidingLaptop: StoryObj = { ...PracticeRiding, ...laptop };
+
+// ---- Rehearsal bots (paid-entry ticket 14) ------------------------------------------------------------------------
+
+/** One five-seat car shared by every open page of this story (same origin, one browser context). */
+type RehearsalCar = { boarded: number; departsAt: number | null; jumpsSent: number; jumped: number[]; log: string[] };
+const REHEARSAL_KEY = "railcar-rehearsal";
+const readCar = (): RehearsalCar => JSON.parse(localStorage.getItem(REHEARSAL_KEY) ?? "null") ?? { boarded: 0, departsAt: null, jumpsSent: 0, jumped: [], log: [] };
+/** Pages change the car one at a time, as the chain orders the boarding and the Jumps. */
+const changeCar = (f: (car: RehearsalCar) => void) =>
+  navigator.locks.request(REHEARSAL_KEY, () => {
+    const car = readCar();
+    f(car);
+    localStorage.setItem(REHEARSAL_KEY, JSON.stringify(car));
+    window.dispatchEvent(new Event("rehearsal"));
+  });
+
+/**
+ * The real Railcar screen for the rehearsal bots (`scripts/railcar-rehearsal-check.mjs`): open it in five pages, Board on
+ * each, and the car leaves 2 s after the fifth boards; every Player tap lands in the car's log. Each page is a new
+ * Player until it boards. The first Jump sent takes 1.5 s to land and the others 0.3 s, as on a busy network.
+ */
+export const FiveWalletRehearsal: StoryObj = {
+  render: function Rehearsal() {
+    const [, redraw] = useState(0);
+    const [busy, setBusy] = useState<string | null>(null);
+    useEffect(() => {
+      const again = () => redraw((x) => x + 1);
+      const id = setInterval(again, 250);
+      window.addEventListener("storage", again);
+      window.addEventListener("rehearsal", again);
+      return () => {
+        clearInterval(id);
+        window.removeEventListener("storage", again);
+        window.removeEventListener("rehearsal", again);
+      };
+    }, []);
+    const car = readCar();
+    const stored = sessionStorage.getItem(REHEARSAL_KEY);
+    const me = stored === null ? null : Number(stored);
+    const riding = car.departsAt !== null && Date.now() >= car.departsAt;
+    const view = fx.rehearsalCar(riding ? 5 : Math.min(car.boarded, 4), car.jumped, me);
+    const record = (what: string) => changeCar((c) => void c.log.push(`${me ?? "?"} ${what}`));
+    const send = (what: string, f: (c: RehearsalCar) => void) => {
+      setBusy(what);
+      setTimeout(() => void changeCar(f).finally(() => setBusy(null)), 300);
+    };
+    const onBoard = () =>
+      send("board", (c) => {
+        sessionStorage.setItem(REHEARSAL_KEY, String(c.boarded));
+        c.log.push(`${c.boarded} board`);
+        c.boarded += 1;
+        if (c.boarded === 5) c.departsAt = Date.now() + 2_000;
+      });
+    const onJump = () => {
+      setBusy("jump");
+      void changeCar((c) => {
+        const ms = c.jumpsSent++ === 0 ? 1_500 : 300;
+        setTimeout(() => void changeCar((landed) => {
+          landed.log.push(`${me} jump`);
+          if (me !== null && !landed.jumped.includes(me)) landed.jumped.push(me);
+        }).finally(() => setBusy(null)), ms);
+      });
+    };
+    const meAboard = view.phase === "ride" && view.me?.aboard === true;
+    const rideBrake = meAboard ? { ...brake({ rideMs: 10_000 }), onBrake: () => void record("brake") } : null;
+    return <RailcarScreen view={view} actions={{ ...actions, onBoard, onJump, onStepOff: () => void record("step off") }} busy={busy} error={null} brake={rideBrake} watch={null} />;
+  },
+};

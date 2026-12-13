@@ -6,6 +6,8 @@ import { brakeState, type BrakeFacts } from "./brake";
 import { RailcarScreen, type RailcarBrake } from "./RailcarScreen";
 import type { RailcarView } from "./view";
 import { refundByText } from "@/lib/chain/match-status";
+// The rehearsal driver runs under plain node, so its button patterns live in scripts/.
+import { RAILCAR } from "../../../scripts/paid-controls.mjs";
 
 const html = (view: RailcarView, brake: RailcarBrake | null = null) => renderToStaticMarkup(<RailcarScreen view={view} brake={brake} />);
 const text = (h: string) => h.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
@@ -128,8 +130,9 @@ describe("the active Brake outline", () => {
   });
 });
 
+const facts: BrakeFacts = { aboard: true, allBound: true, myBound: true, canSign: true, walletCopied: true, pressMs: null, pending: false, rideMs: 72_000 };
+
 describe("my secret Brake", () => {
-  const facts: BrakeFacts = { aboard: true, allBound: true, myBound: true, canSign: true, walletCopied: true, pressMs: null, pending: false, rideMs: 72_000 };
   const button = (h: string) => text(h.match(/<div class="rc-brake[^"]*">.*?<\/div>/)?.[0] ?? "");
   const disabled = (h: string) => /<div class="rc-brake[^"]*"><button[^>]*disabled/.test(h);
 
@@ -283,5 +286,43 @@ describe("Board while the page cannot read the chain", () => {
   it("Jump and Step off keep their own rules", () => {
     const h = renderToStaticMarkup(<RailcarScreen view={boardingCountdown()} actions={{ onStepOff: () => undefined, boardDisabled: true }} />);
     expect(/<button[^>]*disabled[^>]*>(?:(?!<\/button>).)*Step off/s.test(h)).toBe(false);
+  });
+});
+
+describe("the rehearsal bots find the same buttons a Player taps", () => {
+  // Each button's name as a screen reader reads it with no stylesheet: its text, tags dropped, spaces collapsed.
+  const buttonNames = (h: string) => [...h.matchAll(/<button[^>]*>(.*?)<\/button>/gs)].map((m) => m[1].replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim());
+  const matching = (h: string, name: RegExp) => buttonNames(h).filter((n) => name.test(n));
+  const board = renderToStaticMarkup(<RailcarScreen view={boardingNotAboard()} actions={{ onBoard: () => undefined }} />);
+  const seated = html(boardingWaiting());
+  const ridingWithBrake = html(riding(), brakeState(facts));
+
+  it("Board is the one Board button, never Practice free", () => {
+    expect(matching(board, RAILCAR.board)).toEqual(["Board · 1"]);
+    expect(matching(board, RAILCAR.stepOff)).toEqual([]);
+  });
+
+  it("a boarded Player's Step off keeps its hint after a space: Step off Your 1 back", () => {
+    expect(matching(seated, RAILCAR.stepOff)).toEqual(["Step off Your 1 back"]);
+    expect(matching(seated, RAILCAR.board)).toEqual([]);
+    expect(matching(seated, RAILCAR.jump)).toEqual([]);
+  });
+
+  it("riding, Jump is the one Jump button, read as Jump last three off paid, and never the Brake", () => {
+    expect(matching(ridingWithBrake, RAILCAR.jump)).toEqual(["Jump last three off paid"]);
+    expect(buttonNames(ridingWithBrake)).toContain("Brake 5s");
+    expect(matching(ridingWithBrake, RAILCAR.stepOff)).toEqual([]);
+  });
+
+  it("after a Jump lands the Player's screen says so, which is when the next bot may Jump", () => {
+    const line = (h: string) => text(h.match(/<p class="[^"]*rc-jumped[^"]*">.*?<\/p>/s)?.[0] ?? "").trim();
+    expect(line(html(riding(PLAYERS[0], { jumpedMe: true })))).toMatch(RAILCAR.jumped);
+    expect(text(ridingWithBrake)).not.toMatch(/You jumped at/);
+  });
+
+  it("a button that is busy sending matches nothing, so a bot never taps it twice", () => {
+    expect(matching(renderToStaticMarkup(<RailcarScreen view={boardingNotAboard()} actions={{ onBoard: () => undefined }} busy="board" />), RAILCAR.board)).toEqual([]);
+    expect(matching(renderToStaticMarkup(<RailcarScreen view={boardingWaiting()} busy="step-off" />), RAILCAR.stepOff)).toEqual([]);
+    expect(matching(renderToStaticMarkup(<RailcarScreen view={riding()} busy="jump" />), RAILCAR.jump)).toEqual([]);
   });
 });

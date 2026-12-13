@@ -65,14 +65,36 @@ export async function playTurn(page, game, bot) {
   }
 }
 
+/**
+ * The Railcar buttons by the start of their accessible names. Each label carries a hint after it ("Step off Your 1 back",
+ * "Jump last three off paid"), so match the label as a whole word: not "Boarding…", "Jumping…" or "Stepping off…".
+ */
+export const RAILCAR = { board: /^Board\b/, stepOff: /^Step off\b/, jump: /^Jump\b/, jumped: /^You jumped at\b/, result: "Railcar result" };
+
 export async function ride(pages) {
   // Let one wallet open the car before the other four try to board it.
-  await button(pages[0], /^Board\b/).first().click();
-  await button(pages[0], /^Step off$/).waitFor();
-  await Promise.all(pages.slice(1).map(p => button(p, /^Board\b/).first().click()));
+  await button(pages[0], RAILCAR.board).first().click();
+  await button(pages[0], RAILCAR.stepOff).waitFor();
+  await Promise.all(pages.slice(1).map(p => button(p, RAILCAR.board).first().click()));
+  // Jump last wallet first, each after the one before has landed: a click returns once sent, and a slow transaction
+  // could otherwise land after a later one.
   for (const p of pages.slice(2).reverse()) {
-    await button(p, /^Jump$/).click({ timeout: 120000 });
+    await button(p, RAILCAR.jump).click({ timeout: 120000 });
+    if (!(await jumpLanded(p))) return;
   }
+}
+
+/** True once this wallet's Jump shows on its screen; false when the car crashed first and the ride is over. */
+async function jumpLanded(page) {
+  const shown = (locator) => locator.and(page.locator(":visible"));
+  const refused = shown(page.getByRole("alert"));
+  const retry = shown(button(page, RAILCAR.jump)).and(page.locator(":enabled"));
+  for (const end = Date.now() + 120000; Date.now() < end; await page.waitForTimeout(250)) {
+    if (await shown(page.getByText(RAILCAR.jumped)).count()) return true;
+    if (await shown(page.getByLabel(RAILCAR.result)).count()) return false;
+    if (await refused.count() && await retry.count()) throw new Error(`Jump refused: ${await refused.first().innerText()}`);
+  }
+  throw new Error("Jump sent but not shown after 120 s");
 }
 
 export async function claimGrand(page, bot) {

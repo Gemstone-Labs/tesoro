@@ -11,7 +11,7 @@ import { accountPda, matchPda } from "../src/lib/chain/core/pdas.ts";
 import { decodeMatch, readWallet } from "../src/lib/chain/core/state.ts";
 import { bigClaimable, readTournaments } from "../src/lib/chain/core/tournament-state.ts";
 import { GAME_IDS } from "../src/lib/chain/games.ts";
-import { claimGrand, localOrigin, playTurn, ride } from "./paid-controls.mjs";
+import { RAILCAR, claimGrand, localOrigin, playTurn, ride } from "./paid-controls.mjs";
 
 const { values: a } = parseArgs({ options: {
   send: { type: "boolean" }, "dry-run": { type: "boolean" }, app: { type: "string" }, keys: { type: "string" },
@@ -65,7 +65,7 @@ if (!a.send) {
       const pages = await Promise.all(bots.map((_, i) => open(i, "/play/railcar")));
       await ride(pages);
       await Promise.all(pages.map(p => p.getByRole("button", { name: /Play again/i }).first().waitFor({ timeout: 180000 })));
-      console.log("Ride results", await Promise.all(pages.map(p => p.getByLabel("Railcar result").innerText())));
+      console.log("Ride results", await Promise.all(pages.map(p => p.getByLabel(RAILCAR.result).innerText())));
     } else {
       const round = rounds[a.play];
       if (!/^\d+$/.test(a.play) || !round) throw new Error("Invalid round");
