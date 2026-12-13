@@ -30,6 +30,12 @@ fn below(a: i64, b: i64) -> i64 {
     core::hint::black_box(core::hint::black_box(a).wrapping_sub(b) >> 63)
 }
 
+/// The value in a narrower field, or `Math` when it does not fit (the tick and the signal keep
+/// every value they write within its field).
+fn narrow<T: TryFrom<i64>>(x: i64) -> Result<T, RideError> {
+    T::try_from(x).map_err(|_| RideError::Math)
+}
+
 /// `a` where `mask` is -1, `b` where it is 0 (no branch).
 #[inline(always)]
 fn pick(mask: i64, a: i64, b: i64) -> i64 {
@@ -39,33 +45,39 @@ fn pick(mask: i64, a: i64, b: i64) -> i64 {
 /// 1 when `a >= b`, else 0 (no branch).
 #[inline(always)]
 fn at_least(a: i64, b: i64) -> i64 {
-    1 + below(a, b)
+    below(a, b).wrapping_add(1)
 }
+
+/// `2 * ms`: a position in half track ms.
+#[inline(always)]
+fn twice(ms: u32) -> i64 {
+    i64::from(ms) << 1
+}
+
+/// `a * b`, which two `u64` cannot overflow.
+fn wide_mul(a: u64, b: u64) -> u128 {
+    u128::from(a).saturating_mul(u128::from(b))
+}
+
+/// Slots per thousand seconds at half pace.
+const HALF_PACE_PER_KILOSEC: u64 = OUTAGE_RATIO_PERMILLE * SLOTS_PER_SEC;
 
 /// Track position in half track ms at ride ms `t`, exact from the last Brake on: every press
 /// added a 5 s slow piece after the earlier ones, so at `t` the car has lost half of the slow time
 /// already run (`slow_total` minus what is left of the last piece).
 pub fn half_position(v: &Vault, t: u32) -> i64 {
-    let (t, total, end) = (
-        i64::from(t),
-        i64::from(v.slow_total_ms),
-        i64::from(v.slow_end_ms),
-    );
-    let after = 2 * t - total;
-    let during = t + end - total;
+    let (total, end) = (i64::from(v.slow_total_ms), i64::from(v.slow_end_ms));
+    let after = twice(t).wrapping_sub(total);
+    let during = i64::from(t).wrapping_add(end).wrapping_sub(total);
     pick(below(after, during), during, after)
 }
 
 /// Real ms of the ride's Impact: the first ms at which the car has run the crash point, capped at
 /// ten minutes. Same as `engine::impact_ms` over the presses (property-tested).
 pub fn impact_ms(v: &Vault) -> u32 {
-    let (crash2, total, end) = (
-        2 * u64::from(v.crash_ms),
-        u64::from(v.slow_total_ms),
-        u64::from(v.slow_end_ms),
-    );
-    let fast = (crash2 + total).div_ceil(2);
-    let slow = (crash2 + total).saturating_sub(end);
+    let half_ms = (u64::from(v.crash_ms) << 1).saturating_add(u64::from(v.slow_total_ms));
+    let fast = half_ms.div_ceil(2);
+    let slow = half_ms.saturating_sub(u64::from(v.slow_end_ms));
     let t = fast.min(slow).min(u64::from(RIDE_CAP_MS));
     u32::try_from(t).unwrap_or(RIDE_CAP_MS)
 }
@@ -73,9 +85,7 @@ pub fn impact_ms(v: &Vault) -> u32 {
 /// Whether the rollup made fewer than half the slots it should over `secs` of clock, judged only
 /// over at least `STALL_SECS` (Block Burst's `stalled`).
 pub fn stalled(slots: u64, secs: u64) -> bool {
-    secs >= STALL_SECS as u64
-        && u128::from(slots) * 1_000
-            < u128::from(OUTAGE_RATIO_PERMILLE) * u128::from(SLOTS_PER_SEC) * u128::from(secs)
+    secs >= STALL_SECS as u64 && wide_mul(slots, 1_000) < wide_mul(HALF_PACE_PER_KILOSEC, secs)
 }
 
 /// The outage rule at an observation (a signal or a Jump while riding) at `slot` and unix `ts`:
@@ -85,17 +95,14 @@ pub fn stalled(slots: u64, secs: u64) -> bool {
 /// its start however often transactions land). A slot or clock behind the mark is not judged.
 pub fn pace(t: &mut Table, slot: u64, ts: i64) -> bool {
     let (mark_slot, mark_ts) = (t.pace_slot(), t.pace_ts());
-    if slot < mark_slot || ts < mark_ts {
+    let Some(slots) = slot.checked_sub(mark_slot).filter(|_| ts >= mark_ts) else {
         return false;
-    }
-    let slots = slot - mark_slot;
+    };
     let secs = ts.abs_diff(mark_ts);
     if stalled(slots, secs) {
         return true;
     }
-    if u128::from(slots) * 1_000
-        > u128::from(OUTAGE_RATIO_PERMILLE) * u128::from(SLOTS_PER_SEC) * u128::from(secs)
-    {
+    if wide_mul(slots, 1_000) > wide_mul(HALF_PACE_PER_KILOSEC, secs) {
         t.set_pace_slot(slot);
         t.set_pace_ts(ts);
     }
@@ -105,49 +112,82 @@ pub fn pace(t: &mut Table, slot: u64, ts: i64) -> bool {
 /// A signal, a tick or the start of a Jump at `slot`: moves the public Tells (the screws heard,
 /// false and real alike, and the later Tells shown), and says whether the car has hit the wall
 /// (or the ride reached ten minutes). Nothing changes once it has.
-pub fn advance(t: &mut Table, v: &Vault, slot: u64) -> bool {
+pub fn advance(t: &mut Table, v: &Vault, slot: u64) -> Result<bool, RideError> {
     let ms = t.ride_ms(slot);
     let half = half_position(v, ms);
-    let hit =
-        at_least(half, 2 * i64::from(v.crash_ms)) | at_least(i64::from(ms), i64::from(RIDE_CAP_MS));
+    let hit = at_least(half, twice(v.crash_ms)) | at_least(i64::from(ms), i64::from(RIDE_CAP_MS));
     if hit == 1 {
-        return true;
+        return Ok(true);
     }
     // A Tell the ride does not show sits at `NEVER_MS`: the same comparison, never passed.
-    let bolt = at_least(half, 2 * i64::from(v.bolt_at_ms));
-    let sparks = at_least(half, 2 * i64::from(v.spark_at_ms));
+    let bolt = at_least(half, twice(v.bolt_at_ms));
+    let sparks = at_least(half, twice(v.spark_at_ms));
     let len = i64::from(v.false_len);
-    let mut screws = at_least(half, 2 * i64::from(v.screw_at_ms));
+    let mut screws = at_least(half, twice(v.screw_at_ms));
     for (k, at) in v.false_screws.iter().enumerate() {
-        screws += at_least(half, 2 * i64::from(*at)) & below(k as i64, len);
+        screws = screws.wrapping_add(at_least(half, twice(*at)) & below(k as i64, len));
     }
-    t.tell |= (bolt * i64::from(TELL_BOLT) + sparks * i64::from(TELL_SPARKS)) as u8;
-    t.screws = t.screws.max(screws as u8);
-    false
+    let tell = bolt
+        .wrapping_mul(i64::from(TELL_BOLT))
+        .wrapping_add(sparks.wrapping_mul(i64::from(TELL_SPARKS)));
+    let (tell, screws) = (narrow::<u8>(tell)?, narrow::<u8>(screws)?);
+    t.tell |= tell;
+    t.screws = t.screws.max(screws);
+    Ok(false)
 }
 
 /// Table seat `i`'s tick at ride ms `ms` (before the Impact), with `brake` = 1 the Player's press.
 /// The Brake counts when `brake`, the Player is aboard, every seat is bound and the Player has
 /// not Braked on this ride; otherwise nothing changes. The same work runs either way (masks), so
 /// neither a second Brake nor a tick without one can be told from a first Brake.
-pub fn tick(t: &Table, v: &mut Vault, seat: &mut BrakeSeat, i: u8, ms: u32, brake: u8) {
+pub fn tick(
+    t: &Table,
+    v: &mut Vault,
+    seat: &mut BrakeSeat,
+    i: u8,
+    ms: u32,
+    brake: u8,
+) -> Result<(), RideError> {
+    let rider = t.seats.get(usize::from(i)).ok_or(RideError::NotAPlayer)?;
     let all_bound = at_least(i64::from(t.brakes_bound), i64::from(t.seated));
-    let aboard = i64::from(t.seats[usize::from(i)].aboard());
-    let fresh = 1 - i64::from(seat.used & 1);
+    let aboard = i64::from(rider.aboard());
+    let fresh = i64::from((seat.used & 1) ^ 1);
     let go = i64::from(brake & 1) & aboard & all_bound & fresh;
-    let on = -go;
+    let on = go.wrapping_neg();
     let now = i64::from(ms);
     let end = i64::from(v.slow_end_ms);
     let start = pick(below(now, end), end, now);
-    v.slow_end_ms = pick(on, start + i64::from(BRAKE_MS), end) as u32;
-    v.slow_total_ms = (i64::from(v.slow_total_ms) + go * i64::from(BRAKE_MS)) as u32;
-    // `press_count` <= the seats that Braked; slot PRESS_ROOM - 1 only takes a no-op write
-    let k = usize::from(v.press_count).min(PRESS_ROOM - 1);
-    v.presses[k] = pick(on, now, i64::from(v.presses[k])) as u32;
-    v.press_seat[k] = pick(on, i64::from(i), i64::from(v.press_seat[k])) as u8;
-    v.press_count = (k as i64 + go) as u8;
-    seat.used = (i64::from(seat.used) | go) as u8;
-    seat.press_ms = pick(on, now, i64::from(seat.press_ms)) as u32;
+    let slow_end = pick(on, start.wrapping_add(i64::from(BRAKE_MS)), end);
+    let slow_total = i64::from(v.slow_total_ms).wrapping_add(go.wrapping_mul(i64::from(BRAKE_MS)));
+    // `press_count` <= the seats that Braked; slot MAX_SEATS only takes a no-op write
+    let k = v.press_count.min(MAX_SEATS);
+    let count = i64::from(k).wrapping_add(go);
+    let press = v.presses.get_mut(usize::from(k)).ok_or(RideError::Math)?;
+    let press_seat = v
+        .press_seat
+        .get_mut(usize::from(k))
+        .ok_or(RideError::Math)?;
+    let press_ms = pick(on, now, i64::from(*press));
+    let by = pick(on, i64::from(i), i64::from(*press_seat));
+    let used = i64::from(seat.used) | go;
+    let seat_ms = pick(on, now, i64::from(seat.press_ms));
+    let (slow_end, slow_total, press_ms, by, count, used, seat_ms) = (
+        narrow::<u32>(slow_end)?,
+        narrow::<u32>(slow_total)?,
+        narrow::<u32>(press_ms)?,
+        narrow::<u8>(by)?,
+        narrow::<u8>(count)?,
+        narrow::<u8>(used)?,
+        narrow::<u32>(seat_ms)?,
+    );
+    v.slow_end_ms = slow_end;
+    v.slow_total_ms = slow_total;
+    *press = press_ms;
+    *press_seat = by;
+    v.press_count = count;
+    seat.used = used;
+    seat.press_ms = seat_ms;
+    Ok(())
 }
 
 /// Table seat `i` Jumps at `slot` (before the Impact). Returns whether nobody is aboard now.
@@ -155,12 +195,14 @@ pub fn jump(t: &mut Table, i: usize, slot: u64) -> Result<bool, RideError> {
     if i >= usize::from(t.seated) {
         return Err(RideError::NotAPlayer);
     }
-    if !t.seats[i].aboard() {
+    let ms = t.ride_ms(slot);
+    let jumps = t.jumps;
+    let seat = t.seats.get_mut(i).ok_or(RideError::NotAPlayer)?;
+    if !seat.aboard() {
         return Err(RideError::AlreadyJumped);
     }
-    let order = t.jumps.checked_add(1).ok_or(RideError::Math)?;
-    let ms = t.ride_ms(slot);
-    t.seats[i].set_jump(order, ms);
+    let order = jumps.checked_add(1).ok_or(RideError::Math)?;
+    seat.set_jump(order, ms);
     t.jumps = order;
     t.aboard = t.aboard.checked_sub(1).ok_or(RideError::Math)?;
     Ok(t.aboard == 0)
@@ -171,22 +213,20 @@ pub fn jump(t: &mut Table, i: usize, slot: u64) -> Result<bool, RideError> {
 /// loses its entry (no Early-jump refund since rules round 2, decisions Q40: each seat's `refund`
 /// stays 0).
 pub fn conclude(t: &mut Table, v: &Vault, over_ms: u32, now: i64) {
-    let m = usize::from(t.jumps);
-    let mut by_order = [NO_SEAT; MAX_SEATS as usize];
-    for (i, s) in t.seats[..usize::from(t.seated)].iter().enumerate() {
-        if s.order > 0 {
-            by_order[usize::from(s.order) - 1] = i as u8;
+    let mut places = [NO_SEAT; 3];
+    let seated = t.seats.iter().take(usize::from(t.seated));
+    for (s, i) in seated.zip(0..=u8::MAX) {
+        // Jumps after this seat's: 0 for the last one off; `None` for a seat still aboard
+        let later = t.jumps.checked_sub(s.order).filter(|_| !s.aboard());
+        if let Some(place) = later.and_then(|n| places.get_mut(usize::from(n))) {
+            *place = i;
         }
     }
-    t.places = [NO_SEAT; 3];
-    if m == 0 {
+    t.places = places;
+    if t.jumps == 0 {
         t.outcome = OUTCOME_REFUND;
         t.reason = REASON_NOBODY_JUMPED;
     } else {
-        let placed = m.min(3);
-        for k in 0..placed {
-            t.places[k] = by_order[m - 1 - k];
-        }
         t.outcome = OUTCOME_PLACED;
         t.reason = REASON_PLAYED;
     }
@@ -239,8 +279,8 @@ pub fn result(t: &Table) -> Option<ManySeatResult> {
                 .places
                 .iter()
                 .filter(|p| **p != NO_SEAT)
-                .map(|&p| t.seats[usize::from(p)].seat)
-                .collect();
+                .map(|&p| t.seats.get(usize::from(p)).map(|s| s.seat))
+                .collect::<Option<_>>()?;
             Some(ManySeatResult::Placed { seats })
         }
         _ => None,
