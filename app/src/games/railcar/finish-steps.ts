@@ -4,14 +4,15 @@
  * (server/sponsor/service.ts) both read their allow-lists from here, and `finishRide` refuses to send an instruction that
  * is not on its step's list, so a new step cannot be left off either allow-list.
  *
- * `close-ride` (Railcar's `close_car` once core froze the car) is the one step no seat key can vouch for: by then core's
- * car and its seat marks are closed, so nothing names the Player's key. The keeper's safety sweep sends it, paying itself.
+ * `close-ride` (Railcar's `close_car` once core froze the car) is a step no seat key can vouch for: by then core's car and its
+ * seat marks are closed, so nothing names the Player's key. `open` (Tournaments alone, before a finalize they do not fit with)
+ * names no car at all. The keeper's safety sweep sends both, paying itself.
  */
 import type { TransactionInstruction } from "@solana/web3.js";
 import coreIdl from "../../lib/chain/idl/tesoro_core.json";
 import railcarIdl from "../../lib/chain/idl/railcar.json";
 
-export type FinishStep = "reveal" | "finalize" | "refund" | "refund-page" | "close" | "close-ride";
+export type FinishStep = "reveal" | "open" | "finalize" | "refund" | "refund-page" | "close" | "close-ride";
 export type RideStepName = FinishStep | "depart" | "step-off";
 
 type Program = "core" | "railcar";
@@ -22,6 +23,8 @@ export const RIDE_STEP_IXS: Record<RideStepName, readonly { program: Program; na
   // a seated Player's own exit before departure, signed by the seat key (core's `acts_for`; seat-keys user story 9)
   "step-off": [{ program: "core", name: "step_off_many_seat_match" }],
   reveal: [{ program: "railcar", name: "reveal_ride" }],
+  // the Tournaments a full car's finalize needs, when they do not fit with it (the sweep only)
+  open: [{ program: "core", name: "open_tournament" }],
   // a Tournament that no longer takes TXP opens in the same transaction (`placedAccountsFor`)
   finalize: [
     { program: "railcar", name: "finalize" },
@@ -49,7 +52,7 @@ const discOf = (program: Program, name: string): string => {
 };
 
 /** Steps only the keeper's sweep sends (see above). */
-export const SWEEP_ONLY_STEPS: readonly RideStepName[] = ["close-ride"];
+export const SWEEP_ONLY_STEPS: readonly RideStepName[] = ["close-ride", "open"];
 
 const all = (Object.keys(RIDE_STEP_IXS) as RideStepName[]).filter((s) => !SWEEP_ONLY_STEPS.includes(s)).flatMap((s) => RIDE_STEP_IXS[s]);
 

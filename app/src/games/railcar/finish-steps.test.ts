@@ -6,6 +6,7 @@ import railcarIdl from "../../lib/chain/idl/railcar.json";
 import { closeCarIx, closeSeatMarkIx, closeSeatPageIx, refundCarIx, refundSeatPageIx, stepOffIx, type SeatPageView, type SeatView } from "../../lib/chain/many-seat";
 import { isSeatStep } from "../../lib/seat/seat-scope";
 import { SEAT_STEP_NAMES } from "../../server/sponsor/service";
+import { openTournamentIx } from "../../lib/chain/core/ix";
 import { RAILCAR_PROGRAM_ID, checkDepartureIx, closeRailcarCarIx, finalizeIx, revealRideIx } from "./chain";
 import { RIDE_STEP_IXS, SWEEP_ONLY_STEPS, assertStepIxs, type RideStepName } from "./finish-steps";
 
@@ -23,6 +24,7 @@ const built: Record<RideStepName, TransactionInstruction[]> = {
   depart: [checkDepartureIx(3n, car.address)],
   "step-off": [stepOffIx({ caller, car: car.address, seat, markPayer: key() })],
   reveal: [revealRideIx(caller, ride, 1)],
+  open: [openTournamentIx(5n, caller, { usdoMint: key() })],
   finalize: [finalizeIx(caller, ride, 1)],
   refund: [refundCarIx(caller, car)],
   "refund-page": [refundSeatPageIx(caller, car.address, page)],
