@@ -67,7 +67,8 @@ async function build(now: number): Promise<TournamentView> {
   const { base } = connections();
   const core = await readCore(base);
   const latest = core.config?.latestTournament ?? 0n;
-  if (!latest) return { now, current: null, past: [] };
+  const setUp = core.config !== null;
+  if (!latest) return { now, setUp, current: null, past: [] };
   const rpc = await configuredRpc();
   const recent = Array.from({ length: Number(latest < 8n ? latest : 8n) }, (_, i) => latest - BigInt(i));
   const states = (await readTournaments(base, recent)).filter((t): t is TournamentState => t !== null);
@@ -79,7 +80,7 @@ async function build(now: number): Promise<TournamentView> {
     const [{ records }, payouts] = await Promise.all([sealedRecords(t.n, rpc), payoutsOf(rpc, t.n)]);
     past.push(pastTournament(t, await recomputeDraw({ programId, n: t.n, randomness: t.randomness, totalTxp: t.totalTxp, plan: t.plan }, records), payouts, now));
   }
-  return { now, current: live && current(live, await readPrizeMoney(base, live.n)), past };
+  return { now, setUp, current: live && current(live, await readPrizeMoney(base, live.n)), past };
 }
 
 let cache: { at: number; view: TournamentView } | null = null;

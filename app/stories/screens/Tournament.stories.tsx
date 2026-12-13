@@ -36,6 +36,12 @@ export const ReviewBeforeTheDraw: Story = { parameters: { screen: { tournament: 
 /** The first Tournament, with no TXP yet and nothing drawn. */
 export const FirstTournament: Story = { parameters: { screen: { tournament: "first" } } };
 
+/** Set up, but nothing bought yet: the first purchase opens Tournament 1. */
+export const NoTournamentYet: Story = { parameters: { screen: { tournament: "none" } } };
+
+/** No Config on this network yet: setup is pending and no purchase is promised. */
+export const NotSetUp: Story = { parameters: { screen: { tournament: "not-set-up" } } };
+
 export const Loading: Story = { parameters: { screen: { tournament: "loading" } } };
 
 export const LoadFailed: Story = { parameters: { screen: { tournament: "error" } } };

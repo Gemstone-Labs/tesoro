@@ -21,9 +21,11 @@ const view = (over: Partial<BuyViewProps> & { gemas?: bigint; usdc?: bigint; usd
     error: null,
     bought: 0n,
     canSign: true,
+    buying: { kind: "open", n: 7n, end: 1_800_000_000 },
     back: null,
     onSubmit: () => {},
     onRetry: () => {},
+    onReload: () => {},
     onClose: () => {},
     ...rest,
   };
@@ -51,3 +53,9 @@ export const Working: Story = { args: view({ step: "working" }) };
 export const Done: Story = { args: view({ step: "done", bought: 10n }) };
 export const DoneBackToTheGame: Story = { args: view({ step: "done", bought: 5n, back: { href: "/play/block-puzzle", label: "Play Block Burst" } }) };
 export const Failed: Story = { args: view({ step: "error", error: "The fee changed while you were looking. Check the new fee and try again." }) };
+/** Set up with no Tournament running: the purchase opens one. */
+export const StartsATournament: Story = { args: view({ buying: { kind: "opens-next", ended: 7n } }) };
+/** No Config on this network yet: setup is pending and the button is off. */
+export const NotSetUp: Story = { args: { ...view(), plan: buyPlan(null, { usdc: 40n * M, usdo: 0n }, { gemas: 10n, payWith: "usdc" }), buying: { kind: "not-set-up" } } };
+export const WalletLoading: Story = { args: { ...view(), plan: buyPlan(null, { usdc: 0n, usdo: 0n }, { gemas: 10n, payWith: "usdc" }), buying: { kind: "loading" } } };
+export const WalletUnread: Story = { args: { ...view(), plan: buyPlan(null, { usdc: 0n, usdo: 0n }, { gemas: 10n, payWith: "usdc" }), buying: { kind: "unread" } } };

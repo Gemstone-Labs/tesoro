@@ -76,6 +76,8 @@ export interface PastTournament {
 
 export interface TournamentView {
   now: number;
+  /** False until the network's Config exists: nothing can be bought and no Tournament can open. */
+  setUp: boolean;
   current: CurrentTournament | null;
   /** Drawn Tournaments, newest first. */
   past: PastTournament[];

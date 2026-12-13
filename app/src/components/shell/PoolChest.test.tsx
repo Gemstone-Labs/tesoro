@@ -11,7 +11,7 @@ const { PoolChest, Chest } = await import("./PoolChest");
 
 describe("PoolChest", () => {
   beforeEach(() => {
-    state.data = { now: 0, current, past: [] };
+    state.data = { now: 0, setUp: true, current, past: [] };
     state.error = false;
     state.me = false;
   });
@@ -37,7 +37,7 @@ describe("PoolChest", () => {
     expect(renderToStaticMarkup(<PoolChest />)).toContain('class="cut cut-card pchest skel"');
     state.error = true;
     expect(renderToStaticMarkup(<PoolChest />)).toBe("");
-    state.data = { now: 0, current: null, past: [] };
+    state.data = { now: 0, setUp: true, current: null, past: [] };
     expect(renderToStaticMarkup(<PoolChest />)).toBe("");
   });
 

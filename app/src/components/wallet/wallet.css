@@ -14,6 +14,8 @@
 .pw-tile p { margin: 0; font-size: var(--fs-13); color: var(--fg-2); }
 .pw-tile.em b { color: var(--em-hi); }
 .pw-reason { margin: 0; font-size: var(--fs-13); color: var(--fg-2); }
+.pw-state { display: grid; gap: 12px; justify-items: start; color: var(--fg-2); }
+.pw-state p { margin: 0; }
 
 .pw-sheet { display: grid; gap: 14px; }
 .pw-panel { --c: var(--cut-card); background: var(--shell); padding: 14px 16px 16px; display: grid; gap: 10px; }

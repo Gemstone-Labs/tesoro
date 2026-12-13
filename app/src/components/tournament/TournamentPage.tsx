@@ -50,7 +50,7 @@ export function TournamentPage() {
       {mine.map(({ t, p }) => (
         <ClaimBanner key={`${t.n}-${p.arg}`} t={t} p={p} />
       ))}
-      {c ? <Current c={c} now={now ?? data.now} myTxp={myTxp} signedIn={auth.status === "signed-in"} /> : <p className="meta">The first Tournament opens with the first Gemas purchase.</p>}
+      {c ? <Current c={c} now={now ?? data.now} myTxp={myTxp} signedIn={auth.status === "signed-in"} /> : <NoTournament setUp={data.setUp} />}
       {error && <p className="meta" role="status">Showing the last figures read: the Tournament couldn’t be refreshed.</p>}
       <section className="tn-past" aria-labelledby="tn-past-h">
         <h2 id="tn-past-h" className="tn-h2">Past Tournaments</h2>
@@ -58,6 +58,11 @@ export function TournamentPage() {
       </section>
     </div>
   );
+}
+
+/** No Tournament yet: a purchase opens the first one, but only once the network is set up (the same rule as `buyingOf`). */
+function NoTournament({ setUp }: { setUp: boolean }) {
+  return <p className="meta">{setUp ? "The first Tournament opens with the first Gemas purchase." : "This network is still being set up. Tournaments begin once Gemas go on sale."}</p>;
 }
 
 function ClaimBanner({ t, p }: { t: PastTournament; p: PastPrize }) {
