@@ -146,7 +146,7 @@ describe("the Tournament run in LiteSVM", { skip: coreBuilt() ? false : "needs t
     const wallet = winner.wallet.publicKey;
     const deps: CosignDeps = { kyc: w.kyc, provider: { name: "test" }, nullifierSecret: new Uint8Array(32).fill(3), store: new MemoryKycStore(), kycBalance: async () => Number(w.lamports(w.kyc.publicKey)), now: () => w.now };
     await deps.store.putSession("bot", wallet.toBase58(), "test");
-    await deps.store.result("bot", "verified", "bot");
+    await deps.store.result("bot", "verified", "bot", null);
     const prep = await prepareClaim(deps, wallet.toBase58(), 1n);
     const claim = claimBigIxs({ n: 1n, prize: 0, wallet, kyc: w.kyc.publicKey, payer: wallet, nullifier: Buffer.from(prep.nullifier, "hex"), expiry: prep.expiry, usdoMint: usdoMintPda() });
     const unsigned = compileTx(wallet, w.blockhash(), claim, { units: 200_000 });
