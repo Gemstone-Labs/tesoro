@@ -1,9 +1,8 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import type { KycStatus } from "./store";
 
 /**
- * The ID-check provider, behind one interface: the founders choose the provider; until then `testKycProvider` stands in
- * (test mode only). The provider sees the person; Tesoro keeps only the provider's reference to them (`person`).
+ * The ID-check provider, behind one interface: Didit (`didit.ts`, the founders' choice on 2026-12-13) or the test double
+ * below (never on mainnet). The provider sees the person; Tesoro keeps only a reference to them (`person`).
  */
 export interface KycProvider {
   /** Stored with each session; a real provider's name, or "test". */
@@ -13,6 +12,8 @@ export interface KycProvider {
   /** A provider callback, raw. Throws `KycWebhookRefused` unless it is authentic; null for a callback that changes nothing. */
   webhook(headers: Headers, body: string): Promise<KycResult | null>;
 }
+
+export type KycStatus = "pending" | "verified" | "rejected";
 
 export interface KycResult {
   session: string;

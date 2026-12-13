@@ -149,6 +149,6 @@ describe("the identity nullifier", () => {
     const c = await setUp();
     await c.store.putSession("s-again", c.ana.publicKey.toBase58(), "test");
     await c.store.result("s-again", "verified", "person-mallory", null);
-    expect(await c.store.identity(c.ana.publicKey.toBase58())).toEqual({ person: "person-ana", provider: "test" });
+    expect(await c.store.identity(c.ana.publicKey.toBase58(), "test")).toBe("person-ana");
   });
 });

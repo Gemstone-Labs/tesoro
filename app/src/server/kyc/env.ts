@@ -11,8 +11,10 @@ import { MemoryKycStore, rpcKycStore, type KycStore } from "./store";
 /**
  * The ID check from the server's env:
  * - `KYC_PROVIDER` and the provider's settings: see `kycProviderFromEnv` (`didit`, the test double `test`, or unset = off).
- * - `KYC_NULLIFIER_SECRET`: 64 hex characters; it keys nullifiers and Didit's person references, so changing it makes
- *   every person new (a person verified before and after the change could win two big prizes in one Tournament).
+ * - `KYC_NULLIFIER_SECRET`: 64 hex characters, keying nullifiers. Changing it is safe: a person keeps the nullifier first
+ *   issued to them for a Tournament.
+ * - `KYC_PERSON_SECRET`: 64 hex characters, keying Didit's person references. Never change it: a person verified before
+ *   and after the change would count as two and could win two big prizes in one Tournament.
  * - `TESORO_KYC_SECRET_KEY` (or the file at `TESORO_KYC_KEYPAIR`, default `~/.config/tesoro/kyc.json`): Config `kyc_authority`.
  *   It must hold no SOL: the co-sign route signs nothing while it does.
  */
@@ -36,8 +38,8 @@ function kycKey(): Keypair {
   }
 }
 
-function nullifierSecret(): Uint8Array {
-  const hex = process.env.KYC_NULLIFIER_SECRET?.trim() ?? "";
+function hexSecret(name: string): Uint8Array {
+  const hex = process.env[name]?.trim() ?? "";
   if (!/^[0-9a-fA-F]{64}$/.test(hex)) throw new DemoHttpError(503, "kyc-off", "The ID check is not available yet.");
   return Buffer.from(hex, "hex");
 }
@@ -47,7 +49,7 @@ const connection = () => (conn ??= new Connection(baseRpc(process.env.TESORO_BAS
 
 /** The routes' deps; the keys load on first use, so the status and webhook routes work without them. */
 export function kycDeps(origin: string): KycDeps {
-  const p = kycProviderFromEnv(process.env, activeCluster().id, origin, nullifierSecret);
+  const p = kycProviderFromEnv(process.env, activeCluster().id, origin, () => hexSecret("KYC_PERSON_SECRET"));
   return {
     provider: p,
     nonces: (shared.tesoroKycNonces ??= new NonceStore()),
@@ -57,7 +59,7 @@ export function kycDeps(origin: string): KycDeps {
       return kycKey();
     },
     get nullifierSecret() {
-      return nullifierSecret();
+      return hexSecret("KYC_NULLIFIER_SECRET");
     },
     store: store(),
     kycBalance: async () => connection().getBalance(kycKey().publicKey, "confirmed"),

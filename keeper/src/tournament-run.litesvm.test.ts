@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,7 +7,6 @@ import { describe, it } from "node:test";
 import { Keypair, VersionedTransaction, type PublicKey } from "@solana/web3.js";
 import { claimBigIxs, drawCallbackIx, excludeIx } from "../../app/src/lib/chain/core/tournament-ix.ts";
 import { compileTx } from "../../app/src/lib/chain/tx-fit.ts";
-import { createHmac } from "node:crypto";
 import { cosignClaim, prepareClaim, type CosignDeps } from "../../app/src/server/kyc/cosign.ts";
 import { diditKycProvider } from "../../app/src/server/kyc/didit.ts";
 import { receiveKycWebhook } from "../../app/src/server/kyc/routes.ts";
@@ -280,18 +280,23 @@ describe("the Tournament run in LiteSVM", { skip: coreBuilt() ? false : "needs t
     const [ana1, ana2, ben, cy] = winners;
     const amount = (p: Player) => (prizeOf.get(p.account.toBase58()) === 0 ? drawn.plan.grand : drawn.plan.bigEach);
 
-    // The server runs Didit's sandbox check; its callbacks reach the webhook route signed with the destination secret.
+    // The server runs Didit's sandbox check: Didit holds each session's decision; its signed callback names the session.
     const SECRET = "didit-destination-secret";
     const store = new MemoryKycStore();
+    const decisions = new Map<string, { status: string; id_verifications?: unknown[] }>();
     let sessions = 0;
+    let clock = w.now * 1000;
     const didit = diditKycProvider({
       apiKey: "sandbox-key",
       workflowId: "kyc-workflow",
       webhookSecret: SECRET,
-      personSecret: () => new Uint8Array(32).fill(3),
-      allowSandbox: true,
-      now: () => w.now,
-      fetch: (async () => Response.json({ session_id: `didit-${++sessions}`, url: "https://verify.didit.me/s" }, { status: 201 })) as typeof fetch,
+      personSecret: () => new Uint8Array(32).fill(5),
+      environment: "sandbox",
+      clock: () => (clock += 1),
+      fetch: (async (url: string) => {
+        const id = /\/session\/([^/]+)\/decision\/$/.exec(url)?.[1];
+        return id ? Response.json({ session_id: id, ...decisions.get(id) }) : Response.json({ session_id: `didit-session-${++sessions}`, url: "https://verify.didit.me/s" }, { status: 201 });
+      }) as typeof fetch,
     });
     const kycDeps: CosignDeps = { kyc: w.kyc, provider: didit, nullifierSecret: new Uint8Array(32).fill(3), store, kycBalance: async () => 0, now: () => w.now };
     const start = async (p: Player) => {
@@ -299,11 +304,14 @@ describe("the Tournament run in LiteSVM", { skip: coreBuilt() ? false : "needs t
       await store.putSession(session, p.wallet.publicKey.toBase58(), didit.name);
       return session;
     };
-    let at = w.now;
-    const notify = (session: string, status: string, document?: string, secret = SECRET) => {
-      const decision = document ? { id_verifications: [{ document_type: "Passport", issuing_state: "ARG", document_number: document, first_name: "Sandbox", last_name: "Person" }] } : undefined;
-      const body = JSON.stringify({ webhook_type: "status.updated", timestamp: w.now, created_at: ++at, environment: "sandbox", session_id: session, status, decision });
+    const callback = (session: string, secret = SECRET) => {
+      const body = JSON.stringify({ webhook_type: "status.updated", timestamp: w.now, environment: "sandbox", session_id: session, status: "Approved" });
       return receiveKycWebhook({ provider: didit, store }, new Headers({ "x-signature": createHmac("sha256", secret).update(body).digest("hex") }), body);
+    };
+    /** Didit decides the session (with this passport when approved), then calls back. */
+    const notify = (session: string, status: string, passport?: string) => {
+      decisions.set(session, { status, id_verifications: passport ? [{ document_type: "Passport", issuing_state: "ARG", document_number: passport, first_name: "Sandbox", last_name: "Person" }] : [] });
+      return callback(session);
     };
     const claim = async (p: Player) => {
       const prep = await prepareClaim(kycDeps, p.wallet.publicKey.toBase58(), 1n);
@@ -321,17 +329,17 @@ describe("the Tournament run in LiteSVM", { skip: coreBuilt() ? false : "needs t
     try {
       // A callback forged without the secret verifies nobody; Ben cannot claim.
       const benFirst = await start(ben);
-      await assert.rejects(notify(benFirst, "Approved", "BEN000001", "guessed-secret"), { code: "unauthorized" });
+      decisions.set(benFirst, { status: "Approved", id_verifications: [{ issuing_state: "ARG", document_number: "BEN000001" }] });
+      await assert.rejects(callback(benFirst, "guessed-secret"), { code: "unauthorized" });
+      decisions.delete(benFirst);
       await assert.rejects(claim(ben), { code: "not-verified" });
 
-      // Ben passes; Didit then revokes the check before he claims (twice: Didit repeats callbacks), so the server signs
-      // nothing; a late repeat of the old approval changes nothing. A fresh check passes and he is paid once.
+      // Ben passes; Didit then revokes the check before he claims, so the server signs nothing, and Didit repeating its
+      // callbacks (an "Approved" one included) changes nothing. A fresh check passes and he is paid once.
       await notify(benFirst, "Approved", "BEN000001");
-      const approvedAt = at;
       await notify(benFirst, "Declined");
-      await notify(benFirst, "Declined");
-      const body = JSON.stringify({ webhook_type: "status.updated", timestamp: w.now, created_at: approvedAt, environment: "sandbox", session_id: benFirst, status: "Approved", decision: { id_verifications: [{ issuing_state: "ARG", document_number: "BEN000001" }] } });
-      await receiveKycWebhook({ provider: didit, store }, new Headers({ "x-signature": createHmac("sha256", SECRET).update(body).digest("hex") }), body);
+      await callback(benFirst);
+      await callback(benFirst);
       await assert.rejects(claim(ben), { code: "not-verified" });
       await notify(await start(ben), "Approved", "BEN000001");
       const benBefore = w.usdo(ben.wallet.publicKey);

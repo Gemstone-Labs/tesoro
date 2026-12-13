@@ -85,69 +85,83 @@ describe("the ID check routes", () => {
 
   describe("with Didit", () => {
     const DIDIT_SECRET = "didit-secret";
-    const clock = 1_797_000_000;
-    let sessions = 0;
-    const didit = () =>
-      deps({
+    const NOW = 1_797_000_000;
+    /** Didit as the server sees it: each session's decision as it stands, and a signed callback naming the session. */
+    const didit = () => {
+      let sessions = 0;
+      const decisions = new Map<string, { status: string; id_verifications?: unknown[] }>();
+      const d = deps({
         testSecret: null,
         provider: diditKycProvider({
           apiKey: "k",
           workflowId: "wf",
           webhookSecret: DIDIT_SECRET,
           personSecret: () => new Uint8Array(32).fill(9),
-          allowSandbox: true,
-          now: () => clock,
-          fetch: (async () => Response.json({ session_id: `didit-session-${++sessions}`, url: "https://verify.didit.me/x" }, { status: 201 })) as typeof fetch,
+          environment: "sandbox",
+          clock: (() => {
+            let t = NOW * 1000;
+            return () => (t += 1);
+          })(),
+          fetch: (async (url: string) => {
+            const id = /\/session\/([^/]+)\/decision\/$/.exec(url)?.[1];
+            if (!id) return Response.json({ session_id: `didit-session-${++sessions}`, url: "https://verify.didit.me/x" }, { status: 201 });
+            return Response.json({ session_id: id, ...decisions.get(id) });
+          }) as typeof fetch,
         }),
       });
-    /** Didit's callback for `session`: `status` at provider time `at` (s), signed with `secret`. */
-    const notify = (d: KycDeps, session: string, status: string, at: number, document = "X1234567", secret = DIDIT_SECRET) => {
-      const decision = status === "Approved" ? { id_verifications: [{ issuing_state: "ESP", document_number: document }] } : undefined;
-      const body = JSON.stringify({ webhook_type: "status.updated", timestamp: clock, created_at: at, environment: "sandbox", session_id: session, status, decision });
-      return receiveKycWebhook(d, new Headers({ "x-signature": createHmac("sha256", secret).update(body).digest("hex") }), body);
+      /** Didit changes the session to `status`, then calls back (signed with `secret`). */
+      const notify = (session: string, status: string, document = "X1234567", secret = DIDIT_SECRET) => {
+        if (secret === DIDIT_SECRET) decisions.set(session, { status, id_verifications: [{ issuing_state: "ESP", document_number: document }] });
+        return callback(session, secret);
+      };
+      const callback = (session: string, secret = DIDIT_SECRET) => {
+        const body = JSON.stringify({ webhook_type: "status.updated", timestamp: NOW, environment: "sandbox", session_id: session, status: decisions.get(session)?.status ?? "Approved" });
+        return receiveKycWebhook(d, new Headers({ "x-signature": createHmac("sha256", secret).update(body).digest("hex") }), body);
+      };
+      return { d, notify, callback };
     };
     const prepared = (d: KycDeps, kp: Keypair, n = "3") => code(prepare(d, signed(kp, "prepare", { id: n }), null));
 
     it("lets a revoked winner claim only after a fresh check passes", async () => {
-      const d = didit();
+      const { d, notify } = didit();
       const ana = Keypair.generate();
       const first = (await startCheck(d, signed(ana, "start"), null)).session;
-      await notify(d, first, "Approved", clock - 100);
+      await notify(first, "Approved");
       expect(await prepared(d, ana)).toBe("ok");
 
-      await notify(d, first, "Declined", clock - 50);
+      await notify(first, "Declined");
       expect(await prepared(d, ana)).toBe("not-verified");
       expect(await checkStatus(d, first)).toEqual({ status: "rejected", verified: false });
 
       const fresh = (await startCheck(d, signed(ana, "start"), null)).session;
-      await notify(d, fresh, "Approved", clock - 10);
+      await notify(fresh, "Approved");
       expect(await prepared(d, ana)).toBe("ok");
     });
 
     it("takes repeated and late callbacks without changing the outcome", async () => {
-      const d = didit();
+      const { d, notify, callback } = didit();
       const ana = Keypair.generate();
       const s = (await startCheck(d, signed(ana, "start"), null)).session;
-      await notify(d, s, "Approved", clock - 100);
-      await notify(d, s, "Approved", clock - 100);
-      await notify(d, s, "Declined", clock - 50);
-      await notify(d, s, "Approved", clock - 100); // Didit retrying the old approval after the revocation
+      await notify(s, "Approved");
+      await callback(s);
+      await notify(s, "Declined");
+      await callback(s); // Didit repeating the callback after the revocation
       expect(await prepared(d, ana)).toBe("not-verified");
     });
 
     it("never verifies anyone from a callback it cannot authenticate", async () => {
-      const d = didit();
+      const { d, notify } = didit();
       const mallory = Keypair.generate();
       const s = (await startCheck(d, signed(mallory, "start"), null)).session;
-      expect(await code(notify(d, s, "Approved", clock - 1, "X1234567", "guessed-secret"))).toBe("unauthorized");
-      expect(await code(notify(d, "a-session-nobody-started", "Approved", clock - 1))).toBe("unknown-session");
+      expect(await code(notify(s, "Approved", "X1234567", "guessed-secret"))).toBe("unauthorized");
+      expect(await code(notify("a-session-nobody-started", "Approved"))).toBe("unknown-session");
       expect(await prepared(d, mallory)).toBe("not-verified");
     });
 
     it("gives one person the same nullifier from each of their wallets", async () => {
-      const d = didit();
+      const { d, notify } = didit();
       const [w1, w2] = [Keypair.generate(), Keypair.generate()];
-      for (const w of [w1, w2]) await notify(d, (await startCheck(d, signed(w, "start"), null)).session, "Approved", clock - 1, "Y7654321");
+      for (const w of [w1, w2]) await notify((await startCheck(d, signed(w, "start"), null)).session, "Approved", "Y7654321");
       const [a, b] = [await prepare(d, signed(w1, "prepare", { id: "3" }), null), await prepare(d, signed(w2, "prepare", { id: "3" }), null)];
       expect(a.nullifier).toBe(b.nullifier);
       expect((await prepare(d, signed(w2, "prepare", { id: "4" }), null)).nullifier).not.toBe(a.nullifier);

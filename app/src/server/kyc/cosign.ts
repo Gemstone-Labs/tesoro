@@ -31,10 +31,10 @@ type NullifierDeps = Pick<CosignDeps, "provider" | "nullifierSecret" | "store">;
 /** The nullifier (hex) of the person verified for `wallet` in Tournament `n`, as first issued. */
 async function personNullifier(deps: NullifierDeps, wallet: string, n: bigint): Promise<string> {
   if (!deps.provider) throw new DemoHttpError(503, "kyc-off", "The ID check is not available yet.");
-  const identity = await deps.store.identity(wallet);
-  if (!identity || identity.provider !== deps.provider.name) throw new DemoHttpError(403, "not-verified", "Pass the ID check first.");
-  const fresh = Buffer.from(nullifierOf(deps.nullifierSecret, identity.person, n)).toString("hex");
-  return deps.store.nullifier(identity.provider, identity.person, n, fresh);
+  const person = await deps.store.identity(wallet, deps.provider.name);
+  if (!person) throw new DemoHttpError(403, "not-verified", "Pass the ID check first.");
+  const fresh = Buffer.from(nullifierOf(deps.nullifierSecret, person, n)).toString("hex");
+  return deps.store.nullifier(deps.provider.name, person, n, fresh);
 }
 
 const refuse = (code: string, message: string): never => {

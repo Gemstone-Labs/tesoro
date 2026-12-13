@@ -1,31 +1,31 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { KycWebhookRefused, type KycProvider, type KycResult } from "./provider";
-import type { KycStatus } from "./store";
+import { KycWebhookRefused, type KycProvider, type KycResult, type KycStatus } from "./provider";
 
 /**
- * Didit (https://docs.didit.me), the founders' ID check for now (ticket 21, 2026-12-13). A session starts on Didit's
- * hosted page for one workflow; Didit's `status.updated` callback, signed with the webhook destination's secret, gives the
- * result. Its sandbox application runs the same API with its own key; its callbacks say `"environment": "sandbox"`.
+ * Didit (https://docs.didit.me), the founders' ID check (ticket 21, 2026-12-13). A session starts on Didit's hosted page
+ * for one workflow. Didit's `status.updated` callback, signed with the webhook destination's secret, only says which
+ * session changed: the result is read from Didit's API when the callback arrives, so callbacks that come late, twice or
+ * out of order all leave the session as Didit holds it. A sandbox application runs the same API with its own key.
  */
 export interface DiditOptions {
   apiKey: string;
   workflowId: string;
   /** The webhook destination's `secret_shared_key`. */
   webhookSecret: string;
-  /** Keys the person reference; changing it makes every person new. */
+  /** Keys the person reference. Never change it: a person verified before and after would count as two. */
   personSecret: () => Uint8Array;
-  /** Whether sandbox callbacks count (never on mainnet). */
-  allowSandbox: boolean;
+  /** The Didit application the API key belongs to; callbacks from the other one are refused. */
+  environment: "sandbox" | "live";
   fetch?: typeof fetch;
-  /** Unix seconds. */
-  now?: () => number;
+  /** Milliseconds since the epoch. */
+  clock?: () => number;
 }
 
 const API = "https://verification.didit.me/v3";
 
 /**
  * How old a signed callback may be. Didit retries a failed delivery twice, minutes apart, so this is wide; a replayed
- * callback within it changes nothing, because the store ignores an event older than the last one applied.
+ * callback changes nothing anyway, since the result is read from Didit.
  */
 export const MAX_CALLBACK_AGE_SECS = 60 * 60;
 
@@ -43,39 +43,22 @@ const STATUSES: Record<string, KycStatus> = {
   "Kyc Expired": "rejected",
 };
 
-type Callback = {
-  webhook_type?: unknown;
-  timestamp?: unknown;
-  created_at?: unknown;
-  environment?: unknown;
-  session_id?: unknown;
-  status?: unknown;
-  decision?: { id_verifications?: unknown; id_verification?: unknown } | null;
-};
+type Decision = { status?: unknown; id_verifications?: unknown; id_verification?: unknown };
 
 const signedWith = (secret: string, body: string, given: string | null) => {
   if (!given || !/^[0-9a-f]{64}$/i.test(given)) return false;
   return timingSafeEqual(Buffer.from(given, "hex"), createHmac("sha256", secret).update(body).digest());
 };
 
-/** Unix seconds or an ISO time, in ms; null for anything else. */
-function msOf(t: unknown): number | null {
-  if (typeof t === "number" && Number.isFinite(t)) return Math.round(t * 1000);
-  if (typeof t === "string" && t) {
-    const ms = Date.parse(t);
-    return Number.isNaN(ms) ? null : ms;
-  }
-  return null;
-}
-
 /**
  * The person behind a document: an HMAC of its issuing state and number under the server's secret. The same document
  * from any wallet gives the same person, so one person's big prizes in a Tournament share one nullifier; nothing of the
- * document is stored, and without the secret the reference cannot be traced to it.
+ * document is stored, and without the secret the reference cannot be traced to it. Two different documents of one
+ * person (a passport and an ID card) count as two people.
  */
-function personOf(secret: Uint8Array, decision: Callback["decision"]): string {
-  const list = decision?.id_verifications;
-  const doc = (Array.isArray(list) ? list[0] : decision?.id_verification) as { issuing_state?: unknown; document_number?: unknown } | undefined;
+function documentPerson(secret: Uint8Array, decision: Decision): string {
+  const list = decision.id_verifications;
+  const doc = (Array.isArray(list) ? list[0] : decision.id_verification) as { issuing_state?: unknown; document_number?: unknown } | undefined;
   const clean = (v: unknown) => (typeof v === "string" ? v.toUpperCase().replace(/[^0-9A-Z]/g, "") : "");
   const [state, number] = [clean(doc?.issuing_state), clean(doc?.document_number)];
   if (!state || !number) throw new Error("didit: an approved check carries no document number and issuing state; the workflow needs ID verification");
@@ -84,9 +67,9 @@ function personOf(secret: Uint8Array, decision: Callback["decision"]): string {
 
 export function diditKycProvider(o: DiditOptions): KycProvider {
   const http = o.fetch ?? fetch;
-  const now = o.now ?? (() => Math.floor(Date.now() / 1000));
+  const clock = o.clock ?? Date.now;
   return {
-    name: "didit",
+    name: o.environment === "live" ? "didit" : "didit-sandbox",
     async start({ wallet, returnUrl }) {
       const res = await http(`${API}/session/`, {
         method: "POST",
@@ -99,25 +82,30 @@ export function diditKycProvider(o: DiditOptions): KycProvider {
     },
     async webhook(headers, body): Promise<KycResult | null> {
       if (!signedWith(o.webhookSecret, body, headers.get("x-signature")) && !signedWith(o.webhookSecret, body, headers.get("x-signature-previous"))) throw new KycWebhookRefused("bad signature");
-      let p: Callback;
+      let p: { webhook_type?: unknown; timestamp?: unknown; environment?: unknown; session_id?: unknown };
       try {
-        p = JSON.parse(body) as Callback;
+        p = JSON.parse(body);
       } catch {
         throw new KycWebhookRefused("not JSON");
       }
       // The signed body's own dispatch time: the `X-Timestamp` header is outside the raw-body signature.
       const sent = typeof p.timestamp === "number" ? p.timestamp : NaN;
-      if (!(Math.abs(now() - sent) <= MAX_CALLBACK_AGE_SECS)) throw new KycWebhookRefused("stale or undated");
-      if (p.environment === "sandbox" && !o.allowSandbox) throw new KycWebhookRefused("sandbox callback");
+      if (!(Math.abs(clock() / 1000 - sent) <= MAX_CALLBACK_AGE_SECS)) throw new KycWebhookRefused("stale or undated");
+      if (p.environment !== o.environment) throw new KycWebhookRefused("another Didit environment");
       if (headers.get("x-didit-test-webhook") === "true" || p.webhook_type !== "status.updated") return null;
-      if (typeof p.session_id !== "string" || !p.session_id) throw new KycWebhookRefused("malformed");
-      const status = typeof p.status === "string" ? STATUSES[p.status] : undefined;
+      if (typeof p.session_id !== "string" || !/^[\w-]{8,128}$/.test(p.session_id)) throw new KycWebhookRefused("malformed");
+
+      const at = clock();
+      const res = await http(`${API}/session/${p.session_id}/decision/`, { headers: { "x-api-key": o.apiKey } });
+      const decision = (await res.json().catch(() => null)) as Decision | null;
+      if (!res.ok || !decision) throw new Error(`didit: reading a session's decision failed (HTTP ${res.status})`);
+      const status = typeof decision.status === "string" ? STATUSES[decision.status] : undefined;
       if (!status) {
-        console.warn("didit: a callback with an unknown status changed nothing:", typeof p.status === "string" ? p.status.slice(0, 40) : typeof p.status);
+        console.warn("didit: a session with an unknown status changed nothing:", typeof decision.status === "string" ? decision.status.slice(0, 40) : typeof decision.status);
         return null;
       }
-      const person = status === "verified" ? personOf(o.personSecret(), p.decision) : null;
-      return { session: p.session_id, status, person, at: msOf(p.created_at) ?? sent * 1000 };
+      const person = status === "verified" ? documentPerson(o.personSecret(), decision) : null;
+      return { session: p.session_id, status, person, at };
     },
   };
 }

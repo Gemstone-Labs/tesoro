@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
+import type { ClusterId } from "@/lib/cluster-settings";
 import { kycProviderFromEnv } from "./provider-env";
 
 const secret = () => new Uint8Array(32);
-const choose = (env: Record<string, string | undefined>, cluster = "devnet") => kycProviderFromEnv(env, cluster, "https://app.test", secret);
+const choose = (env: Record<string, string | undefined>, cluster: ClusterId = "test") => kycProviderFromEnv(env, cluster, "https://app.test", secret);
 const didit = { KYC_PROVIDER: "didit", DIDIT_API_KEY: "k", DIDIT_WORKFLOW_ID: "wf", DIDIT_WEBHOOK_SECRET: "s" };
 
 describe("choosing the ID check from the server's env", () => {
@@ -11,10 +12,13 @@ describe("choosing the ID check from the server's env", () => {
     expect(choose({ KYC_PROVIDER: " " })).toBeNull();
   });
 
-  it("runs Didit when it has its key, workflow and webhook secret", () => {
-    expect(choose(didit)?.name).toBe("didit");
-    expect(choose(didit, "mainnet")?.name).toBe("didit");
-    expect(() => choose({ KYC_PROVIDER: "didit", DIDIT_API_KEY: "k" })).toThrow(/DIDIT_WORKFLOW_ID.*DIDIT_WEBHOOK_SECRET/);
+  it("runs Didit's sandbox or live application, never the sandbox on mainnet", () => {
+    expect(choose({ ...didit, DIDIT_ENVIRONMENT: "sandbox" })?.name).toBe("didit-sandbox");
+    expect(choose({ ...didit, DIDIT_ENVIRONMENT: "live" })?.name).toBe("didit");
+    expect(choose({ ...didit, DIDIT_ENVIRONMENT: "live" }, "mainnet")?.name).toBe("didit");
+    expect(() => choose({ ...didit, DIDIT_ENVIRONMENT: "sandbox" }, "mainnet")).toThrow(/mainnet/);
+    expect(() => choose({ ...didit, DIDIT_ENVIRONMENT: "staging" })).toThrow(/DIDIT_ENVIRONMENT/);
+    expect(() => choose({ KYC_PROVIDER: "didit", DIDIT_API_KEY: "k", DIDIT_ENVIRONMENT: "sandbox" })).toThrow(/DIDIT_WORKFLOW_ID, DIDIT_WEBHOOK_SECRET/);
   });
 
   it("keeps the test double off mainnet, and refuses a provider it does not know", () => {
