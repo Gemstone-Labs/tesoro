@@ -180,7 +180,11 @@ pub(crate) fn set_profile(
     touch_profile(profile, ctx.accounts.account.key(), ctx.bumps.profile);
     profile.name_len = u8::try_from(bytes.len()).map_err(|_| TesoroError::InvalidName)?;
     profile.name = [0; PROFILE_NAME_MAX];
-    profile.name[..bytes.len()].copy_from_slice(bytes);
+    profile
+        .name
+        .get_mut(..bytes.len())
+        .ok_or(TesoroError::InvalidName)?
+        .copy_from_slice(bytes);
     profile.avatar = avatar;
     if let (true, Some(sponsor)) = (fresh, ctx.accounts.sponsor.as_mut()) {
         let payer = ctx.accounts.payer.to_account_info();

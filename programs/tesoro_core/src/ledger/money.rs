@@ -23,7 +23,9 @@ pub const MAX_CLAIM_SECS: i64 = 180 * 24 * 60 * 60;
 
 /// `ceil(amount × bps / 10,000)`.
 pub fn fee_ceil(amount: u64, bps: u16) -> CoreResult<u64> {
-    let scaled = u128::from(amount) * u128::from(bps);
+    let scaled = u128::from(amount)
+        .checked_mul(u128::from(bps))
+        .ok_or(CoreError::Math)?;
     let fee = scaled.div_ceil(u128::from(BPS));
     u64::try_from(fee).map_err(|_| CoreError::Math)
 }

@@ -46,7 +46,7 @@ pub const DISC: usize = 8;
 
 /// The program's singletons, by address.
 pub fn pda(seeds: &[&[u8]]) -> Pubkey {
-    let mut all: Vec<&[u8]> = Vec::with_capacity(seeds.len() + 1);
+    let mut all: Vec<&[u8]> = Vec::with_capacity(seeds.len().saturating_add(1));
     all.push(V2);
     all.extend_from_slice(seeds);
     Pubkey::find_program_address(&all, &crate::ID).0
@@ -226,11 +226,13 @@ impl PairState {
             self.window_start = now;
             self.count = 0;
         }
-        if self.count >= MAX_PAIR_MATCHES {
-            return false;
+        match self.count.checked_add(1) {
+            Some(count) if count <= MAX_PAIR_MATCHES => {
+                self.count = count;
+                true
+            }
+            _ => false,
         }
-        self.count += 1;
-        true
     }
 }
 
