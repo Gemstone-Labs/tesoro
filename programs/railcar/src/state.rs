@@ -228,21 +228,21 @@ impl Vault {
     /// Stores the draw and the ride it gives.
     pub fn store(&mut self, draw: [u8; 32]) {
         let r = crate::engine::ride(&draw);
-        let falses = r.false_screws();
         self.draw = draw;
         self.crash_ms = r.crash_ms;
         self.screw_at_ms = r.screw_at_ms;
         self.bolt_at_ms = r.bolt_at_ms.unwrap_or(crate::engine::NEVER_MS);
         self.spark_at_ms = r.spark_at_ms.unwrap_or(crate::engine::NEVER_MS);
-        self.false_screws = [0; 4];
-        self.false_screws[..falses.len()].copy_from_slice(falses);
-        self.false_len = falses.len() as u8;
+        self.false_screws = r.false_screws;
+        self.false_len = r.false_len;
         self.ready = true;
     }
 
     /// The Brakes pressed so far, ascending.
     pub fn pressed(&self) -> &[u32] {
-        &self.presses[..usize::from(self.press_count).min(PRESS_ROOM)]
+        self.presses
+            .get(..usize::from(self.press_count))
+            .unwrap_or(&self.presses)
     }
 }
 

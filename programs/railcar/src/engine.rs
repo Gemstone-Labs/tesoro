@@ -5,6 +5,8 @@
 //! Units: times are milliseconds, track positions are milliseconds at full speed ("track ms").
 //! Full speed advances one track ms per real ms; while a Brake is active, half of one.
 
+use core::num::NonZeroU64;
+
 /// No Bomb before this, in track ms (the safe part of every ride).
 pub const MIN_CRASH_MS: u32 = 5_000;
 /// Slowest a ride can end, in track ms (the cap almost never binds: about 1 draw in 9 billion).
@@ -30,9 +32,10 @@ pub const SPARK_SHOWS: (u64, u64) = (2, 3);
 pub const NEVER_MS: u32 = u32::MAX;
 pub const MAX_FALSE_SCREWS: usize = 4;
 /// False screws fall between 1 and 9 s of track, at least `FALSE_SCREW_GAP_MS` before the real ones.
-const FALSE_SCREW_FROM_MS: u32 = 1_000;
-const FALSE_SCREW_SPAN_MS: u32 = 8_000;
+const FALSE_SCREW_AT_MS: (u32, u32) = (1_000, 9_000);
 const FALSE_SCREW_GAP_MS: u32 = 1_000;
+
+const _: () = assert!(BOLT_SHOWS.1 != 0 && SPARK_SHOWS.1 != 0);
 
 /// Everything the 32 random bytes decide for one ride.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,21 +49,28 @@ pub struct Ride {
     pub screw_at_ms: u32,
     pub bolt_at_ms: Option<u32>,
     pub spark_at_ms: Option<u32>,
-    false_screws: [u32; MAX_FALSE_SCREWS],
-    false_len: u8,
+    /// Zero past `false_len`.
+    pub(crate) false_screws: [u32; MAX_FALSE_SCREWS],
+    pub(crate) false_len: u8,
 }
 
 impl Ride {
     /// Positions of the false screws, ascending, all before the real screws.
     pub fn false_screws(&self) -> &[u32] {
-        &self.false_screws[..self.false_len as usize]
+        self.false_screws
+            .get(..usize::from(self.false_len))
+            .unwrap_or(&self.false_screws)
     }
 }
 
-fn word(draw: &[u8; 32], i: usize) -> u64 {
-    let mut b = [0u8; 8];
-    b.copy_from_slice(&draw[i * 8..i * 8 + 8]);
-    u64::from_le_bytes(b)
+/// `min(x, cap)`, for any width of `x`.
+fn capped<T: TryInto<u32>>(x: T, cap: u32) -> u32 {
+    x.try_into().map_or(cap, |v| v.min(cap))
+}
+
+fn words(draw: &[u8; 32]) -> [u64; 4] {
+    let words: [[u8; 8]; 4] = bytemuck::cast(*draw);
+    words.map(u64::from_le_bytes)
 }
 
 fn splitmix(state: &mut u64) -> u64 {
@@ -74,25 +84,33 @@ fn splitmix(state: &mut u64) -> u64 {
 /// `-log2(U)` in Q32 for `U = (w + 1) / 2^64`, so the result is in `[0, 64]`.
 /// 32 squaring steps; deterministic integer arithmetic only.
 fn neg_log2_q32(w: u64) -> u64 {
-    let v = w as u128 + 1; // 1..=2^64
-    let k = 127 - v.leading_zeros(); // floor(log2 v), 0..=64
-    let mut frac = 0u64;
-    if v != 1u128 << k {
-        let mut m = v << (63 - k); // mantissa in [2^63, 2^64)
+    // U = 1
+    let Some(v) = w.checked_add(1) else {
+        return 0;
+    };
+    // v = 2^(63 - zeros) * (mantissa / 2^63), so -log2 U = zeros + 1 - log2(mantissa / 2^63)
+    let zeros = v.leading_zeros();
+    let mut frac = 0u32;
+    if !v.is_power_of_two() {
+        let mut m = v << zeros; // mantissa in [2^63, 2^64)
         for _ in 0..32 {
-            m = (m * m) >> 63;
+            let square = u128::from(m).saturating_mul(u128::from(m));
             frac <<= 1;
-            if m >= 1u128 << 64 {
-                frac |= 1;
-                m >>= 1;
-            }
+            m = match u64::try_from(square >> 63) {
+                Ok(below_two) => below_two,
+                Err(_) => {
+                    frac |= 1;
+                    (square >> 64) as u64
+                }
+            };
         }
     }
-    (64u64 << 32) - (((k as u64) << 32) + frac)
+    (u64::from(zeros).saturating_add(1) << 32).saturating_sub(u64::from(frac))
 }
 
 /// `floor(sqrt(n))`, one bit at a time from the top (shifts and compares only: no 128-bit
-/// division, which the SBF target has no cheap builtin for).
+/// division, which the SBF target has no cheap builtin for). `root` only holds bits above `bit`,
+/// so `root | bit` is their sum.
 fn isqrt(n: u128) -> u128 {
     let mut rest = n;
     let mut root = 0u128;
@@ -101,11 +119,11 @@ fn isqrt(n: u128) -> u128 {
         bit >>= 2;
     }
     while bit != 0 {
-        if rest >= root + bit {
-            rest -= root + bit;
-            root = (root >> 1) + bit;
-        } else {
-            root >>= 1;
+        let trial = root | bit;
+        root >>= 1;
+        if let Some(left) = rest.checked_sub(trial) {
+            rest = left;
+            root |= bit;
         }
         bit >>= 2;
     }
@@ -117,41 +135,52 @@ fn isqrt(n: u128) -> u128 {
 /// `sqrt(-log2 U)` is taken in Q32: the square root of the Q32 log shifted up by 32 bits.
 fn crash_from(w: u64) -> u32 {
     let root_q32 = isqrt(u128::from(neg_log2_q32(w)) << 32);
-    let extra = (u128::from(MEDIAN_MS) * root_q32) >> 32;
-    (u128::from(MIN_CRASH_MS) + extra).min(u128::from(MAX_CRASH_MS)) as u32
+    let extra = u128::from(MEDIAN_MS).saturating_mul(root_q32) >> 32;
+    MIN_CRASH_MS
+        .saturating_add(capped(extra, MAX_CRASH_MS))
+        .min(MAX_CRASH_MS)
 }
 
+/// `lo + w mod (hi - lo + 1)`: a value in `lo..=hi`.
 fn lead(w: u64, (lo, hi): (u32, u32)) -> u32 {
-    lo + (w % (hi - lo + 1) as u64) as u32
+    let span = NonZeroU64::MIN.saturating_add(u64::from(hi.abs_diff(lo)));
+    capped(u64::from(lo).saturating_add(w % span), hi)
 }
 
 /// Derive the whole ride from the VRF output.
 pub fn ride(draw: &[u8; 32]) -> Ride {
-    let (w0, w1, w2, w3) = (word(draw, 0), word(draw, 1), word(draw, 2), word(draw, 3));
+    let [w0, w1, w2, w3] = words(draw);
     let crash_ms = crash_from(w0);
     let screw_lead_ms = lead(w1, SCREW_LEAD);
     let at = |l: u32| crash_ms.saturating_sub(l);
     let screw_at_ms = at(screw_lead_ms);
 
     let mut s = w1 ^ w2.rotate_left(21) ^ w3.rotate_left(42) ^ w0.rotate_left(7);
-    let count = 2 + (splitmix(&mut s) % 3) as usize;
-    let mut candidates = [0u32; MAX_FALSE_SCREWS];
+    let count = match splitmix(&mut s) % 3 {
+        0 => 2,
+        1 => 3,
+        _ => 4,
+    };
+    // the candidates not drawn sort last and are not taken
+    let mut candidates = [u32::MAX; MAX_FALSE_SCREWS];
     for c in candidates.iter_mut().take(count) {
-        *c = FALSE_SCREW_FROM_MS + (splitmix(&mut s) % (FALSE_SCREW_SPAN_MS as u64 + 1)) as u32;
+        *c = lead(splitmix(&mut s), FALSE_SCREW_AT_MS);
     }
-    let candidates = &mut candidates[..count];
     candidates.sort_unstable();
     let mut false_screws = [0u32; MAX_FALSE_SCREWS];
     let mut false_len = 0u8;
-    for c in candidates.iter() {
-        if c + FALSE_SCREW_GAP_MS <= screw_at_ms {
-            false_screws[false_len as usize] = *c;
-            false_len += 1;
-        }
+    let before_real = candidates.iter().take(count).filter(|c| {
+        screw_at_ms
+            .checked_sub(FALSE_SCREW_GAP_MS)
+            .is_some_and(|last| **c <= last)
+    });
+    for (slot, c) in false_screws.iter_mut().zip(before_real) {
+        *slot = *c;
+        false_len = false_len.saturating_add(1);
     }
     // Drawn after the false screws, so the crash point, the leads and the false screws of a
     // draw are what they were before Tells could be absent.
-    let mut shows = |(n, of): (u64, u64)| splitmix(&mut s) % of < n;
+    let mut shows = |(n, of): (u64, u64)| splitmix(&mut s).checked_rem(of).is_some_and(|r| r < n);
     let bolt_lead_ms = shows(BOLT_SHOWS).then(|| lead(w2, BOLT_LEAD));
     let spark_lead_ms = shows(SPARK_SHOWS).then(|| lead(w3, SPARK_LEAD));
 
@@ -170,12 +199,12 @@ pub fn ride(draw: &[u8; 32]) -> Ride {
 
 /// Slow periods `[start, end)` in real ms from Brake presses (ascending times,
 /// real ms since departure). A press during a slow period extends it by 5 s.
-fn slow_periods(brakes: &[u32]) -> Vec<(u32, u32)> {
-    let mut out: Vec<(u32, u32)> = Vec::new();
-    for &p in brakes {
+fn slow_periods(brakes: &[u32]) -> Vec<(u64, u64)> {
+    let mut out: Vec<(u64, u64)> = Vec::new();
+    for p in brakes.iter().copied().map(u64::from) {
         match out.last_mut() {
-            Some(last) if p < last.1 => last.1 += BRAKE_MS,
-            _ => out.push((p, p + BRAKE_MS)),
+            Some(last) if p < last.1 => last.1 = last.1.saturating_add(u64::from(BRAKE_MS)),
+            _ => out.push((p, p.saturating_add(u64::from(BRAKE_MS)))),
         }
     }
     out
@@ -183,35 +212,31 @@ fn slow_periods(brakes: &[u32]) -> Vec<(u32, u32)> {
 
 /// Track position (track ms, rounded down) after `t` real ms.
 pub fn position_ms(brakes: &[u32], t: u32) -> u32 {
+    let now = u64::from(t);
     let slowed: u64 = slow_periods(brakes)
         .iter()
-        .map(|&(s, e)| (e.min(t)).saturating_sub(s.min(t)) as u64)
+        .map(|&(s, e)| e.min(now).saturating_sub(s.min(now)))
         .sum();
-    ((2 * t as u64 - slowed) / 2) as u32
+    capped(now.saturating_mul(2).saturating_sub(slowed) / 2, t)
 }
 
 /// First real ms at which the car has travelled `crash_ms` track ms, capped at
 /// the ten-minute ride limit.
 pub fn impact_ms(brakes: &[u32], crash_ms: u32) -> u32 {
     // Half track ms: fast advances 2 per real ms, slow 1.
-    let mut remaining = 2 * crash_ms as u64;
+    let mut remaining = u64::from(crash_ms).saturating_mul(2);
     let mut cursor = 0u64;
-    let mut t = None;
     for (s, e) in slow_periods(brakes) {
-        let (s, e) = (s as u64, e as u64);
-        let fast = 2 * (s - cursor);
-        if remaining <= fast {
-            t = Some(cursor + remaining.div_ceil(2));
-            break;
+        let fast = s.saturating_sub(cursor).saturating_mul(2);
+        match remaining.checked_sub(fast) {
+            Some(left) if left > 0 => remaining = left,
+            _ => break,
         }
-        remaining -= fast;
-        if remaining <= e - s {
-            t = Some(s + remaining);
-            break;
+        match remaining.checked_sub(e.saturating_sub(s)) {
+            Some(left) if left > 0 => remaining = left,
+            _ => return capped(s.saturating_add(remaining), RIDE_CAP_MS),
         }
-        remaining -= e - s;
         cursor = e;
     }
-    let t = t.unwrap_or(cursor + remaining.div_ceil(2));
-    t.min(RIDE_CAP_MS as u64) as u32
+    capped(cursor.saturating_add(remaining.div_ceil(2)), RIDE_CAP_MS)
 }
