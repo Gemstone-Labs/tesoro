@@ -195,8 +195,6 @@ function RailcarBody({
             </p>
           )}
         </div>
-        {riding && <TxpPile txp={view.txp} pile={view.pile} />}
-        {!riding && <PlaceTxp txp={view.txp} seats={Math.max(view.seated, view.minSeats)} />}
         <Riders riders={aboard} label={riding ? `Aboard ${aboard.length}` : null} />
         <div className="rc-acts">
           {delayed ? (
@@ -265,66 +263,6 @@ function RailcarBody({
         )}
       </section>
     </Arena>
-  );
-}
-
-/** Entries drawn on the pile; more show as "+N". */
-const PILE_SHOWN = 8;
-
-/**
- * What the three places earn, in TXP (50 per Gema aboard, split 60/25/15): shown with the entry before the car leaves, for the
- * size the car has now.
- */
-export function PlaceTxp({ txp, seats }: { txp: bigint[]; seats: number }) {
-  return (
-    <div className="cut cut-card rc-prize rc-txp-card" role="group" aria-label={`Places earn ${txp.map((t) => `${t} TXP`).join(", ")} for ${seats} aboard`}>
-      <p className="rc-prize-main">
-        <span className="rc-prize-label">Last three off earn</span>
-        <small>for {seats} aboard, more as it fills</small>
-      </p>
-      <ol className="rc-txp-places">
-        {txp.map((t, i) => (
-          <li key={i}>
-            <span>{PLACE_WORDS[i]}</span> <b className="mono">{t.toString()} TXP</b>
-          </li>
-        ))}
-      </ol>
-    </div>
-  );
-}
-
-/**
- * The TXP the places earn and the pile of dropped entries. The TXP was fixed when the car left (50 per Gema aboard) and never
- * moves: a Jump drops that Player's entry onto the pile beside it, it never adds to the TXP. The newest entry drops in;
- * reduced motion shows it in place.
- */
-export function TxpPile({ txp, pile }: { txp: bigint[]; pile: number }) {
-  const shown = Math.min(pile, PILE_SHOWN);
-  return (
-    <div className="cut cut-card rc-prize rc-txp-card" role="group" aria-label={`Places earn ${txp.map((t) => `${t} TXP`).join(", ")}, fixed when the car left. ${pile} on the pile.`}>
-      <p className="rc-prize-main">
-        <span className="rc-prize-label">Last three off earn</span>
-        <small>Fixed when the car left</small>
-      </p>
-      <ol className="rc-txp-places">
-        {txp.map((t, i) => (
-          <li key={i}>
-            <span>{PLACE_WORDS[i]}</span> <b className="mono">{t.toString()} TXP</b>
-          </li>
-        ))}
-      </ol>
-      <p className="rc-pile" aria-hidden="true">
-        <span className="rc-pile-gems">
-          {Array.from({ length: shown }, (_, i) => (
-            <span key={i} className={`rc-pile-gem${i === shown - 1 ? " drop" : ""}`} style={{ zIndex: i }}>
-              <GemaMark size={14} />
-            </span>
-          ))}
-          {pile > shown && <span className="rc-pile-more">+{pile - shown}</span>}
-        </span>
-        <small>{pile} on the pile</small>
-      </p>
-    </div>
   );
 }
 
