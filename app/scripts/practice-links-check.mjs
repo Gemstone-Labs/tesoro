@@ -2,7 +2,7 @@
  * Practice free on each Game page is on screen above the bottom navigation when the page first opens, a tap on it opens
  * that Game's Practice, and Back returns to the Game page with the link still clear. Small phones (the Seeker's Brave is
  * 400 × 701 CSS px with its bars) and 390 px. Demo wallet only: nothing is signed and no Gemas move.
- *   PW=/path/to/playwright-core BASE=http://localhost:3317 node scripts/practice-links-check.mjs [--shots=dir]
+ *   PW=/path/to/playwright-core BASE=http://localhost:3317 [ONLY=400x701,375x548] node scripts/practice-links-check.mjs [--shots=dir]
  * The app runs with NEXT_PUBLIC_DEV_WALLET=1 and NEXT_PUBLIC_SHOW_RAILCAR=1.
  */
 import { mkdirSync } from "node:fs";
@@ -23,6 +23,8 @@ const VIEWPORTS = [
   { width: 375, height: 667 },
   { width: 412, height: 732 },
   { width: 375, height: 548 },
+  // Too short for the panel under the name: the page scrolls, so only check the hero does not cover what follows it.
+  { width: 320, height: 480, scrolls: true },
 ];
 /** Game page slug -> the name its first Practice guide carries. */
 const GAMES = {
@@ -52,13 +54,17 @@ async function measure(page) {
       topbarBottom: document.querySelector(".topbar")?.getBoundingClientRect().bottom ?? 0,
       navTop: nav?.clientHeight ? nav.getBoundingClientRect().top : null,
       reaches: link.contains(hit), scrollY: window.scrollY,
+      // Game pages: how far the hero's panel runs over the section after it (Railcar has neither).
+      covers: (document.querySelector(".gp-hero-body")?.getBoundingClientRect().bottom ?? 0) - (document.querySelector(".gp-grid")?.getBoundingClientRect().top ?? Infinity),
     };
   });
 }
 
-function problemsOf(m, game) {
+function problemsOf(m, game, vp) {
   if (!m) return ["no Practice free link"];
   const out = [];
+  if (m.covers > 0) out.push(`the panel covers ${m.covers.toFixed(0)}px of Recent Matches`);
+  if (vp.scrolls) return out;
   if (m.navTop === null) out.push("no bottom navigation");
   else if (m.bottom > m.navTop - CLEAR) out.push(`link bottom ${m.bottom.toFixed(0)} not clear of navigation at ${m.navTop.toFixed(0)}`);
   if (m.top < m.topbarBottom) out.push(`link top ${m.top.toFixed(0)} under the top bar`);
@@ -79,12 +85,12 @@ const browser = await chromium.launch({
 });
 let failed = 0;
 try {
-  for (const vp of VIEWPORTS) {
+  for (const vp of VIEWPORTS.filter((v) => !process.env.ONLY || process.env.ONLY.split(",").includes(`${v.width}x${v.height}`))) {
     for (const [game, name] of Object.entries(GAMES)) {
       const label = `${vp.width}x${vp.height} ${game}`;
       // A fresh context per Game: first open, no stored "guide seen", nothing scrolled. Reduced motion stills the panel's
       // entrance, so the link is measured where it settles.
-      const ctx = await browser.newContext({ viewport: vp, isMobile: true, hasTouch: true, deviceScaleFactor: 3, reducedMotion: "reduce" });
+      const ctx = await browser.newContext({ viewport: { width: vp.width, height: vp.height }, isMobile: true, hasTouch: true, deviceScaleFactor: 3, reducedMotion: "reduce" });
       const page = await ctx.newPage();
       const problems = [];
       try {
@@ -92,9 +98,9 @@ try {
         await page.addStyleTag({ content: "nextjs-portal { display: none !important; }" });
         await waitForLink(page);
         const first = await measure(page);
-        problems.push(...problemsOf(first, game).map((p) => `first open: ${p}`));
+        problems.push(...problemsOf(first, game, vp).map((p) => `first open: ${p}`));
         if (shots) await page.screenshot({ path: join(shots, `${game}-${vp.width}x${vp.height}.png`) });
-        if (first) {
+        if (first && !vp.scrolls) {
           // Raw coordinates: a locator tap would scroll a covered link into view and hide the bug.
           await page.touchscreen.tap(first.cx, first.cy);
           await page.waitForURL((u) => u.pathname === "/play/practice" && practiceGame(u.search) === game, { timeout: 60000 })
@@ -109,7 +115,7 @@ try {
             await page.waitForURL((u) => u.pathname === `/play/${game}`, { timeout: 60000 })
               .catch(() => problems.push(`Back went to ${page.url()}`));
             await waitForLink(page);
-            problems.push(...problemsOf(await measure(page), game).map((p) => `after Back: ${p}`));
+            problems.push(...problemsOf(await measure(page), game, vp).map((p) => `after Back: ${p}`));
           }
         }
       } catch (e) {
