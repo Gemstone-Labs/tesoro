@@ -81,12 +81,17 @@ async function check(page, vp, id, buttons, cover, riding) {
 }
 
 const browser = await chromium.launch({ executablePath: process.env.BROWSER });
+const page = await browser.newPage({ hasTouch: true });
 for (const [id, buttons] of Object.entries(STORIES)) {
-  const page = await browser.newPage({ hasTouch: true });
   await page.goto(`${BASE}/iframe.html?id=${id}&viewMode=story`, { waitUntil: "domcontentloaded", timeout: 180_000 });
   await page.waitForSelector(".rc", { timeout: 120_000 });
-  await page.evaluate(() => document.fonts.ready);
-  await page.waitForTimeout(500);
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    await Promise.all([...document.querySelectorAll(".rc-tell img")].map((img) => img.decode()));
+    await Promise.all(document.querySelector(".rc-top").getAnimations({ subtree: true })
+      .filter((animation) => animation.effect.getTiming().iterations !== Infinity)
+      .map((animation) => animation.finished));
+  });
   const riding = id.includes("riding");
   for (const cover of riding ? [true, false] : [false]) {
     if (!cover && riding) await page.keyboard.press("Escape");
@@ -96,6 +101,5 @@ for (const [id, buttons] of Object.entries(STORIES)) {
       await check(page, vp, id, buttons, cover, riding);
     }
   }
-  await page.close();
 }
 await browser.close();

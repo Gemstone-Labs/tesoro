@@ -207,6 +207,7 @@ html.game-full .rc:is(.boarding, .riding) {
   .rc-count-big { font-size: 36px; }
   .boarding .rc-count { flex-direction: row; justify-content: center; gap: 10px; padding: 2px 12px; }
   .rc-act-main .btn, .rc-act-side .btn { min-height: 48px; }
+  .boarding .rc-caption { font-size: var(--fs-12); }
 }
 
 /* ——— The bomb's warnings on the train: light on the real car, from the moment each Tell fires. The latest stage shows (DAMAGE_ART). ——— */
