@@ -16,6 +16,7 @@ const key = (path) => Keypair.fromSecretKey(Uint8Array.from(JSON.parse(readFileS
 const argv = process.argv.slice(2);
 const flag = argv.indexOf("--railcar-tables");
 const railcarTablesArg = flag >= 0 ? Number(argv.splice(flag, 2)[1]) : 2;
+if (!Number.isInteger(railcarTablesArg) || railcarTablesArg < 1) throw new Error("--railcar-tables takes a whole number of Tables, 1 or more");
 const [mode, ...args] = argv;
 const conn = new Connection(RPC, "confirmed");
 const pda = (program, seed) => PublicKey.findProgramAddressSync([Buffer.from(seed)], program)[0];
@@ -32,8 +33,8 @@ async function readLive(tables) {
     if (!value[tables.length + i]) throw new Error(`${game} has no TableConfig on this network`);
     return [game, operatorOf(value[tables.length + i].data)];
   });
-  const have = tables.map((t, i) => (value[i] ? new AddressLookupTableAccount({ key: t, state: AddressLookupTableAccount.deserialize(value[i].data) }) : null));
-  return { slot: context.slot, have, operators, railcarTables: railcar.data.readUInt16LE(41) };
+  const lookups = tables.map((t, i) => (value[i] ? new AddressLookupTableAccount({ key: t, state: AddressLookupTableAccount.deserialize(value[i].data) }) : null));
+  return { slot: context.slot, lookups, operators, railcarTables: railcar.data.readUInt16LE(41) };
 }
 
 async function send(payer, ...ixs) {
@@ -60,19 +61,20 @@ if (mode === "plan") {
 } else if (mode === "check") {
   const table = new PublicKey(args[0]);
   const live = await readLive([table]);
-  const state = live.have[0];
+  const [lookup] = live.lookups;
   console.log(`slot ${live.slot}`);
   for (const [game, op] of live.operators) console.log(`${game} operator ${op}`);
   console.log(`Railcar Tables ${live.railcarTables}`);
-  if (!state) throw new Error(`no lookup table at ${table.toBase58()}`);
-  console.log(`table ${table.toBase58()}: ${state.state.addresses.length} addresses, authority ${state.state.authority?.toBase58() ?? "none"}, ${state.isActive() ? "active" : "deactivated"}`);
+  if (!lookup) throw new Error(`no lookup table at ${table.toBase58()}`);
+  const { addresses, authority } = lookup.state;
+  console.log(`table ${table.toBase58()}: ${addresses.length} addresses, authority ${authority?.toBase58() ?? "none"}, ${lookup.isActive() ? "active" : "deactivated"}`);
   const operators = new Set(args[1] ? [args[1]] : live.operators.map(([, op]) => op));
-  const have = new Set(state.state.addresses.map((a) => a.toBase58()));
+  const inTable = new Set(addresses.map((a) => a.toBase58()));
   const needed = [...new Map([...operators].flatMap((op) => sponsorTableAddresses({ operator: new PublicKey(op), railcarTables: live.railcarTables })).map((a) => [a.toBase58(), a])).values()];
-  const missing = needed.filter((a) => !have.has(a.toBase58()));
+  const missing = needed.filter((a) => !inTable.has(a.toBase58()));
   console.log(`needs ${needed.length}, lacks ${missing.length}${missing.length ? ":" : ""}`);
   for (const a of missing) console.log(`  ${a.toBase58()}`);
-  if (missing.length || !state.isActive()) process.exit(1);
+  if (missing.length || !lookup.isActive()) process.exit(1);
 } else if (mode === "create") {
   const payer = key(args[0]);
   const { railcarTables } = await readLive([]);
@@ -84,9 +86,10 @@ if (mode === "plan") {
   const payer = key(args[0]);
   const table = new PublicKey(args[1]);
   const live = await readLive([table]);
-  if (!live.have[0]) throw new Error(`no lookup table at ${table.toBase58()}`);
-  const have = new Set(live.have[0].state.addresses.map((a) => a.toBase58()));
-  const missing = sponsorTableAddresses({ operator: new PublicKey(args[2]), relayer: relayerOf(args[3]), railcarTables: live.railcarTables }).filter((a) => !have.has(a.toBase58()));
+  const [lookup] = live.lookups;
+  if (!lookup) throw new Error(`no lookup table at ${table.toBase58()}`);
+  const inTable = new Set(lookup.state.addresses.map((a) => a.toBase58()));
+  const missing = sponsorTableAddresses({ operator: new PublicKey(args[2]), relayer: relayerOf(args[3]), railcarTables: live.railcarTables }).filter((a) => !inTable.has(a.toBase58()));
   if (!missing.length) console.log("nothing to add");
   else await extendWith(payer, table, missing);
 } else {

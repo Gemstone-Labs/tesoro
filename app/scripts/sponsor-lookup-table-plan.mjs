@@ -3,14 +3,22 @@
 // largest finalizes against exactly this list; sponsor-lookup-table.mjs writes and checks it.
 import { PublicKey, SystemProgram } from "@solana/web3.js";
 
-export const CORE = new PublicKey("AR9c426k5531GhYNSvQAz3YhpBvCc5x22YaKCesTAckh");
-export const RAILCAR = new PublicKey("ExpLHqvPEqbdEze5HaYWmnTsH9SXYa8jkXeuEvjRGzam");
+// Program IDs from the IDLs the app builds with, so the plan follows a redeploy to new addresses.
+import coreIdl from "../src/lib/chain/idl/tesoro_core.json" with { type: "json" };
+import railcarIdl from "../src/lib/chain/idl/railcar.json" with { type: "json" };
+import burstIdl from "../src/lib/chain/idl/block_puzzle.json" with { type: "json" };
+import holdemIdl from "../src/lib/chain/idl/holdem.json" with { type: "json" };
+import duelIdl from "../src/lib/chain/idl/trading_duel.json" with { type: "json" };
+import vanguardIdl from "../src/lib/chain/idl/vanguard.json" with { type: "json" };
+
+export const CORE = new PublicKey(coreIdl.address);
+export const RAILCAR = new PublicKey(railcarIdl.address);
 /** Each table Game's program and the seed of its `TableConfig`, whose `operator` is the payer `finalize` names. */
 export const GAMES = {
-  "block-puzzle": [new PublicKey("5WVV5k7ZrLP4LQ6mTpToLppF41cq2kasmW2bTnXVo7dj"), "config"],
-  holdem: [new PublicKey("CjhY1WkwetHYx56uvqRGGA3XuyShXrALSZkB3GjVusbE"), "config"],
-  "trading-duel": [new PublicKey("CNETsX9Gc78iApRNiGyAtiERKiHeD1yhHS8MwrfBAYyj"), "config"],
-  vanguard: [new PublicKey("TS3iowavNFV2pMUrHcbmGNC9SW2Vv54i52DqjKebYKH"), "tables"],
+  "block-puzzle": [new PublicKey(burstIdl.address), "config"],
+  holdem: [new PublicKey(holdemIdl.address), "config"],
+  "trading-duel": [new PublicKey(duelIdl.address), "config"],
+  vanguard: [new PublicKey(vanguardIdl.address), "tables"],
 };
 const TOKEN = new PublicKey("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
 const LOADER = new PublicKey("BPFLoaderUpgradeab1e11111111111111111111111");

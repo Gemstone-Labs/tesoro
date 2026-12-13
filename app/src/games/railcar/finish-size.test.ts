@@ -43,19 +43,19 @@ const cases = [
 // Three placed Players on distinct shards.
 const placed = [1, 32, 64].map((b) => new PublicKey(new Uint8Array(32).fill(b)));
 
-async function world(shape: (typeof cases)[number], pages: number) {
+// `shift` moves every Tournament number: what stays the same across worlds with another car, Players and shift is shared by every car.
+async function world(shape: (typeof cases)[number], pages: number, { carNo = 41n, players = placed, shift = 0 } = {}) {
   const end = NOW - shape.elapsed;
-  const tournament = (n: number, grace: number) => encodeWith("Tournament", { n: new BN(n), end: new BN(end + (n - 1) * HOUR), rules: { seal_grace_secs: new BN(grace) } });
-  const config = (n: number) => encodeWith("Config", { usdo_mint: usdoMintPda(), latest_tournament: new BN(n), settings: { tournament_secs: new BN(HOUR), seal_grace_secs: new BN(HOUR) } });
+  const tournament = (n: number, grace: number) => encodeWith("Tournament", { n: new BN(n + shift), end: new BN(end + (n - 1) * HOUR), rules: { seal_grace_secs: new BN(grace) } });
+  const config = (n: number) => encodeWith("Config", { usdo_mint: usdoMintPda(), latest_tournament: new BN(n + shift), settings: { tournament_secs: new BN(HOUR), seal_grace_secs: new BN(HOUR) } });
   const match = key();
-  const carNo = 41n;
   const core = Buffer.alloc(carLen());
   Buffer.from(coreIdl.accounts.find((a) => a.name === "ManySeatMatch")!.discriminator).copy(core, 0);
   core[carFieldAt("stage")] = 1; // departed
   core[carFieldAt("pages")] = pages;
-  core.writeBigUInt64LE(1n, carFieldAt("tournament"));
+  core.writeBigUInt64LE(BigInt(1 + shift), carFieldAt("tournament"));
   core.writeBigInt64LE(BigInt(NOW + HOUR * 100), carFieldAt("refund_after"));
-  const seats = Array.from({ length: 100 }, (_, i) => placed[i % 3]);
+  const seats = Array.from({ length: 100 }, (_, i) => players[i % 3]);
   const tableBytes = encodeTable(carNo, match, seats);
   const accounts = new Map<string, Buffer>([
     [match.toBase58(), core],
@@ -63,14 +63,14 @@ async function world(shape: (typeof cases)[number], pages: number) {
     [railcarConfigPda().toBase58(), await railcar.encode("RailcarConfig", { bump: 255, operator: key(), tables: 2, next_car: new BN(100), boarding_match: PublicKey.default })],
     [tablePda(Number(carNo % 2n)).toBase58(), tableBytes],
     [configPda().toBase58(), await config(shape.latest)],
-    [tournamentPda(1n).toBase58(), await tournament(1, shape.grace)],
-    [tournamentPda(2n).toBase58(), await tournament(2, HOUR)],
+    [tournamentPda(BigInt(1 + shift)).toBase58(), await tournament(1, shape.grace)],
+    [tournamentPda(BigInt(2 + shift)).toBase58(), await tournament(2, HOUR)],
   ]);
   const owners = new Map([carPda(carNo), railcarConfigPda(), tablePda(Number(carNo % 2n))].map((k) => [k.toBase58(), RAILCAR_PROGRAM_ID]));
   const read: Reader = { many: async (keys) => keys.map((k) => (accounts.has(k.toBase58()) ? ({ data: accounts.get(k.toBase58())!, owner: owners.get(k.toBase58()) ?? CORE_ID, lamports: 1, executable: false } as Info) : null)) };
   const openTo = async (n: number) => {
     accounts.set(configPda().toBase58(), await config(n));
-    accounts.set(tournamentPda(BigInt(n)).toBase58(), await tournament(n, HOUR));
+    accounts.set(tournamentPda(BigInt(n + shift)).toBase58(), await tournament(n, HOUR));
   };
   const committed: TableView = decodeTable(tableBytes);
   // finalize closes core's car and Railcar's Car
@@ -159,6 +159,24 @@ describe.each([1, MAX_SEAT_PAGES])("a Railcar car of %i seat pages", (pages) => 
     expect(names).toEqual([...Array(shape.opens).fill("tesoro_core.open_tournament"), "railcar.finalize"]);
     expect(finalizeCredits(sent.at(-1)!.ixs, BigInt(shape.latest + shape.opens))).toBe(true);
   });
+});
+
+// Each address the plan lacks costs the packet about 31 B: a Railcar or core account finalize adds later must reach the table.
+it("every account a full car's finalize shares with other cars is in the sponsor table", async () => {
+  const shape = cases[1];
+  const keysOf = async (o: { carNo: bigint; players: PublicKey[]; shift: number }) => {
+    const w = await world(shape, MAX_SEAT_PAGES, o);
+    await w.openTo(shape.latest + shape.opens);
+    const { sent } = await finish(w, relayer);
+    const ixs = sent[0].ixs;
+    const invoked = new Set(ixs.map((i) => i.programId.toBase58()));
+    return new Set(ixs.flatMap((i) => i.keys).filter((k) => !k.isSigner && !invoked.has(k.pubkey.toBase58())).map((k) => k.pubkey.toBase58()));
+  };
+  const one = await keysOf({ carNo: 41n, players: placed, shift: 0 });
+  const other = await keysOf({ carNo: 42n, players: [key(), key(), key()], shift: 40 });
+  const shared = [...one].filter((k) => other.has(k));
+  expect(shared.length).toBeGreaterThan(5);
+  expect(shared.filter((k) => !addresses.some((a) => a.toBase58() === k))).toEqual([]);
 });
 
 describe("a full car's finalize with Tournaments to open", () => {
