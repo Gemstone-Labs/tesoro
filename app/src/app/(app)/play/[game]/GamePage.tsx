@@ -65,7 +65,7 @@ export function GamePage({ game }: { game: GameId }) {
 
   return (
     <div className="gp">
-      <section className="cut cut-frame gp-hero" aria-label={name}>
+      <section className="cut cut-frame gp-hero" data-game={game} aria-label={name}>
         <div className="gp-art">
           <picture>
             <source media="(min-width: 1024px)" srcSet={desktopArt.srcSet} sizes={desktopArt.sizes} />

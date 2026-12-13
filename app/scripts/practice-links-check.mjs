@@ -19,6 +19,9 @@ const VIEWPORTS = [
   { width: 400, height: 701 },
   { width: 390, height: 701 },
   { width: 390, height: 844 },
+  { width: 360, height: 640 },
+  { width: 375, height: 667 },
+  { width: 412, height: 732 },
 ];
 /** Game page slug -> the name its first Practice guide carries. */
 const GAMES = {
@@ -45,7 +48,8 @@ async function measure(page) {
     return {
       href: link.getAttribute("href"),
       top: r.top, bottom: r.bottom, cx: r.x + r.width / 2, cy: r.y + r.height / 2,
-      band: [document.querySelector(".topbar")?.getBoundingClientRect().bottom ?? 0, nav?.clientHeight ? nav.getBoundingClientRect().top : null],
+      topbarBottom: document.querySelector(".topbar")?.getBoundingClientRect().bottom ?? 0,
+      navTop: nav?.clientHeight ? nav.getBoundingClientRect().top : null,
       reaches: link.contains(hit), scrollY: window.scrollY,
     };
   });
@@ -54,10 +58,9 @@ async function measure(page) {
 function problemsOf(m, game) {
   if (!m) return ["no Practice free link"];
   const out = [];
-  const [top, navTop] = m.band;
-  if (navTop === null) out.push("no bottom navigation");
-  else if (m.bottom > navTop - CLEAR) out.push(`link bottom ${m.bottom.toFixed(0)} not clear of navigation at ${navTop.toFixed(0)}`);
-  if (m.top < top) out.push(`link top ${m.top.toFixed(0)} under the top bar`);
+  if (m.navTop === null) out.push("no bottom navigation");
+  else if (m.bottom > m.navTop - CLEAR) out.push(`link bottom ${m.bottom.toFixed(0)} not clear of navigation at ${m.navTop.toFixed(0)}`);
+  if (m.top < m.topbarBottom) out.push(`link top ${m.top.toFixed(0)} under the top bar`);
   if (!m.reaches) out.push("a tap at its centre lands on something else");
   if (m.scrollY !== 0) out.push(`page scrolled to ${m.scrollY}`);
   if (practiceGame(m.href.split("?")[1] ?? "") !== game) out.push(`links to ${m.href}`);
@@ -67,8 +70,6 @@ function problemsOf(m, game) {
 async function waitForLink(page) {
   await page.locator("main a[href^='/play/practice']", { hasText: "Practice free" }).waitFor({ timeout: 90000 });
   await page.locator(".acct-btn").waitFor({ timeout: 90000 });
-  // Entry animations (hero-rise) move the panel for 0.7 s; measure where it settles.
-  await page.waitForTimeout(1200);
 }
 
 const browser = await chromium.launch({
@@ -80,8 +81,9 @@ try {
   for (const vp of VIEWPORTS) {
     for (const [game, name] of Object.entries(GAMES)) {
       const label = `${vp.width}x${vp.height} ${game}`;
-      // A fresh context per Game: first open, no stored "guide seen", nothing scrolled.
-      const ctx = await browser.newContext({ viewport: vp, isMobile: true, hasTouch: true, deviceScaleFactor: 3 });
+      // A fresh context per Game: first open, no stored "guide seen", nothing scrolled. Reduced motion stills the panel's
+      // entrance, so the link is measured where it settles.
+      const ctx = await browser.newContext({ viewport: vp, isMobile: true, hasTouch: true, deviceScaleFactor: 3, reducedMotion: "reduce" });
       const page = await ctx.newPage();
       const problems = [];
       try {
