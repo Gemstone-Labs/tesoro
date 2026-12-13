@@ -6,7 +6,10 @@ import { describe, it } from "node:test";
 import { Keypair, VersionedTransaction, type PublicKey } from "@solana/web3.js";
 import { claimBigIxs, drawCallbackIx, excludeIx } from "../../app/src/lib/chain/core/tournament-ix.ts";
 import { compileTx } from "../../app/src/lib/chain/tx-fit.ts";
+import { createHmac } from "node:crypto";
 import { cosignClaim, prepareClaim, type CosignDeps } from "../../app/src/server/kyc/cosign.ts";
+import { diditKycProvider } from "../../app/src/server/kyc/didit.ts";
+import { receiveKycWebhook } from "../../app/src/server/kyc/routes.ts";
 import { MemoryKycStore } from "../../app/src/server/kyc/store.ts";
 import { readCore } from "../../app/src/lib/chain/core/state.ts";
 import { CORE_ID, poolPda, rolloverPda, shardPda, usdoMintPda } from "../../app/src/lib/chain/core/pdas.ts";
@@ -194,7 +197,7 @@ describe("the Tournament run in LiteSVM", { skip: coreBuilt() ? false : "needs t
     assert.ok(winners.length >= 2, "two Accounts won big prizes");
     for (const [i, p] of winners.slice(0, 2).entries()) {
       await kycDeps.store.putSession(`s${i}`, p.wallet.publicKey.toBase58(), "test");
-      await kycDeps.store.result(`s${i}`, "verified", "one-person");
+      await kycDeps.store.result(`s${i}`, "verified", "one-person", null);
     }
     const claim = async (p: Player) => {
       const prize = drawn.bigWinners.findIndex((a) => a?.equals(p.account));
@@ -249,6 +252,119 @@ describe("the Tournament run in LiteSVM", { skip: coreBuilt() ? false : "needs t
     assert.equal(kept.length, 34);
     const again = await recomputeDraw({ programId, n: 1n, randomness: closed.randomness, totalTxp: closed.totalTxp, plan: closed.plan }, kept.map((r) => ({ address: r.record, account: r.account, txp: r.txp, sealedStart: r.sealedStart, excluded: r.excluded })));
     assert.deepEqual(again, expected);
+  });
+
+  it("pays a big prize claimed through Didit's check, never to an unproven or revoked winner, and rolls over one person's second big prize", async () => {
+    const w = CoreSvm.create();
+    const k = harness(w);
+    await k.run();
+    const t1 = await tournament(w, 1n);
+    const players = Array.from({ length: 5 }, () => w.player());
+    const POOL = 19_000n * USDO;
+    await w.credit(1n, players.map((p) => ({ account: p.account, txp: 200_000n })), POOL, w.admin.publicKey);
+    w.setTime(t1.end + SHORT.sealGraceSecs);
+    await k.run();
+    w.setTime((await tournament(w, 1n)).sealedAt + SHORT.reviewSecs);
+    await k.run();
+    w.send([drawCallbackIx(1n, 0n, new Uint8Array(32).map((_, i) => (i * 11 + 5) & 0xff))], w.admin);
+    const rolloverBefore = w.rollover();
+    await k.run();
+    const drawn = await tournament(w, 1n);
+    const smallPaid = players.reduce((a, p) => a + w.usdo(p.wallet.publicKey), 0n);
+
+    // Four Accounts won big prizes. Ana won through two of her wallets; Ben and Cy through one each.
+    const prizeOf = new Map<string, number>();
+    drawn.bigWinners.forEach((a, i) => a && !prizeOf.has(a.toBase58()) && prizeOf.set(a.toBase58(), i));
+    const winners = players.filter((p) => prizeOf.has(p.account.toBase58()));
+    assert.ok(winners.length >= 4, `${winners.length} Accounts won big prizes`);
+    const [ana1, ana2, ben, cy] = winners;
+    const amount = (p: Player) => (prizeOf.get(p.account.toBase58()) === 0 ? drawn.plan.grand : drawn.plan.bigEach);
+
+    // The server runs Didit's sandbox check; its callbacks reach the webhook route signed with the destination secret.
+    const SECRET = "didit-destination-secret";
+    const store = new MemoryKycStore();
+    let sessions = 0;
+    const didit = diditKycProvider({
+      apiKey: "sandbox-key",
+      workflowId: "kyc-workflow",
+      webhookSecret: SECRET,
+      personSecret: () => new Uint8Array(32).fill(3),
+      allowSandbox: true,
+      now: () => w.now,
+      fetch: (async () => Response.json({ session_id: `didit-${++sessions}`, url: "https://verify.didit.me/s" }, { status: 201 })) as typeof fetch,
+    });
+    const kycDeps: CosignDeps = { kyc: w.kyc, provider: didit, nullifierSecret: new Uint8Array(32).fill(3), store, kycBalance: async () => 0, now: () => w.now };
+    const start = async (p: Player) => {
+      const { session } = await didit.start({ wallet: p.wallet.publicKey.toBase58(), returnUrl: "https://app.test/tournament/claim" });
+      await store.putSession(session, p.wallet.publicKey.toBase58(), didit.name);
+      return session;
+    };
+    let at = w.now;
+    const notify = (session: string, status: string, document?: string, secret = SECRET) => {
+      const decision = document ? { id_verifications: [{ document_type: "Passport", issuing_state: "ARG", document_number: document, first_name: "Sandbox", last_name: "Person" }] } : undefined;
+      const body = JSON.stringify({ webhook_type: "status.updated", timestamp: w.now, created_at: ++at, environment: "sandbox", session_id: session, status, decision });
+      return receiveKycWebhook({ provider: didit, store }, new Headers({ "x-signature": createHmac("sha256", secret).update(body).digest("hex") }), body);
+    };
+    const claim = async (p: Player) => {
+      const prep = await prepareClaim(kycDeps, p.wallet.publicKey.toBase58(), 1n);
+      const ixs = claimBigIxs({ n: 1n, prize: prizeOf.get(p.account.toBase58())!, wallet: p.wallet.publicKey, kyc: w.kyc.publicKey, payer: p.wallet.publicKey, nullifier: Buffer.from(prep.nullifier, "hex"), expiry: prep.expiry, usdoMint: usdoMintPda() });
+      const { tx } = await cosignClaim(kycDeps, Buffer.from(compileTx(p.wallet.publicKey, w.blockhash(), ixs, { units: 200_000 }).serialize()).toString("base64"));
+      const signed = VersionedTransaction.deserialize(Buffer.from(tx, "base64"));
+      signed.sign([p.wallet]);
+      sent.push(signed.serialize());
+      w.sendSigned(signed);
+    };
+    const sent: Uint8Array[] = [];
+    const logged: string[] = [];
+    const log = { log: console.log, warn: console.warn, error: console.error };
+    for (const m of ["log", "warn", "error"] as const) console[m] = (...a: unknown[]) => void logged.push(a.map(String).join(" "));
+    try {
+      // A callback forged without the secret verifies nobody; Ben cannot claim.
+      const benFirst = await start(ben);
+      await assert.rejects(notify(benFirst, "Approved", "BEN000001", "guessed-secret"), { code: "unauthorized" });
+      await assert.rejects(claim(ben), { code: "not-verified" });
+
+      // Ben passes; Didit then revokes the check before he claims (twice: Didit repeats callbacks), so the server signs
+      // nothing; a late repeat of the old approval changes nothing. A fresh check passes and he is paid once.
+      await notify(benFirst, "Approved", "BEN000001");
+      const approvedAt = at;
+      await notify(benFirst, "Declined");
+      await notify(benFirst, "Declined");
+      const body = JSON.stringify({ webhook_type: "status.updated", timestamp: w.now, created_at: approvedAt, environment: "sandbox", session_id: benFirst, status: "Approved", decision: { id_verifications: [{ issuing_state: "ARG", document_number: "BEN000001" }] } });
+      await receiveKycWebhook({ provider: didit, store }, new Headers({ "x-signature": createHmac("sha256", SECRET).update(body).digest("hex") }), body);
+      await assert.rejects(claim(ben), { code: "not-verified" });
+      await notify(await start(ben), "Approved", "BEN000001");
+      const benBefore = w.usdo(ben.wallet.publicKey);
+      await claim(ben);
+      assert.equal(w.usdo(ben.wallet.publicKey) - benBefore, amount(ben), "one USDO credit of Ben's prize");
+
+      // Ana verifies both wallets with the same passport: the first claim is paid, the second refused on chain.
+      await notify(await start(ana1), "Approved", "ANA000001");
+      await notify(await start(ana2), "Approved", "ana-000 001");
+      const [ana1Before, ana2Before] = [w.usdo(ana1.wallet.publicKey), w.usdo(ana2.wallet.publicKey)];
+      await claim(ana1);
+      assert.equal(w.usdo(ana1.wallet.publicKey) - ana1Before, amount(ana1));
+      await assert.rejects(claim(ana2), /already in use/);
+      assert.equal(w.usdo(ana2.wallet.publicKey), ana2Before);
+
+      // Cy passes but comes back after the claim window: the claim is refused on chain.
+      await notify(await start(cy), "Approved", "CY0000001");
+      w.setTime(drawn.drawnAt + SHORT.claimSecs);
+      await assert.rejects(claim(cy), /ClaimWindowClosed/);
+    } finally {
+      Object.assign(console, log);
+    }
+
+    // At the deadline the keeper rolls over every unclaimed prize, Ana's second and Cy's included.
+    await k.run();
+    assert.equal((await tournament(w, 1n)).stage, "closed");
+    const bigPaid = amount(ben) + amount(ana1);
+    assert.equal(w.rollover() - rolloverBefore + smallPaid + bigPaid, POOL - drawn.plan.remainder, "every promised USDO was paid to a winner or rolled over");
+
+    // No document detail reached the chain or the logs.
+    const leaks = ["BEN000001", "ANA000001", "CY0000001", "Sandbox", "Person"];
+    for (const tx of sent) for (const l of leaks) assert.ok(!Buffer.from(tx).includes(l), `a claim transaction holds ${l}`);
+    for (const line of logged) for (const l of leaks) assert.ok(!line.includes(l), `a log line holds ${l}`);
   });
 
   it("closes no TXP record without a history to keep them", async () => {

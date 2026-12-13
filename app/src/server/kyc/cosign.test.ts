@@ -17,7 +17,7 @@ async function setUp() {
   const ana = Keypair.generate();
   const sponsor = Keypair.generate();
   await store.putSession("s-ana", ana.publicKey.toBase58(), "test");
-  await store.result("s-ana", "verified", "person-ana");
+  await store.result("s-ana", "verified", "person-ana", null);
   const deps: CosignDeps = { kyc: Keypair.generate(), provider: { name: "test" }, nullifierSecret: SECRET, store, kycBalance: async () => 0, now: () => NOW };
   return { deps, store, ana, sponsor };
 }
@@ -128,7 +128,7 @@ describe("the identity nullifier", () => {
     const c = await setUp();
     const ben = Keypair.generate().publicKey.toBase58();
     await c.store.putSession("s-ben", ben, "test");
-    await c.store.result("s-ben", "verified", "person-ana");
+    await c.store.result("s-ben", "verified", "person-ana", null);
     const [a, b] = await Promise.all([prepareClaim(c.deps, c.ana.publicKey.toBase58(), 4n), prepareClaim(c.deps, ben, 4n)]);
     expect(a.nullifier).toBe(b.nullifier);
     expect((await prepareClaim(c.deps, ben, 5n)).nullifier).not.toBe(a.nullifier);
@@ -148,7 +148,7 @@ describe("the identity nullifier", () => {
   it("keeps the first person verified for a wallet", async () => {
     const c = await setUp();
     await c.store.putSession("s-again", c.ana.publicKey.toBase58(), "test");
-    await c.store.result("s-again", "verified", "person-mallory");
+    await c.store.result("s-again", "verified", "person-mallory", null);
     expect(await c.store.identity(c.ana.publicKey.toBase58())).toEqual({ person: "person-ana", provider: "test" });
   });
 });

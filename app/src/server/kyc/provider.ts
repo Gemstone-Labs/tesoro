@@ -1,4 +1,5 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import type { KycStatus } from "./store";
 
 /**
  * The ID-check provider, behind one interface: the founders choose the provider; until then `testKycProvider` stands in
@@ -15,9 +16,11 @@ export interface KycProvider {
 
 export interface KycResult {
   session: string;
-  status: "pending" | "verified" | "rejected";
+  status: KycStatus;
   /** The provider's stable reference to the person; required when verified. */
   person: string | null;
+  /** When the provider made this change (ms), to order its events; null when it gives no time. */
+  at: number | null;
 }
 
 export class KycWebhookRefused extends Error {}
@@ -55,7 +58,7 @@ export function testKycProvider(webhookSecret: string, testPage: string): KycPro
       if (typeof p.session !== "string" || !["pending", "verified", "rejected"].includes(p.status as string)) throw new KycWebhookRefused("malformed");
       const person = typeof p.person === "string" && p.person ? p.person : null;
       if (p.status === "verified" && !person) throw new KycWebhookRefused("verified without a person");
-      return { session: p.session, status: p.status as KycResult["status"], person };
+      return { session: p.session, status: p.status as KycStatus, person, at: null };
     },
   };
 }
