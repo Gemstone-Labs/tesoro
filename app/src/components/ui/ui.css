@@ -52,9 +52,10 @@
 .entry input:checked:focus-visible + span::after { --t: 1px; --r: 2px; background: var(--em-ink); }
 .asset input:checked:focus-visible + span::after { --t: 1px; --r: 2px; background: var(--fg); }
 
-/* ——— Tap area: a control drawn smaller than a fingertip still takes taps on at least 44 × 44 px.
-   An invisible ::before centred on it widens the area; nothing drawn changes. Neighbours need 44 px
-   between centres, or the later one takes the other's taps. A .cut control cannot use it (its
+/* ——— Tap area ———
+   A control drawn smaller than a fingertip still takes taps on at least 44 × 44 px.
+   An invisible ::before centred on it widens the area; nothing drawn changes. The area sits over any
+   neighbour that is not positioned, so keep other controls out of it or it takes their taps. A .cut control cannot use it (its
    clip-path clips taps as well), so a cut control is drawn at least 44 px tall instead. */
 :where(.tap-area) { position: relative; }
 .tap-area::before { content: ""; position: absolute; inset: min(0px, calc(50% - 22px)); }

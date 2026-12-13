@@ -1,8 +1,9 @@
 /**
  * Controls drawn smaller than a fingertip take taps on 44 x 44 px, and still work from the keyboard (paid-entry ticket 18).
- * On a 390 x 844 touch phone, each control is tapped at its centre and 20 px out on every side it is drawn under 44 px,
- * and pressed with Enter after focusing it; every point must be the control's and every tap and press must reach it. Block Burst's board must still
- * move focus with the arrow keys now that its cells sit in rows. Needs Storybook.
+ * On a 390 x 844 touch phone, each control is tapped at its centre and 20 px out on every side it is drawn under
+ * 44 px, then focused and pressed with Enter (not a text field). Every point must be the control's, and every tap and
+ * press must reach it.
+ * Block Burst's board must still move focus with the arrow keys now that its cells sit in rows. Needs Storybook.
  *   PW=/path/to/playwright-core CHROMIUM=/usr/bin/chromium BASE=http://127.0.0.1:6006 node --test scripts/tap-area-check.mjs
  */
 import { test } from "node:test";
@@ -14,6 +15,7 @@ const story = (id) => `${BASE}/iframe.html?id=${id}&viewMode=story`;
 
 /** [story id, selector of the control (its first match is tested)] */
 const CONTROLS = [
+  ["games-block-burst--play-with-seed", ".bp-board.live .bp-row:nth-child(4) .bp-cell:nth-child(4)"],
   ["games-railcar--boarding-waiting", ".rc-ibtn"],
   ["games-hold-em--preflop", ".hd-preset:not(:disabled)"],
   ["screens-account--own", ".pa-key"],
@@ -23,6 +25,7 @@ const CONTROLS = [
   ["screens-docs--overview", ".docs-logo"],
   ["screens-docs--overview", ".docs-copy"],
   ["screens-docs--overview", ".dx-start-more"],
+  ["screens-docs--overview", ".docs-search input"],
   ["screens-help--default", ".help-topics .chip"],
   ["screens-help--default", ".help-step-link"],
   ["screens-landing--dark", ".lp-logo"],
@@ -35,6 +38,7 @@ const CONTROLS = [
   ["screens-review--flags", ".rv-who .acc-link"],
   ["screens-tournament--running", ".tn-table .acc-link"],
   ["screens-tournament--running", '.tn-table a[href*="explorer"]'],
+  ["screens-match-flow--block-puzzle-queue-opens", ".sbf-btn:not(:disabled)"],
 ];
 
 async function phone() {
@@ -85,6 +89,8 @@ for (const [id, selector] of CONTROLS) {
         assert.deepEqual(await reached(page), [true], `a tap at ${Math.round(px - x)}, ${Math.round(py - y)} from the centre of ${selector} (drawn ${Math.round(box.width)}x${Math.round(box.height)}) missed it`);
       }
 
+      // A text field takes the keyboard by focus alone: Enter would submit, not press it.
+      if ((await control.evaluate((el) => el.tagName)) === "INPUT") return;
       await control.focus();
       await page.keyboard.press("Enter");
       assert.deepEqual(await reached(page), [true], `Enter on ${selector} did not reach it`);
