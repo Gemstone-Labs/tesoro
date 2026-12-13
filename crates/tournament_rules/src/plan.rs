@@ -42,9 +42,11 @@ impl PrizeRules {
     /// The program's bounds on prize rules: shares add up to exactly 100%, at
     /// most ten big prizes, small prizes of at least 1 USDO, at most 4,096.
     pub fn validate(&self) -> Result<(), PlanError> {
-        let total = u32::from(self.grand_bps)
-            + u32::from(self.big_bps) * u32::from(self.big_count)
-            + u32::from(self.small_bps);
+        let total = u32::from(self.big_bps)
+            .checked_mul(u32::from(self.big_count))
+            .and_then(|bigs| bigs.checked_add(u32::from(self.grand_bps)))
+            .and_then(|sum| sum.checked_add(u32::from(self.small_bps)))
+            .ok_or(PlanError::Overflow)?;
         if total != 10_000 {
             return Err(PlanError::SharesNot100Percent);
         }
@@ -91,7 +93,9 @@ impl PrizePlan {
         let bigs = u32::from(self.big_count);
         match prize {
             Prize::Grand if self.grand > 0 => Some(0),
-            Prize::Big(j) if j < self.big_count && self.big_each > 0 => Some(1 + u32::from(j)),
+            Prize::Big(j) if j < self.big_count && self.big_each > 0 => {
+                1u32.checked_add(u32::from(j))
+            }
             Prize::Small(k) if k < self.small_count => 1u32.checked_add(bigs)?.checked_add(k),
             _ => None,
         }
@@ -106,9 +110,13 @@ pub fn frozen_prize_money(
     total_txp: u64,
     max_payout_per_txp: u64,
 ) -> u64 {
-    let available = u128::from(pool) + u128::from(rollover);
-    let cap = u128::from(total_txp) * u128::from(max_payout_per_txp);
-    u64::try_from(available.min(cap)).unwrap_or(u64::MAX)
+    // `None` stands for an amount above `u64::MAX`.
+    let available = pool.checked_add(rollover);
+    let cap = total_txp.checked_mul(max_payout_per_txp);
+    match (available, cap) {
+        (Some(available), Some(cap)) => available.min(cap),
+        (available, cap) => available.or(cap).unwrap_or(u64::MAX),
+    }
 }
 
 /// Plans the prizes for `frozen` USDO base units over `total_txp`. Each share
@@ -139,10 +147,16 @@ pub fn prize_plan(frozen: u64, total_txp: u64, rules: &PrizeRules) -> Result<Pri
     let big_each = share(rules.big_bps)?;
     let small_share = share(rules.small_bps)?;
     let max_small = u64::from(rules.max_small);
-    let fits = small_share / rules.small_prize;
+    let fits = small_share
+        .checked_div(rules.small_prize)
+        .ok_or(PlanError::Overflow)?;
     // When the count limit binds, the limit's prizes share the small share in whole USDO.
     let (small_prize, small_count) = if max_small > 0 && fits > max_small {
-        let grown = small_share / max_small / USDO * USDO;
+        let grown = small_share
+            .checked_div(max_small)
+            .and_then(|each| each.checked_div(USDO))
+            .and_then(|whole| whole.checked_mul(USDO))
+            .ok_or(PlanError::Overflow)?;
         (grown.max(rules.small_prize), rules.max_small)
     } else {
         (
