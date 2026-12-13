@@ -386,13 +386,10 @@ fn tournament_of(infos: &[AccountInfo], n: u64) -> Result<TournamentHead> {
     let info = find(infos, &tournament_pda(n))?;
     require_keys_eq!(*info.owner, crate::ID, TesoroError::InvalidAccount);
     let data = info.try_borrow_data()?;
-    require!(
-        data.starts_with(Tournament::DISCRIMINATOR),
-        TesoroError::InvalidAccount
-    );
-    Ok(TournamentHead::deserialize(
-        &mut &data[Tournament::DISCRIMINATOR.len()..],
-    )?)
+    let mut body = data
+        .strip_prefix(Tournament::DISCRIMINATOR)
+        .ok_or(TesoroError::InvalidAccount)?;
+    Ok(TournamentHead::deserialize(&mut body)?)
 }
 
 /// Creates a PDA of this program owned by it, `payer` paying the rent (also when someone already
@@ -561,14 +558,14 @@ struct Closing<'a, 'info> {
 fn apply(c: Closing, m: &MatchRecord, payout: Payout) -> Result<(MatchClosed, Option<MatchWon>)> {
     let ts = now()?;
     let sides = [Some(m.a), m.b];
-    for (i, side) in sides.iter().enumerate() {
+    for (side, credit) in sides.iter().zip(payout.credit) {
         let Some(party) = side else { continue };
         let key = Pubkey::new_from_array(party.player);
         let info = find(c.infos, &key)?;
         let mut account = load::<TesoroAccount>(info)?;
         account.gemas = account
             .gemas
-            .checked_add(payout.credit[i])
+            .checked_add(credit)
             .ok_or(ProgramError::ArithmeticOverflow)?;
         account.open_matches = account
             .open_matches
@@ -583,7 +580,11 @@ fn apply(c: Closing, m: &MatchRecord, payout: Payout) -> Result<(MatchClosed, Op
     let mut tournament = 0;
     if let (Some(w), true) = (winner, payout.txp > 0) {
         let config = c.config.ok_or(TesoroError::MissingAccount)?;
-        let party = sides[w as usize].ok_or(TesoroError::InvalidStage)?;
+        let party = sides
+            .get(usize::from(w))
+            .copied()
+            .flatten()
+            .ok_or(TesoroError::InvalidStage)?;
         tournament = credit_txp(
             c.infos,
             c.payer,
@@ -604,6 +605,9 @@ fn apply(c: Closing, m: &MatchRecord, payout: Payout) -> Result<(MatchClosed, Op
     };
     let player =
         |side: Option<Party>| side.map_or(Pubkey::default(), |p| Pubkey::new_from_array(p.player));
+    let players = sides.map(player);
+    let [a_player, b_player] = players;
+    let of = |i: u8| players.get(usize::from(i)).copied();
     let closed = MatchClosed {
         opener: Pubkey::new_from_array(m.id.opener),
         n: m.id.n,
@@ -613,26 +617,32 @@ fn apply(c: Closing, m: &MatchRecord, payout: Payout) -> Result<(MatchClosed, Op
         entry: m.entry,
         private: m.meta.private,
         asset: m.meta.asset,
-        a_player: player(sides[0]),
-        b_player: player(sides[1]),
+        a_player,
+        b_player,
         opened_at: m.opened_at,
         ts,
     };
-    let won = winner.map(|w| MatchWon {
-        opener: closed.opener,
-        n: closed.n,
-        game: closed.game,
-        entry: m.entry,
-        player: player(sides[w as usize]),
-        loser: player(sides[usize::from(w ^ 1)]),
-        private: m.meta.private,
-        gemas: payout.credit[w as usize],
-        txp: payout.txp,
-        tournament,
-        asset: m.meta.asset,
-        opened_at: m.opened_at,
-        ts,
-    });
+    let won = match winner {
+        None => None,
+        Some(w) => Some(MatchWon {
+            opener: closed.opener,
+            n: closed.n,
+            game: closed.game,
+            entry: m.entry,
+            player: of(w).ok_or(TesoroError::InvalidStage)?,
+            loser: of(w ^ 1).ok_or(TesoroError::InvalidStage)?,
+            private: m.meta.private,
+            gemas: *payout
+                .credit
+                .get(usize::from(w))
+                .ok_or(TesoroError::InvalidStage)?,
+            txp: payout.txp,
+            tournament,
+            asset: m.meta.asset,
+            opened_at: m.opened_at,
+            ts,
+        }),
+    };
     Ok((closed, won))
 }
 

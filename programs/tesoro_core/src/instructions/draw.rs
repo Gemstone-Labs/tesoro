@@ -83,7 +83,7 @@ pub(crate) fn seal<'info>(ctx: Context<'_, '_, 'info, 'info, Seal<'info>>, n: u6
     let infos = ctx.remaining_accounts;
     for (i, info) in infos.iter().enumerate() {
         require!(
-            infos[..i].iter().all(|other| other.key != info.key),
+            infos.iter().take(i).all(|other| other.key != info.key),
             TesoroError::DuplicateAccount
         );
     }
@@ -673,7 +673,7 @@ pub(crate) fn resolve_big(ctx: Context<ResolveBig>, n: u64, prize: u8) -> Result
                 .as_ref()
                 .ok_or_else(|| error!(TesoroError::MissingAccount))?;
             require!(record.covers(point), TesoroError::RecordDoesNotCover);
-            let repeat = t.big_winners[..i].contains(&record.account);
+            let repeat = t.big_winners.iter().take(i).any(|w| *w == record.account);
             (
                 Some(point),
                 Some(record.account),
@@ -682,7 +682,9 @@ pub(crate) fn resolve_big(ctx: Context<ResolveBig>, n: u64, prize: u8) -> Result
         }
     };
     match (won, account) {
-        (true, Some(account)) => t.big_winners[i] = account,
+        (true, Some(account)) => {
+            *t.big_winners.get_mut(i).ok_or(TesoroError::NoSuchPrize)? = account;
+        }
         _ => t.big_to_rollover.set(prize),
     }
     t.big_resolved = prize.checked_add(1).ok_or_else(overflow)?;
@@ -759,11 +761,11 @@ pub(crate) fn claim_big(
     require!(ts <= expiry, TesoroError::KycExpired);
     require!(ts < t.claim_until(), TesoroError::ClaimWindowClosed);
     require!(t.big_claimable(prize), TesoroError::PrizeNotClaimable);
-    require_keys_eq!(
-        t.big_winners[usize::from(prize)],
-        a.account.key(),
-        TesoroError::NotTheWinner
-    );
+    let winner = t
+        .big_winners
+        .get(usize::from(prize))
+        .ok_or(TesoroError::NoSuchPrize)?;
+    require_keys_eq!(*winner, a.account.key(), TesoroError::NotTheWinner);
     let amount = t.plan.big_amount(prize);
     pay_from_authority(
         &a.token_program,

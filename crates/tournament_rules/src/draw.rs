@@ -41,10 +41,8 @@ pub fn drawn_point_preimage(
         &prize.to_le_bytes(),
         &attempt.to_le_bytes(),
     ];
-    let mut at = 0;
-    for part in parts {
-        out[at..at + part.len()].copy_from_slice(part);
-        at += part.len();
+    for (slot, byte) in out.iter_mut().zip(parts.into_iter().flatten()) {
+        *slot = *byte;
     }
     out
 }
@@ -57,7 +55,8 @@ pub fn drawn_point(digest: &[u8; 32], total_txp: u64) -> Option<u64> {
     }
     let mut low = [0u8; 16];
     low.copy_from_slice(&digest[..16]);
-    Some((u128::from_le_bytes(low) % u128::from(total_txp)) as u64)
+    let point = u128::from_le_bytes(low).checked_rem(u128::from(total_txp))?;
+    u64::try_from(point).ok()
 }
 
 /// Who answers the draw's randomness request in a window.

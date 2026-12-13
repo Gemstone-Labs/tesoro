@@ -36,15 +36,14 @@ pub fn install(svm: &mut LiteSVM) {
 pub fn install_at(svm: &mut LiteSVM, id: Pubkey) {
     svm.add_builtin(id, AcceptAnything::vm);
     // `add_builtin` leaves the account owned by the BPF loader, but a builtin is owned by the native loader.
-    svm.set_account(
-        id,
-        solana_sdk::account::Account {
-            lamports: 1,
-            data: b"accept_anything".to_vec(),
-            owner: solana_sdk::native_loader::id(),
-            executable: true,
-            rent_epoch: 0,
-        },
-    )
-    .expect("builtin account");
+    let builtin = solana_sdk::account::Account {
+        lamports: 1,
+        data: b"accept_anything".to_vec(),
+        owner: solana_sdk::native_loader::id(),
+        executable: true,
+        rent_epoch: 0,
+    };
+    if let Err(e) = svm.set_account(id, builtin) {
+        panic!("builtin account: {e:?}");
+    }
 }
