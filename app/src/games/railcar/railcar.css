@@ -205,10 +205,8 @@ html.game-full .rc:is(.boarding, .riding) {
   .rc:is(.boarding, .riding), .rc-top, .rc-acts { gap: 6px; }
   .rc-riders .rc-av { width: 36px; height: 36px; }
   .rc-count-big { font-size: 36px; }
-  .rc-count { padding-block: 2px; }
-  .rc-act-main, .rc-act-side { flex: 1 1 0; }
-  .boarding .rc-caption { order: 1; }
-  .rc-act-side .btn { padding-inline: 8px; }
+  .boarding .rc-count { flex-direction: row; justify-content: center; gap: 10px; padding: 2px 12px; }
+  .rc-act-main .btn, .rc-act-side .btn { min-height: 48px; }
 }
 
 /* ——— The bomb's warnings on the train: light on the real car, from the moment each Tell fires. The latest stage shows (DAMAGE_ART). ——— */

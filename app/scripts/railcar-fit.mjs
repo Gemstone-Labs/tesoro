@@ -25,11 +25,12 @@ const STORIES = {
   "games-railcar--boarding-waiting": ["Step off"],
   "games-railcar--boarding-countdown": ["Step off"],
   "games-railcar--riding-brake-ready": ["Jump", "Brake"],
+  "games-railcar--riding-brake-sign-first": ["Jump", "Brake"],
   "games-railcar--practice-riding": ["Jump", "Brake"],
 };
 
 // Use raw coordinates. Locator clicks would scroll a clipped control into view.
-async function check(page, vp, id, buttons, cover) {
+async function check(page, vp, id, buttons, cover, riding) {
   const label = `${vp.name} ${id} ${cover ? "cover" : "shell"}`;
   const problems = [];
   const { top, bottom, scroll, client } = await page.evaluate(() => {
@@ -47,7 +48,7 @@ async function check(page, vp, id, buttons, cover) {
   if (!cover && vp.width < 1024 && bottom === vp.height) problems.push("missing navigation");
   const row = await page.locator(".rc-acts").boundingBox();
   if (!row || row.y < top || row.y + row.height > bottom) problems.push(`actions outside ${top}–${bottom}`);
-  if (buttons.includes("Jump")) {
+  if (riding) {
     const tells = await page.locator(".rc-tell").evaluateAll((chips, bounds) => chips.map((chip) => {
       const r = chip.getBoundingClientRect();
       return r.top >= bounds.top && r.bottom <= bounds.bottom && r.left >= 0 && r.right <= innerWidth &&
@@ -86,12 +87,13 @@ for (const [id, buttons] of Object.entries(STORIES)) {
   await page.waitForSelector(".rc", { timeout: 120_000 });
   await page.evaluate(() => document.fonts.ready);
   await page.waitForTimeout(500);
-  for (const cover of buttons.includes("Jump") ? [true, false] : [false]) {
-    if (!cover && buttons.includes("Jump")) await page.keyboard.press("Escape");
+  const riding = id.includes("riding");
+  for (const cover of riding ? [true, false] : [false]) {
+    if (!cover && riding) await page.keyboard.press("Escape");
     await page.waitForSelector(cover ? "html.game-full" : "html:not(.game-full)");
     for (const vp of VIEWPORTS) {
       await page.setViewportSize({ width: vp.width, height: vp.height });
-      await check(page, vp, id, buttons, cover);
+      await check(page, vp, id, buttons, cover, riding);
     }
   }
   await page.close();
