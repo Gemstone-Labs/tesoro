@@ -100,18 +100,35 @@
 
 /* phones and tablets: the art keeps its full square; the name and the panel ride up over its lower part instead */
 @media (max-width: 1023px) {
-  .gp-hero { --gp-lift-base: min(38vw, 180px); --gp-lift: var(--gp-lift-base); }
+  .gp-hero { --gp-lift: min(38vw, 180px); }
   .gp-hero-body { margin-top: calc(-1 * var(--gp-lift)); }
   .gp-art-title { bottom: calc(var(--gp-lift) + 10px); }
   .gp-art::after { background: linear-gradient(180deg, transparent 22%, rgba(6, 10, 16, 0.7) 50%, rgba(6, 10, 16, 0.95) 68%); }
 }
 
-/* Trading Duel's panel also holds the asset picker. On a short portrait phone it rides further up the art, so Practice free
-   clears the bottom navigation on first open (the Seeker's Brave is 400 × 701). 480px is the top bar, this panel and the
-   navigation less the art's side margins; the cap keeps the name and How to play on the art. Below about 630px of height the
-   panel cannot fit under the name at all. scripts/practice-links-check.mjs holds it. */
+/* A portrait phone shows the whole panel above the bottom navigation on first open, so Practice free is never under it (the
+   Seeker's Brave is 400 × 701). The hero is capped to the space between the top bar and the navigation; when it does not fit,
+   the art gives up height first (cropped around its centre), down to the room the name and How to play need.
+   scripts/practice-links-check.mjs holds it. */
 @media (max-width: 1023px) and (orientation: portrait) {
-  .gp-hero[data-game="trading-duel"] { --gp-lift: clamp(var(--gp-lift-base), 100vw - 100svh + 480px, 100vw - 150px); }
+  .gp-hero {
+    display: flex; flex-direction: column;
+    max-height: calc(100svh - 64px - env(safe-area-inset-top) - 12px - var(--nav-h) - env(safe-area-inset-bottom) - 8px);
+  }
+  .gp-art { flex: 0 1 auto; min-height: calc(var(--gp-lift) + 96px); }
+  .gp-hero-body { flex: none; }
+}
+/* the shortest phones (an iPhone SE in Safari is 375 × 548): a smaller name and tighter controls, still 44px to tap */
+@media (max-width: 1023px) and (orientation: portrait) and (max-height: 640px) {
+  .gp-art { min-height: calc(var(--gp-lift) + 84px); }
+  .gp-art-title .gp-title { font-size: 34px; }
+  .gp-hero-body { gap: 8px; padding: 12px; }
+  .gp-hero .asset span { min-height: 44px; }
+  .gp-hero .asset small { display: none; }
+  .gp-hero .entry span { min-height: 44px; }
+  .gp-cta, .gp-more { gap: 8px; }
+  .gp-cta > .btn.money { min-height: 56px; padding-block: 6px 8px; }
+  .gp-more .btn.neutral { min-height: 44px; }
 }
 
 @media (max-width: 420px) {

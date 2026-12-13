@@ -22,6 +22,7 @@ const VIEWPORTS = [
   { width: 360, height: 640 },
   { width: 375, height: 667 },
   { width: 412, height: 732 },
+  { width: 375, height: 548 },
 ];
 /** Game page slug -> the name its first Practice guide carries. */
 const GAMES = {
