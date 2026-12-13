@@ -47,7 +47,8 @@
 }
 
 .sbf-btn {
-  min-width: 30px;
+  min-width: 44px;
+  min-height: 44px;
   padding: 4px 8px;
   color: inherit;
   background: rgb(255 255 255 / 0.08);

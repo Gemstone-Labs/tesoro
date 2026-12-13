@@ -141,7 +141,7 @@ export default function Page() {
                   {g.name}
                 </h2>
                 <p>{g.purpose}</p>
-                <Link href={g.start} className="dx-start-more">
+                <Link href={g.start} className="dx-start-more tap-area">
                   Start with <code>{page(g.start).title}</code> <ArrowRight aria-hidden />
                 </Link>
               </div>

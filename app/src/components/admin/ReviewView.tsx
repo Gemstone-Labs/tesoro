@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { Fragment } from "react";
 import { AccountLink } from "@/components/account/AccountLink";
 import type { Flag, FlagKind, ReviewReply } from "@/lib/review/flags";
 import "./review.css";
@@ -27,11 +28,11 @@ function FlagCard({ flag }: { flag: Flag }) {
     <li className="cut cut-card rv-flag">
       <span className="cut cut-chip rv-kind">{KIND[flag.kind]}</span>
       <p className="rv-who">
-        <AccountLink account={flag.account} />
+        <AccountLink account={flag.account} className="tap-area" />
         {flag.other && (
           <>
             {" "}
-            <span className="meta">and</span> <AccountLink account={flag.other} />
+            <span className="meta">and</span> <AccountLink account={flag.other} className="tap-area" />
           </>
         )}
       </p>
@@ -39,10 +40,10 @@ function FlagCard({ flag }: { flag: Flag }) {
       <p className="meta rv-matches">
         Matches:{" "}
         {ids.slice(0, SHOWN).map((id, i) => (
-          <span key={id}>
+          <Fragment key={id}>
             {i > 0 && ", "}
             <Link href={`/play/match/${id}`}>#{id}</Link>
-          </span>
+          </Fragment>
         ))}
         {ids.length > SHOWN && ` and ${ids.length - SHOWN} more`}
       </p>

@@ -31,5 +31,19 @@
       "screens-wallet--under-one-usdo"
     ]
   },
-  "clock": "2026-11-27T12:00:00Z"
+  "clock": "2026-11-27T12:00:00Z",
+  "allow": [
+    {
+      "rule": "tap-target",
+      "screen": "^games-block-burst--",
+      "match": "^button\\.bp-cell ",
+      "why": "Block Burst's 8 x 8 board fills a 390 px phone with 40 px cells (WCAG 2.2 AA asks 24 px). Cells touch, so no cell can take a 44 px tap; pieces are mostly dragged, and a tap or arrow keys place them exactly."
+    },
+    {
+      "rule": "tap-target",
+      "screen": "^screens-(match-vanguard-clock-and-endings|vanguard-resilience)--",
+      "match": "^button\\.vg-piece\\.",
+      "why": "Vanguard's 10 x 10 board fills a 390 px phone with 35 px squares (WCAG 2.2 AA asks 24 px). Pieces sit on touching squares, so none can take a 44 px tap without shrinking the board's neighbours'."
+    }
+  ]
 }

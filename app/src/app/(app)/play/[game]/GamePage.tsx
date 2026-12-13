@@ -127,7 +127,7 @@ export function GamePage({ game }: { game: GameId }) {
           <header className="gp-head">
             <h2 id="gp-recent" className="h-section">Recent Matches</h2>
             {history.length > 0 && (
-              <Link href={`/matches?game=${game}`} className="gp-all">
+              <Link href={`/matches?game=${game}`} className="gp-all tap-area">
                 See all {history.length} <ArrowRight aria-hidden="true" />
               </Link>
             )}
@@ -178,7 +178,7 @@ export function GamePage({ game }: { game: GameId }) {
                 <div key={key} className="cut cut-card gp-top">
                   <b className="gp-rank">{i + 1}</b>
                   <PlayerAvatar className="gp-av" account={key} size={44} />
-                  <AccountLink account={key} className="gp-topname" />
+                  <AccountLink account={key} className="gp-topname tap-area" />
                   <b className="tnum gp-score">{score}</b>
                 </div>
               ))}

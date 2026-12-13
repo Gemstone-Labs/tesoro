@@ -72,6 +72,8 @@
   border: 1px solid rgba(160, 180, 230, 0.16);
   box-shadow: inset 0 1px 0 rgba(200, 215, 255, 0.12), inset 0 0 40px rgba(0, 0, 0, 0.35);
 }
+/* rows exist for assistive tech only: their cells sit straight in the board's grid */
+.bp-row { display: contents; }
 /* empty cells are shallow wells in the tray */
 .bp-cell {
   --bev: max(3px, 1.1cqi);

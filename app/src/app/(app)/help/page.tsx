@@ -28,7 +28,7 @@ export default function HelpPage() {
                 <span className="help-step-n" aria-hidden="true">{i + 1}</span>
                 <b>{s.title}</b>
                 <p>{s.text}</p>
-                <Link href={s.href} className="help-step-link">
+                <Link href={s.href} className="help-step-link tap-area">
                   {s.cta} <span aria-hidden="true">→</span>
                 </Link>
               </li>

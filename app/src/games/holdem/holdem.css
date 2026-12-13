@@ -254,7 +254,7 @@
 .hdx-btn.primary:focus-visible::after { --t: 1px; --r: 2px; background: #0a0d0f; }
 .hdx-raise { display: grid; gap: 8px; align-items: center; }
 .hd-presets { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
-.hd-preset { padding: 12px 4px; font-size: var(--fs-15); font-weight: 700; background: #141a20; border: 1px solid var(--line-2); color: var(--fg); }
+.hd-preset { min-height: 44px; padding: 12px 4px; font-size: var(--fs-15); font-weight: 700; background: #141a20; border: 1px solid var(--line-2); color: var(--fg); }
 .hd-preset:hover:not(:disabled) { background: #1c242c; }
 .hd-preset:disabled { opacity: 0.4; }
 /* the picked size (Chips are not Gemas: neutral, not emerald) */

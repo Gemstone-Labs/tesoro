@@ -258,10 +258,10 @@ function PrizeTable({ prizes, me }: { prizes: PastPrize[]; me: string | null }) 
               <td>{prizeName(p)}</td>
               <td className="num tnum">{usd(p.amount)}</td>
               <td className="num tnum">{p.point ? txp(p.point) : "—"}</td>
-              <td>{p.account ? <AccountLink account={p.account}>{p.account === me ? "You" : short(p.account)}</AccountLink> : "—"}</td>
+              <td>{p.account ? <AccountLink account={p.account} className="tap-area">{p.account === me ? "You" : short(p.account)}</AccountLink> : "—"}</td>
               <td>
                 {p.signature ? (
-                  <a href={txLink(p.signature)} target="_blank" rel="noreferrer">
+                  <a href={txLink(p.signature)} target="_blank" rel="noreferrer" className="tap-area">
                     {STATE_WORDS[p.state]}
                   </a>
                 ) : (

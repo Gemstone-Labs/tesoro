@@ -37,3 +37,13 @@ describe("Block Burst practice", () => {
     expect(html).not.toContain("Pot");
   });
 });
+
+describe("Block Burst board for assistive tech", () => {
+  it("is a grid of 8 rows, each holding 8 cells", () => {
+    const html = renderToStaticMarkup(<BlockPuzzleGame />);
+    const board = html.slice(html.indexOf('role="grid"'));
+    const rows = board.split('role="row"').slice(1);
+    expect(rows).toHaveLength(8);
+    for (const row of rows) expect(row.split('role="row"')[0].match(/role="gridcell"/g)).toHaveLength(8);
+  });
+});
