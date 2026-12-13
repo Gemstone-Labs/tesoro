@@ -47,7 +47,7 @@ async function sendRollup(conn: Connection, ctx: Ctx, ixs: TransactionInstructio
   tx.feePayer = ctx.payer.publicKey;
   tx.recentBlockhash = (await conn.getLatestBlockhash()).blockhash;
   tx.sign(ctx.payer);
-  const sig = await conn.sendRawTransaction(tx.serialize(), { skipPreflight: true });
+  const sig = await conn.sendRawTransaction(tx.serialize(), { skipPreflight: false, preflightCommitment: "confirmed" });
   for (let i = 0; i < 60; i++) {
     const st = (await conn.getSignatureStatuses([sig])).value[0];
     if (st?.err) throw new Error(`failed ${sig}: ${JSON.stringify(st.err)}`);
