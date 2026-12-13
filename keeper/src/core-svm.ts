@@ -99,6 +99,12 @@ export class CoreSvm {
   ) {}
 
   static create(o: { settings?: Settings; backupOrao?: boolean } = {}): CoreSvm {
+    const w = CoreSvm.beforeSetup();
+    w.initialize(o.settings ?? SHORT, !!o.backupOrao);
+    return w;
+  }
+
+  static beforeSetup(mint?: PublicKey): CoreSvm {
     const lib = loadLib();
     const w = new CoreSvm(lib, new lib.LiteSVM().withSigverify(false).inner);
     w.inner.addProgramWithLoader(CORE_ID.toBytes(), readFileSync(CORE_SO), UPGRADEABLE.toBytes());
@@ -115,12 +121,12 @@ export class CoreSvm {
     w.airdrop(oraoTreasury(w.info(ORAO_NETWORK_STATE))!, SOL);
     w.airdrop(w.admin.publicKey, 1_000n * SOL);
     w.setTime(w.now);
-    w.initialize(o.settings ?? SHORT, !!o.backupOrao);
+    if (mint) w.usdcMint = mint;
+    w.set(w.usdcMint, { data: mintData(w.admin.publicKey), owner: TOKEN_PROGRAM_ID });
     return w;
   }
 
   private initialize(s: Settings, backup: boolean) {
-    this.set(this.usdcMint, { data: mintData(this.admin.publicKey), owner: TOKEN_PROGRAM_ID });
     this.set(this.feeAccount, { data: tokenData(this.usdcMint, this.admin.publicKey, 0n), owner: TOKEN_PROGRAM_ID });
     const init = coreIx(
       "initialize_config",
@@ -225,6 +231,10 @@ export class CoreSvm {
   }
 
   // ---- Players and TXP ----
+
+  fundUsdc(wallet: PublicKey, amount: bigint) {
+    this.set(ataOf(wallet, this.usdcMint), { data: tokenData(this.usdcMint, wallet, amount), owner: TOKEN_PROGRAM_ID });
+  }
 
   /** A wallet with SOL and a Tesoro Account. */
   player(): Player {

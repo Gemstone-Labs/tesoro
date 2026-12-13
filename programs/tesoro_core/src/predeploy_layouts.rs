@@ -22,5 +22,9 @@ fn emit_layouts() {
     fixed::<SponsorState>("SponsorState", SponsorState::SPACE);
     fixed::<ProtectionsState>("ProtectionsState", ProtectionsState::SPACE);
     fixed::<Profile>("Profile", Profile::SPACE);
+    fixed::<ManySeatMatch>("ManySeatMatch", ManySeatMatch::SPACE);
+    fixed::<SeatPage>("SeatPage", SeatPage::SPACE);
+    fixed::<SeatMark>("SeatMark", SeatMark::SPACE);
+    fixed::<KycClaim>("KycClaim", KycClaim::SPACE);
     probe::decode_report();
 }

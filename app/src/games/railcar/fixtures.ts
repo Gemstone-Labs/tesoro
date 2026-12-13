@@ -195,3 +195,14 @@ export function rideShow(clockMs: number, tell: number, jumped: readonly number[
   const seatsT = Array.from({ length: n }, (_, i) => (jumped.includes(i) ? rideSeat(i, jumped.indexOf(i) + 1, 20_000 + i * 1_000) : rideSeat(i)));
   return view(me, coreCar({ stage: "departed", seated: n, pages: 4 }), n, table(n, { tells: tellsUpTo(tell), aboard: n - jumped.length, jumps: jumped.length, seats: seatsT, rideTs: T0 + 60, ...(o.crashMs ? { revealed: true, revealDraw: drawWithCrash(o.crashMs), overMs: o.crashMs } : {}) }), T0 + 60 + clockMs / 1000);
 }
+
+/**
+ * A five-seat car for the rehearsal story: `boarded` Players seated in boarding order (seat i is PLAYERS[i]), the car
+ * waits until five, then rides; `jumped` lists seats in Jump order. `me` is this page's seat, null before it boards.
+ */
+export function rehearsalCar(boarded: number, jumped: readonly number[], me: number | null): RailcarView {
+  const who = me === null ? null : PLAYERS[me];
+  if (boarded < 5) return view(who, coreCar({ seated: boarded, pages: 1 }), boarded, null, T0 + 20);
+  const seatsT = Array.from({ length: 5 }, (_, i) => (jumped.includes(i) ? rideSeat(i, jumped.indexOf(i) + 1, 5_000 + jumped.indexOf(i) * 1_000) : rideSeat(i)));
+  return view(who, coreCar({ stage: "departed", seated: 5, pages: 1 }), 5, table(5, { aboard: 5 - jumped.length, jumps: jumped.length, seats: seatsT }), T0 + 60 + 10);
+}

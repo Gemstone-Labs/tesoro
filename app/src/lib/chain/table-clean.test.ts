@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { Keypair, PublicKey } from "@solana/web3.js";
-import { settledPda } from "./basket";
+import { receiptPda as settledPda } from "./core/pdas";
 import { atNextEpoch, beginSettled, startNote } from "./table-clean";
 
 const key = () => Keypair.generate().publicKey;

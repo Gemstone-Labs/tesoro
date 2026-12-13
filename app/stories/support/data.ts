@@ -1,5 +1,4 @@
 import { PublicKey } from "@solana/web3.js";
-import type { BackingBoard } from "@/lib/chain/backing";
 import type { PlayerAccount } from "@/lib/chain/player-account";
 import type { AccountSnapshot } from "@/lib/chain/read";
 import type { SettledMatch } from "@/lib/chain/recent";
@@ -17,14 +16,12 @@ export interface StoryData {
   /** Error shown instead of a snapshot (the "Couldn't load your Account" state). */
   snapshotError?: string;
   /** The Backing board, or a function of the demo board (read when the story renders, so another story's board never leaks in). */
-  board?: BackingBoard | ((demo: BackingBoard) => BackingBoard);
   settled?: SettledMatch[];
   playerAccount?: (address: string) => PlayerAccount;
 }
 
 /** The demo Account's key: Matches in the fixtures are played from it, so its Account page is "your own". */
 export const DEMO_ME = PublicKey.findProgramAddressSync([Buffer.from("demo-1")], PublicKey.default)[0].toBase58();
-export const DEMO_EVM = "0x4Ce2a8b91F0d3E57c1A6d9f2B08E7a3d51c6F9a2";
 
 interface Current {
   data: StoryData;

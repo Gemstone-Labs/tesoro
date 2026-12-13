@@ -19,7 +19,7 @@
 import { BorshInstructionCoder, type Idl } from "@coral-xyz/anchor";
 import { PublicKey, SystemProgram } from "@solana/web3.js";
 import railcarIdl from "@/lib/chain/idl/railcar.json";
-import { settledPda } from "@/lib/chain/basket";
+import { receiptPda as settledPda } from "@/lib/chain/core/pdas";
 import { CREDITED_TOURNAMENTS, MAX_SEAT_PAGES, PLACES } from "@/lib/chain/many-seat";
 import { CAR_MATCH_RENT, CORE_ID, MAX_OPENS, RECEIPT_RENT, TXP_RECORD_RENT, TXP_SHARD_RENT, RuleError, coreName, planCore, type Ix, type Plan } from "./rules";
 

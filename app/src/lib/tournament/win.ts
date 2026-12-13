@@ -1,3 +1,4 @@
+import { fmtGemas } from "../format";
 import { TXP_PER_GEMA_ENTERED } from "./rules";
 
 /** What winning a Match gives: TXP for a public Match, both entries (in Gemas) for a private one. `entry` in whole Gemas. */
@@ -18,3 +19,5 @@ export function winLine(entry: number, isPrivate: boolean): string {
   const w = winOf(entry, isPrivate);
   return w.kind === "gemas" ? PRIVATE_WIN_LINE : `Win ${w.txp.toLocaleString("en-US")} TXP for this Tournament's prize draw`;
 }
+
+export const winText = (w: WinOf) => (w.kind === "txp" ? `${w.txp.toLocaleString("en-US")} TXP` : `${fmtGemas(w.gemas)} Gemas`);

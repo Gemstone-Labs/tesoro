@@ -82,8 +82,8 @@ function Screen({ t, plan, playable, staked, trend }: Args) {
       opponent={{ name: "Bot", avatar: art.avatars[4] }}
       final={done ? { you: score(taps), them: score(foePicks) } : null}
       practice={!staked}
-      entry={staked ? 1000 : undefined}
-      pot={staked ? 1900 : undefined}
+      entry={staked ? 10 : undefined}
+      win={staked ? { kind: "txp", txp: 1000 } : undefined}
       onPick={(c, r) => (playable || !done) && setTaps((p) => p.map((x, i) => (i === c ? r : x)))}
       onPlayAgain={() => undefined}
       exitHref="/lobby"

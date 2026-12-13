@@ -170,7 +170,7 @@ export function columnState(c: number, t: number): ColumnState {
   return t >= lockAt(c) ? "locked" : "open";
 }
 
-/** Seconds until the next column locks, and which one; null once every column is locked. */
+/** Seconds until the next column closes, and which one; null once every column is locked. */
 export function nextLock(t: number): { column: number; inSecs: number } | null {
   for (let c = 0; c < COLUMNS; c++) if (t < lockAt(c)) return { column: c, inSecs: lockAt(c) - t };
   return null;

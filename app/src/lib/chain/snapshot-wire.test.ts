@@ -4,17 +4,17 @@ import { decodeState, encodeState, fetchRoutedState } from "./snapshot-wire";
 import type { AccountSnapshot } from "./read";
 
 const key = new PublicKey("AR9c426k5531GhYNSvQAz3YhpBvCc5x22YaKCesTAckh");
-const snapshot = { exists: true, accountKey: key, lamports: 5, ownTotal: 2n ** 63n, holdings: [{ free: 7n, source: key }], market: null } as unknown as AccountSnapshot;
+const snapshot = { exists: true, accountKey: key, lamports: 5, wallet: { usdc: 2n ** 63n, txp: 7n, account: null } } as unknown as AccountSnapshot;
 
 describe("Account state on the wire", () => {
   it("round-trips bigints and keys through JSON", () => {
     const text = JSON.stringify(encodeState(snapshot));
     expect(text).toContain('"9223372036854775808"');
     const back = decodeState<AccountSnapshot>(JSON.parse(text));
-    expect(back.ownTotal).toBe(2n ** 63n);
+    expect(back.wallet?.usdc).toBe(2n ** 63n);
     expect(back.accountKey.equals(key)).toBe(true);
-    expect(back.holdings[0].free).toBe(7n);
-    expect(back.market).toBeNull();
+    expect(back.wallet?.txp).toBe(7n);
+    expect(back.wallet?.account).toBeNull();
   });
 });
 
@@ -23,7 +23,7 @@ describe("the browser's read of the route", () => {
 
   it("returns the route's state, stamped when the browser got it", async () => {
     const snap = await fetchRoutedState(key, { fetch: answer(200) });
-    expect(snap?.ownTotal).toBe(2n ** 63n);
+    expect(snap?.wallet?.usdc).toBe(2n ** 63n);
     expect(snap?.fetchedAt).toBeGreaterThan(0);
   });
 

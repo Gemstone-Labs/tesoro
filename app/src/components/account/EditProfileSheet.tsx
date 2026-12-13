@@ -49,36 +49,28 @@ function EditProfileForm({ onDone }: { onDone: () => void }) {
   const me = useMyAccountKey();
   const id = useIdentity(me);
   const extSol = auth.externalSolana;
-  const extEvm = auth.externalEvm;
   const solAddr = extSol?.publicKey.toBase58() ?? null;
-  const evmAddr = extEvm?.address.toLowerCase() ?? null;
   const attachedSol = id.attached?.wallet != null && id.attached.wallet === solAddr;
-  const attachedEvm = id.attached?.evm != null && id.attached.evm === evmAddr;
-  const [walletNames, setWalletNames] = useState<{ sol: NameRecord | null; eth: NameRecord | null; hl: NameRecord | null } | null>(null);
+  const [walletNames, setWalletNames] = useState<{ sol: NameRecord | null } | null>(null);
   const [useSol, setUseSol] = useState<boolean | null>(null);
-  const [useEvm, setUseEvm] = useState<boolean | null>(null);
   const showSol = useSol ?? attachedSol;
-  const showEvm = useEvm ?? attachedEvm;
 
   // The connected wallets' own names, so the choice shows what it would put on the profile.
   useEffect(() => {
-    if (!solAddr && !evmAddr) return;
+    if (!solAddr) return;
     let live = true;
-    fetchNames(solAddr ? [solAddr] : [], extEvm ? [extEvm.address] : [])
-      .then((n) => live && setWalletNames({ sol: solAddr ? (n.solana[solAddr] ?? null) : null, eth: Object.values(n.evm)[0] ?? null, hl: Object.values(n.hl ?? {})[0] ?? null }))
-      .catch(() => live && setWalletNames({ sol: null, eth: null, hl: null }));
+    fetchNames([solAddr])
+      .then((n) => live && setWalletNames({ sol: solAddr ? (n.solana[solAddr] ?? null) : null }))
+      .catch(() => live && setWalletNames({ sol: null }));
     return () => {
       live = false;
     };
-  }, [solAddr, evmAddr, extEvm]);
+  }, [solAddr]);
 
   const pendingId = {
     ...id,
     sol: extSol ? (showSol ? (walletNames?.sol ?? null) : attachedSol ? null : id.sol) : id.sol,
-    eth: extEvm ? (showEvm ? (walletNames?.eth ?? null) : attachedEvm ? null : id.eth) : id.eth,
-    hl: extEvm ? (showEvm ? (walletNames?.hl ?? null) : attachedEvm ? null : id.hl) : id.hl,
   };
-  const evmNames = walletNames ? ([[".eth", walletNames.eth], [".hl", walletNames.hl]] as const).flatMap(([suffix, n]) => (n ? [{ suffix, name: n.name }] : [])) : [];
   const external = nameServiceAvatar(pendingId);
   const derived = useMemo(() => Math.max(0, art.avatars.indexOf(avatarFor(me ?? ""))), [me]);
 
@@ -103,7 +95,7 @@ function EditProfileForm({ onDone }: { onDone: () => void }) {
   const trimmed = name.trim();
   const nameError = trimmed === "" ? null : profileNameError(trimmed);
   const valid = trimmed !== "" && nameError === null;
-  const walletsChanged = (useSol !== null && useSol !== attachedSol) || (useEvm !== null && useEvm !== attachedEvm);
+  const walletsChanged = (useSol !== null && useSol !== attachedSol);
   const unchanged = id.profile !== null && id.profile.name === trimmed && pickEquals(id.profile.avatar, pick) && !walletsChanged;
   const preview = shownIdentity(me ?? "", { ...pendingId, profile: valid ? { name: trimmed, avatar: pick } : null });
   // The picture follows the pick right away, even before the name is valid.
@@ -117,7 +109,6 @@ function EditProfileForm({ onDone }: { onDone: () => void }) {
       const { saveProfile } = await import("@/lib/identity/chain");
       const wallets: WalletNames = {};
       if (extSol && useSol !== null && useSol !== attachedSol) wallets.solana = useSol ? extSol : null;
-      if (extEvm && useEvm !== null && useEvm !== attachedEvm) wallets.evm = useEvm ? extEvm : null;
       await saveProfile(auth.signer, auth.getAccessToken, trimmed, pick, wallets, (s) => setBusy(s));
       setProfileLocal(me, { name: trimmed, avatar: pick });
       refreshIdentity(me);
@@ -204,7 +195,7 @@ function EditProfileForm({ onDone }: { onDone: () => void }) {
               <span className="cut cut-btn avatar">
                 <PlayerPreview src={external} />
               </span>
-              <small>{id.sol?.avatar ? id.sol.name : id.eth?.avatar ? id.eth.name : (id.hl?.name ?? "")}</small>
+              <small>{id.sol?.avatar ? id.sol.name : ""}</small>
             </label>
           )}
         </div>
@@ -224,24 +215,11 @@ function EditProfileForm({ onDone }: { onDone: () => void }) {
             onChange={setUseSol}
           />
         )}
-        {extEvm && (
-          <WalletNameRow
-            label="Ethereum wallet"
-            address={extEvm.address}
-            names={evmNames}
-            none="No .eth or .hl name"
-            loading={walletNames === null}
-            checked={showEvm}
-            disabled={available === false || (evmNames.length === 0 && !attachedEvm)}
-            onChange={setUseEvm}
-          />
-        )}
-        {!extSol && !extEvm && (
+        {!extSol && (
           <div className="stack">
-            <p className="meta">We support .sol, .eth and .hl names!</p>
+            <p className="meta">Link a Solana wallet to show your .sol name.</p>
             <div className="hstack wrap">
               <Button size="sm" type="button" onClick={() => auth.linkWallet("solana")}>Link Solana wallet</Button>
-              <Button size="sm" type="button" onClick={() => auth.linkWallet("evm")}>Link ETH wallet</Button>
             </div>
           </div>
         )}

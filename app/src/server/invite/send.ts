@@ -39,7 +39,7 @@ export function inviteEmail(site: string, code: string): Omit<Email, "to"> {
   return {
     subject: `Your ${BRAND.name} Invite`,
     text: [
-      `${BRAND.name} is where you play skill games now and pay later, with the yield on your staked crypto.`,
+      `${BRAND.name} is where you buy Gemas and play skill games for TXP in the Tournament draw.`,
       "",
       "You are on the waitlist and your Invite is ready.",
       "",

@@ -10,7 +10,7 @@ import { ensureSol as ensureDevnetSol, type GetToken } from "./demo-client";
 import { CLUSTER } from "../cluster-settings";
 
 /** On mainnet the Player pays their own fees: there is no faucet to top the wallet up. */
-const ensureSol: typeof ensureDevnetSol = (...args) => (CLUSTER.yieldModel === "real" ? Promise.resolve() : ensureDevnetSol(...args));
+const ensureSol: typeof ensureDevnetSol = (...args) => (CLUSTER.id === "mainnet" ? Promise.resolve() : ensureDevnetSol(...args));
 
 type Setter = "set_entry_limit" | "set_break" | "set_self_exclusion";
 

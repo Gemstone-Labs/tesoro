@@ -208,7 +208,7 @@ function RailcarBody({
               <>
                 <div className="rc-jump">
                   <Button variant="money" size="lg" block onClick={actions.onJump} disabled={!!busy || crash}>
-                    {busy === "jump" ? "Jumping…" : "Jump"}
+                    {busy === "jump" ? "Jumping…" : "Jump"}{" "}
                     <small>last three off paid</small>
                   </Button>
                 </div>
@@ -231,7 +231,7 @@ function RailcarBody({
             <>
               <div className="rc-act-stepoff">
                 <Button size="lg" block onClick={actions.onStepOff} disabled={!!busy}>
-                  {busy === "step-off" ? "Stepping off…" : "Step off"}
+                  {busy === "step-off" ? "Stepping off…" : "Step off"}{" "}
                   <small>
                     Your <GemaMark size={11} /> {fmtGemas(g(view.entry))} back
                   </small>

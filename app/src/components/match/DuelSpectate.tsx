@@ -14,7 +14,7 @@ import { useEndState, type EndStateRead } from "@/lib/end-state";
 /**
  * What anyone may see of a Trading Duel: while it runs, the clock, the points of the finished
  * columns and how many picks each side has locked, from the public Duel (a pick stays private
- * to its Player until its column locks); once it is committed, the final points and every pick.
+ * to its Player until its column closes); once it is committed, the final points and every pick.
  */
 export function DuelSpectate({ m }: { m: ChainMatch }) {
   const asset = assetOfIndex(m.asset);
@@ -82,13 +82,13 @@ export function DuelSpectate({ m }: { m: ChainMatch }) {
     return <FinishedDuel symbol={symbol} sides={[side(0), side(1)]} duel={duel} chainDone={chainDone} end={end} />;
   }
   if (m.status !== "active") return null;
-  if (!duel || hidden) return <p className="mr-copy">In progress on {symbol}. Picks stay hidden until their column locks.</p>;
-  if (duel.status !== STATUS.live || duel.endsAt === 0) return <p className="mr-copy">Starting on {symbol}. Picks stay hidden until their column locks.</p>;
+  if (!duel || hidden) return <p className="mr-copy">In progress on {symbol}. Picks stay hidden until their column closes.</p>;
+  if (duel.status !== STATUS.live || duel.endsAt === 0) return <p className="mr-copy">Starting on {symbol}. Picks stay hidden until their column closes.</p>;
   const left = Math.max(0, Math.ceil(duel.endsAt - now));
   const locked = Array.from({ length: COLUMNS }, (_, c) => now - duel.startsAt >= lockAt(c)).filter(Boolean).length;
   return (
     <p className="mr-copy" role="status">
-      Live on {symbol} · {left > 0 ? `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")} left` : "closing"} · {side(0)} {duel.scores[0]} to {side(1)} {duel.scores[1]} points · {locked} of {COLUMNS} columns locked, {picks(duel, 0)} and {picks(duel, 1)} picks shown. Picks stay hidden until their column locks.
+      Live on {symbol} · {left > 0 ? `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")} left` : "closing"} · {side(0)} {duel.scores[0]} to {side(1)} {duel.scores[1]} points · {locked} of {COLUMNS} columns locked, {picks(duel, 0)} and {picks(duel, 1)} picks shown. Picks stay hidden until their column closes.
     </p>
   );
 }

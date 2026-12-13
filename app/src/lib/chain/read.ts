@@ -11,10 +11,8 @@ import { burstSession, type BurstSession } from "./burst-read";
 import { canJoinSeat as seatsCanPair } from "./queue";
 import { readAccountState } from "./account-state";
 import { fetchRoutedState } from "./snapshot-wire";
-import type { NativeInfo, NativeMarket } from "./native";
-import type { WaitingRecord } from "./overflow";
 import type { WalletState } from "./core/state";
-import { matchPda, settledPda, type LineRef } from "./basket";
+import { matchPda, receiptPda as settledPda } from "./core/pdas";
 import { GEMA } from "./core/money";
 import { matchResult } from "./core/result";
 
@@ -85,108 +83,6 @@ export interface MatchSide {
   shareBps: number;
 }
 
-/**
- * One line of the Account's basket or spill (tesoro_core economy upgrade): Gemas of one Source,
- * own or won, in one class and tranche, with the planned repayment date that orders the draw.
- * Named `holding` in the Wallet code for historical reasons; there is no Holding account any more.
- * Offer reservations are account-wide (`AccountSnapshot.reservedTotal`), so `reserved` is 0 here.
- */
-export interface ChainHolding {
-  /** Stable id of the line (`side:dueAt:source:class:tranche`). */
-  key: string;
-  /** The `LineRef` argument of Redeem, Return and Instant Redeem. */
-  line: LineRef;
-  /** Where the line lives: the basket or the spill. */
-  store: "basket" | "spill";
-  source: PublicKey;
-  position: PublicKey;
-  isOwn: boolean;
-  /** Class (0 Platform, 1 Studio, 2 Leaderboard, 3 General, 3+n Extension n); fee classes are never played. */
-  classId: number;
-  tranche: number;
-  /** Planned repayment, unix seconds: "ready by". Also the draw order (earliest first). */
-  dueAt: number;
-  amount: bigint;
-  /** Always 0: Offers reserve per Account, not per line. */
-  reserved: bigint;
-  /** Gemas of the line (the line itself is never partly reserved). */
-  free: bigint;
-  /** Gemas Redeem would pay now, with the Source's earned yield landed first. */
-  redeemable: bigint;
-  /** Gemas Instant Redeem can sell, won or own (founder, 2026-10-22): what is still waiting on yield once `redeemable` is redeemed in full. */
-  pending: bigint;
-  /** The Yield Fee a cash-out of this line pays (0 for the fee classes) and the Pool's share of it: the Source's snapshot (ticket 31). */
-  yieldFeeBps: number;
-  poolBps: number;
-  /** The Source's Debt in Gemas: what `return_own` can still cancel. */
-  sourceDebt: bigint;
-  /** The Source's price at its Advance: one Gema is `unitNum / unitDen` Source-asset base units (`unitDen` = price in micro-USD). */
-  unitNum: bigint;
-  unitDen: bigint;
-  /** Owner Account key of the Source's Position. */
-  sourceOwner: string;
-  asset: "SOL" | "ETH" | "HYPE";
-  /** The Source's Position holds simSOL custody: Redeem pays simSOL on Solana. */
-  native: boolean;
-  /** The staking token's mint when the Source's Position holds a real staking token (mainnet); null for simSOL custody. */
-  stakeMint: PublicKey | null;
-  /** The Source belongs to an Ethereum or HyperEVM Position (Redeem pays on that chain through the bridge). */
-  eth: { vault: string; id: bigint } | null;
-  /** Index of the Source on its Position. */
-  sourceIndex: number;
-  /** The Source is the Position's open Advance (its yield is still landing). */
-  open: boolean;
-  /** Checkpoint pages a Redeem of this line must pass, with the Source's book (see `bookAccounts`). */
-  accounts: PublicKey[];
-  /** A Season prize line: its Source is a PrizeSourceState on custody `route`, it has no book, and it pays through `redeem_prize`. */
-  prize?: { route: PublicKey; season: number };
-}
-
-/** A line in the basket or spill whose Source the read could not turn into a holding: still the Player's Gemas, so still counted. */
-export interface UnreadLine {
-  key: string;
-  source: PublicKey;
-  amount: bigint;
-  classId: number;
-  why: string;
-}
-
-export interface StoreSummary {
-  len: number;
-  capacity: number;
-  /** Spill only: slots held for Matches in flight. */
-  roomReserved: number;
-  flags: number;
-  sponsoredLamports: bigint;
-}
-
-export interface ChainAdvance {
-  source: PublicKey;
-  gemasIssued: number;
-  horizonMonths: number;
-  /** Gemas still owed to the Position (outstanding minus repaid by yield). */
-  debtGemas: number;
-}
-
-export interface ChainPosition {
-  address: PublicKey;
-  asset: "SOL" | "ETH" | "HYPE";
-  /** Principal in asset units (not base units). */
-  principal: number;
-  apy: number;
-  status: "locked" | "unlocked";
-  /** Advances ever taken on this Position. */
-  advances: number;
-  advance: ChainAdvance | null;
-  /** Debt in asset units. */
-  debt: number;
-  yieldAccrued: number;
-  /** simSOL custody details, for Solana-native Positions. */
-  native: NativeInfo | null;
-  /** Ethereum or HyperEVM Position: the vault and its position id. */
-  eth: { vault: string; id: bigint } | null;
-}
-
 export interface AccountSnapshot {
   /** The TesoroAccount exists on chain. */
   exists: boolean;
@@ -194,28 +90,9 @@ export interface AccountSnapshot {
   lamports: number;
   /** The paid-entry wallet (Gemas, USDO, USDC, this Tournament's TXP, the Tournament and the Config) read from tesoro_core; null before it is read. */
   wallet?: WalletState | null;
-  ownTotal: bigint;
-  wonTotal: bigint;
-  /** Gemas held back for open Offers (account-wide). */
-  reservedTotal: bigint;
-  /** Gemas an open Entry Ticket still has to stage. */
-  ticketNeed: bigint;
-  /** Fee-class Gemas (Studio Fee lines of an outside studio's Games): never played. */
-  feeTotal: bigint;
-  /** Basket and spill headers: capacity and fullness, for the room an entry and a join may need. */
-  stores: { basket: StoreSummary; spill: StoreSummary } | null;
-  /** One entry per basket and spill line, in the draw's merged order. */
-  holdings: ChainHolding[];
-  positions: ChainPosition[];
   matches: ChainMatch[];
-  /** sim_lst pool, price feed and simSOL balance (SIMULATED yield). Null until read. */
-  market: NativeMarket | null;
   /** Matches this Account funded as a Backer without playing them. */
   funded: ChainMatch[];
-  /** Lines whose Source could not be read (absent when every line read): counted in the Gemas, never offered for Redeem. */
-  unread?: UnreadLine[];
-  /** Overflow records: Gemas that found no room in the stores (a win, a refund, a prize) and wait to be claimed. */
-  waiting?: WaitingRecord[];
   /** False while `matches` and `funded` are not read yet (they arrive after the rest of the Account). */
   matchesLoaded: boolean;
   fetchedAt: number;

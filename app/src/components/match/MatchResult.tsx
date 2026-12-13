@@ -28,11 +28,8 @@ export type Outcome = "won" | "lost" | "draw" | "refunded";
 export interface MatchResultProps {
   game: GameId;
   outcome: Outcome;
-  /** The Gema change for whoever is looking (the Player's, or the Backer's when `role` is backer). */
   delta: number;
   entry: number;
-  role: "player" | "backer";
-  backed: boolean;
   /** A line under the tiles about how the game ended (Trading Duel: the closing price). */
   scoreNote?: string;
   playAgainHref: string;
@@ -50,8 +47,6 @@ export interface MatchResultProps {
   momentKey?: string;
   /** The Match id. */
   matchId?: string;
-  /** How a Backing paid out (BackingSplit), for backed Matches. */
-  split?: ReactNode;
   /** Extra footer content (transactions, notes). */
   children?: ReactNode;
 }
@@ -67,11 +62,9 @@ const HERO: Record<GameId, string> = { "block-puzzle": art.blockPuzzleHero, hold
 
 type Css = CSSProperties & Record<`--${string}`, string | number>;
 
-/** The moment overlay's bust: only for wins (a Player's, or a Backer's backed win). Nothing else gets the overlay. */
 function momentBust(p: MatchResultProps): { bust: BustName; title: string } | null {
   if (p.outcome !== "won") return null;
-  if (p.role === "backer" && p.backed) return { bust: "duoWin", title: "Backed win" };
-  return p.role === "player" ? { bust: "himWin", title: "You won" } : null;
+  return { bust: "himWin", title: "You won" };
 }
 
 /** The TXP tile: what this Match added to the Player's TXP in the current Tournament, linking to the Wallet that shows the total. */
@@ -111,7 +104,7 @@ function RecordTile({ opponent, game, asset, entry, matchId, outcome, delay }: {
 export const resultShareText = (game: GameId, entry: number, delta: number, txp: number) => winShareText({ game, gemas: Math.max(delta, 0), entry, txp });
 
 export function MatchResult(p: MatchResultProps) {
-  const { outcome, role, backed, delta } = p;
+  const { outcome, delta } = p;
   const friends = useFriends();
   // Play again takes the whole row once you are Friends (or while the list loads, so the button never appears and then vanishes).
   const offerFriend = !!p.opponent && friends.status !== "loading" && friends.relation(p.opponent) !== "friend";
@@ -128,14 +121,13 @@ export function MatchResult(p: MatchResultProps) {
   const Icon = won ? CheckIcon : lost ? XIcon : MinusIcon;
   const word = won ? "You won" : lost ? "You lost" : status;
   // A public win burns the entry for TXP: the TXP is the headline, not the Gemas.
-  const txpWin = won && !p.isPrivate && role === "player";
+  const txpWin = won && !p.isPrivate;
   const txp = txpWin ? (p.txp ?? winTxp(p.entry)) : 0;
   const sign = delta > 0 ? "+" : delta < 0 ? "−" : "";
   const amount = txpWin ? `+${txp.toLocaleString("en-US")}` : neutral ? fmtGemas(p.entry) : `${sign}${fmtGemas(Math.abs(delta))}`;
-  const amountLabel = backed ? (role === "backer" ? "Your return" : "Your share") : null;
 
   // Only a public Match earns TXP; a refund or a private Match has none to show.
-  const record = outcome !== "refunded" && role === "player" && p.opponent && p.matchId ? { opponent: p.opponent, matchId: p.matchId, outcome } : null;
+  const record = outcome !== "refunded" && p.opponent && p.matchId ? { opponent: p.opponent, matchId: p.matchId, outcome } : null;
 
   return (
     <>
@@ -146,7 +138,7 @@ export function MatchResult(p: MatchResultProps) {
           <Image className="mr-art" src={HERO[p.game]} alt="" fill sizes="(min-width: 1024px) 1100px, 100vw" priority />
           <span className="mr-shade" aria-hidden="true" />
           {won && <Shards n={34} kind="rain" delay={600} />}
-          {lost && role === "player" && (
+          {lost && (
             <Image className="mr-char" src={art.guide.himLose.src} alt="" width={art.guide.himLose.w} height={art.guide.himLose.h} sizes="(min-width: 640px) 420px, 140px" />
           )}
           <div className="mr-copyblock">
@@ -160,7 +152,6 @@ export function MatchResult(p: MatchResultProps) {
               ))}
             </p>
             <div className="mr-amount">
-              {amountLabel && <span className="mr-amount-label">{amountLabel}</span>}
               <span className="mr-fig">
                 {!lost && !txpWin && <GemaMark size={64} />}
                 <Odometer text={amount} delay={won ? 650 : 500} className={won ? "facet" : ""} />
@@ -169,9 +160,7 @@ export function MatchResult(p: MatchResultProps) {
               {!txpWin && <GemaUsd className="mr-usd" value={neutral ? p.entry : Math.abs(delta)} />}
             </div>
             <div className="mr-in mr-notes" style={{ "--d": "1400ms" } as Css}>
-              {backed && role === "player" ? (
-                <p className="mr-copy strong">You never owe anything, win or lose: your Backer&apos;s Gemas funded this entry.</p>
-              ) : txpWin ? (
+              {txpWin ? (
                 <p className="mr-copy">Your TXP are your chances in this Tournament&apos;s prize draw.</p>
               ) : won && p.isPrivate ? (
                 <p className="mr-copy">Private Match: you took both entries.</p>
@@ -181,7 +170,7 @@ export function MatchResult(p: MatchResultProps) {
                 <p className="mr-copy">{refundCopy({ unjoined: !p.opponent, cancelled: !!p.cancelled })}</p>
               ) : null}
             </div>
-            {won && role === "player" && p.matchId && (
+            {won && p.matchId && (
               <div className="mr-in mr-share" style={{ "--d": "1500ms" } as Css}>
                 <Button
                   size="lg"
@@ -205,17 +194,12 @@ export function MatchResult(p: MatchResultProps) {
           </div>
         )}
         {p.scoreNote && <p className="note">{p.scoreNote}</p>}
-        {p.split && <div className="mr-split mr-rise" style={{ "--d": "1600ms" } as Css}>{p.split}</div>}
 
         <div className="mr-actions mr-rise" style={{ "--d": "1700ms" } as Css}>
-          {role === "backer" ? (
-            <Button variant="money" size="lg" href="/backing">Back a Player</Button>
-          ) : (
             <div className="mr-pair">
               <Button variant="money" size="lg" href={p.playAgainHref}>Play again</Button>
               {p.opponent && offerFriend && <AddFriendButton account={p.opponent} size="lg" />}
             </div>
-          )}
         </div>
         {p.children}
       </div>

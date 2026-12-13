@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import vectors from "../../../../programs/railcar/tests/vectors.json";
 import legacy from "./vectors-round1.json";
-import { MAX_CRASH_MS, MIN_CRASH_MS, RULES_Q39, RULES_Q40, RULES_ROUND1, hexToBytes, impactMs, positionMs, refund, refundAt, refundPct, ride, split } from "./engine";
+import { MAX_CRASH_MS, MIN_CRASH_MS, RULES_Q39, RULES_Q40, RULES_ROUND1, hexToBytes, impactMs, positionMs, refundPct, ride } from "./engine";
 
 /** A draw whose first word is `w0` and whose other words are one repeated byte. */
 const withWord = (w0: bigint, fill = 0x5a) => {
@@ -15,8 +15,6 @@ describe("Rust parity vectors (rules round 2)", () => {
   it("has vectors", () => {
     expect(vectors.rides.length).toBeGreaterThanOrEqual(60);
     expect(vectors.tracks.length).toBeGreaterThan(30);
-    expect(vectors.refunds.length).toBeGreaterThan(20);
-    expect(vectors.splits.length).toBeGreaterThan(30);
   });
 
   it.each(vectors.rides.map((v, i) => [i, v] as const))("ride %i", (_i, v) => {
@@ -39,21 +37,6 @@ describe("Rust parity vectors (rules round 2)", () => {
     expect(v.crashes.map((c) => impactMs(v.brakes, c))).toEqual(v.impacts);
   });
 
-  it("refunds: none, at every position", () => {
-    for (const v of vectors.refunds) {
-      expect(v.pct).toBe(0);
-      expect(refundPct(v.position)).toBe(0);
-      expect(refund(BigInt(v.entry), v.position)).toBe(0n);
-      expect(BigInt(v.refund)).toBe(0n);
-    }
-    expect(refundAt(100n, [30_000], 41_000)).toBe(0n);
-  });
-
-  it("splits", () => {
-    for (const v of vectors.splits) {
-      expect(split(BigInt(v.amount), v.places)).toEqual(v.shares.map(BigInt));
-    }
-  });
 });
 
 describe("the smooth draw's boundaries (decisions Q40)", () => {
@@ -133,7 +116,6 @@ describe("older cars replay under their own rules (the round 1 Rust engine's vec
     for (const v of legacy.refunds) {
       for (const rules of [RULES_ROUND1, RULES_Q39] as const) {
         expect(refundPct(v.position, rules)).toBe(v.pct);
-        expect(refund(BigInt(v.entry), v.position, rules)).toBe(BigInt(v.refund));
       }
       expect(refundPct(v.position)).toBe(0);
     }
@@ -143,17 +125,10 @@ describe("older cars replay under their own rules (the round 1 Rust engine's vec
     expect([ones.crashMs, ones.screwLeadMs, ones.boltLeadMs, ones.sparkLeadMs]).toEqual([10_000, 20_594, 10_393, 6_210]);
   });
 
-  it("the track and the split never changed", () => {
+  it("the track never changed", () => {
     for (const v of legacy.tracks) {
       expect(v.times.map((t) => positionMs(v.brakes, t))).toEqual(v.positions);
       expect(v.crashes.map((c) => impactMs(v.brakes, c))).toEqual(v.impacts);
     }
-    for (const v of legacy.splits) expect(split(BigInt(v.amount), v.places)).toEqual(v.shares.map(BigInt));
-  });
-});
-
-describe("worked example", () => {
-  it("splits 170 as 103 / 42 / 25", () => {
-    expect(split(170n, 3)).toEqual([103n, 42n, 25n]);
   });
 });

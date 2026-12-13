@@ -6,7 +6,7 @@ import { shownIdentity, type NameSuffix } from "@/lib/identity/display";
 import { useIdentity } from "@/lib/identity/store";
 import "./account.css";
 
-/** The check next to a .sol / .eth / .hl name: the registry says this wallet owns it. */
+/** The check next to a .sol name: the registry says this wallet owns it. */
 export function VerifiedMark({ suffix }: { suffix: NameSuffix }) {
   return (
     <>
@@ -20,7 +20,7 @@ export function VerifiedMark({ suffix }: { suffix: NameSuffix }) {
 }
 
 /**
- * A Player's name: Profile name, else .sol, else .eth, else .hl, else the short key (`key` is the Account
+ * A Player's name: Profile name, else .sol, else the short key (`key` is the Account
  * key). One component everywhere a Player is shown, so every screen agrees.
  */
 export function PlayerName({ account, className, wait }: { account: string; className?: string; wait?: boolean }) {

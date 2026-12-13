@@ -26,7 +26,7 @@ export function publicWinTxp(entryGemas: bigint): bigint | null {
   return fitsU64(entryGemas * TXP_PER_GEMA_ENTERED);
 }
 
-const RAILCAR_SHARES_BPS: readonly (readonly bigint[])[] = [[10_000n], [7_000n, 3_000n], [6_000n, 2_500n, 1_500n]];
+export const RAILCAR_SHARES_BPS: readonly (readonly bigint[])[] = [[10_000n], [7_000n, 3_000n], [6_000n, 2_500n, 1_500n]];
 
 /**
  * TXP for each placed Railcar Player, last off first: 50 TXP per Gema aboard at departure,

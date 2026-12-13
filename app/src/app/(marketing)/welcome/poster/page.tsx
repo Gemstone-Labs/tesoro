@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import { PosterScene, type PosterKind } from "@/components/landing/PosterScene";
 
-const KINDS: PosterKind[] = ["gem", "chains-wide", "chains-tall"];
+const KINDS: PosterKind[] = ["gem"];
 
 /** Dev only: a 3D scene at rest on transparency, in either theme's palette, captured by scripts/render-landing-posters.mjs. */
 export default async function Poster({ searchParams }: { searchParams: Promise<{ scene?: string; theme?: string }> }) {

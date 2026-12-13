@@ -2,7 +2,7 @@ import { BN, BorshAccountsCoder, type Idl } from "@coral-xyz/anchor";
 import { Keypair, PublicKey } from "@solana/web3.js";
 import { describe, expect, it } from "vitest";
 import railcarIdl from "@/lib/chain/idl/railcar.json";
-import { settledPda } from "../../lib/chain/basket";
+import { receiptPda as settledPda } from "../../lib/chain/core/pdas";
 import type { Info, Reader } from "../../lib/chain/tx-fit";
 import { carPda, configPda, tablePda } from "./chain";
 import { findCarRide, finishCar, reconcileTables, type SweepEnv, type SweepSend } from "./sweep";

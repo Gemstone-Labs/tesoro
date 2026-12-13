@@ -8,7 +8,6 @@ import { commitCopy } from "@/lib/chain/commit-pending";
 import { matchDelta, settledOutcome } from "@/lib/chain/ledger";
 import { winOf } from "@/lib/tournament/win";
 import { refundMatch } from "@/lib/chain/match-flow";
-import { BackingSplit } from "@/components/match/BackingSplit";
 import { MatchResult } from "@/components/match/MatchResult";
 import { MatchSpectate } from "@/components/match/MatchSpectate";
 import { CANCELLING_NOTE, delayedOf } from "@/lib/chain/match-status";
@@ -54,15 +53,12 @@ export function VanguardMatchView({ matchId }: { matchId: string }) {
         delta={matchDelta(m)}
         entry={m.entry}
         asset={m.asset}
-        role="player"
-        backed={!!m.backing}
         momentKey={m.id.toString()}
         matchId={m.id.toString()}
         playAgainHref={`/play/queue?game=vanguard&entry=${m.entry}`}
         opponent={m.opponent}
         isPrivate={m.challenge}
         txp={m.settled?.txp}
-        split={m.backing ? <BackingSplit m={m} /> : undefined}
       >
         {battle && seat !== null && <EndWhy battle={battle} seat={seat} />}
         {view.error && <p className="status err" role="alert">{view.error}</p>}
@@ -88,7 +84,6 @@ export function VanguardMatchView({ matchId }: { matchId: string }) {
         delayed={kind === "closing" ? delayedOf(m, nowSecs) : null}
         deadline={m.deadline || undefined}
         challengeLink={m.challenge && kind === "waiting" ? link : null}
-        backedShareBps={m.backing && m.seat !== null ? m.backing.shareBps : null}
         error={view.error}
         actions={
           (kind === "waiting" || view.refundable) && (

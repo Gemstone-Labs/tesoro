@@ -1,6 +1,6 @@
 import { DemoHttpError } from "@/server/request-auth";
 import { handleReview, parseAdmins } from "@/server/admin/review";
-import { loadSeasons } from "@/server/admin/load";
+import { loadTournaments, reviewWindows } from "@/server/admin/load";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -10,7 +10,7 @@ export const maxDuration = 60;
 export async function POST(request: Request) {
   try {
     const body = await request.json().catch(() => null);
-    const reply = await handleReview({ admins: parseAdmins(process.env.ADMIN_WALLETS), load: loadSeasons }, body, request.headers.get("authorization"));
+    const reply = await handleReview({ admins: parseAdmins(process.env.ADMIN_WALLETS), load: loadTournaments, windows: reviewWindows }, body, request.headers.get("authorization"));
     return Response.json(reply, { headers: { "cache-control": "no-store" } });
   } catch (e) {
     if (e instanceof DemoHttpError) return Response.json({ error: e.message, code: e.code }, { status: e.status });

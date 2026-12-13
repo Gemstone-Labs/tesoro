@@ -7,7 +7,7 @@ import { matchAddressOf } from "@/lib/chain/match-id";
 import { matchProgress } from "@/lib/chain/match-progress";
 import { UNBEGUN_NOTE, isCancelling } from "@/lib/chain/match-status";
 import { resultOf, type ChainMatch } from "@/lib/chain/read";
-import { settledPda } from "@/lib/chain/basket";
+import { receiptPda as settledPda } from "@/lib/chain/core/pdas";
 import { commitPhase, setCommitPending, type CommitState } from "@/lib/chain/commit-pending";
 import type { GetToken } from "@/lib/chain/demo-client";
 import { createFinisher } from "@/lib/chain/finish-match";
@@ -41,7 +41,6 @@ export type Stage =
   | "notfound"
   | "spectator"
   /** You fund a Player's side and do not play it. */
-  | "backer"
   /** Open: nobody has joined. */
   | "waiting"
   /** Joined: no table has been chosen yet. */
@@ -420,12 +419,7 @@ export class BurstDriver {
     const m = this.matchRef;
     this.patch({ match: m, refundable: !!m && m.status === "active" && !resultOf(m) && now() / 1000 > m.deadline });
     if (!m) return this.patchStage("notfound");
-    if (m.seat === null && m.backerSeat === null) return this.patchStage("spectator");
-    if (m.seat === null) {
-      // A Backer watches: the result comes from the chain.
-      if (resultOf(m)) return void (await this.settle(m));
-      return this.patchStage("backer");
-    }
+    if (m.seat === null) return this.patchStage("spectator");
     const seat = m.seat;
     if (m.status === "open") return this.patchStage("waiting", { seat });
 

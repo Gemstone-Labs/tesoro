@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Check, Copy, LogOut, Plus } from "lucide-react";
 import { PlayerAvatar, PlayerName } from "@/components/account/Player";
 import { ChainGlyph, Sheet } from "@/components/ui";
@@ -9,8 +9,6 @@ import { art } from "@/lib/art";
 import { useAuth } from "@/lib/auth/context";
 import type { LinkedWallet } from "@/lib/auth/types";
 import { accountKeyOf } from "@/lib/chain/account-key";
-import { getChain } from "@/lib/chain/client";
-import { fetchLinkState } from "@/lib/chain/eth";
 import "./account-sheet.css";
 
 /** The Account's details: who is signed in, the addresses Tesoro made for it, the wallets linked to it, Sign out. */
@@ -23,11 +21,10 @@ export function AccountSheet({
   onClose: () => void;
   onSignedOut: () => void;
 }) {
-  const { email, addresses, linked, linkWallet, signOut, evm, signer } = useAuth();
-  const link = useEvmLink(open, signer?.publicKey.toBase58() ?? null, evm?.address ?? null);
+  const { email, addresses, linked, linkWallet, signOut } = useAuth();
   // The Account key, which every screen shows this Player by (the sheet sits outside ChainDataProvider).
   const me = useMemo(() => (addresses.solana ? accountKeyOf(addresses.solana) : null), [addresses.solana]);
-  const wallets = [...linked.filter((w) => w.family === "solana"), ...linked.filter((w) => w.family === "evm")];
+  const wallets = linked;
 
   return (
     <Sheet open={open} onClose={onClose} title="Account">
@@ -43,15 +40,9 @@ export function AccountSheet({
       </div>
 
       <section className="as-sec">
-        <h3 className="label">Your addresses</h3>
+        <h3 className="label">Your address</h3>
         <div className="cut cut-card as-list">
           <AddressRow chains={[0]} title="Solana" address={addresses.solana} />
-          <AddressRow
-            chains={[1, 2]}
-            title="ETH & HYPE"
-            address={evm?.address ?? addresses.evm}
-            note={link === "linked" ? "Linked: ETH and HYPE payouts go here" : link === "unlinked" ? "Links with one signature on your first ETH or HYPE Lock" : undefined}
-          />
         </div>
       </section>
 
@@ -59,14 +50,11 @@ export function AccountSheet({
         <h3 className="label">Linked wallets</h3>
         <div className="cut cut-card as-list">
           {wallets.map((w) => (
-            <AddressRow key={`${w.family}-${w.address}`} chains={[w.family === "solana" ? 0 : 1]} title={walletName(w)} address={w.address} />
+            <AddressRow key={`${w.family}-${w.address}`} chains={[0]} title={walletName(w)} address={w.address} />
           ))}
           <div className="as-add">
             <button type="button" className="cut cut-btn" onClick={() => linkWallet("solana")}>
               <Plus aria-hidden="true" /> Solana wallet
-            </button>
-            <button type="button" className="cut cut-btn" onClick={() => linkWallet("evm")}>
-              <Plus aria-hidden="true" /> Ethereum wallet
             </button>
           </div>
         </div>
@@ -128,23 +116,4 @@ function AddressRow({ chains, title, address, note }: { chains: (0 | 1 | 2)[]; t
       </span>
     </button>
   );
-}
-
-/** Whether the EVM address is proven to the bridge (an `EvmLink` for this Account exists). */
-function useEvmLink(open: boolean, solana: string | null, evm: string | null): "linked" | "unlinked" | "unknown" {
-  const [state, setState] = useState<{ key: string; value: "linked" | "unlinked" } | null>(null);
-  const key = `${solana}:${evm}`;
-  useEffect(() => {
-    if (!open || !solana || !evm) return;
-    let live = true;
-    void import("@solana/web3.js").then(({ PublicKey }) =>
-      fetchLinkState(getChain().base, new PublicKey(solana), evm)
-        .then((s) => live && setState({ key, value: s.linked && s.addressSet ? "linked" : "unlinked" }))
-        .catch(() => undefined),
-    );
-    return () => {
-      live = false;
-    };
-  }, [open, solana, evm, key]);
-  return state?.key === key ? state.value : "unknown";
 }

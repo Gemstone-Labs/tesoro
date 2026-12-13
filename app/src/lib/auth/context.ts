@@ -6,7 +6,7 @@ import type { AuthState } from "./types";
 export const UNCONFIGURED: AuthState = {
   status: "unconfigured",
   email: null,
-  addresses: { solana: null, evm: null },
+  addresses: { solana: null },
   linked: [],
   signOut: async () => {},
   linkWallet: () => {},
@@ -15,9 +15,7 @@ export const UNCONFIGURED: AuthState = {
   openSignIn: () => {},
   openAccount: () => {},
   signer: null,
-  evm: null,
   externalSolana: null,
-  externalEvm: null,
   getAccessToken: async () => null,
   devWallet: false,
 };

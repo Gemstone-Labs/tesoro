@@ -1,11 +1,8 @@
 import type { Meta, StoryObj } from "@storybook/nextjs-vite";
 import "@/games/block-puzzle/block-puzzle.css";
-import "@/app/(app)/wallet/opening/opening.css";
-import "@/app/(app)/backing/backing.css";
 import "@/games/holdem/holdem.css";
 import "@/games/trading-duel/grid.css";
 import "@/games/fx/fx.css";
-import { LoaderCircle } from "lucide-react";
 import { Lab, type Spec } from "./lab";
 
 const B = "src/games/block-puzzle/block-puzzle.css";
@@ -34,16 +31,6 @@ const specs: Spec[] = [
     iter: 1,
     fill: "both",
     stage: (s) => <span className="bp-cell k1 on pop" style={{ ...s, width: 56, ["--bev" as string]: "5px" }} />,
-  },
-  {
-    name: "op-spin",
-    file: "src/app/(app)/wallet/opening/opening.css",
-    line: 47,
-    note: "The spinner on the current step when an ETH Position is opening.",
-    dur: 1400,
-    ease: "linear",
-    iter: "infinite",
-    stage: (s) => <LoaderCircle className="op-spin" style={{ ...s, width: 40, height: 40 }} aria-hidden="true" />,
   },
   {
     name: "bp-drop",
@@ -380,5 +367,5 @@ const meta = {
 export default meta;
 
 export const Keyframes: StoryObj = {
-  render: () => <Lab specs={specs} intro="Block Burst, Hold'em and Trading Duel feel effects (with the shared callout and countdown), the Position opening steps and the Backing drawer." />,
+  render: () => <Lab specs={specs} intro="Block Burst, Hold'em and Trading Duel feel effects (with the shared callout and countdown)." />,
 };

@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/nextjs-vite";
 import { Bust } from "@/components/ui";
 
-const names = ["himWelcome", "himExplain", "himWin", "himLose", "himWaiting", "herBacking", "herEmpty", "herWaitingCrosschain", "duoHero", "duoWin"] as const;
+const names = ["himWelcome", "himExplain", "himWin", "himLose", "himWaiting", "herEmpty", "herWaitingCrosschain", "duoHero", "duoWin"] as const;
 
 const meta = {
   title: "Components/ui/Bust",

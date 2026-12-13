@@ -41,7 +41,7 @@ const meta = {
   component: Demo,
   parameters: { layout: "fullscreen", guide: "on" },
   args: { pose: "himWelcome", title: "Welcome to Tesoro", text: "Pick a game, set your entry and play. Your Gemas stay safe: only the yield is at stake." },
-  argTypes: { pose: { control: "select", options: ["himWelcome", "himExplain", "herBacking", "herWaitingCrosschain"] } },
+  argTypes: { pose: { control: "select", options: ["himWelcome", "himExplain", "herWaitingCrosschain"] } },
 } satisfies Meta<typeof Demo>;
 export default meta;
 type Story = StoryObj<typeof meta>;
@@ -49,5 +49,3 @@ type Story = StoryObj<typeof meta>;
 export const Welcome: Story = {};
 
 export const Explain: Story = { args: { pose: "himExplain", title: "How entries work", text: "Your entry is held until the Match ends. The winner takes the pot." } };
-
-export const Backing: Story = { args: { pose: "herBacking", title: "Back a Player", text: "Fund a Player's entry and share what they win." } };

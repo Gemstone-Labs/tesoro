@@ -241,24 +241,4 @@ export function refundPct(position: number, rules: RulesVersion = RULES_CURRENT)
   return 0;
 }
 
-export const refund = (entry: bigint, position: number, rules: RulesVersion = RULES_CURRENT): bigint => (entry * BigInt(refundPct(position, rules))) / 100n;
-
-export const refundAt = (entry: bigint, brakes: readonly number[], t: number, rules: RulesVersion = RULES_CURRENT): bigint => refund(entry, positionMs(brakes, t), rules);
-
-/** Place shares in basis points, last Player off first. */
-export function placeSharesBps(placed: number): [number, number, number] {
-  if (placed <= 0) return [0, 0, 0];
-  if (placed === 1) return [10_000, 0, 0];
-  if (placed === 2) return [7_000, 3_000, 0];
-  return [6_000, 2_500, 1_500];
-}
-
-/** Split amount between the placed Players; the rounding remainder goes to the top share. */
-export function split(amount: bigint, placed: number): [bigint, bigint, bigint] {
-  const bps = placeSharesBps(Math.min(placed, 3));
-  const out = bps.map((b) => (amount * BigInt(b)) / 10_000n) as [bigint, bigint, bigint];
-  if (bps[0] !== 0) out[0] += amount - (out[0] + out[1] + out[2]);
-  return out;
-}
-
 export const hexToBytes = (h: string): Uint8Array => Uint8Array.from(h.match(/../g) ?? [], (b) => parseInt(b, 16));

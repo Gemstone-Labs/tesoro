@@ -2,7 +2,6 @@ import type { Meta, StoryObj } from "@storybook/nextjs-vite";
 import { LimitsView, type LimitsViewProps } from "@/components/account/Limits";
 import { entryLimitView, type EntryLimitData } from "@/lib/chain/entry-limit";
 import { awayView, type AwayData } from "@/lib/chain/protections";
-import "@/app/(app)/wallet/advance-sheet.css";
 
 const NOW = 1_800_000_000;
 const DAY = 86_400;

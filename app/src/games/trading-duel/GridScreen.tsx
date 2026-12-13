@@ -1,8 +1,9 @@
 "use client";
 
+import { winText, type WinOf } from "@/lib/tournament/win";
 import Image from "next/image";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
-import { Button, CheckIcon, GemaMark, LockIcon, Sheet, XIcon } from "@/components/ui";
+import { Button, CheckIcon, LockIcon, Sheet, XIcon } from "@/components/ui";
 import { Info, Play } from "lucide-react";
 import { Arena, Callout, Countdown, GameMenu, burst, burstAt, sfx, useReducedMotion, type CalloutTone, type GameMenuItem } from "../fx";
 import {
@@ -92,7 +93,7 @@ export interface GridScreenProps {
   stale?: boolean;
   /** Your band for each of the 12 columns, `NO_PICK` where you have none. */
   mine: number[];
-  /** The opponent's band per column: `NO_PICK` until the column locks and their pick is revealed. */
+  /** The opponent's band per column: `NO_PICK` until the column closes and their pick is revealed. */
   theirs: number[];
   me?: GridSide;
   opponent: GridSide;
@@ -105,9 +106,9 @@ export interface GridScreenProps {
   pauseItems?: GameMenuItem[];
   /** Logical practice time, excluding pauses. Matches use the wall clock. */
   practiceNow?: () => number;
-  /** Gema entry and Pot of a real Match. */
+  /** Entry and prize of a real Match. */
   entry?: number;
-  pot?: number;
+  win?: WinOf;
   title?: string;
   error?: string | null;
   /** Pick a box; `band` is `NO_PICK` when you tap your own pick again to clear it. */
@@ -122,7 +123,7 @@ export interface GridScreenProps {
   nowMs?: number;
   /** How far the clock that `startsAt` is on runs ahead of this browser's, ms (a Match runs on the rollup's clock). */
   clockOffsetMs?: number;
-  /** The Match is over in the game but the Pot has not been paid out yet. */
+  /** The Match is over in the game but the result has not settled yet. */
   payingOut?: boolean;
 }
 
@@ -837,9 +838,9 @@ export function GridScreen(p: GridScreenProps) {
         {p.practice && <span className="cut cut-chip game-tag">Practice</span>}
       </div>
       <div className="tg-bar-r">
-        {!p.practice && p.pot !== undefined && (
-          <span className="tg-pot-chip" aria-label={`Pot ${p.pot} Gemas`}>
-            <GemaMark size={14} /> <b className="tnum">{p.pot}</b>
+        {!p.practice && p.win !== undefined && (
+          <span className="tg-pot-chip">
+            Win <b className="tnum">{winText(p.win)}</b>
           </span>
         )}
         {p.practice && p.onTogglePause && <PracticePauseButton paused={!!p.paused} onToggle={p.onTogglePause} disabled={phase === "over"} />}
@@ -902,7 +903,7 @@ export function GridScreen(p: GridScreenProps) {
       <div className={`cut cut-card tg-strip${tone}`} role="status">
         <span className="tg-strip-main">{text}</span>
         {nl && phase !== "over" && (
-          <span className="tg-strip-lock" aria-label={`Column ${nl.column + 1} locks in ${secsNext} seconds${nag ? ", no pick yet" : ""}`}>
+          <span className="tg-strip-lock" aria-label={`Column ${nl.column + 1} closes in ${secsNext} seconds${nag ? ", no pick yet" : ""}`}>
             {nag && <span className="tg-nag-ic" aria-hidden="true">!</span>}
             <LockIcon width={13} height={13} aria-hidden="true" /> <b className="tnum">{nl.column + 1}</b> · <b className="tnum">{secsNext}s</b>
             <i className="tg-lockbar" aria-hidden="true"><s style={{ width: `${Math.min(100, (nl.inSecs / (COLUMN_SECS * 2)) * 100)}%` }} /></i>
@@ -978,7 +979,7 @@ export function GridScreen(p: GridScreenProps) {
                       <div className="tg-colhead">
                         <b className="tg-cn tnum">{c + 1}</b>
                         <span className="tg-cs">
-                          {st === "open" ? (lockIn !== null && lockIn <= 12 ? (cw < 100 ? `${lockIn}s` : `Locks ${lockIn}s`) : "Open") : st === "locked" ? (
+                          {st === "open" ? (lockIn !== null && lockIn <= 12 ? (cw < 100 ? `${lockIn}s` : `Closes ${lockIn}s`) : "Open") : st === "locked" ? (
                             <>
                               <LockIcon width={11} height={11} /> {cw < 100 ? "" : "Locked"}
                             </>
@@ -1108,13 +1109,13 @@ export function GridScreen(p: GridScreenProps) {
                 <p className="meta tnum" aria-label={`You hit ${hitCount(myMarks)} of ${COLUMNS} columns, ${p.opponent.name} hit ${hitCount(foeMarks)}`}>
                   <CheckIcon width={13} height={13} aria-hidden="true" /> {hitCount(myMarks)}/{COLUMNS} · {hitCount(foeMarks)}/{COLUMNS}
                 </p>
-                {p.payingOut && <p className="meta" role="status">Paying out…</p>}
+                {p.payingOut && <p className="meta" role="status">Saving the result…</p>}
                 {!p.practice && (
-                  p.pot !== undefined && (
+                  p.win !== undefined && (
                     <p className={`tg-pot${outcome === "won" ? " won" : ""}`}>
-                      {outcome === "won" ? "You take the Pot" : outcome === "draw" ? "Entries returned" : "Pot goes to your opponent"}
+                      {outcome === "won" ? "You win" : outcome === "draw" ? "Entries returned" : "Your opponent wins"}
                       <span className="tnum">
-                        <GemaMark size={18} /> {outcome === "draw" && p.entry !== undefined ? p.entry : p.pot}
+                        {outcome === "draw" && p.entry !== undefined ? `${p.entry} Gemas` : winText(p.win)}
                       </span>
                     </p>
                   )
@@ -1132,7 +1133,7 @@ export function GridScreen(p: GridScreenProps) {
         <Sheet open={keyOpen} onClose={() => setKeyOpen(false)} title="Key">
           <ul className="tg-legend" aria-label="Key">
             <li><i className="tg-key me" aria-hidden="true" /> Your pick</li>
-            <li><i className="tg-key foe" aria-hidden="true" /> Opponent&apos;s pick (shown when a column locks)</li>
+            <li><i className="tg-key foe" aria-hidden="true" /> Opponent&apos;s pick (shown when a column closes)</li>
             <li><CheckIcon width={13} height={13} /> Hit · {HIT_POINTS} points</li>
             <li><XIcon width={13} height={13} /> Miss</li>
             <li><LockIcon width={13} height={13} /> Locked {LOCK_AHEAD_SECS}s before the line arrives</li>

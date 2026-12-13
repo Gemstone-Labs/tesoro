@@ -102,15 +102,6 @@ export const BlockPuzzleRefundedNobodyCheckedIn = noScores("refunded", 3);
 /** The rollup stopped mid-Match: void, both entries are back. */
 export const BlockPuzzleVoid = noScores("refunded", 5);
 export const BlockPuzzleRefunded = noScores("refunded", null);
-export const BlockPuzzleWonBacked = blockPuzzle("won", { stage: "settled", reason: 1 }, { backing: "player" });
-export const BlockPuzzleBackerWatching = blockPuzzle("active", { stage: "backer" }, { backing: "backer" });
-export const BlockPuzzleBackerWon = blockPuzzle("won", { stage: "settled", reason: 1 }, { backing: "backer" });
-/** The Player is backed and nobody has joined: Cancel hands the Gemas back to the Backer. */
-export const BlockPuzzleBackedWaiting = blockPuzzle("open", { stage: "waiting" }, { backing: "player" });
-/** A backed Player lost: the Backer's share of the entry is gone too, shown under the result. */
-export const BlockPuzzleLostBacked = blockPuzzle("lost", { stage: "settled", reason: 1 }, { backing: "player" });
-/** The Backer's Player lost the Match. */
-export const BlockPuzzleBackerLost = blockPuzzle("lost", { stage: "settled", reason: 1 }, { backing: "backer" });
 /** Past the time the Match should have settled, refund deadline still ahead: "Delayed, refunds by …". */
 export const BlockPuzzleDelayed = blockPuzzleLate(false);
 /** Past the settle time and the refund deadline: "Delayed, refund is open" with a Refund Match button. */
@@ -139,8 +130,6 @@ export const HoldemSavingResult = holdem("active", holdemOver());
 export const HoldemWon = holdem("won", { stage: "settled" });
 export const HoldemLost = holdem("lost", { stage: "settled" });
 export const HoldemRefunded = holdem("refunded", { stage: "settled" });
-export const HoldemWonBacked = holdem("won", { stage: "settled" }, { backing: "player" });
-export const HoldemLostBacked = holdem("lost", { stage: "settled" }, { backing: "player" });
 /** It is the opponent's turn and their clock still runs. */
 export const HoldemOpponentsTurn = holdem("active", holdemClock("opponent"));
 /** The opponent's clock ran out: a Claim timeout button appears. */
@@ -161,8 +150,6 @@ export const TradingDuelMidGame = duel("active", duelLive("mid"));
 export const TradingDuelLastColumn = duel("active", duelLive("last"));
 export const TradingDuelWon = duel("won", duelSettled(true));
 export const TradingDuelLost = duel("lost", duelSettled(false));
-export const TradingDuelWonBacked = duel("won", duelSettled(true), { backing: "player" });
-export const TradingDuelLostBacked = duel("lost", duelSettled(false), { backing: "player" });
 /** The Duel never settled and its refund deadline passed: "Delayed, refund is open" with Refund Match. */
 export const TradingDuelDelayedRefundOpen = duel("active", { stage: "closing", note: "Saving the result", refundable: true }, {}, true);
 export const TradingDuelRefunded = duel("refunded", { stage: "settled" });

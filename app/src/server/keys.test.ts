@@ -1,10 +1,9 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { randomBytes } from "node:crypto";
 import { Keypair } from "@solana/web3.js";
 import { afterAll, describe, expect, it } from "vitest";
-import { evmPrivateKey, solanaKeypair } from "./keys";
+import { solanaKeypair } from "./keys";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tesoro-secrets-"));
 afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -51,31 +50,5 @@ describe("solanaKeypair", () => {
 
   it("throws when nothing is configured", () => {
     expect(() => solanaKeypair("S", "F", "unused", { F: path.join(dir, "missing.json") })).toThrow();
-  });
-});
-
-describe("evmPrivateKey", () => {
-  const key = () => `0x${randomBytes(32).toString("hex")}`;
-
-  it("reads the env secret first", () => {
-    const k = key();
-    expect(evmPrivateKey("S", "F", "unused", "RELAYER_EVM_PRIVATE_KEY", { S: k, F: path.join(dir, "missing.env") })).toBe(k);
-  });
-
-  it("falls back to the KEY= line of the env file", () => {
-    const k = key();
-    const file = path.join(dir, "relayer.env");
-    fs.writeFileSync(file, `# comment\nOTHER=1\nRELAYER_EVM_PRIVATE_KEY=${k}\n`);
-    expect(evmPrivateKey("S", "F", "unused", "RELAYER_EVM_PRIVATE_KEY", { F: file })).toBe(k);
-  });
-
-  it("rejects a malformed secret without quoting it", () => {
-    expect(() => evmPrivateKey("S", "F", "unused", "K", { S: "0xZZZ" })).toThrow(/^S is not an EVM private key \(expected 0x \+ 64 hex\)$/);
-  });
-
-  it("throws when the env file has no such key", () => {
-    const file = path.join(dir, "empty.env");
-    fs.writeFileSync(file, "OTHER=1\n");
-    expect(() => evmPrivateKey("S", "F", "unused", "RELAYER_EVM_PRIVATE_KEY", { F: file })).toThrow(/has no RELAYER_EVM_PRIVATE_KEY/);
   });
 });

@@ -1,3 +1,5 @@
+import { TrainFront, Timer, Trophy } from "lucide-react";
+import { Pipeline } from "@/components/docs/visual";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -31,13 +33,16 @@ export default function Page() {
   const p = w.txp;
   const pastMinute = Math.round(odds.pastMinuteOneIn / 10) * 10;
   return (
-    <DocPage href="/docs/railcar">
+    <DocPage href="/docs/railcar" hero={<Pipeline label="Board then Jump then Earn TXP" items={[
+      { icon: TrainFront, title: "Board", body: "Spend Gemas to ride.", tone: "sapphire" },
+      { icon: Timer, title: "Jump", body: "Get off before Impact.", tone: "violet" },
+      { icon: Trophy, title: "Earn TXP", body: "Finish among the last three to Jump.", tone: "amber" },
+    ]} />}>
       <H2 id="ride">A ride</H2>
       <p>
         Railcar is a Game for {MIN_PLAYERS} to {MAX_PLAYERS} Players. Everyone pays the same <b>entry of {g(ENTRY_GEMAS)} Gema</b> and boards one car with a <b>Bomb</b> hidden
         inside it. Nobody knows when it goes off. Each Player chooses when to <b>Jump</b>. The last three Players off before the Bomb goes off (<b>Impact</b>) earn
-        <b>TXP</b>. Everyone else earns nothing: a Player who Jumps earlier loses their entry, the same as a Player still aboard at Impact. What you
-        Lock is never at stake, only your entry.
+        <b>TXP</b>. Everyone else earns nothing: a Player who Jumps earlier loses their entry, the same as a Player still aboard at Impact.
       </p>
       <p>
         <Link href="/play/railcar">Play Railcar</Link> or try it first with <Link href="/play/practice?game=railcar">Practice free</Link>.

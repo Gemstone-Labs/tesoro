@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect } from "react";
-import { chainsState } from "./chains/store";
 import { gemState } from "./gem/store";
 import { howFlow, STOPS, TUBE_COUNT } from "./howFlow";
 
@@ -137,28 +136,7 @@ export function LandingMotion() {
 
 
         // Multichain: the streams reach the Tesoro ledger by the time the section is centred.
-        const chains = document.querySelector<HTMLElement>("#multichain");
-        if (chains) {
-          const apply = (progress: number) => {
-            chainsState.progress = progress;
-            chains.dataset.chainsProgress = progress.toFixed(2);
-          };
-          apply(0);
-          ScrollTrigger.create({ trigger: chains, start: "top bottom", end: "center center", onUpdate: (self) => apply(self.progress), onRefresh: (self) => apply(self.progress) });
-        }
 
-        // Backing: the two Requests behind the Offer card fan out as the section arrives.
-        const backing = document.querySelector<HTMLElement>("[data-backing]");
-        if (backing) {
-          backing.classList.add("is-fanned");
-          backing.style.setProperty("--b-fan", "0");
-          ScrollTrigger.create({
-            trigger: backing.querySelector(".lp-backing-stage"),
-            start: "top 90%",
-            end: "top 45%",
-            onUpdate: (self) => backing.style.setProperty("--b-fan", self.progress.toFixed(4)),
-          });
-        }
 
         // Studios: the Pot ring's arcs draw in to today's proportions as the section arrives.
         const pot = document.querySelector<HTMLElement>(".lp-pot");
@@ -188,15 +166,10 @@ export function LandingMotion() {
                     for (let i = 0; i < TUBE_COUNT; i++) how?.style.removeProperty(`--h-tube${i}`);
           for (const s of STOPS) how?.style.removeProperty(`--h-${s}`);
           how?.classList.remove("is-held");
-          const backing = document.querySelector<HTMLElement>("[data-backing]");
-          backing?.classList.remove("is-fanned");
-          backing?.style.removeProperty("--b-fan");
           const pot = document.querySelector<HTMLElement>(".lp-pot");
           pot?.classList.remove("is-drawn");
           pot?.style.removeProperty("--p-draw");
           gemState.beat = 0;
-          chainsState.progress = 1;
-          document.querySelector<HTMLElement>("#multichain")?.removeAttribute("data-chains-progress");
         };
       });
 

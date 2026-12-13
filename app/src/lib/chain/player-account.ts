@@ -1,12 +1,12 @@
 import { fmtGemas } from "../format";
 import type { GameId } from "../mock/types";
-import type { ChainRequest, PlayerRecord } from "./backing";
+export interface PlayerRecord { matches: number; wins: number }
 import { historyRow, shortKey, type HistoryRow } from "./history";
 import { GAME_LIST } from "../games";
 import { backerDelta } from "./ledger";
 import type { ChainMatch } from "./read";
 
-/** What anyone may see of a Player's Account: the Matches it played and the Requests it has open. */
+/** What anyone may see of a Player's Account: the Matches it played. */
 export interface PlayerAccount {
   /** A TesoroAccount exists at the address. */
   exists: boolean;
@@ -14,8 +14,6 @@ export interface PlayerAccount {
   played: ChainMatch[];
   /** Every finished Match the Account played, newest first: from the Match history, or from `played` where no history exists (a dev machine). */
   rows: PlayedRow[];
-  /** Its live Requests (open, not expired). */
-  requests: ChainRequest[];
 }
 
 /** A finished Match the Account played. */

@@ -11,7 +11,7 @@ import "../../lib/chain/polyfill";
 import { BorshAccountsCoder, type Idl } from "@coral-xyz/anchor";
 import { PublicKey, SystemProgram, type AccountMeta, type TransactionInstruction } from "@solana/web3.js";
 import { DELEGATION_PROGRAM_ID, EPHEMERAL_VAULT_ID, PERMISSION_PROGRAM_ID, permissionPdaFromAccount } from "@magicblock-labs/ephemeral-rollups-sdk";
-import { TESORO_CORE, matchPda, settledPda } from "../../lib/chain/basket";
+import { CORE_ID as TESORO_CORE, matchPda, receiptPda as settledPda } from "../../lib/chain/core/pdas";
 import { idlIxBuilder } from "../../lib/chain/core-ix";
 import { coreEventAuthority, seatPagePda } from "../../lib/chain/many-seat";
 import { MAGICBLOCK } from "../../lib/cluster-settings";

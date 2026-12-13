@@ -1,0 +1,71 @@
+import { PublicKey, type AccountInfo, type BlockhashWithExpiryBlockHeight, type Connection, type VersionedTransaction } from "@solana/web3.js";
+import { coreIx } from "../../app/src/lib/chain/core-ix.ts";
+import { openTournamentIx } from "../../app/src/lib/chain/core/ix.ts";
+import { authorityPda, configPda, reservePda, rolloverPda, usdoMintPda } from "../../app/src/lib/chain/core/pdas.ts";
+import { TOKEN_PROGRAM_ID, ataOf, createAtaIdempotentIx, tokenAmount } from "../../app/src/lib/chain/core/token.ts";
+import { compileTx } from "../../app/src/lib/chain/tx-fit.ts";
+
+export const USDC = new PublicKey("4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU");
+
+// Rehearsal parameters only. All durations are seconds and USDO amounts are millionths.
+export const rehearsal = {
+  purchase_fee_bps: 1_500,
+  cashout_fee_bps: 500,
+  prize_rules: { grand_bps: 2_500, big_count: 10, big_bps: 250, small_bps: 5_000, small_prize: 100_000_000n, max_small: 4_096 },
+  max_payout_per_txp: 19_000n,
+  tournament_secs: 3_600n,
+  seal_grace_secs: 60n,
+  review_secs: 600n,
+  claim_secs: 7_200n,
+};
+
+export function devnetSetup(admin: PublicKey, kyc: PublicKey, blockhash: string) {
+  if (kyc.equals(admin) || kyc.equals(PublicKey.default) || !PublicKey.isOnCurve(kyc.toBytes())) throw new Error("Use a separate KYC signer");
+  const config = configPda();
+  const usdoMint = usdoMintPda();
+  return compileTx(admin, blockhash, [
+    createAtaIdempotentIx(admin, admin, USDC),
+    coreIx("initialize_config", {
+      admin, config, authority: authorityPda(), usdc_mint: USDC, usdo_mint: usdoMint,
+      reserve: reservePda(), rollover: rolloverPda(), fee_account: ataOf(admin, USDC),
+    }, { settings: rehearsal, kyc_authority: kyc }),
+    coreIx("set_backup_vrf", { admin, config }, { backup: { Orao: {} } }),
+    openTournamentIx(1n, admin, { usdoMint }),
+  ], { units: 600_000 });
+}
+
+type Info = AccountInfo<Buffer> | null;
+export function isMint(info: Info): info is AccountInfo<Buffer> {
+  return !!info && info.owner.equals(TOKEN_PROGRAM_ID) && info.data.length === 82 && info.data[44] === 6 && info.data[45] === 1;
+}
+
+/** Both accounts must come from the same RPC bank. Missing accounts must never pass as zero balances. */
+export function checkReserve(account: Info, mint: Info) {
+  const authority = authorityPda().toBuffer();
+  if (!account || !account.owner.equals(TOKEN_PROGRAM_ID) || account.data.length !== 165 || account.data[108] !== 1 ||
+      !account.data.subarray(0, 32).equals(USDC.toBuffer()) || !account.data.subarray(32, 64).equals(authority)) {
+    throw new Error("Invalid Reserve account");
+  }
+  if (!isMint(mint) || mint.data.readUInt32LE(0) !== 1 || !mint.data.subarray(4, 36).equals(authority)) throw new Error("Invalid USDO mint");
+  const reserve = tokenAmount(account);
+  const supply = mint.data.readBigUInt64LE(36);
+  if (reserve < supply) throw new Error(`Reserve ${reserve} below USDO supply ${supply}`);
+  return { reserve, supply };
+}
+
+/** The confirmation context can be several slots after the transaction. Keep the signature even if confirmation fails. */
+export async function sendRehearsal(
+  conn: Pick<Connection, "sendTransaction" | "confirmTransaction" | "getSignatureStatus">,
+  tx: VersionedTransaction,
+  lifetime: BlockhashWithExpiryBlockHeight,
+  action: string,
+) {
+  const signature = await conn.sendTransaction(tx, { preflightCommitment: "confirmed" });
+  console.log("devnet", action, signature);
+  const confirmation = await conn.confirmTransaction({ ...lifetime, signature }, "confirmed");
+  if (confirmation.value.err) throw new Error(JSON.stringify(confirmation.value.err));
+  const { value } = await conn.getSignatureStatus(signature, { searchTransactionHistory: true });
+  if (!value || value.err) throw new Error("Check the recorded signature before continuing");
+  console.log("transaction slot", value.slot);
+  return value.slot;
+}

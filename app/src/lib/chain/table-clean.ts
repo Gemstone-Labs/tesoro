@@ -1,5 +1,5 @@
 import { PublicKey } from "@solana/web3.js";
-import { settledPda } from "./basket";
+import { receiptPda as settledPda } from "./core/pdas";
 
 /** `begin_match` cleans the table it starts (keeper diet 09): the receipts it needs are passed as remaining accounts. */
 

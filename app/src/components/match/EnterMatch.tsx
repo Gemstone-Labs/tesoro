@@ -22,7 +22,6 @@ import { ageCall } from "@/lib/chain/age-client";
 import { ageGate, readAgeCache, writeAgeCache } from "@/lib/age-gate";
 import { AgeConfirm } from "./AgeConfirm";
 import { rememberEntered } from "@/lib/chain/entered-hint";
-import { UnfinishedEntries } from "./UnfinishedEntries";
 import { fmtGemas } from "@/lib/format";
 import { practiceHref } from "@/lib/game-params";
 import { GAME_NAMES } from "@/lib/mock";
@@ -106,7 +105,7 @@ export function EnterMatch(props: EnterKind) {
   // Own Gemas cover a new entry or Challenge; a joined Challenge is checked on chain.
   // Only before the entry starts: it takes the Gemas and would trip this check itself.
   const gemasCheck = !launched && props.kind !== "challenge-join" && onChain && !loading ? checkGemas(gemas.available, props.entry, freshRead === "ok") : "enough";
-  // A shortfall is only believed after a fresh read: Gemas from a Position that just opened may not be in the cached list yet.
+  // A shortfall is only believed after a fresh read: Gemas from a recent purchase may not be in the cached list yet.
   // When that read fails nothing is confirmed, so the entry goes ahead and the chain has the last word.
   const entryGemas = props.kind === "challenge-join" ? 0 : props.entry;
   // The chain refused for lack of Gemas while the balance shown covers the entry: the new Gemas are still landing.
@@ -286,7 +285,6 @@ export function EnterMatch(props: EnterKind) {
         </figure>
       </div>
       <div className="enter-foot">
-        {signer && (!launched || failure) && <UnfinishedEntries />}
         {signedOut ? (
           <>
             <p className="meta">Sign in to play a Match.</p>

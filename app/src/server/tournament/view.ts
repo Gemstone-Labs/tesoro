@@ -6,7 +6,7 @@ import { baseRpc, gpaRpc } from "@/lib/chain/rpc-config";
 import { recomputeDraw, type SealedRecord } from "@/lib/tournament/draw-check";
 import { livePrizes } from "@/lib/tournament/odds";
 import { pastTournament, planJson, stageTimes, type CurrentTournament, type PastTournament, type PayoutTxs, type TournamentView } from "@/lib/tournament/view";
-import { configuredRpc } from "../history/season-wins";
+import { configuredRpc } from "../history/configured-rpc";
 import type { Rpc } from "../history/rpc";
 import { keptRecords, prizesOf, tournamentEvents, type AccountPrize } from "./history";
 

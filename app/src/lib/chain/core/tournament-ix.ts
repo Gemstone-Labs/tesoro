@@ -6,7 +6,7 @@
  */
 import { PublicKey, SystemProgram, type AccountMeta, type TransactionInstruction } from "@solana/web3.js";
 import { coreIx } from "../core-ix";
-import { u64 } from "../native";
+import { u64 } from "../bytes";
 import { CORE_ID, accountPda, authorityPda, configPda, poolPda, rolloverPda, shardPda, tournamentPda, txpRecordPda } from "./pdas";
 import { ORAO_NETWORK_STATE } from "./orao";
 import { TOKEN_PROGRAM_ID, ataOf, createAtaIdempotentIx } from "./token";

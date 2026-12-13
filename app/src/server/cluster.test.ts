@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEVNET_GENESIS, createClusterGuard, requireDevnet, requireHoodi, requireHyperEvm, requireTestMode } from "./cluster";
+import { DEVNET_GENESIS, createClusterGuard, requireDevnet, requireTestMode } from "./cluster";
 import { CLUSTERS } from "@/lib/cluster-settings";
 import { DemoHttpError } from "./request-auth";
 
@@ -18,19 +18,17 @@ function rpc(answer: (method: string) => unknown) {
 }
 
 describe("cluster guard (OC-10)", () => {
-  it("allows devnet and Hoodi, checking each RPC once", async () => {
+  it("allows devnet, checking each RPC once", async () => {
     const up = rpc((m) => (m === "getGenesisHash" ? DEVNET_GENESIS : "0x88bb0"));
     const guard = createClusterGuard(up.fetch);
     await requireDevnet("a", guard);
     await requireDevnet("a", guard);
-    await requireHoodi("h", guard);
-    expect(up.calls()).toBe(2);
+    expect(up.calls()).toBe(1);
   });
 
-  it("refuses mainnet and other EVM chains", async () => {
+  it("refuses mainnet", async () => {
     const guard = createClusterGuard(rpc((m) => (m === "getGenesisHash" ? MAINNET_GENESIS : "0x1")).fetch);
     await expect(requireDevnet("m", guard)).rejects.toMatchObject({ code: "wrong-cluster", status: 503 });
-    await expect(requireHoodi("e", guard)).rejects.toBeInstanceOf(DemoHttpError);
     expect(await guard.solana("m")).toMatchObject({ ok: false, reason: expect.stringContaining(MAINNET_GENESIS) });
   });
 
@@ -45,23 +43,12 @@ describe("cluster guard (OC-10)", () => {
   });
 });
 
-describe("HyperEVM guard", () => {
-  it("allows chain 998 only", async () => {
-    await requireHyperEvm("ok", createClusterGuard(rpc(() => "0x3e6").fetch));
-    await expect(requireHyperEvm("main", createClusterGuard(rpc(() => "0x3e7").fetch))).rejects.toMatchObject({ code: "wrong-cluster", status: 503 });
-  });
-});
-
 describe("mainnet cluster guard", () => {
   const main = CLUSTERS.mainnet;
-  it("accepts mainnet-beta, Ethereum 1 and HyperEVM 999, and refuses devnet and the test chains", async () => {
+  it("accepts mainnet-beta, and refuses devnet", async () => {
     const solana = createClusterGuard(rpc(() => main.solana.genesisHash).fetch, main);
     expect(await solana.solana("a")).toEqual({ ok: true });
-    expect(await createClusterGuard(rpc(() => "0x1").fetch, main).ethereum("e")).toEqual({ ok: true });
-    expect(await createClusterGuard(rpc(() => "0x3e7").fetch, main).hyperevm("h")).toEqual({ ok: true });
     expect(await createClusterGuard(rpc(() => DEVNET_GENESIS).fetch, main).solana("d")).toMatchObject({ ok: false, reason: expect.stringContaining("not Solana mainnet-beta") });
-    expect(await createClusterGuard(rpc(() => "0x88bb0").fetch, main).ethereum("e")).toMatchObject({ ok: false });
-    expect(await createClusterGuard(rpc(() => "0x3e6").fetch, main).hyperevm("h")).toMatchObject({ ok: false });
   });
 
   it("the same RPC is checked separately per cluster", async () => {

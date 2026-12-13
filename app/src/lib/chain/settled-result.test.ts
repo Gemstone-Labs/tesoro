@@ -1,6 +1,6 @@
 import { Keypair, PublicKey } from "@solana/web3.js";
 import { describe, expect, it } from "vitest";
-import { matchDelta, matchFee, settledOutcome } from "./ledger";
+import { matchDelta, settledOutcome } from "./ledger";
 import { chainMatchFromPage } from "./read";
 import type { MatchPage } from "@/server/history/reads";
 
@@ -37,7 +37,7 @@ describe("a closed Match shows what the chain settled, from the history row", ()
   it("a public win: both entries burned, the winner has 500 TXP, no fee", () => {
     expect([matchDelta(as(page({ private: false }), ana)), as(page({ private: false }), ana).settled?.txp]).toEqual([-5, 500]);
     expect([matchDelta(as(page({ private: false }), ben)), as(page({ private: false }), ben).settled?.txp]).toEqual([-5, 0]);
-    expect(matchFee(as(page({ private: false }), ana))).toBe(0);
+    expect(as(page({ private: false }), ana).settled?.fee).toBe(0);
   });
   it("a private win: the winner takes the loser's entry, no TXP", () => {
     expect([matchDelta(as(page({ private: true }), ana)), as(page({ private: true }), ana).settled?.txp]).toEqual([5, 0]);

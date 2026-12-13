@@ -11,7 +11,7 @@ import { BorshAccountsCoder, type Idl } from "@coral-xyz/anchor";
 import { DELEGATION_PROGRAM_ID, EPHEMERAL_VAULT_ID, PERMISSION_PROGRAM_ID, permissionPdaFromAccount } from "@magicblock-labs/ephemeral-rollups-sdk";
 import { PublicKey, SystemProgram, TransactionInstruction, type AccountInfo } from "@solana/web3.js";
 import { createHash } from "node:crypto";
-import { TESORO_CORE } from "../../lib/chain/basket";
+import { CORE_ID as TESORO_CORE } from "../../lib/chain/core/pdas";
 import { coreIx, coreIxName, idlIxBuilder } from "../../lib/chain/core-ix";
 import { configPda as coreConfigPda, gameRecordPda as coreGameRecordPda } from "../../lib/chain/core/pdas";
 import { rdU64, u64 } from "../../lib/chain/bytes";

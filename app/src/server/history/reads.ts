@@ -1,7 +1,7 @@
 import { HISTORY_PAGE, type HistoryRow } from "@/lib/chain/history";
 import type { StoredRide } from "@/lib/chain/ride-record";
 import { HIDDEN_GAMES, historyGameShown } from "@/lib/games";
-import type { Win } from "@/lib/chain/season";
+import type { Win } from "@/lib/review/flags";
 import { matchKeyOf, type MatchKey } from "./match-key";
 import type { Rpc } from "./rpc";
 
@@ -117,9 +117,9 @@ export async function playerForms(rpc: Rpc, players: string[]): Promise<Map<stri
   return new Map(Object.entries(forms));
 }
 
-/** A Season's wins for the Leaderboard, oldest first (the same shape the chain scan produced). */
-export async function seasonWins(rpc: Rpc, season: number): Promise<Win[]> {
-  return (await rpc("season_wins", { p_season: season })) as Win[];
+/** The history RPC still calls Tournament numbers season and TXP points. */
+export async function tournamentWins(rpc: Rpc, tournament: number): Promise<Win[]> {
+  return (await rpc("season_wins", { p_season: tournament })) as Win[];
 }
 
 export { matchKeyOf };

@@ -2,7 +2,6 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { breakRowText, entryRowText } from "./Protections";
 import { RECENT } from "./RecentMatches";
-import { closesIn } from "@/lib/chain/useBackingBoard";
 import { GAME_SHORT } from "@/lib/friends/words";
 import { GAME_LIST } from "@/lib/games";
 
@@ -25,14 +24,6 @@ describe("Protections rows", () => {
 
 describe("Account page", () => {
   it("lists three recent Matches", () => expect(RECENT).toBe(3));
-});
-
-describe("Request card clock", () => {
-  it("reads like the Backing mockup", () => {
-    const now = 1_000_000_000_000;
-    expect(closesIn(now / 1000 + 11 * 3600 + 60, now)).toBe("11h left");
-    expect(closesIn(now / 1000 + 3 * 86400, now)).toBe("3d left");
-  });
 });
 
 describe("Friend chips", () => {

@@ -6,7 +6,7 @@ import { decodeMatchRecords, type InnerInstruction } from "./events";
 import { CORE, closeEvents, eventData, eventIx } from "./fixtures/core-delivery";
 import { ingestMatchRecords, type IngestContext } from "./ingest";
 import { matchKeyOf, parseMatchKey } from "./match-key";
-import { accountHistory, matchPage, playerForms, recentWins, seasonWins, winCard } from "./reads";
+import { accountHistory, matchPage, playerForms, recentWins, tournamentWins, winCard } from "./reads";
 import { testDb } from "./test-db";
 import type { Rpc } from "./rpc";
 
@@ -201,10 +201,10 @@ describe("Match history from core events", () => {
   });
 
   it("serves a Tournament's wins, one per public MatchWon (a private win earns no TXP)", async () => {
-    const wins = await seasonWins(rpc, 1);
+    const wins = await tournamentWins(rpc, 1);
     expect(wins).toHaveLength(seeds.filter((s) => (s.kind ?? 0) === 0 && !s.private).length);
     expect(wins[0]).toMatchObject({ points: 500, ts: expect.any(Number), loser: expect.any(String) });
-    expect(await seasonWins(rpc, 2)).toEqual([]);
+    expect(await tournamentWins(rpc, 2)).toEqual([]);
   });
 });
 

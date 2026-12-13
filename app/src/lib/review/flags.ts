@@ -1,9 +1,9 @@
 /**
  * Suspicious-play flags for the admin review page (ticket 32). Pure rules over public chain data:
- * a Season's wins (with the loser named) and, for Block Burst, each run's batch cadence.
+ * a Tournament's wins (with the loser named) and, for Block Burst, each run's batch cadence.
  * Flags only point a human at an Account. Voiding stays a decision for the founders (ADR 0012).
  */
-import type { Win } from "../chain/season";
+export interface Win { player: string; loser?: string; ts: number; matchId: string }
 
 /** Rollup (TEE) slots are about 50 ms; base-layer slots about 400 ms. Move offsets are rollup slots. */
 export const ROLLUP_SLOT_MS = 50;
@@ -17,7 +17,7 @@ export const MIN_BATCHES = 8;
 /** An Account is flagged for timing when this many of its runs look scripted. */
 export const MIN_SCRIPTED_RUNS = 2;
 
-/** Two Accounts with this many Matches against each other in a Season keep meeting (the Points cap stops at 3 wins each way). */
+/** Two Accounts with this many Matches against each other in a Tournament keep meeting. */
 export const PAIR_MIN_MATCHES = 8;
 /** One side holding this share of the pair's decided Matches makes it lopsided. */
 export const PAIR_LOPSIDED_SHARE = 0.8;
@@ -38,7 +38,7 @@ export type FlagKind = "timing" | "pair" | "win-rate";
 
 export interface Flag {
   kind: FlagKind;
-  season: number;
+  tournament: number;
   /** TesoroAccount the flag is about. */
   account: string;
   /** Plain-words reason. */
@@ -84,7 +84,7 @@ export function runPace(batches: { slots: number; moves: number }[]): RunPace | 
 }
 
 /** Accounts with at least MIN_SCRIPTED_RUNS runs that are too fast or too uniform. */
-export function timingFlags(season: number, runs: RunBatches[]): Flag[] {
+export function timingFlags(tournament: number, runs: RunBatches[]): Flag[] {
   const by = new Map<string, { id: string; fast: boolean; uniform: boolean }[]>();
   for (const r of runs) {
     const pace = runPace(r.batches);
@@ -99,13 +99,13 @@ export function timingFlags(season: number, runs: RunBatches[]): Flag[] {
     const fast = list.filter((x) => x.fast).length;
     const uniform = list.filter((x) => x.uniform).length;
     const parts = [fast && `${fast} too fast for a person (under ${HUMAN_FLOOR_SLOTS_PER_MOVE * ROLLUP_SLOT_MS} ms a move)`, uniform && `${uniform} with near-identical gaps between moves`].filter(Boolean);
-    out.push({ kind: "timing", season, account, summary: `${list.length} Block Burst runs look scripted: ${parts.join(", ")}.`, matchIds: list.map((x) => x.id) });
+    out.push({ kind: "timing", tournament, account, summary: `${list.length} Block Burst runs look scripted: ${parts.join(", ")}.`, matchIds: list.map((x) => x.id) });
   }
   return out.sort((a, b) => b.matchIds.length - a.matchIds.length || (a.account < b.account ? -1 : 1));
 }
 
-/** Pairs that met PAIR_MIN_MATCHES times or more in the Season. Flagged once, on the side that won more. */
-export function pairFlags(season: number, wins: Win[]): Flag[] {
+/** Pairs that met PAIR_MIN_MATCHES times or more in the Tournament. Flagged once, on the side that won more. */
+export function pairFlags(tournament: number, wins: Win[]): Flag[] {
   const pairs = new Map<string, { a: string; b: string; aWins: string[]; bWins: string[] }>();
   for (const w of wins) {
     if (!w.loser) continue;
@@ -123,10 +123,10 @@ export function pairFlags(season: number, wins: Win[]): Flag[] {
     const lopsided = topWins.length / total >= PAIR_LOPSIDED_SHARE;
     out.push({
       kind: "pair",
-      season,
+      tournament,
       account: top,
       other: low,
-      summary: `Met ${total} times this Season: ${topWins.length} won by this Account, ${lowWins.length} by the other${lopsided ? ". Lopsided" : ""}.`,
+      summary: `Met ${total} times this Tournament: ${topWins.length} won by this Account, ${lowWins.length} by the other${lopsided ? ". Lopsided" : ""}.`,
       matchIds: [...topWins, ...lowWins],
     });
   }
@@ -134,7 +134,7 @@ export function pairFlags(season: number, wins: Win[]): Flag[] {
 }
 
 /** Accounts that won RATE_MIN_WIN_SHARE or more of at least RATE_MIN_MATCHES decided Matches (losses known only from wins naming the loser). */
-export function winRateFlags(season: number, wins: Win[]): Flag[] {
+export function winRateFlags(tournament: number, wins: Win[]): Flag[] {
   const rec = new Map<string, { won: string[]; lost: number }>();
   const get = (k: string) => rec.get(k) ?? (rec.set(k, { won: [], lost: 0 }), rec.get(k)!);
   for (const w of wins) {
@@ -145,34 +145,34 @@ export function winRateFlags(season: number, wins: Win[]): Flag[] {
   for (const [account, r] of rec) {
     const total = r.won.length + r.lost;
     if (total < RATE_MIN_MATCHES || r.won.length / total < RATE_MIN_WIN_SHARE) continue;
-    out.push({ kind: "win-rate", season, account, summary: `Won ${r.won.length} of ${total} decided Matches (${Math.round((100 * r.won.length) / total)}%).`, matchIds: r.won });
+    out.push({ kind: "win-rate", tournament, account, summary: `Won ${r.won.length} of ${total} decided Matches (${Math.round((100 * r.won.length) / total)}%).`, matchIds: r.won });
   }
   return out.sort((a, b) => b.matchIds.length - a.matchIds.length || (a.account < b.account ? -1 : 1));
 }
 
-export interface SeasonInput {
-  season: number;
+export interface TournamentInput {
+  tournament: number;
   wins: Win[];
   runs: RunBatches[];
 }
 
-/** Every flag for the given Seasons, newest Season first, then pair, timing, win rate. */
-export function reviewFlags(seasons: SeasonInput[]): Flag[] {
-  return [...seasons]
-    .sort((a, b) => b.season - a.season)
-    .flatMap((s) => [...timingFlags(s.season, s.runs), ...pairFlags(s.season, s.wins), ...winRateFlags(s.season, s.wins)]);
+/** Every flag for the given Tournaments, newest Tournament first, then pair, timing, win rate. */
+export function reviewFlags(tournaments: TournamentInput[]): Flag[] {
+  return [...tournaments]
+    .sort((a, b) => b.tournament - a.tournament)
+    .flatMap((s) => [...timingFlags(s.tournament, s.runs), ...pairFlags(s.tournament, s.wins), ...winRateFlags(s.tournament, s.wins)]);
 }
 
-export interface ReviewSeason {
+export interface ReviewTournament {
   number: number;
-  /** "current", or "payout-window" for the Season that ended less than 48 hours ago. */
-  phase: "current" | "payout-window";
+  /** "current", or "review" for the Tournament that has sealed and is still under review. */
+  phase: "current" | "review";
   windowEnds?: number;
 }
 
 export interface ReviewReply {
   now: number;
-  seasons: ReviewSeason[];
+  tournaments: ReviewTournament[];
   flags: Flag[];
 }
 

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import anchor from "@coral-xyz/anchor";
 import { Connection, Keypair, PublicKey } from "@solana/web3.js";
-import { settledPda } from "../../app/src/lib/chain/basket.ts";
+import { receiptPda as settledPda } from "../../app/src/lib/chain/core/pdas.ts";
 import { Budget, type Ctx } from "./act.ts";
 import { accountBytes, chainOf, ixNameOf } from "./fixtures.ts";
 import { assignmentClosable, janitor, PARTS, type AssignmentSource, type JanitorDeps } from "./janitor.ts";

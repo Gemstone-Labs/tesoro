@@ -92,7 +92,7 @@ describe("Risks, Terms and Help carry the Railcar lines", () => {
   it("Risks says the crash point is random, Brakes are secret and there is no automatic Jump", () => {
     const t = text(<Risks />);
     expect(t).toContain("Railcar's Crash point is random");
-    expect(t).toContain("Only the last three off are paid");
+    expect(t).toContain("Only the last three off are paid in TXP");
     expect(t).toContain("A Player's Brake is secret");
     expect(t).toContain("There is no automatic Jump");
   });
@@ -100,6 +100,7 @@ describe("Risks, Terms and Help carry the Railcar lines", () => {
   it("Terms covers many-Player Matches, chance and the outage refund", () => {
     const t = text(<Terms />);
     expect(t).toContain("A Match can have two or more Players");
+    expect(t).toContain("split the TXP 60%, 25% and 15%");
     expect(t).toContain("whether they Jumped earlier or were still aboard at Impact");
     expect(t).toContain("Railcar's Crash point is drawn at random");
     expect(t).toContain("A dropped connection does not Jump for you");

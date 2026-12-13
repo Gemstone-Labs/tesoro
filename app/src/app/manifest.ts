@@ -5,7 +5,7 @@ export default function manifest(): MetadataRoute.Manifest {
   return {
     name: BRAND.name,
     short_name: BRAND.name,
-    description: "Play now with yield you haven't earned yet. Skill games on Solana; what you lock is never played.",
+    description: "Buy Gemas, play skill games on Solana and earn TXP for the USDO prize draw.",
     start_url: "/play",
     display: "standalone",
     background_color: "#0C0E10",
