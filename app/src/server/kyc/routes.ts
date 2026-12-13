@@ -46,7 +46,7 @@ export async function receiveKycWebhook(deps: Pick<KycDeps, "provider" | "store"
     if (e instanceof KycWebhookRefused) throw new DemoHttpError(401, "unauthorized", "Not allowed.");
     throw e;
   }
-  if (result && !(await deps.store.result(result.session, result.status, result.person))) throw new DemoHttpError(404, "unknown-session", "No such ID check.");
+  if (result && !(await deps.store.result(result.session, result.status, result.person, result.at))) throw new DemoHttpError(404, "unknown-session", "No such ID check.");
   return { ok: true };
 }
 

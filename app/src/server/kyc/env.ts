@@ -4,16 +4,17 @@ import { activeCluster } from "@/lib/cluster-settings";
 import { baseRpc } from "@/lib/chain/rpc-config";
 import { solanaKeypair } from "../keys";
 import { DemoHttpError, NonceStore } from "../request-auth";
-import { testKycProvider, type KycProvider } from "./provider";
+import { kycProviderFromEnv } from "./provider-env";
 import type { KycDeps } from "./routes";
 import { MemoryKycStore, rpcKycStore, type KycStore } from "./store";
 
 /**
  * The ID check from the server's env:
- * - `KYC_PROVIDER`: `test` (the test double; refused on mainnet) or unset (off: every route answers "not available yet").
- *   A real provider is the founders' choice and plugs in here.
- * - `KYC_WEBHOOK_SECRET`: the test double's callback secret.
- * - `KYC_NULLIFIER_SECRET`: 64 hex characters; changing it gives every person new nullifiers.
+ * - `KYC_PROVIDER` and the provider's settings: see `kycProviderFromEnv` (`didit`, the test double `test`, or unset = off).
+ * - `KYC_NULLIFIER_SECRET`: 64 hex characters, keying nullifiers. Changing it is safe: a person keeps the nullifier first
+ *   issued to them for a Tournament.
+ * - `KYC_PERSON_SECRET`: 64 hex characters, keying Didit's person references. Never change it: a person verified before
+ *   and after the change would count as two and could win two big prizes in one Tournament.
  * - `TESORO_KYC_SECRET_KEY` (or the file at `TESORO_KYC_KEYPAIR`, default `~/.config/tesoro/kyc.json`): Config `kyc_authority`.
  *   It must hold no SOL: the co-sign route signs nothing while it does.
  */
@@ -27,16 +28,6 @@ function store(): KycStore {
   return (shared.tesoroKycMemory ??= new MemoryKycStore());
 }
 
-function provider(origin: string): KycProvider | null {
-  const name = process.env.KYC_PROVIDER?.trim();
-  if (!name) return null;
-  if (name !== "test") throw new Error(`KYC_PROVIDER=${name} is not a provider this server knows`);
-  if (activeCluster().id === "mainnet") throw new Error("The test ID check cannot run on mainnet");
-  const secret = process.env.KYC_WEBHOOK_SECRET;
-  if (!secret) throw new Error("KYC_PROVIDER=test needs KYC_WEBHOOK_SECRET");
-  return testKycProvider(secret, `${origin}/tournament/id-check`);
-}
-
 let key: Keypair | null = null;
 function kycKey(): Keypair {
   try {
@@ -47,8 +38,8 @@ function kycKey(): Keypair {
   }
 }
 
-function nullifierSecret(): Uint8Array {
-  const hex = process.env.KYC_NULLIFIER_SECRET?.trim() ?? "";
+function hexSecret(name: string): Uint8Array {
+  const hex = process.env[name]?.trim() ?? "";
   if (!/^[0-9a-fA-F]{64}$/.test(hex)) throw new DemoHttpError(503, "kyc-off", "The ID check is not available yet.");
   return Buffer.from(hex, "hex");
 }
@@ -58,7 +49,7 @@ const connection = () => (conn ??= new Connection(baseRpc(process.env.TESORO_BAS
 
 /** The routes' deps; the keys load on first use, so the status and webhook routes work without them. */
 export function kycDeps(origin: string): KycDeps {
-  const p = provider(origin);
+  const p = kycProviderFromEnv(process.env, activeCluster().id, origin, () => hexSecret("KYC_PERSON_SECRET"));
   return {
     provider: p,
     nonces: (shared.tesoroKycNonces ??= new NonceStore()),
@@ -68,7 +59,7 @@ export function kycDeps(origin: string): KycDeps {
       return kycKey();
     },
     get nullifierSecret() {
-      return nullifierSecret();
+      return hexSecret("KYC_NULLIFIER_SECRET");
     },
     store: store(),
     kycBalance: async () => connection().getBalance(kycKey().publicKey, "confirmed"),

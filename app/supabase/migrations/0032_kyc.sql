@@ -1,27 +1,32 @@
--- Paid entry (ticket 07): the ID check for big prizes. The provider checks the person off chain; Tesoro keeps only the
--- provider's person reference per wallet, never ID data, and nothing of it goes on chain: a claim carries an
--- HMAC of the person and the Tournament (the nullifier), which links no two Tournaments.
--- A wallet keeps the first person verified for it; a later check of the same wallet changes nothing.
--- The nullifier first issued to a person for a Tournament is kept and issued again, so changing the secret (or two
--- servers with different ones) can never give one person two nullifiers for one Tournament.
--- Undo: drop the functions, then the three tables.
+-- Paid entry (tickets 07 and 21): the ID check for big prizes. The provider checks the person off chain; Tesoro keeps
+-- only a reference to the person per check, never ID data, and nothing of it goes on chain: a claim carries an HMAC of
+-- the person and the Tournament (the nullifier), which links no two Tournaments.
+-- A wallet's identity with a provider is the person of its check by that provider that has stood verified longest. The provider revoking that check
+-- withdraws it, and the wallet's next standing check (or a fresh one) takes over (founders, 2026-12-13: the server
+-- co-signs no claim for a wallet without a standing check).
+-- A provider's events can arrive late, twice or out of order: each check keeps the time of the last result applied, and
+-- an older one changes nothing.
+-- The nullifier first issued to a person for a Tournament is kept and issued again, so changing the nullifier secret (or
+-- two servers with different ones) can never give one person two nullifiers for one Tournament. Changing the secret that
+-- keys a provider's person references would: it is never changed.
+-- Undo: drop the functions, then the two tables.
 
 create table if not exists public.kyc_sessions (
   session text primary key,
   wallet text not null,
   provider text not null,
   status text not null default 'pending' check (status in ('pending', 'verified', 'rejected')),
+  -- The person the provider verified; kept while the status is 'verified'.
+  person text check (status <> 'verified' or person is not null),
+  -- When the status last became 'verified': the check that has stood longest names the wallet.
+  verified_at timestamptz,
+  -- The provider's time of the last result applied, in ms; null until one with a time arrives.
+  provider_at bigint,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
 create index if not exists kyc_sessions_wallet on public.kyc_sessions (wallet, created_at desc);
-
-create table if not exists public.kyc_identities (
-  wallet text primary key,
-  person text not null,
-  provider text not null,
-  verified_at timestamptz not null default now()
-);
+create index if not exists kyc_sessions_standing on public.kyc_sessions (wallet, provider, verified_at) where status = 'verified';
 
 create table if not exists public.kyc_nullifiers (
   provider text not null,
@@ -33,10 +38,8 @@ create table if not exists public.kyc_nullifiers (
 );
 
 alter table public.kyc_sessions enable row level security;
-alter table public.kyc_identities enable row level security;
 alter table public.kyc_nullifiers enable row level security;
 revoke all on public.kyc_sessions from anon, authenticated;
-revoke all on public.kyc_identities from anon, authenticated;
 revoke all on public.kyc_nullifiers from anon, authenticated;
 
 create or replace function public.kyc_session_put(p_session text, p_wallet text, p_provider text) returns boolean
@@ -45,9 +48,9 @@ language sql as $$
   select true;
 $$;
 
--- A provider's result for a session. A verified one records the person for the session's wallet unless that wallet
--- already has one. Returns the session's wallet, or null for an unknown session.
-create or replace function public.kyc_session_result(p_session text, p_status text, p_person text) returns text
+-- A provider's result for a check, at the provider's time `p_at` (ms; null when it gives none). A result older than the
+-- last one applied changes nothing. Returns the check's wallet, or null for an unknown check.
+create or replace function public.kyc_session_result(p_session text, p_status text, p_person text, p_at bigint default null) returns text
 language plpgsql as $$
 declare
   s public.kyc_sessions;
@@ -58,26 +61,38 @@ begin
   if p_status = 'verified' and coalesce(p_person, '') = '' then
     raise exception 'a verified ID check needs the person';
   end if;
-  update public.kyc_sessions set status = p_status, updated_at = now() where session = p_session returning * into s;
+  select * into s from public.kyc_sessions where session = p_session for update;
   if not found then
     return null;
   end if;
-  if p_status = 'verified' then
-    insert into public.kyc_identities (wallet, person, provider) values (s.wallet, p_person, s.provider) on conflict do nothing;
+  if p_at is not null and s.provider_at is not null and p_at < s.provider_at then
+    return s.wallet;
   end if;
+  update public.kyc_sessions set
+    status = p_status,
+    person = case when p_status = 'verified' then p_person end,
+    verified_at = case when p_status <> 'verified' then null when s.status = 'verified' then s.verified_at else now() end,
+    provider_at = coalesce(p_at, provider_at),
+    updated_at = now()
+  where session = p_session;
   return s.wallet;
 end $$;
 
-create or replace function public.kyc_session_of(p_session text) returns jsonb
+-- The wallet's identity with a provider: the person of its check by that provider that has stood verified longest.
+create or replace function public.kyc_identity_of(p_wallet text, p_provider text) returns text
 language sql stable as $$
-  select jsonb_build_object('wallet', s.wallet, 'status', s.status, 'verified', i.wallet is not null)
-  from public.kyc_sessions s left join public.kyc_identities i on i.wallet = s.wallet
-  where s.session = p_session;
+  select person from public.kyc_sessions
+  where wallet = p_wallet and provider = p_provider and status = 'verified'
+  order by verified_at, session
+  limit 1;
 $$;
 
-create or replace function public.kyc_identity_of(p_wallet text) returns jsonb
+-- A check, and whether its wallet has a standing identity with the check's provider.
+create or replace function public.kyc_session_of(p_session text) returns jsonb
 language sql stable as $$
-  select jsonb_build_object('person', person, 'provider', provider, 'verified_at', verified_at) from public.kyc_identities where wallet = p_wallet;
+  select jsonb_build_object('wallet', s.wallet, 'status', s.status, 'verified', public.kyc_identity_of(s.wallet, s.provider) is not null)
+  from public.kyc_sessions s
+  where s.session = p_session;
 $$;
 
 -- The nullifier of a person for Tournament n: the one issued first, else `p_nullifier`, which is then kept.
@@ -88,7 +103,7 @@ language sql as $$
 $$;
 
 revoke all on function public.kyc_session_put(text, text, text) from public, anon, authenticated;
-revoke all on function public.kyc_session_result(text, text, text) from public, anon, authenticated;
+revoke all on function public.kyc_session_result(text, text, text, bigint) from public, anon, authenticated;
 revoke all on function public.kyc_session_of(text) from public, anon, authenticated;
-revoke all on function public.kyc_identity_of(text) from public, anon, authenticated;
+revoke all on function public.kyc_identity_of(text, text) from public, anon, authenticated;
 revoke all on function public.kyc_nullifier(text, text, bigint, text) from public, anon, authenticated;
