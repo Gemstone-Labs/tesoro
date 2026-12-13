@@ -12,6 +12,7 @@ it("pays repeat small hits but carries duplicate big prizes and unfrozen funds f
   const week = payWeek(900n * USDO, 200n * USDO, [0, 50_000], 100, 42);
   // 950 frozen. One grand and four small prizes paid. Ten big hits skipped.
   expect(week.winners).toEqual([1, 1, 1, 1, 1]);
+  expect(week.skipped).toBe(10);
   expect(week.rollover).toBe(462_500_000n);
 });
 
@@ -23,12 +24,12 @@ it("preserves both large-pool examples and grows capped prizes in whole USDO", (
 });
 
 it("carries everything when no Player earns TXP", () => {
-  expect(payWeek(USDO, USDO, [0], 25, 7)).toMatchObject({ winners: [], rollover: 2n * USDO });
+  expect(payWeek(USDO, USDO, [0], 25, 7)).toMatchObject({ winners: [], skipped: 0, rollover: 2n * USDO });
 });
 
 it("counts the same Player once across weeks and includes non-winners in the denominator", () => {
   expect(reach([5, 5, 50], [[0, 0], [0], [], [2]])).toEqual([
-    { spend: 5, players: 2, paid: 1, repeat: 1 },
-    { spend: 50, players: 1, paid: 1, repeat: 0 },
+    { spend: 5, players: 2, paidPlayers: 1, repeat: 1 },
+    { spend: 50, players: 1, paidPlayers: 1, repeat: 0 },
   ]);
 });

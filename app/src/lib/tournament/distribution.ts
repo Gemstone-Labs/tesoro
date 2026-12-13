@@ -18,6 +18,7 @@ export function payWeek(pool: bigint, carry: bigint, txp: number[], size: number
   const { plan, frozen } = distributionPlan(pool, carry, total, size);
   const winners: number[] = [];
   const checked = new Set<number>();
+  let skipped = 0;
   let rollover = pool + carry;
   for (let i = 0; i <= plan.bigCount + plan.smallCount; i++) {
     const automatic = i > plan.bigCount;
@@ -31,25 +32,28 @@ export function payWeek(pool: bigint, carry: bigint, txp: number[], size: number
       else hi = mid;
     }
     if (!automatic) {
-      if (checked.has(lo)) continue;
+      if (checked.has(lo)) {
+        skipped++;
+        continue;
+      }
       checked.add(lo);
     }
     winners.push(lo);
     rollover -= amount;
   }
-  return { winners, rollover, frozen, plan };
+  return { winners, skipped, rollover, frozen, plan };
 }
 
 // Player indices stay fixed across weeks. Zero spend marks Players outside the cohort.
 export function reach(spend: number[], winners: number[][]) {
   const hits = new Uint32Array(spend.length);
   for (const week of winners) for (const id of week) hits[id]++;
-  const groups = new Map<number, { spend: number; players: number; paid: number; repeat: number }>();
+  const groups = new Map<number, { spend: number; players: number; paidPlayers: number; repeat: number }>();
   spend.forEach((amount, id) => {
     if (!amount) return;
-    const group = groups.get(amount) ?? { spend: amount, players: 0, paid: 0, repeat: 0 };
+    const group = groups.get(amount) ?? { spend: amount, players: 0, paidPlayers: 0, repeat: 0 };
     group.players++;
-    if (hits[id]) group.paid++;
+    if (hits[id]) group.paidPlayers++;
     if (hits[id] > 1) group.repeat++;
     groups.set(amount, group);
   });

@@ -44,9 +44,9 @@ for (const size of sizes) {
     let carry = 0n;
     return weeks.map(({ pool, txp }, i) => {
       const result = payWeek(pool, carry, txp, size, 1 + trial * weeks.length + i);
-      const paid = units(pool + carry - result.rollover);
+      const paidUsdo = units(pool + carry - result.rollover);
       carry = result.rollover;
-      return { ...result, paid };
+      return { ...result, paidUsdo };
     });
   });
   for (const start of [0, 4, 9]) {
@@ -61,22 +61,22 @@ for (const size of sizes) {
       const groups = reach(active, winners);
       return {
         groups, cohort: reach(cohort, winners),
-        unique: groups.reduce((sum, g) => sum + g.paid, 0),
+        unique: groups.reduce((sum, g) => sum + g.paidPlayers, 0),
         repeats: groups.reduce((sum, g) => sum + g.repeat, 0),
-        paid: results.reduce((sum, r) => sum + r.paid, 0),
+        paidUsdo: results.reduce((sum, r) => sum + r.paidUsdo, 0),
         tx: results.reduce((sum, r) => sum + Math.ceil(r.plan.smallCount / 4), 0),
-        skipped: results.reduce((sum, r) => sum + 1 + r.plan.bigCount + r.plan.smallCount - r.winners.length, 0),
+        skipped: results.reduce((sum, r) => sum + r.skipped, 0),
         carry: units(results[3].rollover),
       };
     });
     console.log({ size, week: start + 1, bought: window.map((w) => w.bought),
       txp: window.map((w) => w.txp.reduce((a, b) => a + b)),
       opening: start ? mean(runs.map((r) => units(r[start - 1].rollover))) : 0 });
-    for (const key of ["unique", "repeats", "paid", "tx", "skipped", "carry"] as const)
+    for (const key of ["unique", "repeats", "paidUsdo", "tx", "skipped", "carry"] as const)
       console.log(key, summary(rows.map((r) => r[key])));
     for (const key of ["groups", "cohort"] as const) {
       rows[0][key].forEach(({ spend, players }, i) => {
-        const counts = rows.map((r) => r[key][i].paid);
+        const counts = rows.map((r) => r[key][i].paidPlayers);
         console.log(key, spend, players, mean(counts), summary(counts.map((x) => 100 * x / players)));
       });
     }
