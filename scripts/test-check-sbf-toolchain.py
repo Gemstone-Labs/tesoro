@@ -91,6 +91,17 @@ class Wrapper(unittest.TestCase):
             self.assertEqual(log.read_text().strip(), str((tools / "rust/bin/rustc").resolve()))
             self.assertEqual(guard.rustc_log_problems(log.read_text().splitlines(), tools), [])
 
+    def test_pinned_rustc_behind_a_symlinked_cache_runs(self):
+        # The VPS: ~/.cache/solana is a symlink to /data/cache/solana.
+        with tempfile.TemporaryDirectory() as d:
+            fake_tools(Path(d) / "data/solana/v1.54")
+            (Path(d) / "cache").symlink_to(Path(d) / "data/solana")
+            tools = Path(d) / "cache/v1.54/platform-tools"
+            log = Path(d) / "rustc.log"
+            r = self.run_wrapper(tools, tools / "rust/bin", log)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(guard.rustc_log_problems(log.read_text().splitlines(), tools), [])
+
     def test_other_rustc_is_refused_and_logged(self):
         with tempfile.TemporaryDirectory() as d:
             tools = fake_tools(Path(d) / "v1.54")
