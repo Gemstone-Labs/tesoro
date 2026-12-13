@@ -1,0 +1,80 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  solana-security-standard:
+    name: Solana Security Standard
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Copenhagen0x/solana-security-standard@f6b6a1374984e0e491b644b65418da4e8e420686
+        with:
+          paths: "./programs"
+          baseline: .sss-baseline.json
+          fail-on-findings: true
+          upload-sarif: false
+
+  rust:
+    name: Rust fmt, clippy & unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.91.1
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Check formatting (root workspace)
+        run: cargo fmt --all -- --check
+      - name: Clippy (root workspace, every member)
+        run: cargo clippy --workspace --lib -- -D warnings
+      - name: Unit tests (root workspace)
+        run: cargo test --workspace --lib
+      - name: Railcar engine & parity vector tests
+        run: cargo test -p railcar --test engine
+
+  typescript:
+    name: ast-grep, App & Keeper lint/typecheck/tests, and hook tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: ast-grep rule tests
+        run: pnpm exec ast-grep test
+      - name: ast-grep structural scan
+        run: pnpm exec ast-grep scan --error
+      - name: App lint (matches lefthook pre-commit --max-warnings=0)
+        run: pnpm --filter @tesoro/app exec eslint --max-warnings=0
+      - name: App typecheck (matches lefthook pre-push)
+        run: pnpm --filter @tesoro/app typecheck
+      - name: Railcar TypeScript parity tests
+        run: pnpm --filter @tesoro/app exec vitest run src/games/railcar/engine.test.ts
+      - name: Keeper typecheck (matches lefthook pre-push)
+        run: pnpm --filter @tesoro/keeper typecheck
+      - name: Keeper unit tests
+        run: pnpm --filter @tesoro/keeper test
+      - name: Install pinned Lefthook (v2.2.3)
+        run: |
+          curl -fsSL https://github.com/evilmartians/lefthook/releases/download/v2.2.3/lefthook_2.2.3_Linux_x86_64 -o /tmp/lefthook
+          echo "58ac74a30cf455ffa5dbd5740aa7a7eef72888a2dd724ae6dce5eee5db15ddce  /tmp/lefthook" | sha256sum -c -
+          install -m 0755 /tmp/lefthook "$RUNNER_TEMP/lefthook"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/lefthook" version
+      - name: Git hook checks test suite
+        run: python3 scripts/test-githooks.py

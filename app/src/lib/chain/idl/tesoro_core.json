@@ -3872,6 +3872,10 @@
         {
           "name": "prize",
           "type": "u32"
+        },
+        {
+          "name": "target_tag",
+          "type": "u64"
         }
       ]
     },

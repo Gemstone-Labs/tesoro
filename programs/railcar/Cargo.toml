@@ -33,5 +33,5 @@ solana-sdk = "3.0.0"
 litesvm_magic_stub = { path = "../../crates/litesvm_magic_stub" }
 anchor-spl = "0.31.1"
 
-[lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("solana"))'] }
+[lints]
+workspace = true
