@@ -300,12 +300,14 @@ export async function finishCar(e: SweepEnv, carNo: bigint | null): Promise<Swee
     fitsTx: e.fitsTx,
     now: e.now,
     closeRide: no !== null,
+    opensAlone: true,
     send: async (ixs, step) => {
       await e.send({ layer: "base", what: step, ixs, units: 400_000 });
       sent.push(step);
     },
     maxSends: 200,
   });
+  if (result.waiting === "tournament") return { wait: "the Tournaments it opened are not read back yet" };
   if (!result.done && result.waiting !== "cap") throw new Error(`stalled: ${result.waiting} after ${result.sent.join(", ") || "nothing"}`);
   if (no !== null)
     await skipIfPassedOver(e, no, async (x) => {

@@ -1,42 +1,40 @@
-// Creates or extends the address lookup table the sponsor server compiles with (TESORO_SPONSOR_LOOKUP_TABLES). Public finalize
-// with missed Tournaments needs these addresses together in one table (finalize-size.test.ts).
-//   node scripts/sponsor-lookup-table.mjs plan   <operatorAddress> [relayerAddress]            print the addresses, send nothing
-//   node scripts/sponsor-lookup-table.mjs create <keyfile.json> <operatorAddress> [relayer]    create a table with them (orchestrator step)
-//   node scripts/sponsor-lookup-table.mjs extend <keyfile.json> <table> <operatorAddress> [relayer]  add the ones it lacks
-// Devnet unless SOLANA_RPC says otherwise. The keyfile pays and is the table's authority.
+// Creates, extends or checks the address lookup table the sponsor server compiles with (TESORO_SPONSOR_LOOKUP_TABLES, the
+// first one listed). Public finalize of the table Games and Railcar needs these addresses together in one table
+// (sponsor-lookup-table-plan.mjs; finalize-size.test.ts and games/railcar/finish-size.test.ts).
+//   node scripts/sponsor-lookup-table.mjs plan   <operator> [relayer] [--railcar-tables N]   print the addresses, send nothing (N defaults to 2)
+//   node scripts/sponsor-lookup-table.mjs check  <table> [operator]                          read-only: what the table lacks; exit 1 if anything
+//   node scripts/sponsor-lookup-table.mjs create <keyfile.json> <operator> [relayer]         create a table with them (orchestrator step)
+//   node scripts/sponsor-lookup-table.mjs extend <keyfile.json> <table> <operator> [relayer] add the ones it lacks
+// check, create and extend read Railcar's Table count from its config, and check reads each Game's operator. Devnet unless
+// SOLANA_RPC says otherwise. The keyfile pays and is the table's authority.
 import { readFileSync } from "node:fs";
-import { AddressLookupTableProgram, Connection, Keypair, PublicKey, SystemProgram, Transaction } from "@solana/web3.js";
+import { AddressLookupTableAccount, AddressLookupTableProgram, Connection, Keypair, PublicKey, Transaction } from "@solana/web3.js";
+import { GAMES, RAILCAR, extendBatches, sponsorTableAddresses } from "./sponsor-lookup-table-plan.mjs";
 
 const RPC = process.env.SOLANA_RPC ?? "https://rpc.magicblock.app/devnet";
-const CORE = new PublicKey("AR9c426k5531GhYNSvQAz3YhpBvCc5x22YaKCesTAckh");
-const GAMES = {
-  "block-puzzle": ["5WVV5k7ZrLP4LQ6mTpToLppF41cq2kasmW2bTnXVo7dj", "config"],
-  holdem: ["CjhY1WkwetHYx56uvqRGGA3XuyShXrALSZkB3GjVusbE", "config"],
-  "trading-duel": ["CNETsX9Gc78iApRNiGyAtiERKiHeD1yhHS8MwrfBAYyj", "config"],
-  vanguard: ["TS3iowavNFV2pMUrHcbmGNC9SW2Vv54i52DqjKebYKH", "tables"],
-};
-
-const TOKEN = new PublicKey("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
-const LOADER = new PublicKey("BPFLoaderUpgradeab1e11111111111111111111111");
-const pda = (program, ...seeds) => PublicKey.findProgramAddressSync(seeds.map((s) => Buffer.from(s)), program)[0];
-
-function addresses(operator, relayer) {
-  const out = [CORE, SystemProgram.programId, new PublicKey(operator)];
-  if (relayer) out.push(new PublicKey(relayer));
-  out.push(TOKEN, pda(CORE, "__event_authority"));
-  for (const seed of ["config", "authority", "usdo"]) out.push(pda(CORE, "v2", seed));
-  for (const [id, config] of Object.values(GAMES)) {
-    const program = new PublicKey(id);
-    out.push(program, pda(program, config), pda(program, "authority"));
-    out.push(pda(CORE, "v2", "game", program.toBuffer()), pda(LOADER, program.toBuffer()));
-    if (id === GAMES["block-puzzle"][0]) out.push(pda(program, "__event_authority"));
-  }
-  return [...new Map(out.map((k) => [k.toBase58(), k])).values()];
-}
-
 const key = (path) => Keypair.fromSecretKey(Uint8Array.from(JSON.parse(readFileSync(path, "utf8"))));
-const [mode, ...args] = process.argv.slice(2);
+const argv = process.argv.slice(2);
+const flag = argv.indexOf("--railcar-tables");
+const railcarTablesArg = flag >= 0 ? Number(argv.splice(flag, 2)[1]) : 2;
+const [mode, ...args] = argv;
 const conn = new Connection(RPC, "confirmed");
+const pda = (program, seed) => PublicKey.findProgramAddressSync([Buffer.from(seed)], program)[0];
+// TableConfig and RailcarConfig both start: discriminator (8), bump (1), operator (32); RailcarConfig then has tables (u16).
+const operatorOf = (data) => new PublicKey(data.subarray(9, 41)).toBase58();
+
+/** The tables, every Game's operator and Railcar's Table count, read at one slot. */
+async function readLive(tables) {
+  const configs = Object.values(GAMES).map(([program, seed]) => pda(program, seed));
+  const { context, value } = await conn.getMultipleAccountsInfoAndContext([...tables, ...configs, pda(RAILCAR, "config")]);
+  const railcar = value.at(-1);
+  if (!railcar) throw new Error("Railcar is not set up on this network");
+  const operators = Object.keys(GAMES).map((game, i) => {
+    if (!value[tables.length + i]) throw new Error(`${game} has no TableConfig on this network`);
+    return [game, operatorOf(value[tables.length + i].data)];
+  });
+  const have = tables.map((t, i) => (value[i] ? new AddressLookupTableAccount({ key: t, state: AddressLookupTableAccount.deserialize(value[i].data) }) : null));
+  return { slot: context.slot, have, operators, railcarTables: railcar.data.readUInt16LE(41) };
+}
 
 async function send(payer, ...ixs) {
   const tx = new Transaction().add(...ixs);
@@ -48,22 +46,50 @@ async function send(payer, ...ixs) {
   return sig;
 }
 
+async function extendWith(payer, table, addresses) {
+  for (const batch of extendBatches(addresses)) {
+    const ix = AddressLookupTableProgram.extendLookupTable({ lookupTable: table, authority: payer.publicKey, payer: payer.publicKey, addresses: batch });
+    console.log("extend", batch.map((a) => a.toBase58()).join(" "), await send(payer, ix));
+  }
+}
+
+const relayerOf = (s) => (s ? new PublicKey(s) : undefined);
+
 if (mode === "plan") {
-  for (const a of addresses(args[0], args[1])) console.log(a.toBase58());
+  for (const a of sponsorTableAddresses({ operator: new PublicKey(args[0]), relayer: relayerOf(args[1]), railcarTables: railcarTablesArg })) console.log(a.toBase58());
+} else if (mode === "check") {
+  const table = new PublicKey(args[0]);
+  const live = await readLive([table]);
+  const state = live.have[0];
+  console.log(`slot ${live.slot}`);
+  for (const [game, op] of live.operators) console.log(`${game} operator ${op}`);
+  console.log(`Railcar Tables ${live.railcarTables}`);
+  if (!state) throw new Error(`no lookup table at ${table.toBase58()}`);
+  console.log(`table ${table.toBase58()}: ${state.state.addresses.length} addresses, authority ${state.state.authority?.toBase58() ?? "none"}, ${state.isActive() ? "active" : "deactivated"}`);
+  const operators = new Set(args[1] ? [args[1]] : live.operators.map(([, op]) => op));
+  const have = new Set(state.state.addresses.map((a) => a.toBase58()));
+  const needed = [...new Map([...operators].flatMap((op) => sponsorTableAddresses({ operator: new PublicKey(op), railcarTables: live.railcarTables })).map((a) => [a.toBase58(), a])).values()];
+  const missing = needed.filter((a) => !have.has(a.toBase58()));
+  console.log(`needs ${needed.length}, lacks ${missing.length}${missing.length ? ":" : ""}`);
+  for (const a of missing) console.log(`  ${a.toBase58()}`);
+  if (missing.length || !state.isActive()) process.exit(1);
 } else if (mode === "create") {
   const payer = key(args[0]);
-  const [ix, table] = AddressLookupTableProgram.createLookupTable({ authority: payer.publicKey, payer: payer.publicKey, recentSlot: (await conn.getSlot("finalized")) });
+  const { railcarTables } = await readLive([]);
+  const [ix, table] = AddressLookupTableProgram.createLookupTable({ authority: payer.publicKey, payer: payer.publicKey, recentSlot: await conn.getSlot("finalized") });
   console.log("create", table.toBase58(), await send(payer, ix));
-  console.log("extend", await send(payer, AddressLookupTableProgram.extendLookupTable({ lookupTable: table, authority: payer.publicKey, payer: payer.publicKey, addresses: addresses(args[1], args[2]) })));
-  console.log(`set TESORO_SPONSOR_LOOKUP_TABLES to include ${table.toBase58()}`);
+  await extendWith(payer, table, sponsorTableAddresses({ operator: new PublicKey(args[1]), relayer: relayerOf(args[2]), railcarTables }));
+  console.log(`set TESORO_SPONSOR_LOOKUP_TABLES to start with ${table.toBase58()}`);
 } else if (mode === "extend") {
   const payer = key(args[0]);
   const table = new PublicKey(args[1]);
-  const have = new Set((await conn.getAddressLookupTable(table)).value?.state.addresses.map((a) => a.toBase58()) ?? []);
-  const missing = addresses(args[2], args[3]).filter((a) => !have.has(a.toBase58()));
+  const live = await readLive([table]);
+  if (!live.have[0]) throw new Error(`no lookup table at ${table.toBase58()}`);
+  const have = new Set(live.have[0].state.addresses.map((a) => a.toBase58()));
+  const missing = sponsorTableAddresses({ operator: new PublicKey(args[2]), relayer: relayerOf(args[3]), railcarTables: live.railcarTables }).filter((a) => !have.has(a.toBase58()));
   if (!missing.length) console.log("nothing to add");
-  else console.log("extend", missing.map((a) => a.toBase58()).join(" "), await send(payer, AddressLookupTableProgram.extendLookupTable({ lookupTable: table, authority: payer.publicKey, payer: payer.publicKey, addresses: missing })));
+  else await extendWith(payer, table, missing);
 } else {
-  console.error("usage: plan | create | extend (see the header)");
+  console.error("usage: plan | check | create | extend (see the header)");
   process.exit(1);
 }
