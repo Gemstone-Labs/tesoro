@@ -101,6 +101,10 @@
 /* phones and tablets: the art keeps its full square; the name and the panel ride up over its lower part instead */
 @media (max-width: 1023px) {
   .gp-hero { --gp-lift: min(38vw, 180px); }
+  /* Trading Duel's panel also holds the asset picker. On a short phone it rides further up the art, so Practice free clears the
+     bottom navigation on first open (the Seeker's Brave is 400 × 701). 480px is the top bar, this panel and the navigation less
+     the art's side margins; the cap keeps the name and How to play on the art. scripts/practice-links-check.mjs holds it. */
+  .gp-hero:has(.assets) { --gp-lift: clamp(min(38vw, 180px), 100vw - 100svh + 480px, 100vw - 150px); }
   .gp-hero-body { margin-top: calc(-1 * var(--gp-lift)); }
   .gp-art-title { bottom: calc(var(--gp-lift) + 10px); }
   .gp-art::after { background: linear-gradient(180deg, transparent 22%, rgba(6, 10, 16, 0.7) 50%, rgba(6, 10, 16, 0.95) 68%); }
