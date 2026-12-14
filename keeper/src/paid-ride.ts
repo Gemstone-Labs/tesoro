@@ -4,7 +4,7 @@ import { configPda, decodeConfig, RAILCAR_PROGRAM_ID } from "../../app/src/games
 import { queueChoice } from "../../app/src/games/railcar/flow.ts";
 import { CORE_ID, matchPda, receiptPda } from "../../app/src/lib/chain/core/pdas.ts";
 import { boardingEnds, decodeCar, decodeSeatPage, MAX_SEAT_PAGES, seatPagePda } from "../../app/src/lib/chain/many-seat.ts";
-import { loadCar } from "../../app/src/lib/chain/many-seat-plan.ts";
+import { loadQueueCar } from "../../app/src/games/railcar/queue-car.ts";
 import type { Reader } from "../../app/src/lib/chain/tx-fit.ts";
 import idl from "../../app/src/lib/chain/idl/tesoro_core.json" with { type: "json" };
 import type { botRun, RideIdentity } from "./paid-bots.ts";
@@ -16,12 +16,12 @@ export async function planRide(read: Reader, opener: PublicKey, next: bigint, no
   const [info] = await read.many([configPda()]);
   if (!info?.owner.equals(RAILCAR_PROGRAM_ID)) throw new Error("Missing Railcar config");
   const config = decodeConfig(info.data);
-  const loaded = config.boardingMatch.equals(PublicKey.default) ? null : await loadCar(read, config.boardingMatch);
-  const boarding = loaded && { ...loaded, carNo: config.nextCar - 1n };
+  const last = await loadQueueCar(read, config);
+  const boarding = last && { ...last.loaded, carNo: last.carNo };
   const choice = queueChoice({ config, boarding, now, mine: false });
   const opening = choice.kind === "open";
   const match = opening ? matchPda(opener, next) : choice.car;
-  const matchKey = opening ? `${opener}-${next}` : `${loaded!.car.opener}-${loaded!.car.n}`;
+  const matchKey = opening ? `${opener}-${next}` : `${boarding!.car.opener}-${boarding!.car.n}`;
   return { carNo: String(choice.carNo), table: Number(choice.carNo % BigInt(config.tables)), match: match.toBase58(), matchKey };
 }
 

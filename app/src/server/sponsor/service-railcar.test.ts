@@ -5,7 +5,7 @@ import { RAILCAR_PROGRAM_ID, checkDepartureIx, finalizeIx, revealRideIx } from "
 import { carFieldAt, carLen, closeSeatMarkIx, closeSeatPageIx, joinSeatIx, refundSeatPageIx, seatMarkPda, seatPagePda, stepOffIx, type SeatPageView, type SeatView } from "@/lib/chain/many-seat";
 import { DEFAULT_LIMITS } from "./policy";
 import { CORE_ID, type Ix } from "./rules";
-import { accountPda } from "@/lib/chain/core/pdas";
+import { accountPda, matchPda } from "@/lib/chain/core/pdas";
 import { Sponsor, type ChainReads, type WireIx } from "./service";
 import { MemoryUsageStore } from "./store";
 
@@ -28,9 +28,11 @@ function setup(pages = 0) {
   disc("TesoroAccount").copy(account, 0);
   account.writeBigUInt64LE(5_000_000n, 41);
   accounts.set(accountPda(player.publicKey).toBase58(), { owner: CORE_ID, data: account });
-  const car = key();
+  const opener = key();
+  const car = matchPda(opener, 0n);
   const carData = Buffer.alloc(carLen());
   disc("ManySeatMatch").copy(carData, 0);
+  opener.toBuffer().copy(carData, carFieldAt("opener"));
   carData[carFieldAt("pages")] = pages;
   carData[carFieldAt("max_seats")] = 100;
   accounts.set(car.toBase58(), { owner: CORE_ID, data: carData });

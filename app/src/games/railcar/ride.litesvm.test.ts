@@ -33,6 +33,8 @@ import { checkedV0, instructionName, messageSize, type TxSize } from "../../lib/
 import { fits, type Reader } from "../../lib/chain/tx-fit";
 import { decodeMatchRecords, type InnerInstruction } from "../../server/history/events";
 import { RAILCAR_PROGRAM_ID, checkDepartureIx, configPda, decodeCarAccount, decodeConfig, decodeTable, jumpIx, openCarIx, railcarIx, signalIx, startRideIx, tablePda, vaultPda, carPda } from "./chain";
+import { passedOver21 } from "./pass-over.fixture";
+import { loadQueueCar } from "./queue-car";
 import { finishRide } from "./finish";
 import { ride } from "./engine";
 import { railcarTxp } from "../../lib/tournament/rules";
@@ -346,16 +348,12 @@ class World {
   async board(p: Person): Promise<{ carNo: bigint; match: PublicKey }> {
     const conn = this.reader();
     const config = decodeConfig(this.info(configPda())!.data);
-    const carNo = config.nextCar > 0n ? config.nextCar - 1n : null;
-    let loaded = null;
-    if (carNo !== null) {
-      const info = this.info(carPda(carNo));
-      loaded = info ? await loadCar(conn, decodeCarAccount(info.data).tesoroMatch) : null;
-    }
-    if (loaded && loaded.car.stage === "boarding") {
+    const last = await loadQueueCar(conn, config);
+    if (last?.loaded.car.stage === "boarding") {
+      const { carNo, loaded } = last;
       const page = loaded.car.pages > 0 ? Math.max(0, loaded.car.pages - 1) : 0;
-      this.send([joinSeatIx({ payer: p.key, player: p.key, seatSigner: p.key, car: loaded.car.address, game: RAILCAR_PROGRAM_ID, page, entry: ONE_GEMA }), checkDepartureIx(carNo!, loaded.car.address)], p.kp);
-      return { carNo: carNo!, match: loaded.car.address };
+      this.send([joinSeatIx({ payer: p.key, player: p.key, seatSigner: p.key, car: loaded.car.address, game: RAILCAR_PROGRAM_ID, page, entry: ONE_GEMA }), checkDepartureIx(carNo, loaded.car.address)], p.kp);
+      return { carNo, match: loaded.car.address };
     }
     const n = nextMatchOf(this.get(p.account)!.data);
     const open = openCarIx({ payer: p.key, opener: p.key, config, n });
@@ -488,6 +486,25 @@ const crashesAfter = (ms: number) => drawWhere((r) => r.crashMs >= ms);
 const crashesBefore = (ms: number) => drawWhere((r) => r.crashMs < ms);
 
 describe.skipIf(!BUILT)("a Railcar ride in LiteSVM on the paid-entry core, sent with the app's builders and the shared planner", () => {
+  it("opens and boards car 22 with Config still naming the old Match of car 21", { timeout: 180_000 }, async () => {
+    const w = await World.create();
+    const f = await passedOver21();
+    w.svm.set(f.match, f.rows.get(String(f.match))!);
+    w.svm.set(configPda(), { ...w.get(configPda())!, data: f.rows.get(String(configPda()))!.data });
+    for (const index of [0, 1]) {
+      const key = tablePda(index);
+      const table = w.get(key)!;
+      const data = Buffer.from(table.data);
+      data.writeBigUInt64LE(BigInt(22 + index), 8 + 32);
+      w.svm.set(key, { ...table, data });
+    }
+    expect(w.info(carPda(21))).toBeNull();
+    const { carNo, match } = await w.board(w.rider());
+    expect(carNo).toBe(22n);
+    expect(decodeConfig(w.info(configPda())!.data).boardingMatch.equals(match)).toBe(true);
+    expect((await loadCar(w.reader(), match))!.car.seated).toBe(1);
+  });
+
   it("the worked example: 5 riders at 1 Gema, Dee last off, 151 / 62 / 37 TXP from the TXP records, every entry burned", { timeout: 180_000 }, async () => {
     const w = await World.create();
     const car = await w.rideWith(5, crashesAfter(30_000));

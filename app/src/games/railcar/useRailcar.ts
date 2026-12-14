@@ -33,7 +33,8 @@ import { countingFor } from "@/lib/seat/signature-counter";
 import { browserStore } from "@/lib/storage";
 import { bindTargets, brakeState, earlyCopyDue, pageSend, tellCues, type EarlyCopy } from "./brake";
 import { cosigned } from "@/lib/seat/cosigned";
-import { ENTRY_UNITS, RAILCAR_PROGRAM_ID, bindBrakeIx, brakeSeatPda, carPda, checkDepartureIx, commitTableIx, configPda, decodeBrakeSeat, decodeCarAccount, decodeConfig, decodeTable, jumpIx, openCarIx, signalIx, skipCarIx, startRideIx, tablePda, tickIx, type BrakeSeatView, type RailcarConfigView, type TableView } from "./chain";
+import { ENTRY_UNITS, RAILCAR_PROGRAM_ID, bindBrakeIx, brakeSeatPda, checkDepartureIx, commitTableIx, configPda, decodeBrakeSeat, decodeConfig, decodeTable, jumpIx, openCarIx, signalIx, skipCarIx, startRideIx, tablePda, tickIx, type BrakeSeatView, type RailcarConfigView, type TableView } from "./chain";
+import { loadQueueCar } from "./queue-car";
 import { boardTarget } from "./board-target";
 import { boardWithRetry } from "./boarding";
 import { stepOffFor } from "./step-off";
@@ -137,17 +138,12 @@ export async function readSnapshot(read: Reader, tee: () => Promise<Connection |
   let car: Snapshot["car"] = my ? { carNo: BigInt(my.carNo), table: my.table, match: new PublicKey(my.match) } : null;
   let boarding: Snapshot["boarding"] = null;
   let watching = false;
-  if (!car && config && !config.boardingMatch.equals(PublicKey.default) && config.nextCar > 0n) {
-    const carNo = config.nextCar - 1n;
-    const [info] = await read.many([carPda(carNo)]);
-    if (info) {
-      const c = decodeCarAccount(info.data);
-      const loadedBoarding = await loadCar(read, c.tesoroMatch);
-      // The last car's core Match is gone once its ride was paid and closed: there is no car to show, and the Queue opens the next.
-      if (loadedBoarding) {
-        car = { carNo, table: c.table, match: c.tesoroMatch };
-        if (loadedBoarding.car.stage === "boarding") boarding = { carNo, loaded: loadedBoarding };
-      }
+  if (!car && config) {
+    const last = await loadQueueCar(read, config);
+    if (last) {
+      const { carNo, table, loaded } = last;
+      car = { carNo, table, match: loaded.car.address };
+      if (loaded.car.stage === "boarding") boarding = { carNo, loaded };
     }
   }
   // Not in a car: watch the ride in progress, if any, on the rollup's Tables.

@@ -160,7 +160,7 @@ it("recovers partial boarding only while the saved car is still taking seats", a
   const { planRide, recoverRide } = await import("./paid-ride.ts");
   const { CORE_ID, matchPda } = await import("../../app/src/lib/chain/core/pdas.ts");
   const { carLen, carFieldAt, seatPagePda } = await import("../../app/src/lib/chain/many-seat.ts");
-  const { configPda, RAILCAR_PROGRAM_ID } = await import("../../app/src/games/railcar/chain.ts");
+  const { configPda, carPda, RAILCAR_PROGRAM_ID } = await import("../../app/src/games/railcar/chain.ts");
   const keys = Array.from({ length: 5 }, () => Keypair.generate().publicKey);
   const match = matchPda(keys[0], 16n);
   const info = (data: Buffer, owner = CORE_ID) => ({ owner, data, lamports: 1, executable: false, rentEpoch: 0 });
@@ -192,6 +192,12 @@ it("recovers partial boarding only while the saved car is still taking seats", a
     player.toBuffer().copy(page, 96 + i * 80);
   }
   rows.set(String(seatPagePda(match, 0)), info(page));
+  const carAccount = await coder.encode("Car", {
+    bump: 1, car_no: new anchor.BN(23), tesoro_match: match, table: 1, tables: 2,
+    opened_at: new anchor.BN(1), payer: keys[0], revealed: false,
+  });
+  rows.set(String(carPda(23)), info(carAccount, RAILCAR_PROGRAM_ID));
+  assert.deepEqual(await planRide(read, keys[1], 0n, 100), saved);
   assert.deepEqual(await recoverRide(read, saved, keys, 2n, 100), { kind: "resume", seated: [true, false, false, true, false] });
   await queue(25, keys[4]);
   await assert.rejects(recoverRide(read, saved, keys, 2n, 100), /no longer takes/);
@@ -209,4 +215,19 @@ it("rejects a stranger's settlement after a crash before the first Board", async
   const receipt = { owner: CORE_ID, data, lamports: 1, executable: false, rentEpoch: 0 };
   const read = { many: async (keys: PublicKey[]) => keys.map(k => k.equals(receiptPda(match)) ? receipt : null) };
   await assert.rejects(recoverRide(read, saved, accounts, 2n, 100), /participation/);
+});
+
+it("plans car 22 after Table 1 passed over car 21 without reading its orphaned Match", async () => {
+  const { planRide } = await import("./paid-ride.ts");
+  const { passedOver21 } = await import("../../app/src/games/railcar/pass-over.fixture.ts");
+  const { matchPda } = await import("../../app/src/lib/chain/core/pdas.ts");
+  const f = await passedOver21();
+  const expected = { carNo: "22", table: 0, match: String(matchPda(f.opener, 0n)), matchKey: f.opener + "-0" };
+  const read = { many: async (keys: PublicKey[]) => {
+    assert.ok(!keys.some(k => k.equals(f.match)), "Car 21 is closed");
+    return f.many(keys);
+  } };
+  assert.deepEqual(await planRide(read, f.opener, 0n, 100), expected);
+  await f.restoreCar();
+  assert.deepEqual(await planRide(f, f.opener, 0n, 100), expected);
 });
