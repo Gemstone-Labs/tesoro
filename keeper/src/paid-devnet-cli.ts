@@ -5,9 +5,15 @@ import { parseArgs } from "node:util";
 import { configPda, reservePda, tournamentPda, usdoMintPda } from "../../app/src/lib/chain/core/pdas.ts";
 import { decodeConfig } from "../../app/src/lib/chain/core/state.ts";
 import { compileTx } from "../../app/src/lib/chain/tx-fit.ts";
-import { assertCluster, clusterOf, loadKeypair } from "./cli-args.ts";
+import { assertCluster, clusterOf, exitOnUnknownFlag, loadKeypair } from "./cli-args.ts";
 import { checkReserve, checkSetupAdmin, coreProgramData, createTestUsdc, devnetSetup, isMint, mintTestUsdc, openFirstTournament, rehearsal, sendRehearsal, units } from "./paid-devnet.ts";
 
+exitOnUnknownFlag(process.argv.slice(2), {
+  bare: ["dry-run", "check-reserve", "send", "create-test-usdc", "no-tournament", "open-tournament"],
+  valued: ["rpc", "keypair", "admin", "kyc", "usdc-mint", "mint-test-usdc", "to", "amount"],
+}, "Usage: paid-devnet-cli [--dry-run [--admin ADDRESS] [--kyc ADDRESS] [--usdc-mint MINT] [--no-tournament]"
+  + " | --send --keypair ADMIN_FILE --kyc ADDRESS --usdc-mint MINT [--no-tournament] | --open-tournament --keypair ADMIN_FILE"
+  + " | --check-reserve [--usdc-mint MINT] | --create-test-usdc --keypair FILE | --mint-test-usdc MINT --to WALLET --amount USDC --keypair FILE] [--rpc URL]");
 const { values: a } = parseArgs({ options: {
   rpc: { type: "string", default: "https://rpc.magicblock.app/devnet" },
   "dry-run": { type: "boolean" }, "check-reserve": { type: "boolean" }, send: { type: "boolean" },

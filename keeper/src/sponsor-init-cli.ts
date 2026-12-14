@@ -4,10 +4,14 @@ import { Connection, PublicKey } from "@solana/web3.js";
 import { sponsorPda } from "../../app/src/lib/chain/core/pdas.ts";
 import { readDrawConfig } from "../../app/src/lib/chain/core/tournament-state.ts";
 import { compileTx } from "../../app/src/lib/chain/tx-fit.ts";
-import { assertCluster, clusterOf, loadKeypair } from "./cli-args.ts";
+import { assertCluster, clusterOf, exitOnUnknownFlag, loadKeypair } from "./cli-args.ts";
 import { sendRehearsal, units } from "./paid-devnet.ts";
 import { checkSponsor, sponsorInstructions } from "./sponsor-init.ts";
 
+exitOnUnknownFlag(process.argv.slice(2), {
+  bare: ["send", "dry-run"],
+  valued: ["rpc", "keypair", "accounts-cap-sol", "profiles-cap-sol", "relayer", "fund"],
+}, "Usage: sponsor-init-cli [--dry-run | --send --keypair ADMIN_FILE] [--relayer ADDRESS --accounts-cap-sol SOL --profiles-cap-sol SOL] [--fund SOL] [--rpc URL]");
 const { values: a } = parseArgs({ options: {
   rpc: { type: "string", default: "https://rpc.magicblock.app/devnet" },
   send: { type: "boolean" }, "dry-run": { type: "boolean" }, keypair: { type: "string" },
