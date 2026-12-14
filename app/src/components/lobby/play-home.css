@@ -42,3 +42,9 @@
   .game-practice { display: inline-flex; }
   .game-cell .game-how { display: inline-flex; --corner: 16px; }
 }
+
+.quick-play { display: grid; gap: 0.75rem; }
+.quick-games { display: flex; flex-wrap: wrap; gap: 0.5rem; border: 0; padding: 0; margin: 0; }
+.quick-game input { position: absolute; opacity: 0; }
+.quick-game input:checked + .cut-chip { outline: 2px solid currentColor; }
+.quick-game input:focus-visible + .cut-chip { outline: 2px dashed currentColor; outline-offset: 2px; }

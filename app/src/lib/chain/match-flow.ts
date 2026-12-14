@@ -15,7 +15,8 @@ import { decodeAccount } from "./core/state";
 import { createAccountIx as coreCreateAccountIx } from "./core/ix";
 import { entryError } from "./entry-errors";
 import { matchKeyOf } from "./match-id";
-import { queueLockName, recentQueueEntry, rememberQueueEntry, withEntryLock } from "./entry-lock";
+import { queueLockName, recentQueueEntry, rememberQueueEntry, withEntryLock, withEntryLocks } from "./entry-lock";
+import { quickPlay, type QuickPlayEntered } from "./quick-play";
 import { mergeQueue, queueEntry, type Entered, type MergeDeps, type Merged, type QueueDeps } from "./queue";
 import { CHALLENGE_TEXT, challengeOffer, type ChallengeProblem } from "./challenge-offer";
 import { fetchAccountState, fetchMatch, listLiveMatchIds, listQueueMatchIds, type AccountSnapshot, type ChainMatch } from "./read";
@@ -157,6 +158,36 @@ export async function enterQueue(signer: ChainSigner, entry: number, getToken: G
       onStep,
     });
     rememberQueueEntry(lock, r.id);
+    return r;
+  });
+}
+
+/**
+ * Quick play: one entry in the first joinable Match across `games` (in the order given), else one opened in the busiest of them.
+ * The entry locks of every selected Game are held together, so a second tab or a single-Game entry of the same Account waits and
+ * then finds the Match this one entered (see `quickPlay`).
+ */
+export async function enterQuickPlay(signer: ChainSigner, entry: number, getToken: GetToken, games: GameId[], onStep?: (s: string) => void): Promise<QuickPlayEntered> {
+  const snap = await ensureReady(signer, getToken);
+  const account = snap.accountKey.toBase58();
+  const lockOf = (game: GameId) => queueLockName(account, game);
+  return withEntryLocks(games.map(lockOf), async () => {
+    const r = await quickPlay(
+      games.map((game) => {
+        const common = { signer, getToken, game, entry, onStep };
+        return {
+          game,
+          deps: {
+            ...queueDeps(signer, snap.accountKey, game, entry),
+            join: (key) => joinEntry({ ...common, key, private: false }),
+            open: () => openEntry({ ...common, private: false, asset: matchAsset(game, 0) }),
+            recentEntry: () => recentQueueEntry(lockOf(game)),
+            onStep,
+          },
+        };
+      }),
+    );
+    rememberQueueEntry(lockOf(r.game), r.id);
     return r;
   });
 }

@@ -16,7 +16,7 @@ import { fetchMatch } from "@/lib/chain/read";
 import { entryError, errorNameOf } from "@/lib/chain/entry-errors";
 import { chainShortfall, checkGemas } from "@/lib/chain/fresh-gemas";
 import { seatsAt } from "@/lib/chain/lobby-plays";
-import { ChallengeError, QueueUnconfirmedError, createChallenge, enterQueue, joinChallenge, type Entered } from "@/lib/chain/match-flow";
+import { ChallengeError, QueueUnconfirmedError, createChallenge, enterQueue, enterQuickPlay, joinChallenge, type Entered } from "@/lib/chain/match-flow";
 import { DemoError } from "@/lib/chain/demo-client";
 import { ageCall } from "@/lib/chain/age-client";
 import { ageGate, readAgeCache, writeAgeCache } from "@/lib/age-gate";
@@ -31,7 +31,7 @@ import "./enter.css";
 import { BRAND } from "@/lib/brand";
 
 export type EnterKind =
-  | { kind: "queue"; entry: number; game?: GameId; asset?: 0 | 1 | 2 }
+  | { kind: "queue"; entry: number; game?: GameId; asset?: 0 | 1 | 2; /** Quick play: search these Games, in this order, instead of one. */ games?: GameId[] }
   | { kind: "challenge-new"; entry: number; game?: GameId; asset?: 0 | 1 | 2; /** A Rematch: the opponent of the Match being replayed. */ opponent?: string }
   | { kind: "challenge-join"; id: string };
 
@@ -198,8 +198,13 @@ export function EnterMatch(props: EnterKind) {
           router.replace(`/play/match/${r.id}`);
         };
         if (props.kind === "queue") {
-          const r = await enterQueue(signer, props.entry, auth.getAccessToken, props.game, setStatus, asset);
-          entered(r, OPENED_LINE[game]);
+          if (props.games) {
+            const r = await enterQuickPlay(signer, props.entry, auth.getAccessToken, props.games, setStatus);
+            entered(r, OPENED_LINE[r.game]);
+          } else {
+            const r = await enterQueue(signer, props.entry, auth.getAccessToken, props.game, setStatus, asset);
+            entered(r, OPENED_LINE[game]);
+          }
         } else if (props.kind === "challenge-new") {
           const id = await createChallenge(signer, props.entry, auth.getAccessToken, props.game, asset, setStatus);
           await tellFriend(id);
@@ -220,12 +225,15 @@ export function EnterMatch(props: EnterKind) {
   }, [signer, key, loading, needsGemas, rechecking, gate, confirmed]);
 
   const assetName = game === "trading-duel" ? (["SOL", "ETH", "HYPE"][asset] ?? "SOL") : "";
-  const title = props.kind === "queue" ? "Play now" : props.kind === "challenge-new" ? "New Challenge" : "Challenge";
+  const quickGames = props.kind === "queue" ? props.games : undefined;
+  const title = quickGames ? "Quick play" : props.kind === "queue" ? "Play now" : props.kind === "challenge-new" ? "New Challenge" : "Challenge";
   const meKey = me?.toBase58() ?? null;
   // Players waiting at this entry you can be paired with (the opponent seat cycles through them while the Queue runs).
   // A Player you back never is: tesoro_core refuses that join.
-  const here = props.kind === "queue" && seats ? seatsAt(seats[game].filter((w) => game !== "trading-duel" || w.asset === asset), props.entry, meKey ?? undefined) : { open: [], backed: 0 };
-  const waiting = here.open;
+  const waiting =
+    props.kind === "queue" && seats
+      ? (quickGames ?? [game]).flatMap((g) => seatsAt(seats[g].filter((w) => g !== "trading-duel" || w.asset === asset), props.entry, meKey ?? undefined).open)
+      : [];
   const found = status === "Opponent found.";
   const busy = !signedOut && existing === null && !needsGemas && !failure && gate !== "ask";
   const seat = found ? "Opponent" : props.kind === "challenge-new" ? (picked ? pickedName : null) : props.kind === "challenge-join" ? (offered ? openerName : "Opponent") : waiting.length ? `${waiting.length} waiting` : "Open seat";
@@ -239,8 +247,8 @@ export function EnterMatch(props: EnterKind) {
     <section className="enter" aria-label={title}>
       <header className="enter-head">
         <span className="enter-kicker">
-          {GAME_NAMES[game]}
-          {assetName ? ` · ${assetName}` : ""}
+          {quickGames ? quickGames.map((g) => GAME_NAMES[g]).join(" · ") : GAME_NAMES[game]}
+          {!quickGames && assetName ? ` · ${assetName}` : ""}
         </span>
         <h1 className="enter-title">{found ? "Opponent found" : title}</h1>
       </header>

@@ -4,6 +4,7 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { ContinueRail, ContinueSkeleton } from "@/components/lobby/ContinueRail";
 import { continueMotion, continuePlaceholder, readHadContinue, writeHadContinue } from "@/components/lobby/continue-memory";
 import { GameGrid } from "@/components/lobby/GameGrid";
+import { QuickPlay } from "@/components/lobby/QuickPlay";
 import { LiveWins } from "@/components/lobby/LiveWins";
 import { useAccount } from "@/lib/account";
 import { accountKeyOf } from "@/lib/chain/account-key";
@@ -58,6 +59,7 @@ export function PlayHome() {
   return (
     <div className="play-home">
       {slot}
+      <QuickPlay />
       <LiveWins />
       <GameGrid />
     </div>
