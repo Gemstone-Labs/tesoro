@@ -170,13 +170,16 @@ begin
       status = case when (p->>'kind')::smallint in (0, 2) then 'settled' else 'refunded' end
     where opener = o and n = k;
   end if;
-  -- The update above holds the Match lock. Never delete a legacy party on a delayed event.
-  -- For an unrevealed legacy refund, further chunks can still add missing funders.
+  -- The update above holds the Match lock. A legacy refund has only provisional funders
+  -- until the reveal identifies Players and Backers. Only that reveal may replace them.
   if exists (select from public.match_history where opener = o and n = k and many_seat and car is not null) then
     perform public.mh_rebuild_paid_seats(o, k);
   elsif exists (select from public.match_history where opener = o and n = k and many_seat and kind is not null)
       and exists (select from public.match_events where opener = o and n = k and type = 'start') then
-    if not exists (select from public.match_parties where opener = o and n = k) then
+    if not exists (
+      select from public.match_parties where opener = o and n = k
+        and (role <> 'funder' or t <> 'ride')
+    ) then
       perform public.mh_rebuild_seats(o, k);
     elsif t = 'chunk' and exists (select from public.match_history where opener = o and n = k and kind in (4, 5, 6) and ride is null) then
       insert into public.match_parties (opener, n, account, role, side, result, delta, ride)

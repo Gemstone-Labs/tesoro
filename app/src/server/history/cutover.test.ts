@@ -16,6 +16,17 @@ const start = { game: "railcar", many_seat: true, kind: 0, entry: 100, places: [
 const ride = { ride: { seats: [{ seat: 0, player: "Ana", funder: "Ben", shareBps: 2500, order: 1, jumpMs: 1200 }] } };
 const settled = { kind: 0, chunks: 1, ts: 2 };
 const chunk = { chunk_no: 1, seat_lines: [{ seat: 0, recipient: "Ben", purpose: 3 }] };
+const refundStart = { ...start, kind: 4, places: [] };
+const refundSettled = { ...settled, kind: 4 };
+const revealedRefund = [
+  { role: "backer", account: "Ben", backing_other: "Ana", share_bps: 2500, result: "refunded", delta: 0 },
+  { role: "player", account: "Ana", backing_other: "Ben", share_bps: 2500, result: "refunded", delta: 0 },
+];
+async function unrevealedRefund(n: number) {
+  await ingest(n, "start", refundStart);
+  await ingest(n, "chunk", chunk);
+  await ingest(n, "settled", refundSettled);
+}
 async function legacyWin(n: number) {
   await ingest(n, "start", { game: "holdem", kind: 0, entry: 100, fees: [4, 6, 2], parties: [{ account: "Ana", side: 0, role: "player", result: "won", delta: 88 }] });
   await ingest(n, "won", { winner: "Ana", points: 1, season: 1 });
@@ -36,6 +47,7 @@ beforeAll(async () => {
   await ingest(1, "settled", settled);
   before = await parties(1);
   await legacyWin(2);
+  await unrevealedRefund(7);
   await migrate(29);
   intermediate = await wins(2);
   await legacyWin(3);
@@ -54,10 +66,24 @@ it("keeps backed parties untouched on a late chunk alongside a paid ride", async
   expect(await wins(1)).toMatchObject({ card: { gemas: 20, txp: 0 }, ticker: { payout: 180, txp: 0 } });
 });
 
-it("accepts old writer refunds after cutover", async () => {
-  await ingest(5, "start", { ...start, kind: 4, places: [] });
-  await ingest(5, "chunk", chunk);
-  expect(await parties(5)).toMatchObject([{ role: "funder", account: "Ben", delta: 0 }]);
+it.each([
+  { n: 5, timing: "after cutover" },
+  { n: 7, timing: "across 0030" },
+])("completes a legacy refund on a delayed reveal $timing", async ({ n, timing }) => {
+  if (timing === "after cutover") await unrevealedRefund(n);
+  expect(await parties(n)).toMatchObject([{ role: "funder", account: "Ben", delta: 0 }]);
+  await ingest(n, "ride", ride);
+  expect(await parties(n)).toMatchObject(revealedRefund);
+});
+
+it("keeps revealed legacy refund parties untouched when the chunk arrives last", async () => {
+  await ingest(8, "start", refundStart);
+  await ingest(8, "ride", ride);
+  const complete = await parties(8);
+  expect(complete).toMatchObject(revealedRefund);
+  await ingest(8, "settled", refundSettled);
+  await ingest(8, "chunk", chunk);
+  expect(await parties(8)).toEqual(complete);
 });
 
 it("keeps legacy payouts and Season Points distinct from TXP across 0029 and 0030", async () => {
