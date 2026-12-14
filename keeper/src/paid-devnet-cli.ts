@@ -6,7 +6,7 @@ import { configPda, reservePda, tournamentPda, usdoMintPda } from "../../app/src
 import { decodeConfig } from "../../app/src/lib/chain/core/state.ts";
 import { compileTx } from "../../app/src/lib/chain/tx-fit.ts";
 import { assertCluster, clusterOf, loadKeypair } from "./cli-args.ts";
-import { checkReserve, createTestUsdc, devnetSetup, isMint, mintTestUsdc, rehearsal, sendRehearsal, units } from "./paid-devnet.ts";
+import { checkReserve, checkSetupAdmin, coreProgramData, createTestUsdc, devnetSetup, isMint, mintTestUsdc, rehearsal, sendRehearsal, units } from "./paid-devnet.ts";
 
 const { values: a } = parseArgs({ options: {
   rpc: { type: "string", default: "https://rpc.magicblock.app/devnet" },
@@ -53,7 +53,8 @@ if (create || issue) {
   const admin = signer?.publicKey ?? (a.admin ? new PublicKey(a.admin) : Keypair.generate().publicKey);
   const kyc = a.kyc ? new PublicKey(a.kyc) : Keypair.generate().publicKey;
   const usdc = a["usdc-mint"] ? new PublicKey(a["usdc-mint"]) : Keypair.generate().publicKey;
-  const [mint, config] = await conn.getMultipleAccountsInfo([usdc, configPda()]);
+  const [mint, config, programData] = await conn.getMultipleAccountsInfo([usdc, configPda(), coreProgramData()]);
+  if (signer || a.admin) checkSetupAdmin(programData, admin);
   if (a["usdc-mint"] && (!isMint(mint) || mint.data.readUInt32LE(0) !== 1 ||
       ((signer || a.admin) && !mint.data.subarray(4, 36).equals(admin.toBuffer())))) {
     throw new Error("Expected six-decimal test USDC with the deployer as mint authority");

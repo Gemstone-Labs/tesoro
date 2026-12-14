@@ -251,9 +251,16 @@ class World {
     this.svm.set(USDC_MINT, { lamports: 1_000_000_000, data: mintData(admin.publicKey), owner: TOKEN, executable: false });
     this.svm.set(FEE_ACCOUNT, { lamports: 1_000_000_000, data: tokenData(USDC_MINT, admin.publicKey, 0n), owner: TOKEN, executable: false });
     const usdo = corePda("usdo");
+    // The admin deployed core: only its upgrade authority creates the Config.
+    const coreData = programData(CORE);
+    const corePd = this.get(coreData)!;
+    const coreBytes = Buffer.from(corePd.data);
+    coreBytes[12] = 1;
+    admin.publicKey.toBuffer().copy(coreBytes, 13);
+    this.svm.set(coreData, { ...corePd, data: coreBytes });
     const init = coreIx(
       "initialize_config",
-      { admin: admin.publicKey, config: corePda("config"), authority: corePda("authority"), usdc_mint: USDC_MINT, usdo_mint: usdo, reserve: corePda("reserve"), rollover: corePda("rollover"), fee_account: FEE_ACCOUNT },
+      { admin: admin.publicKey, config: corePda("config"), authority: corePda("authority"), usdc_mint: USDC_MINT, usdo_mint: usdo, reserve: corePda("reserve"), rollover: corePda("rollover"), fee_account: FEE_ACCOUNT, program_data: coreData },
       {
         settings: {
           purchase_fee_bps: 1_500,
