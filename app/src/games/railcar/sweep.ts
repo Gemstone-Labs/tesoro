@@ -249,7 +249,7 @@ export type SweepResult = { sent: string[] } | { wait: string };
 /** The steps a car whose pages are gone needs now, sent through `env.send`; `wait` when nothing is due yet. */
 export async function rideSweepStep(e: SweepEnv): Promise<SweepResult> {
   const info = await one(e.base, e.match);
-  if (!info) return { sent: [] };
+  if (!info || isOldGenerationMatch(e.match, info)) return { sent: [] };
   const core = decodeCar(e.match, info.data);
   const sent: string[] = [];
   const send = async (s: SweepSend) => {
