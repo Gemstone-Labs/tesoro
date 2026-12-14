@@ -43,7 +43,13 @@ export interface ListedGame {
   approvedSlot: bigint;
 }
 
-export const listedGameOf = (record: PublicKey, g: any): ListedGame => ({ game: keyOf(g.game), record, listedUntil: Number(g.listedUntil.toString()), approvedSlot: BigInt(g.approvedSlot.toString()) });
+export const listedGameOf = (record: PublicKey, g: { game: PublicKey; listedUntil: { toString(): string }; approvedSlot: { toString(): string } }): ListedGame => ({ game: keyOf(g.game), record, listedUntil: Number(g.listedUntil.toString()), approvedSlot: BigInt(g.approvedSlot.toString()) });
+
+export async function listedGames(ctx: Ctx, list: Lister): Promise<ListedGame[]> {
+  return (await list("GameRecord"))
+    .map(r => listedGameOf(r.pubkey, ctx.core.coder.accounts.decode("gameRecord", r.data)))
+    .filter(g => ctx.now < g.listedUntil && gameRecordOf(g.game).equals(g.record));
+}
 
 export type ListingStep = { kind: "current" } | { kind: "refresh" };
 
@@ -64,8 +70,7 @@ export const listingOutcome = (why: string | null): "ok" | "changed" | "harmless
  * means a real upgrade: not retried, and an alert goes to the admin until `list_game` is run with the new hash.
  */
 export async function listingJob(ctx: Ctx, d: SweepDeps = realSweepDeps(ctx)): Promise<number> {
-  const games = (await d.list("GameRecord")).map((r) => listedGameOf(r.pubkey, ctx.core.coder.accounts.decode("gameRecord", r.data)));
-  const live = games.filter((g) => ctx.now < g.listedUntil);
+  const live = await listedGames(ctx, d.list);
   if (!live.length) return 0;
   const datas = await d.read.many(live.map((g) => programDataOf(g.game)));
   let actions = 0;

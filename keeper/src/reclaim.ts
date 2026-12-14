@@ -1,7 +1,7 @@
 import { PublicKey } from "@solana/web3.js";
 import { act, type Ctx } from "./act.ts";
 import { closePairIx, closeReceiptIx } from "./core-ix.ts";
-import { keyOf } from "./kit.ts";
+import { keyOf, pairAddress, receiptAddress } from "./kit.ts";
 import type { Lister } from "./lists.ts";
 import type { SendOpts } from "./send.ts";
 import type { sendIxs } from "./send.ts";
@@ -34,7 +34,7 @@ export interface ReceiptRow {
 }
 
 /** A decoded `SettlementReceipt`. */
-export const receiptOf = (address: PublicKey, r: any): ReceiptRow => ({ address, payer: keyOf(r.payer), at: Number(r.receipt.at.toString()) });
+export const receiptOf = (address: PublicKey, r: { payer: PublicKey; receipt: { at: { toString(): string } } }): ReceiptRow => ({ address, payer: keyOf(r.payer), at: Number(r.receipt.at.toString()) });
 
 /** Receipts past their keeping time: closing returns the rent to whoever paid it. */
 export const oldReceipts = (rows: ReceiptRow[], now: number) => rows.filter((r) => now >= r.at + RECEIPT_KEEP_SECS);
@@ -58,7 +58,10 @@ export const pairsToClose = (rows: PairRow[], now: number) => rows.filter((p) =>
 
 /** Closes up to `limit` old receipts; returns the sends that went out and how many were due. */
 export async function closeOldReceipts(ctx: Ctx, d: ReclaimDeps, who: string, limit: number): Promise<{ actions: number; due: number }> {
-  const rows = (await d.list("SettlementReceipt")).map((r) => receiptOf(r.pubkey, ctx.core.coder.accounts.decode("settlementReceipt", r.data)));
+  const rows = (await d.list("SettlementReceipt")).flatMap(({ pubkey, data }) => {
+    const receipt = ctx.core.coder.accounts.decode<Parameters<typeof receiptOf>[1] & { matchKey: PublicKey }>("settlementReceipt", data);
+    return receiptAddress(keyOf(receipt.matchKey)).equals(pubkey) ? [receiptOf(pubkey, receipt)] : [];
+  });
   const due = oldReceipts(rows, ctx.now).slice(0, limit);
   let actions = 0;
   for (const group of groupsOf(due, PER_TX)) {
@@ -70,9 +73,13 @@ export async function closeOldReceipts(ctx: Ctx, d: ReclaimDeps, who: string, li
   return { actions, due: due.length };
 }
 
-/** Closes up to `limit` pair counters whose 24 h window is over; the scan reads only their head. */
+/** Closes up to `limit` pair counters whose 24 h window is over. */
 export async function closeOldPairs(ctx: Ctx, d: ReclaimDeps, who: string, limit: number): Promise<{ actions: number; due: number }> {
-  const rows = (await d.list("PairState", { dataSize: PAIR_RECORD_LEN, dataSlice: { offset: 0, length: PAIR_HEAD_BYTES } })).map(pairRowOf);
+  // Both generations are 115 bytes. The two seed keys are at the end of the record.
+  const rows = (await d.list("PairState", { dataSize: PAIR_RECORD_LEN })).filter(({ pubkey, data }) => {
+    const pair = ctx.core.coder.accounts.decode<{ opener: PublicKey; joiner: PublicKey }>("pairState", data);
+    return pairAddress(keyOf(pair.opener), keyOf(pair.joiner)).equals(pubkey);
+  }).map(pairRowOf);
   const due = pairsToClose(rows, ctx.now).slice(0, limit);
   let actions = 0;
   for (const group of groupsOf(due, PER_TX)) {

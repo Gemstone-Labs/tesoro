@@ -63,7 +63,7 @@ describe("the keeper's Railcar reader", () => {
     const { BN, BorshAccountsCoder } = await import("@coral-xyz/anchor");
     const { readFileSync } = await import("node:fs");
     const { carPda, configPda, tablePda } = await import("../../app/src/games/railcar/chain.ts");
-    const { rideProgress } = await import("./railcar-sweep.ts");
+    const { rideProgress, carReader } = await import("./railcar-sweep.ts");
     const idl = JSON.parse(readFileSync(new URL("../../app/src/lib/chain/idl/railcar.json", import.meta.url), "utf8"));
     const coder = new BorshAccountsCoder(idl);
     const match = Keypair.generate().publicKey;
@@ -87,6 +87,12 @@ describe("the keeper's Railcar reader", () => {
     const conn = { getMultipleAccountsInfo: async (keys: PublicKey[]) => (batches.push(keys.length), keys.map(info)), getAccountInfo: async (k: PublicKey) => info(k) };
     let scans = 0;
     const rpc = { helius: false, call: async () => ({}), getProgramAccounts: async () => (scans++, [{ pubkey: carPda(0n), account: { data: carData, lamports: 1, owner: new PublicKey(idl.address), executable: false } }]) };
+    const mixed = { ...rpc, getProgramAccounts: async () => {
+      const [valid] = await rpc.getProgramAccounts();
+      return [{ ...valid, pubkey: match }, valid];
+    } };
+    assert.equal((await carReader(conn as never, mixed).openCars!()).length, 1);
+    scans = 0;
     const ctx = { conn, burst: { teeConnection: async () => conn }, hsigner: {} } as unknown as Parameters<typeof rideProgress>[0];
     assert.equal(await rideProgress(ctx, match, rpc), "0:298:riding:0:298:riding");
     assert.equal(scans, 1);

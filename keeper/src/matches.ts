@@ -10,7 +10,7 @@ import { tradingDuel } from "./duel.ts";
 import { vanguard } from "./vanguard.ts";
 import { VANGUARD_PROGRAM_ID } from "../../app/src/games/vanguard/chain.ts";
 import { pk } from "./runtime.ts";
-import { keyOf, matchLabel, matchRefOf } from "./kit.ts";
+import { keyOf, matchAddress, matchLabel, matchRefOf } from "./kit.ts";
 import type { SchedMatch } from "./scheduler.ts";
 import { closeMatchIx } from "./core-ix.ts";
 import { sendIxs } from "./send.ts";
@@ -19,13 +19,15 @@ import { sendIxs } from "./send.ts";
 /** A decoded Match's stage: `open`, `active` or `closed` (the settle or refund ran; only `close_match` is left). */
 export const stageOf = (account: { inner: { stage: object } }): "open" | "active" | "closed" => Object.keys(account.inner.stage)[0] as "open" | "active" | "closed";
 
-let scanned: { now: number; all: any[] } | null = null;
+type MatchRow = { publicKey: PublicKey; account: { inner: SchedMatch["inner"]; payer: PublicKey } };
+let scanned: { now: number; all: MatchRow[] } | null = null;
 
 /** Every tesoro_core Match. The table scheduler and the Match job run in one pass: the second one reuses the first one's scan. */
-async function allMatches(ctx: Ctx, fresh = false): Promise<any[]> {
+async function allMatches(ctx: Ctx, fresh = false): Promise<MatchRow[]> {
   if (!fresh && scanned && scanned.now === ctx.now) return scanned.all;
   if (fresh) (ctx.conn as { forgetLists?: () => void }).forgetLists?.();
-  const all: any[] = await ctx.core.account.matchState.all();
+  const rows: MatchRow[] = await ctx.core.account.matchState.all();
+  const all = rows.filter(({ publicKey, account }) => matchAddress(matchRefOf(account.inner.id)).equals(publicKey));
   scanned = { now: ctx.now, all };
   return all;
 }

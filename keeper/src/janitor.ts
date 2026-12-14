@@ -5,7 +5,7 @@ import { refreshListingIx } from "./core-ix.ts";
 import { shortKey } from "./env.ts";
 import { gameRecordOf } from "./kit.ts";
 import { closeOldPairs, closeOldReceipts, groupsOf } from "./reclaim.ts";
-import { listedGameOf, listingOutcome, listingStep, type SweepDeps } from "./sweeps.ts";
+import { listedGames, listingOutcome, listingStep, type SweepDeps } from "./sweeps.ts";
 
 /** Can an Assignment be closed: tesoro_core froze its Match (receipt) or the Match account is gone. */
 export const assignmentClosable = (matchExists: boolean, receiptExists: boolean) => receiptExists || !matchExists;
@@ -82,7 +82,7 @@ const assignments: Part = async (ctx, d) => {
 };
 
 const listings: Part = async (ctx, d, alerts) => {
-  const games = (await d.list("GameRecord")).map((r) => listedGameOf(r.pubkey, ctx.core.coder.accounts.decode("gameRecord", r.data))).filter((g) => ctx.now < g.listedUntil);
+  const games = await listedGames(ctx, d.list);
   if (!games.length) return { actions: 0, note: "no listed Game" };
   const slots = await d.deploySlots(games.map((g) => g.game));
   let actions = 0;

@@ -1,3 +1,6 @@
+import anchor from "@coral-xyz/anchor";
+import { txpRecordPda } from "../../app/src/lib/chain/core/pdas.ts";
+import { loadIdl } from "./runtime.ts";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { Keypair, PublicKey } from "@solana/web3.js";
@@ -164,4 +167,13 @@ describe("transactions", () => {
     assert.deepEqual(await scanRecords(conn, 3n), []);
     assert.deepEqual((asked as { filters: unknown }).filters, recordFilters(3n));
   });
+});
+
+it("scans only v2 TXP records", async () => {
+  const account = k();
+  const current = txpRecordPda(3n, account);
+  const coder = new anchor.BorshAccountsCoder(loadIdl("tesoro_core"));
+  const data = await coder.encode("TxpRecord", { bump: 1, n: new anchor.BN(3), account, txp: new anchor.BN(5), sealed_start: new anchor.BN(0), sealed: true, excluded: false, payer: account });
+  const conn = { getProgramAccounts: async () => [k(), current].map(pubkey => ({ pubkey, account: { data } })) } as never;
+  assert.deepEqual((await scanRecords(conn, 3n)).map(r => r.address), [current]);
 });

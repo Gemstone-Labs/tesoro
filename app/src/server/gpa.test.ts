@@ -1,4 +1,5 @@
-import { Keypair } from "@solana/web3.js";
+import { accountPda, matchPda, CORE_ID } from "../lib/chain/core/pdas";
+import { Keypair, PublicKey } from "@solana/web3.js";
 import { AnchorProvider, Program, type Idl, utils } from "@coral-xyz/anchor";
 import { describe, expect, it, vi } from "vitest";
 import { CURRENT_SIZE, onlyCurrentLayouts } from "../lib/chain/account-sizes";
@@ -15,10 +16,18 @@ const MATCH_SIZE = CURRENT_SIZE.matchState;
 const q = (s: string) => parseQuery(new URLSearchParams(s));
 
 /** A TesoroAccount-shaped row whose owner key sits at offset 9. */
-function row(owner: Uint8Array, i: number) {
-  const data = Buffer.alloc(80);
+function row(owner: Uint8Array) {
+  const data = Buffer.alloc(61);
+  Buffer.from(utils.bytes.bs58.decode(HOLDING)).copy(data);
   Buffer.from(owner).copy(data, 9);
-  return { pubkey: `row${i}`, account: { data: [data.toString("base64"), "base64"] as [string, string] } };
+  return { pubkey: accountPda(new PublicKey(owner)).toBase58(), account: { data: [data.toString("base64"), "base64"] as [string, string] } };
+}
+
+function matchRow(size: number) {
+  const data = Buffer.alloc(size);
+  Buffer.from(utils.bytes.bs58.decode(MATCH)).copy(data);
+  data.writeBigUInt64LE(7n, 43);
+  return { pubkey: matchPda(PublicKey.default, 7n).toBase58(), account: { data: [data.toString("base64"), "base64"] as [string, string] } };
 }
 
 /** Stub upstream: each call answers with `next()` (a status or rows) and is counted. */
@@ -63,9 +72,21 @@ describe("gpa parseQuery", () => {
 });
 
 describe("gpa list cache (OC-03)", () => {
+  it("drops same-layout legacy Accounts and Matches before shared and fresh reads", async () => {
+    const wallet = Keypair.generate().publicKey;
+    const current = row(wallet.toBytes());
+    const old = PublicKey.findProgramAddressSync([Buffer.from("account"), wallet.toBuffer()], CORE_ID)[0];
+    const lists = createListCache({ fetch: upstream(() => [{ ...current, pubkey: old.toBase58() }, current]).fetch });
+    const query = q(`program=${CORE}&filter=m:0:${HOLDING}&filter=m:9:${wallet}`);
+    expect(await lists.getAccounts(query)).toEqual([current]);
+    expect(await lists.getOwnedFresh(query)).toEqual([current]);
+    const match = matchRow(MATCH_SIZE);
+    const matches = createListCache({ fetch: upstream(() => [{ ...match, pubkey: old.toBase58() }, match]).fetch });
+    expect(await matches.getAccounts(q(`program=${CORE}&filter=m:0:${MATCH}`))).toEqual([match]);
+  });
+
   it("keeps old Match layouts out without creating extra upstream queries", async () => {
-    const data = (n: number) => ({ pubkey: `size${n}`, account: { data: [Buffer.alloc(n).toString("base64"), "base64"] as [string, string] } });
-    const up = upstream(() => [data(MATCH_SIZE), data(600)]);
+    const up = upstream(() => [matchRow(MATCH_SIZE), matchRow(600)]);
     const lists = createListCache({ fetch: up.fetch });
     expect(await lists.getAccounts(q(`program=${CORE}&filter=m:0:${MATCH}&filter=s:${MATCH_SIZE}`))).toHaveLength(1);
     expect(await lists.getAccounts(q(`program=${CORE}&filter=m:0:${MATCH}`))).toHaveLength(2);
@@ -106,13 +127,13 @@ describe("gpa list cache (OC-03)", () => {
     const mine = Keypair.generate().publicKey;
     let t = 0;
     let status = 0;
-    const up = upstream(() => (status ? status : [row(mine.toBytes(), 1), row(Keypair.generate().publicKey.toBytes(), 2)]));
+    const up = upstream(() => (status ? status : [row(mine.toBytes()), row(Keypair.generate().publicKey.toBytes())]));
     const lists = createListCache({ fetch: up.fetch, now: () => t });
     await lists.getAccounts(q(`program=${CORE}&filter=m:0:${HOLDING}&filter=m:9:${Keypair.generate().publicKey.toBase58()}`));
     status = 429;
     t = 200_000; // past the 2 min stale window: the next read refreshes and gets the 429
     const got = await lists.getAccounts(q(`program=${CORE}&filter=m:0:${HOLDING}&filter=m:9:${mine.toBase58()}`));
-    expect(got.map((r) => r.pubkey)).toEqual(["row1"]);
+    expect(got.map((r) => r.pubkey)).toEqual([accountPda(mine).toBase58()]);
     // Still inside the backoff: stale rows, no further upstream call.
     t += 1_000;
     expect(await lists.getAccounts(q(`program=${CORE}&filter=m:0:${HOLDING}&filter=m:9:${mine.toBase58()}`))).toHaveLength(1);
@@ -122,7 +143,7 @@ describe("gpa list cache (OC-03)", () => {
   it("serves stale rows on any upstream failure and errors only without a cache", async () => {
     let t = 0;
     let status = 0;
-    const up = upstream(() => (status ? status : [row(new Uint8Array(32), 1)]));
+    const up = upstream(() => (status ? status : [matchRow(MATCH_SIZE)]));
     const lists = createListCache({ fetch: up.fetch, now: () => t });
     await lists.getAccounts(q(`program=${CORE}&filter=m:0:${MATCH}`));
     status = 500;
@@ -168,22 +189,21 @@ describe("gpa list cache (OC-03)", () => {
 describe("gpa owner read", () => {
   it("queries upstream with the owner filter and leaves the shared list cached", async () => {
     const bodies: string[] = [];
-    let n = 0;
+    const owner = Keypair.generate().publicKey;
     const fetch = (async (_u: unknown, init: RequestInit) => {
       bodies.push(String(init.body));
-      return Response.json({ jsonrpc: "2.0", id: 1, result: [row(new Uint8Array(32), ++n)] });
+      return Response.json({ jsonrpc: "2.0", id: 1, result: [row(bodies.length === 1 ? PublicKey.default.toBytes() : owner.toBytes())] });
     }) as typeof globalThis.fetch;
     const lists = createListCache({ fetch, now: () => 1_000 });
-    const owner = Keypair.generate().publicKey;
     const all = q(`program=${CORE}&filter=m:0:${HOLDING}`);
     const mine = q(`program=${CORE}&filter=m:0:${HOLDING}&filter=m:9:${owner.toBase58()}`);
     await lists.getAccounts(all);
-    expect((await lists.getOwnedFresh(mine)).map((r) => r.pubkey)).toEqual(["row2"]);
+    expect((await lists.getOwnedFresh(mine)).map((r) => r.pubkey)).toEqual([accountPda(owner).toBase58()]);
     expect(JSON.parse(bodies[1]).params[1].filters).toEqual([
       { memcmp: { offset: 0, bytes: HOLDING } },
       { memcmp: { offset: 9, bytes: owner.toBase58() } },
     ]);
-    expect((await lists.getAccounts(all)).map((r) => r.pubkey)).toEqual(["row1"]);
+    expect((await lists.getAccounts(all)).map((r) => r.pubkey)).toEqual([accountPda(PublicKey.default).toBase58()]);
     expect(bodies).toHaveLength(2);
   });
 

@@ -33,7 +33,7 @@ import {
   sealFrom,
   smallIsDone,
   stageAtLeast,
-  decodeTxpRecord,
+  scannedTxpRecords,
   accountAuthority,
   type TournamentStage,
   type TournamentState,
@@ -319,7 +319,7 @@ export function realTournamentHistory(conn: Pick<Connection, "getSignaturesForAd
 /** Every TXP record of Tournament `n`, listed by discriminator and `n` (the keeper's connection pages it: runtime.ts `newConnection`). */
 export async function scanRecords(conn: Pick<Connection, "getProgramAccounts">, n: bigint): Promise<TxpRecordState[]> {
   const rows = await conn.getProgramAccounts(CORE_ID, { commitment: "confirmed", filters: recordFilters(n) });
-  return rows.map((r) => decodeTxpRecord(r.pubkey, r.account.data));
+  return scannedTxpRecords(rows, n);
 }
 
 /** The wallet (authority) of each TesoroAccount, read in batches of 100. */
