@@ -30,7 +30,7 @@ Open `/play?dev=demo` for fixtures. Live play requires the matching devnet progr
 Programs need Rust 1.91.1 (pinned), Anchor 0.31.1 and Solana platform tools v1.54 installed at `~/.cache/solana/v1.54/platform-tools` (one `cargo build-sbf --tools-version v1.54` puts them there).
 
 ```bash
-pnpm build:programs                       # platform tools v1.54 run by path, every rustc checked (an unpinned Anchor build fails)
+pnpm build:programs                       # SBPFv3, platform tools v1.54 run by path, every rustc checked (an unpinned Anchor build fails)
 cargo test --workspace
 
 pnpm --filter @tesoro/keeper exec tsx src/paid-devnet-cli.ts --dry-run

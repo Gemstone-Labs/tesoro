@@ -28,6 +28,48 @@ def elf_with_imports(names):
     return bytes(header) + symtab + strtab + null + dynsym + dynstr
 
 
+def v3_elf(insns):
+    """A minimal SBPFv3 ELF64: one executable PT_LOAD segment holding `insns` (opcode, source register, imm)."""
+    code = b"".join(struct.pack("<BBhI", op, src << 4, 0, imm) for op, src, imm in insns)
+    header = bytearray(64)
+    header[:5] = b"\x7fELF\x02"
+    struct.pack_into("<Q", header, 0x20, 64)
+    struct.pack_into("<I", header, 0x30, 3)
+    struct.pack_into("<HH", header, 0x36, 56, 1)
+    return bytes(header) + struct.pack("<IIQQQQQQ", 1, 1, 120, 1 << 32, 1 << 32, len(code), len(code), 8) + code
+
+
+class Sbpfv3(unittest.TestCase):
+    def test_the_syscall_hash_matches_the_runtime(self):
+        self.assertEqual(guard.murmur3_32(b"sol_log_"), 0x207559BD)
+        self.assertEqual(guard.murmur3_32(b"abort"), 0xB6FC1A11)
+        self.assertEqual(guard.murmur3_32(b"sol_invoke_signed_rust"), 0xD7449092)
+
+    def test_reads_the_syscalls_of_the_code_and_not_the_internal_calls(self):
+        elf = v3_elf([(0x85, 0, 0x207559BD), (0x85, 1, 0x207559BD), (0x18, 0, 0), (0x85, 0, 0xB6FC1A11), (0x95, 0, 0)])
+        self.assertEqual(guard.sbpf_version(elf), 3)
+        self.assertEqual(guard.syscalls(elf), {"sol_log_"})
+
+    def test_the_inactive_syscall_is_refused_by_name_and_an_unknown_hash_by_number(self):
+        elf = v3_elf([(0x85, 0, guard.murmur3_32(b"sol_remaining_compute_units")), (0x85, 0, 0x12345678)])
+        bad = guard.violations(guard.syscalls(elf), guard.allowed())
+        self.assertEqual(len(bad), 2)
+        self.assertIn("0x12345678", bad[0])
+        self.assertIn("sol_remaining_compute_units", bad[1])
+
+    def test_counts_a_call_the_linker_left_unresolved(self):
+        self.assertEqual(guard.static_calls(v3_elf([(0x85, 1, 0xFFFFFFFF), (0x85, 1, 5)]))[1], 1)
+
+    def test_an_sbpfv0_file_is_refused_because_no_cluster_deploys_it(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            old, new = Path(d) / "old.so", Path(d) / "new.so"
+            old.write_bytes(elf_with_imports(["sol_log_"]))
+            new.write_bytes(v3_elf([(0x85, 0, 0x207559BD)]))
+            self.assertEqual(guard.main([str(new)]), 0)
+            self.assertEqual(guard.main([str(old)]), 1)
+
+
 class Syscalls(unittest.TestCase):
     def test_reads_the_imported_syscall_names(self):
         self.assertEqual(guard.syscalls(elf_with_imports(["sol_log_", "sol_sha256"])), {"sol_log_", "sol_sha256"})
