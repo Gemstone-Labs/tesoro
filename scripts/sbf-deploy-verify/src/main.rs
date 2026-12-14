@@ -6,6 +6,7 @@
 //!
 //! usage: sbf-deploy-verify features                      prints every feature id this Agave knows, one per line
 //!        sbf-deploy-verify check <active.txt> <a.so>...  active.txt: one active feature id per line ("all" = every feature)
+//!        sbf-deploy-verify syscalls <a.so>...            each file's syscall names, read with the runtime's own decoder
 use {
     agave_feature_set::{FeatureSet, FEATURE_NAMES},
     solana_program_runtime::{
@@ -13,6 +14,7 @@ use {
         execution_budget::SVMTransactionExecutionBudget,
         invoke_context::InvokeContext,
         solana_sbpf::{
+            ebpf,
             elf::Executable,
             verifier::{LocalVerifier, RequisiteVerifier},
         },
@@ -32,8 +34,9 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Some("check") if args.len() >= 3 => check(&args[1], &args[2..]),
+        Some("syscalls") if args.len() >= 2 => syscalls(&args[1..]),
         _ => {
-            eprintln!("usage: sbf-deploy-verify features | check <active.txt|all> <file.so>...");
+            eprintln!("usage: sbf-deploy-verify features | check <active.txt|all> <file.so>... | syscalls <file.so>...");
             ExitCode::from(2)
         }
     }
@@ -90,4 +93,37 @@ fn check(active: &str, files: &[String]) -> ExitCode {
         }
     }
     if failed { ExitCode::FAILURE } else { ExitCode::SUCCESS }
+}
+
+/// Prints `<file name> <syscall names, sorted>` per file: every `call` with source register 0 in the code the runtime
+/// would execute, named through the runtime's syscall registry (every feature on). scripts/check-sbf-deployable.sh
+/// compares it with what scripts/check-sbf-syscalls.py read from the same file.
+fn syscalls(files: &[String]) -> ExitCode {
+    let features = FeatureSet::all_enabled().runtime_features();
+    let budget = SVMTransactionExecutionBudget::new_with_defaults(features.raise_cpi_nesting_limit_to_8);
+    let runtime = create_program_runtime_environment(&features, &budget, false, false).expect("runtime environment");
+    for file in files {
+        let elf = std::fs::read(file).expect("read the program file");
+        let exe = Executable::<InvokeContext>::load(&elf, Arc::clone(&*runtime)).expect("load the program file");
+        assert!(exe.get_sbpf_version().static_syscalls(), "{file}: not an SBPFv3 file");
+        let (_, text) = exe.get_text_bytes();
+        let mut names = std::collections::BTreeSet::new();
+        let mut pc = 0;
+        while (pc + 1) * ebpf::INSN_SIZE <= text.len() {
+            let insn = ebpf::get_insn(text, pc);
+            if insn.opc == ebpf::LD_DW_IMM {
+                pc += 1;
+            } else if insn.opc == ebpf::CALL_IMM && insn.src == 0 {
+                let key = insn.imm as u32;
+                names.insert(match runtime.get_function_registry().lookup_by_key(key) {
+                    Some((name, _)) => String::from_utf8_lossy(name).into_owned(),
+                    None => format!("0x{key:08x}"),
+                });
+            }
+            pc += 1;
+        }
+        let name = std::path::Path::new(file).file_name().and_then(|n| n.to_str()).unwrap_or(file);
+        println!("{name} {}", names.into_iter().collect::<Vec<_>>().join(" "));
+    }
+    ExitCode::SUCCESS
 }

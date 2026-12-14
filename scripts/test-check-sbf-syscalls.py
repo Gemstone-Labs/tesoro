@@ -70,6 +70,15 @@ class Sbpfv3(unittest.TestCase):
             self.assertEqual(guard.main([str(old)]), 1)
 
 
+    def test_a_file_with_no_syscall_is_refused_because_the_scan_found_nothing(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            exit_only = Path(d) / "exit_only.so"
+            exit_only.write_bytes(v3_elf([(0x95, 0, 0)]))
+            self.assertEqual(guard.syscalls(exit_only.read_bytes()), set())
+            self.assertEqual(guard.main([str(exit_only)]), 1)
+
+
 class Syscalls(unittest.TestCase):
     def test_reads_the_imported_syscall_names(self):
         self.assertEqual(guard.syscalls(elf_with_imports(["sol_log_", "sol_sha256"])), {"sol_log_", "sol_sha256"})

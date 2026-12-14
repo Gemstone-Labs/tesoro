@@ -15,6 +15,7 @@ must first be checked against the clusters (`solana feature status -ud` and `-um
 the feature active), then added to the list in the same change.
 
 usage: check-sbf-syscalls.py [file.so ...]    (default: target/deploy/*.so)
+       check-sbf-syscalls.py --list file.so ...   prints each file's syscall names
 """
 import struct
 import sys
@@ -108,6 +109,10 @@ def violations(found: set, ok: set) -> list:
 
 
 def main(argv) -> int:
+    if argv[:1] == ["--list"]:  # the inventory of each file, for scripts/check-sbf-deployable.sh to compare with the runtime's own decoder
+        for a in argv[1:]:
+            print(Path(a).name, " ".join(sorted(syscalls(Path(a).read_bytes()))))
+        return 0
     files = [Path(a) for a in argv] or sorted(Path("target/deploy").glob("*.so"))
     if not files:
         print("error: no .so files to check", file=sys.stderr)
@@ -121,7 +126,10 @@ def main(argv) -> int:
             continue
         if static_calls(data)[1]:
             bad.append(f"{f.name}: {static_calls(data)[1]} call(s) to a function the linker did not resolve; `solana program deploy` refuses the file.")
-        bad += [f"{f.name}: {v}" for v in violations(syscalls(data), ok)]
+        found = syscalls(data)
+        if not found:
+            bad.append(f"{f.name}: no syscall found. Every program of ours logs and calls other programs, so the scan of its code failed and proves nothing; fix {Path(__file__).name} before trusting it.")
+        bad += [f"{f.name}: {v}" for v in violations(found, ok)]
     for line in bad:
         print("error: " + line, file=sys.stderr)
     return 1 if bad else 0

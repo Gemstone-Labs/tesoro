@@ -18,3 +18,10 @@ active=$(mktemp "$TMPDIR/tesoro-features.XXXXXX")
 "$tool" features | python3 scripts/sbf-deploy-verify/active-features.py "$url" > "$active"
 "$tool" check "$active" "${files[@]}"
 rm -f "$active"
+# Two decoders must read the same syscalls out of each file: the runtime's, and the one the build's allow-list check uses.
+if ! diff <("$tool" syscalls "${files[@]}") <(python3 scripts/check-sbf-syscalls.py --list "${files[@]}"); then
+  echo "error: the runtime's decoder (left) and scripts/check-sbf-syscalls.py (right) read different syscalls; the allow-list check cannot be trusted" >&2
+  exit 1
+fi
+python3 scripts/check-sbf-syscalls.py "${files[@]}"
+echo "syscalls: both decoders agree on ${#files[@]} file(s), every syscall is on the allow-list"
