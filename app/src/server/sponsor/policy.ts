@@ -79,7 +79,7 @@ const k = {
   fail: (a: string) => `fail:${a}`,
   cycle: (a: string) => `cycle:${a}`,
   /** One sponsored Account per user: the Privy user id, or the address where there is no Privy (local dev). */
-  onboardUser: (u: string) => `onboard-user:${u}`,
+  onboardUser: (u: string) => `v2:onboard-user:${u}`,
   onboardDay: () => "onboard-day",
   onboardAlert: () => "onboard-alert",
 };

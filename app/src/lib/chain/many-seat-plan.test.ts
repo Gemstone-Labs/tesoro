@@ -1,6 +1,6 @@
 import { Keypair, type PublicKey } from "@solana/web3.js";
 import { describe, expect, it } from "vitest";
-import { txpRecordPda, shardPda, shardOf, tournamentPda } from "./core/pdas";
+import { matchPda, txpRecordPda, shardPda, shardOf, tournamentPda } from "./core/pdas";
 import { carFieldAt, carLen, seatMarkPda, seatPagePda } from "./many-seat";
 import { closeIxs, loadCar, refundIxs } from "./many-seat-plan";
 import type { Info, Reader } from "./tx-fit";
@@ -11,12 +11,14 @@ import idl from "./idl/tesoro_core.json";
 const k = () => Keypair.generate().publicKey;
 const DISC = 8;
 const caller = k();
-const car = k();
+const opener = k();
+const car = matchPda(opener, 0n);
 const [ana, ben, cy] = [k(), k(), k()];
 
 const carBytes = (stage: number, o: { pages: number; seated: number; payer?: PublicKey }) => {
   const d = Buffer.alloc(carLen());
   (o.payer ?? k()).toBuffer().copy(d, DISC + 1 + 2 + 4 + 1);
+  opener.toBuffer().copy(d, carFieldAt("opener"));
   d[carFieldAt("stage")] = stage;
   d[carFieldAt("pages")] = o.pages;
   d[carFieldAt("seated")] = o.seated;

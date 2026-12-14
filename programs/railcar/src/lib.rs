@@ -55,7 +55,7 @@ use tesoro_core::{
     ledger::many_seat::{seat_index, ManyStage, Seat, SeatState},
     state::{
         Config as CoreConfig, GameRecord, ManySeatMatch, SeatPage, TesoroAccount, ACCOUNT_SEED,
-        CONFIG_SEED as CORE_CONFIG_SEED, GAME_SEED, V2,
+        CONFIG_SEED as CORE_CONFIG_SEED, GAME_SEED, MATCH_SEED, V2,
     },
     util::acts_for,
 };
@@ -345,6 +345,28 @@ fn account_space(init_space: usize) -> Result<u32> {
 /// The zero-copy account `T` held in `data`: its discriminator, then exactly its bytes.
 fn zero_copy<T: bytemuck::AnyBitPattern + Discriminator>(data: &[u8]) -> Option<&T> {
     bytemuck::try_from_bytes(data.strip_prefix(T::DISCRIMINATOR)?).ok()
+}
+
+/// Whether `info` is the car's core Match `match_key` and was left by the core before paid
+/// entry: still core's account, yet not a many-seat Match at its own
+/// `["v2", "match", opener, n]` address. That core is gone, so nothing will ever settle, refund
+/// or close such a Match. A Match this core opened is always at that address, so a car that may
+/// still ride never reads as old.
+fn old_generation_match(info: &AccountInfo, match_key: &Pubkey) -> bool {
+    if info.key != match_key || info.owner != &tesoro_core::ID {
+        return false;
+    }
+    let Ok(data) = info.try_borrow_data() else {
+        return false;
+    };
+    let Some(m) = zero_copy::<ManySeatMatch>(&data) else {
+        return true;
+    };
+    let at = Pubkey::create_program_address(
+        &[V2, MATCH_SEED, &m.inner.opener, &m.inner.n, &[m.bump]],
+        &tesoro_core::ID,
+    );
+    at.ok() != Some(*info.key)
 }
 
 /// Whether the core Match in `info` can still take seats: a Boarding car before its boarding
@@ -840,13 +862,15 @@ pub mod railcar {
         )
     }
 
-    /// Base, anyone. Closes a car core has frozen (its receipt exists) or closed (an empty car);
-    /// the rent goes back to whoever paid it.
+    /// Base, anyone. Closes a car core has frozen (its receipt exists) or closed (an empty car),
+    /// or one whose Match belongs to the core before paid entry; the rent goes back to whoever
+    /// paid it.
     pub fn close_car(ctx: Context<CloseCar>) -> Result<()> {
         let key = ctx.accounts.car.tesoro_match;
         require!(
             receipt_at(&ctx.accounts.receipt, &key).is_some()
-                || match_state_gone(&ctx.accounts.match_state, &key),
+                || match_state_gone(&ctx.accounts.match_state, &key)
+                || old_generation_match(&ctx.accounts.match_state, &key),
             RailcarError::NotFrozen
         );
         Ok(())
@@ -1002,7 +1026,8 @@ pub mod railcar {
     }
 
     /// Rollup, anyone. Passes over the Table's next car when it will never ride: it was closed
-    /// (core froze or closed its Match), its Match is gone, or core has frozen it.
+    /// (core froze or closed its Match), its Match is gone, core has frozen it, or its Match
+    /// belongs to the core before paid entry.
     pub fn skip_car(ctx: Context<SkipCar>) -> Result<()> {
         let mut t = ctx.accounts.table.load_mut()?;
         let next = t.next_car();
@@ -1023,6 +1048,7 @@ pub mod railcar {
             );
             match_state_gone(&ctx.accounts.match_state, &car.tesoro_match)
                 || receipt_at(&ctx.accounts.receipt, &car.tesoro_match).is_some()
+                || old_generation_match(&ctx.accounts.match_state, &car.tesoro_match)
         };
         require!(done, RailcarError::CannotSkip);
         t.set_next_car(

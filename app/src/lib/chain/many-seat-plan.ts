@@ -3,7 +3,7 @@ import { tournamentOpens } from "./core/ix";
 import { configPda, tournamentPda } from "./core/pdas";
 import { GRACE_MARGIN_SECS } from "./core/settle";
 import { decodeConfig, decodeTournament } from "./core/state";
-import { closeCarIx, closeSeatMarkIx, closeSeatPageIx, decodeCar, decodeSeatMark, decodeSeatPage, placedRemaining, refundSeatPageIx, seatMarkPda, seatPagePda, type CarView, type SeatPageView, type SeatView } from "./many-seat";
+import { closeCarIx, closeSeatMarkIx, closeSeatPageIx, decodeCar, decodeSeatMark, decodeSeatPage, isOldGenerationMatch, placedRemaining, refundSeatPageIx, seatMarkPda, seatPagePda, type CarView, type SeatPageView, type SeatView } from "./many-seat";
 import type { Reader } from "./tx-fit";
 
 /**
@@ -19,10 +19,10 @@ export interface LoadedCar {
   seats: SeatView[];
 }
 
-/** The car at `address` with its seat pages, or null when it is gone. */
+/** The car at `address` with its seat pages, or null when gone or left by the previous core. */
 export async function loadCar(read: Reader, address: PublicKey): Promise<LoadedCar | null> {
   const [info] = await read.many([address]);
-  if (!info) return null;
+  if (!info || isOldGenerationMatch(address, info)) return null;
   const car = decodeCar(address, info.data);
   const infos = car.pages === 0 ? [] : await read.many(Array.from({ length: car.pages }, (_, p) => seatPagePda(address, p)));
   const pages = infos.flatMap((i) => (i ? [decodeSeatPage(i.data)] : []));

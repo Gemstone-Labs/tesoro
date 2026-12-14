@@ -104,7 +104,7 @@ export function ClaimScreen() {
             </ol>
             {status === "verified" ? (
               <p className="meta">Your ID check passed.</p>
-            ) : status === "pending" ? (
+            ) : status === "pending" || status === null ? (
               <p className="meta" role="status">Waiting for the ID check result…</p>
             ) : (
               <>
@@ -117,7 +117,7 @@ export function ClaimScreen() {
             const key = `${t.n}:${p.arg}`;
             const sig = paid[key];
             return (
-              <div key={key} className="cut cut-card tn-claim-card">
+              <div key={key} data-prize={key} className="cut cut-card tn-claim-card">
                 <p>
                   <b>{prizeName(p)}, Tournament {t.n}: {usd(p.amount)}</b>
                 </p>
