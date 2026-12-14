@@ -28,8 +28,8 @@ test("browser bots use controls for all four Games and a test claim", async () =
     }
     await page.setContent(`<button onclick="document.querySelector('section').hidden=false">Start the ID check</button>
       <section hidden><h1>Test ID check</h1><label>Test person<input></label><button onclick="document.querySelector('button:last-of-type.claim').disabled=false">Approve</button></section>
-      <button class="claim" disabled onclick="document.querySelector('a').hidden=false">Claim $58.18</button><a hidden href="/tx/abc">See the transaction</a>`);
-    assert.equal(await claimGrand(page, 3), "/tx/abc");
+      <div data-prize="7:0"><button class="claim" disabled onclick="document.querySelector('a').hidden=false">Claim $58.18</button><a hidden href="/tx/abc">See the transaction</a></div>`);
+    assert.equal(await claimGrand(page, 3, 7n), "/tx/abc");
     assert.equal(await page.locator("input").inputValue(), "paid-bot-3");
   } finally {
     await browser.close();
@@ -97,4 +97,75 @@ test("a five-wallet ride boards, waits for Step off and Jumps the last three wal
   } finally {
     await browser.close();
   }
+});
+
+test("claims only the pinned grand prize after verification was interrupted", async () => {
+  const { chromium } = createRequire(import.meta.url)(process.env.PW ?? "playwright-core");
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM });
+  try {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(2500);
+    let saved;
+    await page.setContent(`<button onclick="document.querySelector('section').hidden=false">Start the ID check</button>
+      <section hidden><h1>Test ID check</h1><label>Test person<input></label>
+      <button onclick="document.body.textContent='Verified'">Approve</button></section>`);
+    const interrupted = claimGrand(page, 3, 1n, async () => { saved = true; });
+    const stopped = assert.rejects(interrupted, /closed/);
+    await page.getByText("Verified", { exact: true }).waitFor();
+    assert.ok(saved);
+    await page.close();
+    await stopped;
+
+    const retry = await browser.newPage();
+    retry.setDefaultTimeout(2500);
+    const card = (label, key, id) => `<div data-prize="${key}" class="tn-claim-card"><p><b>${label}: $58.18</b></p>
+      <button onclick="this.hidden=true; document.querySelector('#tx${id}').hidden=false">Claim $58.18</button>
+      <a id="tx${id}" hidden href="/tx/${id}">See the transaction</a></div>`;
+    const prizes = card("Grand prize, Tournament 12", "12:0", 12) + card("Big prize 1, Tournament 1", "1:1", 9) + card("Grand prize, Tournament 1", "1:0", 1);
+    await retry.setContent(`<p>Your ID check passed.</p>${prizes}`);
+    assert.equal(await claimGrand(retry, 3, 1n), "/tx/1");
+    assert.deepEqual(await retry.locator("a:visible").allTextContents(), ["See the transaction"]);
+  } finally {
+    await browser.close();
+  }
+});
+
+test("a verified retry skips ID and scopes both controls to the drawn prize", async () => {
+  const links = new Map([['[data-prize="1:0"]', "/tx/one"], ['[data-prize="11:0"]', "/tx/eleven"]]);
+  const clicks = [];
+  const page = {
+    locator: selector => ({
+      getByRole: role => ({
+        click: async () => clicks.push([role, selector]),
+        getAttribute: async () => links.get(selector),
+      }),
+    }),
+    getByRole: () => ({
+      click: async () => { throw new Error("No ID button for a verified winner"); },
+      or: () => ({ waitFor: async () => {} }),
+      isVisible: async () => false,
+    }),
+    getByText: () => ({}),
+  };
+  assert.equal(await claimGrand(page, 3, 1n), "/tx/one");
+  assert.deepEqual(clicks, [["button", '[data-prize="1:0"]']]);
+});
+
+test("a ride retry boards only missing riders and skips landed Jumps", async () => {
+  const boarded = [];
+  const pages = Array.from({ length: 5 }, (_, i) => ({
+    getByRole: (_, { name }) => ({
+      first() { return this; },
+      or() { return this; },
+      waitFor: async () => {},
+      click: async () => {
+        assert.ok(name.test("Board"));
+        boarded.push(i);
+      },
+    }),
+    getByText: () => ({ isVisible: async () => true }),
+    getByLabel: () => ({ isVisible: async () => false }),
+  }));
+  await ride(pages, [true, false, false, true, false], async () => [true, true, false, true, false]);
+  assert.deepEqual(boarded, [2, 4]);
 });

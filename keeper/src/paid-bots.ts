@@ -2,9 +2,11 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { GAME_IDS } from "../../app/src/lib/chain/games.ts";
+import anchor, { type Idl } from "@coral-xyz/anchor";
+import coreIdl from "../../app/src/lib/chain/idl/tesoro_core.json" with { type: "json" };
 import type { PublicKey } from "@solana/web3.js";
 import { buyGemasIxs, cashOutIxs, createAccountIx, joinMatchIx, openMatchIx } from "../../app/src/lib/chain/core/ix.ts";
-import { accountPda, usdoMintPda } from "../../app/src/lib/chain/core/pdas.ts";
+import { CORE_ID, accountPda, pairPda, usdoMintPda } from "../../app/src/lib/chain/core/pdas.ts";
 import type { WalletState } from "../../app/src/lib/chain/core/state.ts";
 import { GEMA, publicWinTxp, railcarTxp } from "../../app/src/lib/tournament/rules.ts";
 import { rehearsal } from "./paid-devnet.ts";
@@ -46,6 +48,27 @@ export function botPurchase(state: WalletState, wallet: PublicKey, index: number
   ];
 }
 
+const coder = new anchor.BorshAccountsCoder(coreIdl as unknown as Idl);
+const PAIR_LIMIT = 20;
+const PAIR_WINDOW = 86400;
+
+// PairState spans Tournaments, including the four private Matches.
+export async function checkPairCapacity(
+  read: (key: PublicKey) => Promise<{ owner: PublicKey; data: Buffer } | null>,
+  opener: PublicKey, joiner: PublicKey, now: number, paired: number,
+) {
+  const info = await read(pairPda(opener, joiner));
+  if (!info) return;
+  if (!info.owner.equals(CORE_ID)) throw new Error("Foreign PairState");
+  const pair = coder.decode("PairState", info.data);
+  if (!pair.opener.equals(opener) || !pair.joiner.equals(joiner)) throw new Error("Unexpected PairState");
+  const used = now < Number(pair.window_start) + PAIR_WINDOW ? pair.count : 0;
+  const needed = rounds.length - paired;
+  if (PAIR_LIMIT - used < needed) {
+    throw new Error(`Only ${PAIR_LIMIT - used} Matches left for this pair, need ${needed}. Use fresh wallets or wait for the 24-hour window to end.`);
+  }
+}
+
 export function botPair(players: [PublicKey, PublicKey], index: number, n = BigInt(index)) {
   const round = rounds[index];
   const game = GAME_IDS[round.game];
@@ -77,13 +100,27 @@ export function requireOpen(state: WalletState, n: bigint | undefined, now: numb
 export const grandClaimPath = (n: bigint, bigPaid: number) =>
   bigPaid & 1 ? null : `/tournament/claim?n=${n}&prize=0`;
 
+export type RideIdentity = { carNo: string; table: number; match: string; matchKey: string };
+
 /** Keep the first Match number even after the janitor closes its PDA. Share receipts between both CLIs. */
 export function botRun(keys: string, wallets: PublicKey[], mint: PublicKey, n: bigint) {
   const id = createHash("sha256").update([mint, ...wallets].join(",")).digest("hex");
   const dir = join(keys, ".paid-runs", id, n.toString());
   mkdirSync(dir, { recursive: true });
   const base = join(dir, "first-match");
+  const ride = join(dir, "railcar.json");
+  const session = (i: number) => join(keys, ".paid-runs", "kyc-" + wallets[i]);
   return {
+    session: (i: number) => existsSync(session(i)) ? readFileSync(session(i), "utf8") : null,
+    saveSession: (i: number, value: string) => writeFileSync(session(i), value, { mode: 0o600 }),
+    ride: (): RideIdentity | null => existsSync(ride) ? JSON.parse(readFileSync(ride, "utf8")) : null,
+    startRide: (car: RideIdentity) => writeFileSync(ride, JSON.stringify(car), { flag: "wx" }),
+    paired(next: bigint) {
+      if (!existsSync(base)) return 0;
+      const count = next - BigInt(readFileSync(base, "utf8"));
+      if (count < 0n) throw new Error("Opener counter precedes the recorded run");
+      return Math.min(rounds.length, Number(count));
+    },
     matchNumber(index: number, next: bigint) {
       if (!existsSync(base)) {
         if (index !== 0) throw new Error("Start with --pair 0 to record the opener counter");

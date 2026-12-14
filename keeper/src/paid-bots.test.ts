@@ -1,6 +1,8 @@
+import railcarIdl from "../../app/src/lib/chain/idl/railcar.json" with { type: "json" };
+import anchor from "@coral-xyz/anchor";
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { Keypair } from "@solana/web3.js";
+import { Keypair, PublicKey } from "@solana/web3.js";
 import { readWallet } from "../../app/src/lib/chain/core/state.ts";
 import { CoreSvm, coreBuilt } from "./core-svm.ts";
 import { botPurchase, botCashOut } from "./paid-bots.ts";
@@ -61,10 +63,107 @@ it("resumes Match numbering and receipts only for the same Tournament and bots",
   assert.throws(() => tournamentNumber("0", 3n));
   assert.equal(run(2n).matchNumber(0, 16n), 16n);
   run(2n).record("ride", 90);
+  run(2n).saveSession(0, "verified-session");
+  assert.equal(run(2n).session(0), "verified-session");
+  assert.equal(run(2n).session(1), null);
+  assert.equal(run(2n).paired(20n), 4);
+  assert.equal(run(3n).paired(20n), 0);
   assert.equal(run(2n).matchNumber(1, 18n), 17n);
   assert.ok(run(2n).done("ride"));
   assert.ok(!run(3n).done("ride"));
   assert.ok(!botRun(dir, keys.slice().reverse(), keys[0], 2n).done("ride"));
   assert.equal(grandClaimPath(2n, 0), "/tournament/claim?n=2&prize=0");
   assert.equal(grandClaimPath(2n, 1), null);
+});
+
+it("rejects a second 16-Match rehearsal an hour later before buying", async () => {
+  const { checkPairCapacity } = await import("./paid-bots.ts");
+  const { encodeWith } = await import("../../app/src/lib/chain/core/idl-fixture.ts");
+  const { CORE_ID, pairPda } = await import("../../app/src/lib/chain/core/pdas.ts");
+  const opener = Keypair.generate().publicKey;
+  const joiner = Keypair.generate().publicKey;
+  const start = 1800000000;
+  const data = await encodeWith("PairState", { opener, joiner, count: 16, window_start: new anchor.BN(start) });
+  const read = async (key: typeof opener) => key.equals(pairPda(opener, joiner)) ? { owner: CORE_ID, data } : null;
+  await checkPairCapacity(read, opener, joiner, start, 16);
+  await assert.rejects(checkPairCapacity(read, opener, joiner, start + 3600, 0), /4.*16.*fresh wallets/);
+  await checkPairCapacity(read, opener, joiner, start + 3600, 12);
+  await checkPairCapacity(read, joiner, opener, start + 3600, 0);
+  await checkPairCapacity(read, opener, joiner, start + 86400, 0);
+});
+
+it("guide creates and funds test USDC and pins every rehearsal action including the grand claim", async () => {
+  const { readFileSync } = await import("node:fs");
+  const guide = readFileSync(new URL("../../docs/deployments.md", import.meta.url), "utf8").split("## Paid entry 05")[1].split("\n## ")[0];
+  const setup = guide.split("\n").find(line => line.includes("paid-devnet-cli.ts --send"));
+  assert.match(setup ?? "", /--usdc-mint "\$USDC_MINT"/);
+  for (const cmd of ["--create-test-usdc", "--mint-test-usdc", "sponsor-init-cli.ts --send", "--fund", "--claim-grand"]) assert.ok(guide.includes(cmd), cmd);
+  assert.ok(!guide.includes("4zMMC9"));
+  for (const line of guide.split("\n").filter(l => /(?:paid-bots-cli.ts|paid-play.mjs) --send/.test(l))) assert.match(line, /--tournament "\$TOURNAMENT"/);
+});
+
+it("a settled ride without the local success marker cannot board another car", async () => {
+  const { mkdtempSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { botRun } = await import("./paid-bots.ts");
+  const { CORE_ID, matchPda, receiptPda } = await import("../../app/src/lib/chain/core/pdas.ts");
+  const { encodeWith } = await import("../../app/src/lib/chain/core/idl-fixture.ts");
+  const keys = Array.from({ length: 5 }, () => Keypair.generate().publicKey);
+  const dir = mkdtempSync(join(tmpdir(), "tesoro-ride-"));
+  const run = () => botRun(dir, keys, keys[0], 2n);
+  const match = matchPda(keys[0], 16n);
+  const car = { carNo: "23", table: 1, match: match.toBase58(), matchKey: keys[0] + "-16" };
+  run().startRide(car);
+  const resumed = run();
+  assert.equal(resumed.done("ride"), false);
+  assert.deepEqual(resumed.ride(), car);
+  assert.throws(() => resumed.startRide({ ...car, carNo: "24" }));
+  const { recoverRide } = await import("./paid-ride.ts");
+  const data = await encodeWith("SettlementReceipt", { match_key: match });
+  const info = { owner: CORE_ID, data, lamports: 1, executable: false, rentEpoch: 0 };
+  const read = { many: async (addresses: typeof keys) => addresses.map(k => k.equals(receiptPda(match)) ? info : null) };
+  assert.equal((await recoverRide(read, car, keys, 2n, 100)).kind, "settled");
+  await assert.rejects(recoverRide({ many: async () => [null] }, car, keys, 2n, 100), /unconfirmed/);
+});
+
+it("recovers partial boarding only while the saved car is still taking seats", async () => {
+  const { planRide, recoverRide } = await import("./paid-ride.ts");
+  const { CORE_ID, matchPda } = await import("../../app/src/lib/chain/core/pdas.ts");
+  const { carLen, carFieldAt, seatPagePda } = await import("../../app/src/lib/chain/many-seat.ts");
+  const { configPda, RAILCAR_PROGRAM_ID } = await import("../../app/src/games/railcar/chain.ts");
+  const keys = Array.from({ length: 5 }, () => Keypair.generate().publicKey);
+  const match = matchPda(keys[0], 16n);
+  const info = (data: Buffer, owner = CORE_ID) => ({ owner, data, lamports: 1, executable: false, rentEpoch: 0 });
+  const rows = new Map<string, ReturnType<typeof info>>();
+  const read = { many: async (addresses: typeof keys) => addresses.map(k => rows.get(String(k)) ?? null) };
+  const coder = new anchor.BorshAccountsCoder(railcarIdl as unknown as anchor.Idl);
+  async function queue(next: number, boarding: typeof match) {
+    const data = await coder.encode("RailcarConfig", { bump: 1, operator: keys[0], next_car: new anchor.BN(next), tables: 2, boarding_match: boarding });
+    rows.set(String(configPda()), info(data, RAILCAR_PROGRAM_ID));
+  }
+  await queue(23, PublicKey.default);
+  const saved = await planRide(read, keys[0], 16n, 100);
+  assert.equal(saved.match, String(match));
+  assert.equal(saved.carNo, "23");
+  await queue(24, match);
+  const car = Buffer.alloc(carLen());
+  keys[0].toBuffer().copy(car, carFieldAt("opener"));
+  RAILCAR_PROGRAM_ID.toBuffer().copy(car, carFieldAt("game"));
+  car.writeBigUInt64LE(16n, carFieldAt("n"));
+  car.writeBigInt64LE(10000n, carFieldAt("deadline_abs"));
+  car[carFieldAt("max_seats")] = 100;
+  car[carFieldAt("pages")] = 1;
+  car[carFieldAt("seated")] = 2;
+  rows.set(String(match), info(car));
+  const page = Buffer.alloc(880);
+  match.toBuffer().copy(page, 8);
+  for (const [i, player] of [keys[0], keys[3]].entries()) {
+    page[80 + i * 80] = 1;
+    player.toBuffer().copy(page, 96 + i * 80);
+  }
+  rows.set(String(seatPagePda(match, 0)), info(page));
+  assert.deepEqual(await recoverRide(read, saved, keys, 2n, 100), { kind: "resume", seated: [true, false, false, true, false] });
+  await queue(25, keys[4]);
+  await assert.rejects(recoverRide(read, saved, keys, 2n, 100), /no longer takes/);
 });

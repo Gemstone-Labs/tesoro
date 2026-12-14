@@ -7,7 +7,7 @@ import { readWallet } from "../../app/src/lib/chain/core/state.ts";
 import { compileTx } from "../../app/src/lib/chain/tx-fit.ts";
 import { assertCluster, clusterOf, exitOnUnknownFlag, loadKeypair } from "./cli-args.ts";
 import { sendRehearsal } from "./paid-devnet.ts";
-import { botRun, requireOpen, tournamentNumber, BOT_PURCHASES, botCashOut, botPair, botPurchase, botScores, configFor, rounds } from "./paid-bots.ts";
+import { checkPairCapacity, botRun, requireOpen, tournamentNumber, BOT_PURCHASES, botCashOut, botPair, botPurchase, botScores, configFor, rounds } from "./paid-bots.ts";
 
 exitOnUnknownFlag(process.argv.slice(2), { bare: ["dry-run", "send"], valued: ["tournament", "rpc", "keys", "buy", "pair", "cash-out"] },
   "Usage: paid-bots-cli [--dry-run | --send --keys DIR (--buy I | --pair I | --cash-out I)] [--tournament N] [--rpc URL]");
@@ -48,6 +48,12 @@ if (!a.send) {
   if (run.done(step)) {
     console.log("Already confirmed", step, "Tournament", n);
     process.exit(0);
+  }
+  if (a.buy !== undefined || a.pair !== undefined) {
+    const opener = bots[0].publicKey;
+    const first = wallet.equals(opener) ? state : await readWallet(conn, opener);
+    await checkPairCapacity(key => conn.getAccountInfo(key), accountPda(opener), accountPda(bots[1].publicKey),
+      now, run.paired(first.account?.nextMatch ?? 0n));
   }
   let ixs: TransactionInstruction[];
   if (a.pair !== undefined) {

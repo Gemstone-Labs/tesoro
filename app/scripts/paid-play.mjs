@@ -7,6 +7,8 @@ import { Connection } from "@solana/web3.js";
 import bs58 from "bs58";
 import { assertCluster, clusterOf, loadKeypair } from "../../keeper/src/cli-args.ts";
 import { botRun, grandClaimPath, requireOpen, tournamentNumber, BOT_PURCHASES, configFor, rounds } from "../../keeper/src/paid-bots.ts";
+import { planRide, recoverRide } from "../../keeper/src/paid-ride.ts";
+import { connReader } from "../src/lib/chain/tx-fit.ts";
 import { accountPda, matchPda } from "../src/lib/chain/core/pdas.ts";
 import { decodeMatch, readWallet } from "../src/lib/chain/core/state.ts";
 import { bigClaimable, readTournaments } from "../src/lib/chain/core/tournament-state.ts";
@@ -68,6 +70,23 @@ if (!a.send) {
     if (m.stage !== "active") throw new Error("Expected an active Match");
   }
   const slot = await conn.getSlot();
+  const read = connReader(conn);
+  let car = a.ride && run.ride();
+  let seated = [];
+  const checkRide = async () => {
+    const now = await conn.getBlockTime(await conn.getSlot());
+    if (now === null) throw new Error("No cluster clock");
+    return recoverRide(read, car, accounts, n, now);
+  };
+  if (car) {
+    const recovered = await checkRide();
+    if (recovered.kind === "settled") {
+      run.record(step, slot);
+      console.log("Already settled", car);
+      process.exit(0);
+    }
+    seated = recovered.seated;
+  }
   if (!a["claim-grand"]) {
     const now = await conn.getBlockTime(slot);
     if (now === null) throw new Error("No cluster clock");
@@ -77,12 +96,12 @@ if (!a.send) {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM });
   const watched = new Map();
   const watch = key => watched.set(key.toBase58(), key);
-  async function open(i, path) {
+  async function open(i, path, extra = []) {
     // Disposable dev wallets only. Isolate each browser and never persist the context.
     watch(accounts[i]);
     watch(bots[i].publicKey);
     const page = await browser.newPage({ storageState: { cookies: [], origins: [{
-      origin, localStorage: [{ name: "tesoro-dev-wallet:1", value: bs58.encode(bots[i].secretKey) }],
+      origin, localStorage: [{ name: "tesoro-dev-wallet:1", value: bs58.encode(bots[i].secretKey) }, ...extra],
     }] } });
     await page.goto(origin + path, { waitUntil: "domcontentloaded", timeout: 90000 });
     return page;
@@ -92,14 +111,36 @@ if (!a.send) {
       const winner = accounts.findIndex(k => t.bigWinners[0]?.equals(k));
       if (winner < 0 || !bigClaimable(t, 0)) throw new Error(`No claimable Tournament ${n} grand prize for these bots`);
       watch(t.address);
-      const page = await open(winner, claimPath);
-      console.log("test claim", winner, await claimGrand(page, winner));
+      const name = "tesoro-kyc-session:" + bots[winner].publicKey;
+      const value = run.session(winner);
+      const page = await open(winner, claimPath, value ? [{ name, value }] : []);
+      const link = await claimGrand(page, winner, n, async check => {
+        const session = await check.evaluate(key => localStorage.getItem(key), name);
+        if (!session) throw new Error("Missing test ID session");
+        run.saveSession(winner, session);
+      });
+      console.log("test claim", winner, link);
       const [paid] = await readTournaments(conn, [n]);
       if (!(paid.bigPaid & 1)) throw new Error("Grand prize payment not confirmed");
     } else if (a.ride) {
-      const pages = await Promise.all(bots.map((_, i) => open(i, "/play/railcar")));
-      await ride(pages);
+      if (!before.account) throw new Error("Buy Gemas first");
+      const pages = await Promise.all(bots.map((_, i) => open(i, "/play/railcar", seated[i]
+        ? [{ name: "railcar:car:" + accounts[i], value: JSON.stringify(car) }] : [])));
+      if (!car) {
+        const now = await conn.getBlockTime(await conn.getSlot());
+        if (now === null) throw new Error("No cluster clock");
+        requireOpen(before, n, now);
+        car = await planRide(read, accounts[0], before.account.nextMatch, now);
+        run.startRide(car);
+      }
+      console.log("Railcar", car);
+      await ride(pages, seated, async () => {
+        const current = await checkRide();
+        if (current.kind === "settled") throw new Error("Ride settled during boarding. Retry to reconcile.");
+        return current.seated;
+      });
       await Promise.all(pages.map(p => p.getByRole("button", { name: /Play again/i }).first().waitFor({ timeout: 180000 })));
+      if ((await checkRide()).kind !== "settled") throw new Error("Awaiting Railcar receipt. Retry with the same Tournament.");
       console.log("Ride results", await Promise.all(pages.map(p => p.getByLabel(RAILCAR.result).innerText())));
     } else {
       watch(address);
