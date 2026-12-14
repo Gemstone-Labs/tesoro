@@ -1,0 +1,128 @@
+/**
+ * Do the deployed programs still execute? Read-only: it only simulates (`simulateTransaction`, no signature check) and
+ * reads accounts; it holds no funded key and sends nothing.
+ *
+ *   base layer   tesoro_core `refresh_listing` for Railcar
+ *   rollup       Railcar `skip_car` on every delegated Table, on the rollup its delegation record names. It names no
+ *                real Match, so Railcar reads the Table and refuses; `signal` would not do, the private rollup hides
+ *                the logs of a transaction that touches a Table's vault
+ *
+ * A simulation counts as EXECUTED when our program logged its instruction name and used compute units, whether it then
+ * succeeded or refused with one of its own errors. No log from our program (the loader refused the file, the program is
+ * not deployed) or a run the VM aborted counts as NOT EXECUTED. Exit 0 only when both programs executed.
+ *
+ * Run it between a program upgrade and reopening play, with `--expect-sbpf 3`: it then also requires both deployed files
+ * to be that SBPF version, and the Railcar Table it proves to have been delegated before Railcar's last deployment.
+ *
+ *   pnpm --filter @tesoro/keeper exec tsx scripts/program-canary.ts [--expect-sbpf 3] [--rpc <url>] [--cluster test|mainnet]
+ */
+import { getAuthToken, DELEGATION_PROGRAM_ID } from "@magicblock-labs/ephemeral-rollups-sdk";
+import { ComputeBudgetProgram, Connection, Keypair, PublicKey, TransactionMessage, VersionedTransaction, type TransactionInstruction } from "@solana/web3.js";
+import nacl from "tweetnacl";
+import { configPda as railcarConfigPda, decodeConfig, decodeTable, RAILCAR_PROGRAM_ID, skipCarIx, tablePda } from "../../app/src/games/railcar/chain.ts";
+import { CORE_ID, gameRecordPda } from "../../app/src/lib/chain/core/pdas.ts";
+import { refreshListingIx } from "../src/core-ix.ts";
+import { assertCluster, clusterOf, exitOnUnknownFlag, parseArgs } from "../src/cli-args.ts";
+import { programDataOf } from "../src/kit.ts";
+
+const USAGE = "usage: program-canary.ts [--expect-sbpf <n>] [--rpc <url>] [--cluster test|mainnet]";
+const argv = process.argv.slice(2);
+exitOnUnknownFlag(argv, { bare: [], valued: ["expect-sbpf", "rpc", "cluster"] }, USAGE);
+const a = parseArgs(argv);
+const cluster = clusterOf(a.value("cluster") ?? "test");
+const expectSbpf = a.value("expect-sbpf") === undefined ? null : Number(a.value("expect-sbpf"));
+const base = new Connection(a.value("rpc") ?? cluster.solana.defaultRpc!, "confirmed");
+await assertCluster(base, cluster);
+
+const CORE = new PublicKey(CORE_ID);
+let failed = false;
+const fail = (line: string) => {
+  failed = true;
+  console.log(`  FAIL: ${line}`);
+};
+
+/** The deployed file of an upgradeable program: the slot of its last deployment and its SBPF version (the ELF's e_flags). */
+async function deployed(name: string, program: PublicKey): Promise<{ slot: bigint; sbpf: number }> {
+  const info = await base.getAccountInfo(programDataOf(program), { dataSlice: { offset: 0, length: 45 + 0x34 } });
+  if (!info) throw new Error(`${name} has no ProgramData account on the base layer`);
+  const v = { slot: info.data.readBigUInt64LE(4), sbpf: info.data.readUInt32LE(45 + 0x30) };
+  console.log(`${name} ${program.toBase58()}: deployed at slot ${v.slot}, SBPFv${v.sbpf}`);
+  if (expectSbpf !== null && v.sbpf !== expectSbpf) fail(`${name} is SBPFv${v.sbpf}, expected SBPFv${expectSbpf}: the upgrade is not on chain`);
+  return v;
+}
+
+/** Simulates one instruction of `program` and says whether the program's own code ran. */
+async function executes(where: string, conn: Connection, payer: PublicKey, program: PublicKey, ix: TransactionInstruction): Promise<boolean> {
+  const message = new TransactionMessage({ payerKey: payer, recentBlockhash: PublicKey.default.toBase58(), instructions: [ComputeBudgetProgram.setComputeUnitLimit({ units: 1_400_000 }), ix] }).compileToV0Message();
+  const { value } = await conn.simulateTransaction(new VersionedTransaction(message), { sigVerify: false, replaceRecentBlockhash: true, commitment: "confirmed" });
+  const logs = value.logs ?? [];
+  const id = program.toBase58();
+  const start = logs.indexOf(`Program ${id} invoke [1]`);
+  const instruction = start >= 0 && logs[start + 1]?.startsWith("Program log: Instruction: ") ? logs[start + 1].slice("Program log: Instruction: ".length) : null;
+  const used = Number(logs.map((l) => l.match(new RegExp(`^Program ${id} consumed (\\d+) of`))?.[1]).findLast((n) => n !== undefined) ?? 0);
+  const err = JSON.stringify(value.err);
+  const aborted = err.includes("ProgramFailedToComplete") || logs.some((l) => /ELF error|not deployed|failed to complete|Access violation/i.test(l));
+  const ok = instruction !== null && used > 0 && !aborted;
+  console.log(`  ${where}: ${ok ? "EXECUTED" : "NOT EXECUTED"} (instruction ${instruction ?? "none logged"}, ${used} CU, result ${value.err ? err : "ok"})`);
+  const own = logs.filter((l) => l.startsWith("Program log: AnchorError") || l.startsWith("Program log: Error"));
+  for (const l of ok ? own.slice(0, 1) : logs.slice(0, 12)) console.log(`    ${l}`);
+  return ok;
+}
+
+await deployed("tesoro_core", CORE);
+const railcar = await deployed("railcar", RAILCAR_PROGRAM_ID);
+
+const cfgInfo = await base.getAccountInfo(railcarConfigPda());
+if (!cfgInfo) throw new Error("Railcar has no config on the base layer");
+const cfg = decodeConfig(cfgInfo.data);
+// Simulation needs a fee payer that exists; Railcar's operator is a funded account, and nothing is signed or sent.
+const payer = cfg.operator;
+
+console.log("\nBase layer: tesoro_core refresh_listing (Railcar's listing)");
+if (!(await executes("base layer", base, payer, CORE, refreshListingIx({ gameRecord: gameRecordPda(RAILCAR_PROGRAM_ID), game: RAILCAR_PROGRAM_ID })))) fail("tesoro_core did not execute on the base layer");
+
+console.log(`\nRollup: Railcar skip_car on its delegated Tables (${cfg.tables} Tables)`);
+const rollups: Record<string, string> = { [cluster.magicblock.teeValidator]: cluster.magicblock.teeRpc };
+const visitor = Keypair.generate(); // the private rollup wants a signed-in reader; this key holds nothing
+const connections = new Map<string, Connection>();
+async function rollup(validator: string): Promise<Connection | null> {
+  const url = rollups[validator];
+  if (!url) return null;
+  if (!connections.has(url)) {
+    const { token } = await getAuthToken(url, visitor.publicKey, async (m: Uint8Array) => nacl.sign.detached(m, visitor.secretKey));
+    connections.set(url, new Connection(`${url}?token=${token}`, "confirmed"));
+  }
+  return connections.get(url)!;
+}
+
+let proven = 0;
+for (let i = 0; i < cfg.tables; i++) {
+  const table = tablePda(i);
+  const [info, record] = await base.getMultipleAccountsInfo([table, PublicKey.findProgramAddressSync([Buffer.from("delegation"), table.toBuffer()], DELEGATION_PROGRAM_ID)[0]]);
+  if (!info || !record || !info.owner.equals(DELEGATION_PROGRAM_ID)) {
+    console.log(`  Table ${i}: not delegated, skipped`);
+    continue;
+  }
+  // Delegation record: 8-byte tag, the validator it is delegated to, the owner program, the slot it was delegated at.
+  const validator = new PublicKey(record.data.subarray(8, 40)).toBase58();
+  const since = record.data.readBigUInt64LE(72);
+  const before = since < railcar.slot;
+  const conn = await rollup(validator);
+  if (!conn) {
+    fail(`Table ${i} is delegated to ${validator}, a validator this cluster's settings do not name`);
+    continue;
+  }
+  const live = await conn.getAccountInfo(table);
+  if (!live) {
+    fail(`Table ${i} is unreadable on ${rollups[validator]}`);
+    continue;
+  }
+  const { nextCar } = decodeTable(live.data);
+  const ok = await executes(`Table ${i} (delegated at slot ${since}, ${before ? "before" : "after"} Railcar's deployment, on ${rollups[validator]})`, conn, payer, RAILCAR_PROGRAM_ID, skipCarIx(payer, i, nextCar, PublicKey.default));
+  if (!ok) fail(`Railcar did not execute on Table ${i}`);
+  else if (before || expectSbpf === null) proven++;
+}
+if (proven === 0) fail(expectSbpf === null ? "no delegated Railcar Table executed" : "no Railcar Table delegated before Railcar's last deployment executed");
+
+console.log(failed ? "\nCANARY FAILED" : `\nCANARY OK: tesoro_core executes on the base layer, Railcar executes on ${proven} delegated Table(s)`);
+process.exit(failed ? 1 : 0);
