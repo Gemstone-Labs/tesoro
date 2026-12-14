@@ -42,7 +42,11 @@ export const rehearsal = {
   claim_secs: 7_200n,
 };
 
-export function devnetSetup(admin: PublicKey, kyc: PublicKey, blockhash: string, usdc: PublicKey) {
+/**
+ * The setup packet. With `tournament: false` it creates Config, USDO, Reserve and Rollover only, so Games can be listed
+ * and the sponsor set up before the hour starts; `openFirstTournament` then starts it. Until then nothing can be bought.
+ */
+export function devnetSetup(admin: PublicKey, kyc: PublicKey, blockhash: string, usdc: PublicKey, { tournament = true } = {}) {
   if (kyc.equals(admin) || kyc.equals(PublicKey.default) || !PublicKey.isOnCurve(kyc.toBytes())) throw new Error("Use a separate KYC signer");
   const config = configPda();
   const usdoMint = usdoMintPda();
@@ -53,8 +57,13 @@ export function devnetSetup(admin: PublicKey, kyc: PublicKey, blockhash: string,
       reserve: reservePda(), rollover: rolloverPda(), fee_account: ataOf(admin, usdc), program_data: coreProgramData(),
     }, { settings: rehearsal, kyc_authority: kyc }),
     coreIx("set_backup_vrf", { admin, config }, { backup: { Orao: {} } }),
-    openTournamentIx(1n, admin, { usdoMint }),
+    ...(tournament ? [openTournamentIx(1n, admin, { usdoMint })] : []),
   ], { units: 600_000 });
+}
+
+/** Opens Tournament 1 after a `tournament: false` setup: its hour starts now. */
+export function openFirstTournament(payer: PublicKey, blockhash: string) {
+  return compileTx(payer, blockhash, [openTournamentIx(1n, payer, { usdoMint: usdoMintPda() })], { units: 200_000 });
 }
 
 type Info = AccountInfo<Buffer> | null;

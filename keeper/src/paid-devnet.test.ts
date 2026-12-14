@@ -4,7 +4,7 @@ import { Keypair } from "@solana/web3.js";
 import { reservePda, tournamentPda, usdoMintPda, configPda } from "../../app/src/lib/chain/core/pdas.ts";
 import { decodeConfig, decodeTournament } from "../../app/src/lib/chain/core/state.ts";
 import { CoreSvm, coreBuilt } from "./core-svm.ts";
-import { checkReserve, checkSetupAdmin, coreProgramData, devnetSetup } from "./paid-devnet.ts";
+import { checkReserve, checkSetupAdmin, coreProgramData, devnetSetup, openFirstTournament } from "./paid-devnet.ts";
 
 it("requires a separate KYC signer", () => {
   const admin = Keypair.generate().publicKey;
@@ -49,6 +49,21 @@ it("initializes all accounts and opens the short Tournament atomically in one pa
   assert.deepEqual(checkReserve(reserve, mint, w.usdcMint), { reserve: 2n, supply: 1n });
   reserve.data.fill(0, 0, 32);
   assert.throws(() => checkReserve(reserve, mint, w.usdcMint), /Reserve/);
+});
+
+it("sets up without a Tournament when asked, so listings and the sponsor go in before the hour starts; Tournament 1 opens later", { skip: !coreBuilt() }, () => {
+  const w = CoreSvm.beforeSetup();
+  const tx = devnetSetup(w.admin.publicKey, w.kyc.publicKey, w.blockhash(), w.usdcMint, { tournament: false });
+  tx.sign([w.admin]);
+  w.sendSigned(tx);
+  assert.equal(decodeConfig(w.info(configPda())!.data).latestTournament, 0n);
+  assert.equal(w.info(tournamentPda(1n)), null);
+  const open = openFirstTournament(w.admin.publicKey, w.blockhash());
+  open.sign([w.admin]);
+  w.sendSigned(open);
+  assert.equal(decodeConfig(w.info(configPda())!.data).latestTournament, 1n);
+  const t = decodeTournament(w.info(tournamentPda(1n))!.data);
+  assert.equal(t.end - t.start, 3600);
 });
 
 it("prepares 12 public and four private two-signer Matches, each inside one packet", async () => {

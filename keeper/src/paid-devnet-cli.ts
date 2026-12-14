@@ -6,7 +6,7 @@ import { configPda, reservePda, tournamentPda, usdoMintPda } from "../../app/src
 import { decodeConfig } from "../../app/src/lib/chain/core/state.ts";
 import { compileTx } from "../../app/src/lib/chain/tx-fit.ts";
 import { assertCluster, clusterOf, loadKeypair } from "./cli-args.ts";
-import { checkReserve, checkSetupAdmin, coreProgramData, createTestUsdc, devnetSetup, isMint, mintTestUsdc, rehearsal, sendRehearsal, units } from "./paid-devnet.ts";
+import { checkReserve, checkSetupAdmin, coreProgramData, createTestUsdc, devnetSetup, isMint, mintTestUsdc, openFirstTournament, rehearsal, sendRehearsal, units } from "./paid-devnet.ts";
 
 const { values: a } = parseArgs({ options: {
   rpc: { type: "string", default: "https://rpc.magicblock.app/devnet" },
@@ -14,16 +14,18 @@ const { values: a } = parseArgs({ options: {
   keypair: { type: "string" }, admin: { type: "string" }, kyc: { type: "string" },
   "usdc-mint": { type: "string" }, "create-test-usdc": { type: "boolean" },
   "mint-test-usdc": { type: "string" }, to: { type: "string" }, amount: { type: "string" },
+  "no-tournament": { type: "boolean" }, "open-tournament": { type: "boolean" },
 } });
 const create = a["create-test-usdc"];
 const issue = a["mint-test-usdc"];
-if ([a.send, a["dry-run"], a["check-reserve"], create, issue !== undefined].filter(Boolean).length > 1) throw new Error("Choose exactly one mode");
+const openFirst = a["open-tournament"];
+if ([a.send, a["dry-run"], a["check-reserve"], create, issue !== undefined, openFirst].filter(Boolean).length > 1) throw new Error("Choose exactly one mode");
+if (openFirst && (!a.keypair || a.admin || a.kyc || a["usdc-mint"] || a["no-tournament"])) throw new Error("--open-tournament requires --keypair FILE only");
 if (a.send && (!a.keypair || !a.kyc || !a["usdc-mint"] || a.admin)) throw new Error("--send requires --keypair ADMIN_FILE --kyc ADDRESS --usdc-mint ADDRESS");
 if (issue !== undefined && !(issue && a.to && a.amount)) throw new Error("Use --mint-test-usdc MINT --to WALLET --amount USDC");
 if (!issue && (a.to || a.amount)) throw new Error("--to and --amount require --mint-test-usdc");
-if (create || issue) {
-  if (!a.keypair || a.admin || a.kyc || a["usdc-mint"]) throw new Error("Mint commands require --keypair FILE without setup flags");
-} else if (!a.send && a.keypair) throw new Error("Dry runs accept --admin <address> only");
+if ((create || issue) && (!a.keypair || a.admin || a.kyc || a["usdc-mint"])) throw new Error("Mint commands require --keypair FILE without setup flags");
+if (!create && !issue && !openFirst && !a.send && a.keypair) throw new Error("Dry runs accept --admin <address> only");
 const conn = new Connection(a.rpc, "confirmed");
 await assertCluster(conn, clusterOf("test"));
 async function verify(minContextSlot?: number) {
@@ -46,6 +48,16 @@ if (create || issue) {
   tx.sign(fresh ? [signer, fresh] : [signer]);
   console.log("Test USDC mint", mint.toBase58());
   await sendRehearsal(conn, tx, lifetime, fresh ? "create-test-usdc" : `mint ${a.amount} test USDC to ${a.to}`);
+} else if (openFirst) {
+  const signer = loadKeypair(a.keypair!);
+  const [config, first] = await conn.getMultipleAccountsInfo([configPda(), tournamentPda(1n)]);
+  if (!config) throw new Error("No Config yet: run setup first");
+  if (first || decodeConfig(config.data).latestTournament !== 0n) throw new Error("Tournament 1 is already open");
+  const lifetime = await conn.getLatestBlockhash();
+  const tx = openFirstTournament(signer.publicKey, lifetime.blockhash);
+  tx.sign([signer]);
+  console.log("Opening Tournament", tournamentPda(1n).toBase58(), "its hour starts now");
+  await sendRehearsal(conn, tx, lifetime, "open-tournament");
 } else if (a["check-reserve"]) {
   await verify();
 } else {
@@ -61,7 +73,7 @@ if (create || issue) {
   }
   if (config) throw new Error("Config already exists. Inspect its admin and Tournament before continuing.");
   const lifetime = await conn.getLatestBlockhash();
-  const tx = devnetSetup(admin, kyc, lifetime.blockhash, usdc);
+  const tx = devnetSetup(admin, kyc, lifetime.blockhash, usdc, { tournament: !a["no-tournament"] });
   console.log("devnet", signer ? "send" : "unsigned dry run", tx.serialize().length, "bytes", rehearsal);
   if (!a["usdc-mint"]) console.log("Placeholder USDC address for dry run only");
   console.table(Object.fromEntries(Object.entries({
