@@ -3,7 +3,7 @@ import { Connection, Keypair, PublicKey } from "@solana/web3.js";
 import { parseArgs } from "node:util";
 import { configPda, reservePda, tournamentPda, usdoMintPda } from "../../app/src/lib/chain/core/pdas.ts";
 import { assertCluster, clusterOf, exitOnUnknownFlag, loadKeypair } from "./cli-args.ts";
-import { checkReserve, devnetSetup, isMint, rehearsal, sendRehearsal, USDC } from "./paid-devnet.ts";
+import { checkReserve, checkSetupAdmin, coreProgramData, devnetSetup, isMint, rehearsal, sendRehearsal, USDC } from "./paid-devnet.ts";
 
 exitOnUnknownFlag(process.argv.slice(2), { bare: ["dry-run", "check-reserve", "send"], valued: ["rpc", "keypair", "admin", "kyc"] },
   "Usage: paid-devnet-cli [--dry-run [--admin ADDRESS] [--kyc ADDRESS] | --check-reserve | --send --keypair ADMIN_FILE --kyc ADDRESS] [--rpc URL]");
@@ -24,11 +24,12 @@ async function verify(minContextSlot?: number) {
 if (a["check-reserve"]) {
   await verify();
 } else {
-  const [mint, config] = await conn.getMultipleAccountsInfo([USDC, configPda()]);
+  const [mint, config, programData] = await conn.getMultipleAccountsInfo([USDC, configPda(), coreProgramData()]);
   if (!isMint(mint)) throw new Error("Expected a six-decimal SPL USDC mint on devnet");
   if (config) throw new Error("Config already exists. Inspect its admin and Tournament before continuing.");
   const signer = a.send ? loadKeypair(a.keypair!) : undefined;
   const admin = signer?.publicKey ?? (a.admin ? new PublicKey(a.admin) : Keypair.generate().publicKey);
+  if (signer || a.admin) checkSetupAdmin(programData, admin);
   const kyc = a.kyc ? new PublicKey(a.kyc) : Keypair.generate().publicKey;
   const lifetime = await conn.getLatestBlockhash();
   const tx = devnetSetup(admin, kyc, lifetime.blockhash);

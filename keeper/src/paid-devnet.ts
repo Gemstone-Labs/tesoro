@@ -1,7 +1,8 @@
 import { PublicKey, type AccountInfo, type BlockhashWithExpiryBlockHeight, type Connection, type VersionedTransaction } from "@solana/web3.js";
 import { coreIx } from "../../app/src/lib/chain/core-ix.ts";
 import { openTournamentIx } from "../../app/src/lib/chain/core/ix.ts";
-import { authorityPda, configPda, reservePda, rolloverPda, usdoMintPda } from "../../app/src/lib/chain/core/pdas.ts";
+import { CORE_ID, authorityPda, configPda, reservePda, rolloverPda, usdoMintPda } from "../../app/src/lib/chain/core/pdas.ts";
+import { UPGRADEABLE_LOADER, programDataPda } from "../../app/src/lib/chain/game-record.ts";
 import { TOKEN_PROGRAM_ID, ataOf, createAtaIdempotentIx, tokenAmount } from "../../app/src/lib/chain/core/token.ts";
 import { compileTx } from "../../app/src/lib/chain/tx-fit.ts";
 
@@ -27,7 +28,7 @@ export function devnetSetup(admin: PublicKey, kyc: PublicKey, blockhash: string)
     createAtaIdempotentIx(admin, admin, USDC),
     coreIx("initialize_config", {
       admin, config, authority: authorityPda(), usdc_mint: USDC, usdo_mint: usdoMint,
-      reserve: reservePda(), rollover: rolloverPda(), fee_account: ataOf(admin, USDC),
+      reserve: reservePda(), rollover: rolloverPda(), fee_account: ataOf(admin, USDC), program_data: coreProgramData(),
     }, { settings: rehearsal, kyc_authority: kyc }),
     coreIx("set_backup_vrf", { admin, config }, { backup: { Orao: {} } }),
     openTournamentIx(1n, admin, { usdoMint }),
@@ -35,6 +36,17 @@ export function devnetSetup(admin: PublicKey, kyc: PublicKey, blockhash: string)
 }
 
 type Info = AccountInfo<Buffer> | null;
+export const coreProgramData = () => programDataPda(CORE_ID);
+
+/** Only core's upgrade authority may create Config: refuse any other admin before a transaction is built. */
+export function checkSetupAdmin(programData: Info, admin: PublicKey) {
+  if (!programData || !programData.owner.equals(UPGRADEABLE_LOADER) || programData.data.length < 45 || programData.data.readUInt32LE(0) !== 3) {
+    throw new Error("Invalid tesoro_core ProgramData account");
+  }
+  if (programData.data[12] !== 1) throw new Error("tesoro_core has no upgrade authority: nobody can create Config");
+  const authority = new PublicKey(programData.data.subarray(13, 45));
+  if (!authority.equals(admin)) throw new Error(`Setup must be signed by tesoro_core's upgrade authority ${authority.toBase58()}`);
+}
 export function isMint(info: Info): info is AccountInfo<Buffer> {
   return !!info && info.owner.equals(TOKEN_PROGRAM_ID) && info.data.length === 82 && info.data[44] === 6 && info.data[45] === 1;
 }

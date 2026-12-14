@@ -234,6 +234,38 @@ fn purchases_go_to_the_running_tournaments_pool_and_stop_between_tournaments() {
 }
 
 #[test]
+fn only_cores_upgrade_authority_initializes_the_config() {
+    let mut env = Env::bare();
+    let core_data = a(program_data_address(s(tesoro_core::ID)));
+    let stranger = Keypair::new();
+    env.svm.airdrop(&stranger.pubkey(), 10 * SOL).unwrap();
+    // whoever calls first after a deploy does not become the admin
+    let e = env
+        .init_config_as(&stranger, core_data, settings())
+        .unwrap_err();
+    assert_eq!(code(e), te(TesoroError::Unauthorized));
+    // nor with the ProgramData of a program the stranger does control
+    let own = Keypair::new().pubkey();
+    forge_upgradeable_program(&mut env.svm, own, Some(stranger.pubkey()), 1);
+    let e = env
+        .init_config_as(&stranger, a(program_data_address(own)), settings())
+        .unwrap_err();
+    assert_eq!(code(e), te(TesoroError::Unauthorized));
+    assert!(env.svm.get_account(&s(config_pda())).is_none());
+    // an immutable core (no upgrade authority) has nobody who may
+    let pd = program_data_address(s(tesoro_core::ID));
+    let live = env.svm.get_account(&pd).unwrap();
+    let mut frozen = live.clone();
+    frozen.data[12] = 0;
+    env.svm.set_account(pd, frozen).unwrap();
+    let e = env.init_config(settings()).unwrap_err();
+    assert_eq!(code(e), te(TesoroError::Unauthorized));
+    env.svm.set_account(pd, live).unwrap();
+    env.init_config(settings()).unwrap();
+    assert_eq!(env.config().admin, a(env.admin.pubkey()));
+}
+
+#[test]
 fn the_config_refuses_out_of_bounds_settings_and_a_fee_account_that_is_the_reserve() {
     let mut env = Env::bare();
     let mut bad = settings();

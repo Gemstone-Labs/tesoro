@@ -4,11 +4,25 @@ import { Keypair } from "@solana/web3.js";
 import { reservePda, tournamentPda, usdoMintPda, configPda } from "../../app/src/lib/chain/core/pdas.ts";
 import { decodeConfig, decodeTournament } from "../../app/src/lib/chain/core/state.ts";
 import { CoreSvm, coreBuilt } from "./core-svm.ts";
-import { checkReserve, devnetSetup, USDC } from "./paid-devnet.ts";
+import { checkReserve, checkSetupAdmin, coreProgramData, devnetSetup, USDC } from "./paid-devnet.ts";
 
 it("requires a separate KYC signer", () => {
   const admin = Keypair.generate().publicKey;
   assert.throws(() => devnetSetup(admin, admin, admin.toBase58()), /KYC/);
+});
+
+it("refuses setup by anyone but core's upgrade authority, in the client and in the program", { skip: !coreBuilt() }, () => {
+  const w = CoreSvm.beforeSetup(USDC);
+  const stranger = Keypair.generate();
+  w.airdrop(stranger.publicKey, 10_000_000_000n);
+  const programData = w.info(coreProgramData());
+  checkSetupAdmin(programData, w.admin.publicKey);
+  assert.throws(() => checkSetupAdmin(programData, stranger.publicKey), /upgrade authority/);
+  assert.throws(() => checkSetupAdmin(null, w.admin.publicKey), /ProgramData/);
+  const tx = devnetSetup(stranger.publicKey, w.kyc.publicKey, w.blockhash());
+  tx.sign([stranger]);
+  assert.throws(() => w.sendSigned(tx), /Unauthorized|0x1770|6000/);
+  assert.equal(w.info(configPda()), null);
 });
 
 it("initializes all accounts and opens the short Tournament atomically in one packet", { skip: !coreBuilt() }, () => {
