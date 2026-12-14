@@ -9,7 +9,7 @@ import { BN } from "@coral-xyz/anchor";
 import { AddressLookupTableAccount, Keypair, PublicKey, VersionedTransaction, type TransactionInstruction } from "@solana/web3.js";
 import { describe, expect, it } from "vitest";
 import { encodeWith } from "../../lib/chain/core/idl-fixture";
-import { CORE_ID, configPda, tournamentPda, txpRecordPda, usdoMintPda } from "../../lib/chain/core/pdas";
+import { CORE_ID, matchPda, configPda, tournamentPda, txpRecordPda, usdoMintPda } from "../../lib/chain/core/pdas";
 import { MAX_SEAT_PAGES, carFieldAt, carLen } from "../../lib/chain/many-seat";
 import { fits, type Info, type Reader } from "../../lib/chain/tx-fit";
 import { MAX_TX_BYTES, checkedV0, instructionName } from "../../lib/chain/tx-size";
@@ -48,8 +48,10 @@ async function world(shape: (typeof cases)[number], pages: number, { carNo = 41n
   const end = NOW - shape.elapsed;
   const tournament = (n: number, grace: number) => encodeWith("Tournament", { n: new BN(n + shift), end: new BN(end + (n - 1) * HOUR), rules: { seal_grace_secs: new BN(grace) } });
   const config = (n: number) => encodeWith("Config", { usdo_mint: usdoMintPda(), latest_tournament: new BN(n + shift), settings: { tournament_secs: new BN(HOUR), seal_grace_secs: new BN(HOUR) } });
-  const match = key();
+  const opener = key();
+  const match = matchPda(opener, 0n);
   const core = Buffer.alloc(carLen());
+  opener.toBuffer().copy(core, carFieldAt("opener"));
   Buffer.from(coreIdl.accounts.find((a) => a.name === "ManySeatMatch")!.discriminator).copy(core, 0);
   core[carFieldAt("stage")] = 1; // departed
   core[carFieldAt("pages")] = pages;

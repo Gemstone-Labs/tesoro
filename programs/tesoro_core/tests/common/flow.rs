@@ -138,9 +138,18 @@ pub fn init_core(svm: &mut LiteSVM, admin: &Keypair) {
     put(svm, USDC_MINT, mint);
     put_token(svm, FEE_ACCOUNT, USDC_MINT, a(admin.pubkey()), 0);
     let admin_key = a(admin.pubkey());
+    // The admin deployed core: only its upgrade authority creates the Config.
+    let core_data = s(program_data(tesoro_core::ID));
+    let mut pd = svm.get_account(&core_data).expect("core program data");
+    pd.data[12] = 1;
+    pd.data[13..45].copy_from_slice(admin_key.as_ref());
+    svm.set_account(core_data, pd)
+        .expect("set core program data");
     let init = ix(
         tesoro_core::accounts::InitializeConfig {
             admin: admin_key,
+            program: tesoro_core::ID,
+            program_data: program_data(tesoro_core::ID),
             config: pda(&[V2, CONFIG_SEED]),
             authority: authority_pda(),
             usdc_mint: USDC_MINT,

@@ -381,8 +381,9 @@ export type Railcar = {
     {
       "name": "closeCar",
       "docs": [
-        "Base, anyone. Closes a car core has frozen (its receipt exists) or closed (an empty car);",
-        "the rent goes back to whoever paid it."
+        "Base, anyone. Closes a car core has frozen (its receipt exists) or closed (an empty car),",
+        "or one whose Match belongs to the core before paid entry; the rent goes back to whoever",
+        "paid it."
       ],
       "discriminator": [
         215,
@@ -2881,7 +2882,8 @@ export type Railcar = {
       "name": "skipCar",
       "docs": [
         "Rollup, anyone. Passes over the Table's next car when it will never ride: it was closed",
-        "(core froze or closed its Match), its Match is gone, or core has frozen it."
+        "(core froze or closed its Match), its Match is gone, core has frozen it, or its Match",
+        "belongs to the core before paid entry."
       ],
       "discriminator": [
         105,
