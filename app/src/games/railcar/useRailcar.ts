@@ -34,6 +34,7 @@ import { browserStore } from "@/lib/storage";
 import { bindTargets, brakeState, earlyCopyDue, pageSend, tellCues, type EarlyCopy } from "./brake";
 import { cosigned } from "@/lib/seat/cosigned";
 import { ENTRY_UNITS, RAILCAR_PROGRAM_ID, bindBrakeIx, brakeSeatPda, carPda, checkDepartureIx, commitTableIx, configPda, decodeBrakeSeat, decodeCarAccount, decodeConfig, decodeTable, jumpIx, openCarIx, signalIx, skipCarIx, startRideIx, tablePda, tickIx, type BrakeSeatView, type RailcarConfigView, type TableView } from "./chain";
+import { boardTarget } from "./board-target";
 import { boardWithRetry } from "./boarding";
 import { stepOffFor } from "./step-off";
 import { sendStepOff } from "./step-off-send";
@@ -666,7 +667,7 @@ export function useRailcar(): RailcarPage {
         const carNo = choice.carNo;
         remember(meKey, { carNo: carNo.toString(), table: Number(carNo % BigInt(s.config.tables)), match: match.toBase58(), matchKey: key });
         setSeat(seatKey);
-      }, { target: new URLSearchParams(window.location.search).get("boardTarget") })),
+      }, { target: boardTarget(window.location.search) })),
     [act, wallet, me, meKey, getToken, refresh],
   );
 
