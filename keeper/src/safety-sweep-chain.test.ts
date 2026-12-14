@@ -1,8 +1,8 @@
+import { matchPda } from "../../app/src/lib/chain/core/pdas.ts";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import anchor from "@coral-xyz/anchor";
-import { Connection, Keypair, PublicKey } from "@solana/web3.js";
+import { PublicKey } from "@solana/web3.js";
 import { loadIdl } from "./runtime.ts";
 import { Raced } from "./act.ts";
 import { dbMatches, markGone, readHeadsByAddress, untabledOrRaced, waitingOf } from "./safety-sweep-chain.ts";
@@ -26,9 +26,11 @@ const fixture = Buffer.from(
 describe("reading Match heads by address", () => {
   it("batches 100 addresses a call, slices the data, and calls a missing or non-Match account gone", async () => {
     const addresses = Array.from({ length: 205 }, (_, i) => new PublicKey(Buffer.concat([Buffer.alloc(31), Buffer.from([i + 1])])));
-    const calls: { n: number; config: any }[] = [];
+    addresses[0] = matchPda(key(3), 9n);
+    const calls: { n: number; config: { dataSlice: unknown } }[] = [];
     const rpc = {
-      call: async (method: string, params: any[]) => {
+      call: async (method: string, args: unknown[]) => {
+        const params = args as [string[], { dataSlice: unknown }];
         assert.equal(method, "getMultipleAccounts");
         calls.push({ n: params[0].length, config: params[1] });
         return { value: params[0].map((k: string) => (k === addresses[0].toBase58() ? { data: [fixture.subarray(0, SLICE_LEN).toString("base64"), "base64"] } : k === addresses[1].toBase58() ? { data: [Buffer.alloc(SLICE_LEN, 1).toString("base64"), "base64"] } : null)) };

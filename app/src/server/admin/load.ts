@@ -5,7 +5,7 @@ import { supabaseRpc } from "@/server/history/db";
 import { endStateOf } from "@/server/history/end-state";
 import { matchPage, tournamentWins } from "@/server/history/reads";
 import bs58 from "bs58";
-import { CORE_ID } from "@/lib/chain/core/pdas";
+import { CORE_ID, tournamentPda } from "@/lib/chain/core/pdas";
 import { TOURNAMENT_DISCRIMINATOR, decodeTournamentState } from "@/lib/chain/core/tournament-state";
 import { gpaRpc } from "@/lib/chain/rpc-config";
 import { runsFromEndState } from "@/server/admin/runs";
@@ -56,6 +56,9 @@ export async function reviewWindows() {
   const rows = await connection().getProgramAccounts(CORE_ID, {
     filters: [{ memcmp: { offset: 0, bytes: bs58.encode(TOURNAMENT_DISCRIMINATOR) } }],
   });
-  return rows.map(({ pubkey, account }) => decodeTournamentState(pubkey, account.data))
+  return rows.flatMap(({ pubkey, account }) => {
+    const tournament = decodeTournamentState(pubkey, account.data);
+    return tournamentPda(tournament.n).equals(pubkey) ? [tournament] : [];
+  })
     .sort((a, b) => Number(b.n - a.n));
 }

@@ -1,9 +1,12 @@
+import { matchPda, CORE_ID } from "../../app/src/lib/chain/core/pdas.ts";
+import { carFieldAt, carLen } from "../../app/src/lib/chain/many-seat.ts";
+import { carHeadAt } from "./safety-sweep.ts";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import anchor from "@coral-xyz/anchor";
-import { Connection, Keypair, PublicKey } from "@solana/web3.js";
+import { PublicKey } from "@solana/web3.js";
 import { loadIdl } from "./runtime.ts";
-import { Deferred, GRACE_SECS, headOf, memorySweepStore, TRIES_BEFORE_ALERT, safetySweep, SLICE_LEN, type Head, type SweepDeps } from "./safety-sweep.ts";
+import { Deferred, GRACE_SECS, headOf, memorySweepStore, safetySweep, SLICE_LEN, type Head, type SweepDeps } from "./safety-sweep.ts";
 
 const { BN } = anchor;
 const coder = new anchor.BorshAccountsCoder(loadIdl("tesoro_core"));
@@ -42,7 +45,7 @@ describe("reading a Match head from a sliced scan row", () => {
     for (const joined of [false, true]) {
       for (const stage of ["Open", "Active", "Closed"] as const) {
         const data = Buffer.concat([Buffer.from(await matchBytes({ joined, stage })), Buffer.alloc(SLICE_LEN)]);
-        const h = headOf(key(1), data.subarray(0, SLICE_LEN));
+        const h = headOf(matchPda(key(3), 9n), data.subarray(0, SLICE_LEN));
         assert.ok(h, `${joined} ${stage}`);
         assert.equal(h.stage, stage.toLowerCase());
         assert.equal(h.joined, joined);
@@ -51,6 +54,19 @@ describe("reading a Match head from a sliced scan row", () => {
         assert.equal(h.game.toBase58(), key(7).toBase58());
       }
     }
+  });
+
+  it("skips legacy Match and car addresses with current bytes", async () => {
+    const n = Buffer.alloc(8);
+    n.writeBigUInt64LE(9n);
+    const old = PublicKey.findProgramAddressSync([Buffer.from("match"), key(3).toBuffer(), n], CORE_ID)[0];
+    const current = matchPda(key(3), 9n);
+    const match = await matchBytes({ joined: true, stage: "Closed" });
+    const car = Buffer.alloc(carLen());
+    Buffer.from(coder.accountDiscriminator("ManySeatMatch")).copy(car);
+    key(3).toBuffer().copy(car, carFieldAt("opener"));
+    n.copy(car, carFieldAt("n"));
+    assert.deepEqual([old, current].map(k => [!!headOf(k, match), !!carHeadAt(k, car)]), [[false, false], [true, true]]);
   });
 
   it("fits the longest Match (a joined one) in the slice, with the stage byte inside it", async () => {

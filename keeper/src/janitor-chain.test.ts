@@ -1,3 +1,5 @@
+import type { ScanRpc, ScanOptions } from "./credits.ts";
+import { assignmentPda } from "../../app/src/games/holdem/chain.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { describe, it } from "node:test";
@@ -12,8 +14,16 @@ describe("the janitor's Assignment scan", () => {
     const rt = buildRuntime(settings([], { TESORO_CLUSTER: "test" } as NodeJS.ProcessEnv), new Connection("http://127.0.0.1:9"), Keypair.generate());
     const expected = [...createHash("sha256").update("account:Assignment").digest().subarray(0, 8)];
     for (const chain of [rt.duel, rt.holdem, rt.burst, rt.vanguard]) {
-      assert.deepEqual(assignmentDiscriminator((chain as any).program), expected);
+      assert.deepEqual(assignmentDiscriminator(chain.program), expected);
     }
+  });
+
+  it("keeps only canonical Game Assignments", async () => {
+    const rt = buildRuntime(settings([], { TESORO_CLUSTER: "test" } as NodeJS.ProcessEnv), new Connection("http://127.0.0.1:9"), Keypair.generate());
+    const match = Keypair.generate().publicKey;
+    const rows = [match, assignmentPda(match)].map(pubkey => ({ pubkey, account: { data: match.toBuffer() } }));
+    const rpc = { helius: false, getProgramAccounts: async () => rows } as never;
+    assert.deepEqual(await assignmentSource("holdem", rt.holdem.program, rpc, async () => "").matches(), [match]);
   });
 
   // 2026-11-06: 17 Assignments written before the seat-key layout (158 B Hold'em, 157 B Block Burst) cannot be decoded by the
@@ -21,10 +31,10 @@ describe("the janitor's Assignment scan", () => {
   // the current layout's size.
   it("asks only for Assignments of the current layout's size", async () => {
     const rt = buildRuntime(settings([], { TESORO_CLUSTER: "test" } as NodeJS.ProcessEnv), new Connection("http://127.0.0.1:9"), Keypair.generate());
-    assert.deepEqual([rt.duel, rt.holdem, rt.burst, rt.vanguard].map((c) => assignmentSize((c as any).program)), [222, 222, 221, 221]);
-    let asked: any = null;
-    const rpc = { helius: false, call: async () => ({}), getProgramAccounts: async (_p: unknown, cfg: any) => ((asked = cfg), []) };
-    await assignmentSource("holdem", (rt.holdem as any).program, rpc as any, async () => "").matches();
-    assert.ok(asked.filters.some((f: any) => f.dataSize === 222), JSON.stringify(asked.filters));
+    assert.deepEqual([rt.duel, rt.holdem, rt.burst, rt.vanguard].map((c) => assignmentSize(c.program)), [222, 222, 221, 221]);
+    let filters: ScanOptions["filters"] = [];
+    const rpc: ScanRpc = { helius: false, call: async () => ({}), getProgramAccounts: async (_p, cfg) => ((filters = cfg?.filters ?? []), []) };
+    await assignmentSource("holdem", rt.holdem.program, rpc, async () => "").matches();
+    assert.ok(filters.some(f => "dataSize" in f && f.dataSize === 222), JSON.stringify(filters));
   });
 });

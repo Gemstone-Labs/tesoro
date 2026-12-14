@@ -8,7 +8,7 @@ import bs58 from "bs58";
 import { PublicKey, type Connection } from "@solana/web3.js";
 import coreIdl from "../idl/tesoro_core.json";
 import type { PrizePlan, PrizeRules } from "@/lib/tournament/rules";
-import { CORE_ID, configPda, poolPda, rolloverPda, shardPda, tournamentPda } from "./pdas";
+import { CORE_ID, configPda, poolPda, rolloverPda, shardPda, tournamentPda, txpRecordPda } from "./pdas";
 import { tokenAmount } from "./token";
 
 const coder = new BorshAccountsCoder(coreIdl as unknown as Idl);
@@ -139,6 +139,12 @@ export interface TxpRecordState {
 export function decodeTxpRecord(address: PublicKey, data: Uint8Array): TxpRecordState {
   const r: Raw = coder.decode("TxpRecord", Buffer.from(data));
   return { address, n: big(r.n), account: key(r.account), txp: big(r.txp), sealedStart: big(r.sealed_start), sealed: r.sealed, excluded: r.excluded, payer: key(r.payer) };
+}
+
+/** A discriminator scan can return records from an earlier core at the same program ID. */
+export function scannedTxpRecords(rows: readonly { pubkey: PublicKey; account: { data: Uint8Array } }[], n: bigint): TxpRecordState[] {
+  return rows.map(r => decodeTxpRecord(r.pubkey, r.account.data))
+    .filter(r => r.n === n && txpRecordPda(r.n, r.account).equals(r.address));
 }
 
 export interface TxpShardState {
