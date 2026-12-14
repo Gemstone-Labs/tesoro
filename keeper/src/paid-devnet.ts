@@ -1,11 +1,33 @@
-import { PublicKey, type AccountInfo, type BlockhashWithExpiryBlockHeight, type Connection, type VersionedTransaction } from "@solana/web3.js";
+import { createInitializeMint2Instruction, createMintToCheckedInstruction, MINT_SIZE } from "@solana/spl-token";
+import { PublicKey, SystemProgram, type AccountInfo, type BlockhashWithExpiryBlockHeight, type Connection, type VersionedTransaction } from "@solana/web3.js";
 import { coreIx } from "../../app/src/lib/chain/core-ix.ts";
 import { openTournamentIx } from "../../app/src/lib/chain/core/ix.ts";
 import { authorityPda, configPda, reservePda, rolloverPda, usdoMintPda } from "../../app/src/lib/chain/core/pdas.ts";
 import { TOKEN_PROGRAM_ID, ataOf, createAtaIdempotentIx, tokenAmount } from "../../app/src/lib/chain/core/token.ts";
 import { compileTx } from "../../app/src/lib/chain/tx-fit.ts";
 
-export const USDC = new PublicKey("4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU");
+/** Parse human units without floating-point rounding. */
+export function units(value: string, decimals: number) {
+  const [whole, fraction = ""] = value.split(".");
+  if (!/^\d+(\.\d+)?$/.test(value) || fraction.length > decimals) throw new Error("Invalid amount or precision");
+  const amount = BigInt(whole + fraction.padEnd(decimals, "0"));
+  if (amount === 0n || amount >= 1n << 64n) throw new Error("Expected a positive u64 amount");
+  return amount;
+}
+
+export function createTestUsdc(admin: PublicKey, mint: PublicKey, lamports: number) {
+  return [
+    SystemProgram.createAccount({ fromPubkey: admin, newAccountPubkey: mint, lamports, space: MINT_SIZE, programId: TOKEN_PROGRAM_ID }),
+    createInitializeMint2Instruction(mint, 6, admin, null),
+  ];
+}
+
+export function mintTestUsdc(admin: PublicKey, mint: PublicKey, to: PublicKey, amount: bigint) {
+  return [
+    createAtaIdempotentIx(admin, to, mint),
+    createMintToCheckedInstruction(mint, ataOf(to, mint), admin, amount, 6),
+  ];
+}
 
 // Rehearsal parameters only. All durations are seconds and USDO amounts are millionths.
 export const rehearsal = {
@@ -19,15 +41,15 @@ export const rehearsal = {
   claim_secs: 7_200n,
 };
 
-export function devnetSetup(admin: PublicKey, kyc: PublicKey, blockhash: string) {
+export function devnetSetup(admin: PublicKey, kyc: PublicKey, blockhash: string, usdc: PublicKey) {
   if (kyc.equals(admin) || kyc.equals(PublicKey.default) || !PublicKey.isOnCurve(kyc.toBytes())) throw new Error("Use a separate KYC signer");
   const config = configPda();
   const usdoMint = usdoMintPda();
   return compileTx(admin, blockhash, [
-    createAtaIdempotentIx(admin, admin, USDC),
+    createAtaIdempotentIx(admin, admin, usdc),
     coreIx("initialize_config", {
-      admin, config, authority: authorityPda(), usdc_mint: USDC, usdo_mint: usdoMint,
-      reserve: reservePda(), rollover: rolloverPda(), fee_account: ataOf(admin, USDC),
+      admin, config, authority: authorityPda(), usdc_mint: usdc, usdo_mint: usdoMint,
+      reserve: reservePda(), rollover: rolloverPda(), fee_account: ataOf(admin, usdc),
     }, { settings: rehearsal, kyc_authority: kyc }),
     coreIx("set_backup_vrf", { admin, config }, { backup: { Orao: {} } }),
     openTournamentIx(1n, admin, { usdoMint }),
@@ -40,10 +62,10 @@ export function isMint(info: Info): info is AccountInfo<Buffer> {
 }
 
 /** Both accounts must come from the same RPC bank. Missing accounts must never pass as zero balances. */
-export function checkReserve(account: Info, mint: Info) {
+export function checkReserve(account: Info, mint: Info, usdc: PublicKey) {
   const authority = authorityPda().toBuffer();
   if (!account || !account.owner.equals(TOKEN_PROGRAM_ID) || account.data.length !== 165 || account.data[108] !== 1 ||
-      !account.data.subarray(0, 32).equals(USDC.toBuffer()) || !account.data.subarray(32, 64).equals(authority)) {
+      !account.data.subarray(0, 32).equals(usdc.toBuffer()) || !account.data.subarray(32, 64).equals(authority)) {
     throw new Error("Invalid Reserve account");
   }
   if (!isMint(mint) || mint.data.readUInt32LE(0) !== 1 || !mint.data.subarray(4, 36).equals(authority)) throw new Error("Invalid USDO mint");

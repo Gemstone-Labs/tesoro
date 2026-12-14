@@ -6,7 +6,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { Connection } from "@solana/web3.js";
 import bs58 from "bs58";
 import { assertCluster, clusterOf, loadKeypair } from "../../keeper/src/cli-args.ts";
-import { BOT_PURCHASES, configFor, rounds } from "../../keeper/src/paid-bots.ts";
+import { botRun, grandClaimPath, requireOpen, tournamentNumber, BOT_PURCHASES, configFor, rounds } from "../../keeper/src/paid-bots.ts";
 import { accountPda, matchPda } from "../src/lib/chain/core/pdas.ts";
 import { decodeMatch, readWallet } from "../src/lib/chain/core/state.ts";
 import { bigClaimable, readTournaments } from "../src/lib/chain/core/tournament-state.ts";
@@ -15,10 +15,11 @@ import { RAILCAR, claimGrand, localOrigin, playTurn, ride } from "./paid-control
 
 const { values: a } = parseArgs({ options: {
   send: { type: "boolean" }, "dry-run": { type: "boolean" }, app: { type: "string" }, keys: { type: "string" },
-  play: { type: "string" }, ride: { type: "boolean" }, "claim-grand": { type: "boolean" },
+  tournament: { type: "string" }, play: { type: "string" }, ride: { type: "boolean" }, "claim-grand": { type: "boolean" },
 } });
 if (!a.send) {
-  if (Object.keys(a).some(k => k !== "dry-run")) throw new Error("Offline plan needs no keys or actions");
+  if (Object.keys(a).some(k => k !== "dry-run" && k !== "tournament")) throw new Error("Offline plan needs no keys or actions");
+  console.log("Tournament", a.tournament === undefined ? "active" : String(tournamentNumber(a.tournament)));
   console.table(rounds);
   console.log("Board five riders, attempt three Jumps, then claim the drawn grand prize through the test ID check.");
 } else {
@@ -32,12 +33,46 @@ if (!a.send) {
   const accounts = bots.map(b => accountPda(b.publicKey));
   if (new Set(accounts.map(k => k.toBase58())).size !== bots.length) throw new Error("Use five distinct test wallets");
   const before = await readWallet(conn, bots[0].publicKey);
-  configFor(before);
-  const [t] = await readTournaments(conn, [1n]);
+  const config = configFor(before);
+  const n = tournamentNumber(a.tournament, before.tournament?.n);
+  const [t] = await readTournaments(conn, [n]);
   if (!t) throw new Error("Missing rehearsal Tournament");
+  const run = botRun(a.keys, bots.map(b => b.publicKey), config.usdcMint, n);
+  const round = rounds[a.play];
+  if (a.play !== undefined && (!/^\d+$/.test(a.play) || !round)) throw new Error("Invalid round");
+  const step = a.ride ? "ride" : a["claim-grand"] ? "claim-grand" : "play-" + a.play;
+  const claimPath = grandClaimPath(n, t.bigPaid);
+  if (run.done(step) || (a["claim-grand"] && !claimPath)) {
+    console.log("Already complete", step, "Tournament", n);
+    process.exit(0);
+  }
+  let address, match;
+  if (round) {
+    if (!before.account) throw new Error("Buy Gemas first");
+    match = run.matchNumber(Number(a.play), before.account.nextMatch);
+    address = matchPda(accounts[0], match);
+    const info = await conn.getAccountInfo(address);
+    const m = info && decodeMatch(info.data);
+    if (!m && before.account.nextMatch > match) {
+      console.log("Match already closed", match);
+      process.exit(0);
+    }
+    if (!m || m.tournament !== n || !m.game.equals(GAME_IDS[round.game]) ||
+        m.private !== round.privateMatch || !m.a.signer.equals(bots[0].publicKey) || !m.b?.signer.equals(bots[1].publicKey)) {
+      throw new Error("Pair the two rehearsal wallets for this round first");
+    }
+    if (m.stage === "closed") {
+      console.log("Match already settled", match);
+      process.exit(0);
+    }
+    if (m.stage !== "active") throw new Error("Expected an active Match");
+  }
   const slot = await conn.getSlot();
-  const now = await conn.getBlockTime(slot);
-  if (!a["claim-grand"] && (!now || before.tournament?.n !== 1n || now >= t.end)) throw new Error("Tournament 1 is not open");
+  if (!a["claim-grand"]) {
+    const now = await conn.getBlockTime(slot);
+    if (now === null) throw new Error("No cluster clock");
+    requireOpen(before, n, now);
+  }
   const { chromium } = createRequire(import.meta.url)(process.env.PW ?? "playwright-core");
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM });
   const watched = new Map();
@@ -55,11 +90,11 @@ if (!a.send) {
   try {
     if (a["claim-grand"]) {
       const winner = accounts.findIndex(k => t.bigWinners[0]?.equals(k));
-      if (winner < 0 || !bigClaimable(t, 0)) throw new Error("No claimable Tournament 1 grand prize for these bots");
+      if (winner < 0 || !bigClaimable(t, 0)) throw new Error(`No claimable Tournament ${n} grand prize for these bots`);
       watch(t.address);
-      const page = await open(winner, "/tournament/claim?n=1&prize=0");
+      const page = await open(winner, claimPath);
       console.log("test claim", winner, await claimGrand(page, winner));
-      const [paid] = await readTournaments(conn, [1n]);
+      const [paid] = await readTournaments(conn, [n]);
       if (!(paid.bigPaid & 1)) throw new Error("Grand prize payment not confirmed");
     } else if (a.ride) {
       const pages = await Promise.all(bots.map((_, i) => open(i, "/play/railcar")));
@@ -67,17 +102,8 @@ if (!a.send) {
       await Promise.all(pages.map(p => p.getByRole("button", { name: /Play again/i }).first().waitFor({ timeout: 180000 })));
       console.log("Ride results", await Promise.all(pages.map(p => p.getByLabel(RAILCAR.result).innerText())));
     } else {
-      const round = rounds[a.play];
-      if (!/^\d+$/.test(a.play) || !round) throw new Error("Invalid round");
-      const address = matchPda(accounts[0], BigInt(a.play));
-      const info = await conn.getAccountInfo(address);
-      const m = info && decodeMatch(info.data);
-      if (!m || m.stage !== "active" || m.tournament !== 1n || !m.game.equals(GAME_IDS[round.game]) ||
-          m.private !== round.privateMatch || !m.a.signer.equals(bots[0].publicKey) || !m.b?.signer.equals(bots[1].publicKey)) {
-        throw new Error("Pair the two rehearsal wallets for this round first");
-      }
       watch(address);
-      const pages = await Promise.all([0, 1].map(i => open(i, `/play/match/${accounts[0]}-${a.play}`)));
+      const pages = await Promise.all([0, 1].map(i => open(i, `/play/match/${accounts[0]}-${match}`)));
       const deadline = Date.now() + 600000;
       for (let step = 0; ; step++) {
         if (Date.now() > deadline) throw new Error("Match did not settle within ten minutes");
@@ -90,6 +116,7 @@ if (!a.send) {
       }
       console.log("Closed Match", address.toBase58());
     }
+    run.record(step, await conn.getSlot());
     for (const bot of bots) {
       const { txp, usdo, account } = await readWallet(conn, bot.publicKey);
       console.log(bot.publicKey.toBase58(), { txp, usdo, gemas: account?.gemas });
