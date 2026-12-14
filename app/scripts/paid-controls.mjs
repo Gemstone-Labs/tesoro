@@ -77,8 +77,9 @@ export async function ride(pages, seated = [], checkSeats) {
     await button(pages[0], RAILCAR.board).first().click();
     await button(pages[0], RAILCAR.stepOff).waitFor();
   }
-  if (checkSeats) seated = await checkSeats();
+  if (checkSeats) seated = await checkSeats(false);
   await Promise.all(pages.slice(1).map((p, i) => seated[i + 1] ? undefined : button(p, RAILCAR.board).first().click()));
+  if (checkSeats) await checkSeats(true);
   // Jump last wallet first, each after the one before has landed: a click returns once sent, and a slow transaction
   // could otherwise land after a later one.
   for (const p of pages.slice(2).reverse()) {
@@ -106,14 +107,30 @@ async function jumpLanded(page) {
   throw new Error("Jump sent but not shown after 120 s");
 }
 
-export async function claimGrand(page, bot, tournament, saveSession) {
+export async function claimGrand(page, bot, tournament, saveSession, session) {
   const card = page.locator(`[data-prize="${tournament}:0"]`);
   const start = button(page, /^Start the ID check$/);
-  await start.or(page.getByText("Your ID check passed.", { exact: true })).waitFor();
-  if (await start.isVisible()) {
-    await start.click();
+  let resumed = false;
+  if (session) {
+    const back = page.url();
+    const origin = localOrigin(new URL(back).origin);
+    const query = new URLSearchParams({ session });
+    const result = await page.request.get(`${origin}/api/kyc/session?${query}`);
+    if (!result.ok() && result.status() !== 404) throw new Error("Could not check saved ID session");
+    if (result.ok()) {
+      const status = await result.json();
+      if (status.status === "pending" && !status.verified) {
+        query.set("return", back);
+        await page.goto(`${origin}/tournament/id-check?${query}`);
+        resumed = true;
+      }
+    }
+  }
+  if (!resumed) await start.or(page.getByText("Your ID check passed.", { exact: true })).waitFor();
+  if (resumed || await start.isVisible()) {
+    if (!resumed) await start.click();
     await page.getByRole("heading", { name: "Test ID check" }).waitFor();
-    if (saveSession) await saveSession(page);
+    if (!resumed && saveSession) await saveSession(page);
     await page.getByLabel("Test person").fill("paid-bot-" + bot);
     await button(page, /^Approve$/).click();
   }

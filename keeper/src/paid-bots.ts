@@ -109,11 +109,17 @@ export function botRun(keys: string, wallets: PublicKey[], mint: PublicKey, n: b
   mkdirSync(dir, { recursive: true });
   const base = join(dir, "first-match");
   const ride = join(dir, "railcar.json");
+  const boarding = join(dir, "boarded.json");
   const session = (i: number) => join(keys, ".paid-runs", "kyc-" + wallets[i]);
   return {
     session: (i: number) => existsSync(session(i)) ? readFileSync(session(i), "utf8") : null,
     saveSession: (i: number, value: string) => writeFileSync(session(i), value, { mode: 0o600 }),
     ride: (): RideIdentity | null => existsSync(ride) ? JSON.parse(readFileSync(ride, "utf8")) : null,
+    // The planned Match alone is never evidence of boarding.
+    boarding: {
+      read: (): string | null => existsSync(boarding) ? readFileSync(boarding, "utf8") : null,
+      save: (proof: string) => writeFileSync(boarding, proof, { flag: "wx" }),
+    },
     startRide: (car: RideIdentity) => writeFileSync(ride, JSON.stringify(car), { flag: "wx" }),
     paired(next: bigint) {
       if (!existsSync(base)) return 0;

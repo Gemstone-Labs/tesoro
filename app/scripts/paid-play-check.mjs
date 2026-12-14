@@ -169,3 +169,49 @@ test("a ride retry boards only missing riders and skips landed Jumps", async () 
   await ride(pages, [true, false, false, true, false], async () => [true, true, false, true, false]);
   assert.deepEqual(boarded, [2, 4]);
 });
+
+test("a crash before Approve resumes the same pending test check and pinned prize", async () => {
+  let state = "start";
+  const clicks = [];
+  const session = "pending-123";
+  const url = "http://127.0.0.1:3391/tournament/claim?n=7&prize=0";
+  const page = {
+    url: () => url,
+    request: { get: async address => {
+      assert.equal(address, "http://127.0.0.1:3391/api/kyc/session?session=" + session);
+      return { ok: () => true, json: async () => ({ status: "pending", verified: false }) };
+    } },
+    goto: async address => {
+      const check = new URL(address);
+      assert.equal(check.pathname, "/tournament/id-check");
+      assert.equal(check.searchParams.get("session"), session);
+      assert.equal(check.searchParams.get("return"), url);
+      state = "check";
+    },
+    locator: selector => ({
+      getByRole: () => ({
+        click: async () => { assert.equal(state, "verified"); clicks.push(selector); },
+        getAttribute: async () => "/tx/paid",
+      }),
+    }),
+    getByText: () => ({}),
+    getByLabel: () => ({ fill: async value => assert.equal(value, "paid-bot-3") }),
+    getByRole: (role, { name }) => ({
+      or: () => ({ waitFor: async () => { if (state === "pending") throw new Error("stalled on Waiting for the ID check result"); } }),
+      isVisible: async () => state === "start",
+      waitFor: async () => assert.equal(state, "check"),
+      click: async () => {
+        if (name.test("Start the ID check")) { clicks.push("start"); state = "check"; }
+        else { assert.ok(name.test("Approve")); clicks.push("approve"); state = "verified"; }
+      },
+    }),
+  };
+  let saved;
+  await assert.rejects(claimGrand(page, 3, 7n, async () => {
+    saved = session;
+    state = "pending";
+    throw new Error("browser died");
+  }), /browser died/);
+  assert.equal(await claimGrand(page, 3, 7n, undefined, saved), "/tx/paid");
+  assert.deepEqual(clicks, ["start", "approve", '[data-prize="7:0"]']);
+});

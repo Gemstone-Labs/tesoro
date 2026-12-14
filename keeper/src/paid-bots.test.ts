@@ -123,7 +123,36 @@ it("a settled ride without the local success marker cannot board another car", a
   const data = await encodeWith("SettlementReceipt", { match_key: match });
   const info = { owner: CORE_ID, data, lamports: 1, executable: false, rentEpoch: 0 };
   const read = { many: async (addresses: typeof keys) => addresses.map(k => k.equals(receiptPda(match)) ? info : null) };
-  assert.equal((await recoverRide(read, car, keys, 2n, 100)).kind, "settled");
+  await assert.rejects(recoverRide(read, car, keys, 2n, 100, resumed.boarding), /participation/);
+  const { carLen, carFieldAt, seatPagePda } = await import("../../app/src/lib/chain/many-seat.ts");
+  const { RAILCAR_PROGRAM_ID } = await import("../../app/src/games/railcar/chain.ts");
+  const record = Buffer.alloc(carLen());
+  keys[0].toBuffer().copy(record, carFieldAt("opener"));
+  RAILCAR_PROGRAM_ID.toBuffer().copy(record, carFieldAt("game"));
+  record.writeBigUInt64LE(16n, carFieldAt("n"));
+  record[carFieldAt("seated")] = 5;
+  record[carFieldAt("pages")] = 1;
+  const page = Buffer.alloc(880);
+  match.toBuffer().copy(page, 8);
+  for (const [i, player] of keys.entries()) {
+    page[80 + i * 80] = 1;
+    player.toBuffer().copy(page, 96 + i * 80);
+  }
+  const live = { many: async (addresses: PublicKey[]) => addresses.map(k => {
+    if (k.equals(match)) return { ...info, data: record };
+    if (k.equals(seatPagePda(match, 0))) return { ...info, data: page };
+    return null;
+  }) };
+  // A seat can land between RPC reads. The car, pages and receipt must come from one bank.
+  const snapshot = { many: async (addresses: PublicKey[]) => {
+    assert.ok(addresses.some(k => k.equals(match)) && addresses.some(k => k.equals(seatPagePda(match, 0))) &&
+      addresses.some(k => k.equals(receiptPda(match))), "mixed boarding snapshots");
+    return live.many(addresses);
+  } };
+  assert.equal((await recoverRide(snapshot, car, keys, 2n, 100, resumed.boarding)).kind, "resume");
+  // A new process can still verify the same five riders after the keeper closes all seat pages.
+  assert.equal((await recoverRide(read, car, keys, 2n, 100, run().boarding)).kind, "settled");
+  await assert.rejects(recoverRide(read, car, keys.slice().reverse(), 2n, 100, run().boarding), /different ride/);
   await assert.rejects(recoverRide({ many: async () => [null] }, car, keys, 2n, 100), /unconfirmed/);
 });
 
@@ -166,4 +195,18 @@ it("recovers partial boarding only while the saved car is still taking seats", a
   assert.deepEqual(await recoverRide(read, saved, keys, 2n, 100), { kind: "resume", seated: [true, false, false, true, false] });
   await queue(25, keys[4]);
   await assert.rejects(recoverRide(read, saved, keys, 2n, 100), /no longer takes/);
+});
+
+it("rejects a stranger's settlement after a crash before the first Board", async () => {
+  const { recoverRide } = await import("./paid-ride.ts");
+  const { CORE_ID, matchPda, receiptPda } = await import("../../app/src/lib/chain/core/pdas.ts");
+  const { encodeWith } = await import("../../app/src/lib/chain/core/idl-fixture.ts");
+  const accounts = Array.from({ length: 5 }, () => Keypair.generate().publicKey);
+  const stranger = Keypair.generate().publicKey;
+  const match = matchPda(stranger, 7n);
+  const saved = { carNo: "30", table: 0, match: String(match), matchKey: stranger + "-7" };
+  const data = await encodeWith("SettlementReceipt", { match_key: match });
+  const receipt = { owner: CORE_ID, data, lamports: 1, executable: false, rentEpoch: 0 };
+  const read = { many: async (keys: PublicKey[]) => keys.map(k => k.equals(receiptPda(match)) ? receipt : null) };
+  await assert.rejects(recoverRide(read, saved, accounts, 2n, 100), /participation/);
 });

@@ -44,7 +44,8 @@ if (!a.send) {
   if (a.play !== undefined && (!/^\d+$/.test(a.play) || !round)) throw new Error("Invalid round");
   const step = a.ride ? "ride" : a["claim-grand"] ? "claim-grand" : "play-" + a.play;
   const claimPath = grandClaimPath(n, t.bigPaid);
-  if (run.done(step) || (a["claim-grand"] && !claimPath)) {
+  if (a.ride && run.done(step) && !run.ride()) throw new Error("Missing saved Railcar Match. Inspect the old receipt.");
+  if ((!a.ride && run.done(step)) || (a["claim-grand"] && !claimPath)) {
     console.log("Already complete", step, "Tournament", n);
     process.exit(0);
   }
@@ -76,15 +77,16 @@ if (!a.send) {
   const checkRide = async () => {
     const now = await conn.getBlockTime(await conn.getSlot());
     if (now === null) throw new Error("No cluster clock");
-    return recoverRide(read, car, accounts, n, now);
+    return recoverRide(read, car, accounts, n, now, run.boarding);
   };
   if (car) {
     const recovered = await checkRide();
     if (recovered.kind === "settled") {
-      run.record(step, slot);
+      if (!run.done(step)) run.record(step, slot);
       console.log("Already settled", car);
       process.exit(0);
     }
+    if (run.done(step)) throw new Error("Local ride receipt conflicts with chain state");
     seated = recovered.seated;
   }
   if (!a["claim-grand"]) {
@@ -118,26 +120,37 @@ if (!a.send) {
         const session = await check.evaluate(key => localStorage.getItem(key), name);
         if (!session) throw new Error("Missing test ID session");
         run.saveSession(winner, session);
-      });
+      }, value);
       console.log("test claim", winner, link);
       const [paid] = await readTournaments(conn, [n]);
       if (!(paid.bigPaid & 1)) throw new Error("Grand prize payment not confirmed");
     } else if (a.ride) {
       if (!before.account) throw new Error("Buy Gemas first");
-      const pages = await Promise.all(bots.map((_, i) => open(i, "/play/railcar", seated[i]
-        ? [{ name: "railcar:car:" + accounts[i], value: JSON.stringify(car) }] : [])));
-      if (!car) {
+      const fresh = !car;
+      if (fresh) {
         const now = await conn.getBlockTime(await conn.getSlot());
         if (now === null) throw new Error("No cluster clock");
         requireOpen(before, n, now);
         car = await planRide(read, accounts[0], before.account.nextMatch, now);
-        run.startRide(car);
       }
       console.log("Railcar", car);
-      await ride(pages, seated, async () => {
-        const current = await checkRide();
-        if (current.kind === "settled") throw new Error("Ride settled during boarding. Retry to reconcile.");
-        return current.seated;
+      const target = `${car.carNo}:${car.match}`;
+      const pages = await Promise.all(bots.map(async (_, i) => {
+        const page = await open(i, "/play/railcar?boardTarget=" + encodeURIComponent(target), seated[i]
+          ? [{ name: "railcar:car:" + accounts[i], value: JSON.stringify(car) }] : []);
+        if (new URL(page.url()).searchParams.get("boardTarget") !== target) throw new Error("Missing Railcar boarding target");
+        return page;
+      }));
+      if (fresh) run.startRide(car);
+      await ride(pages, seated, async (waitForAll) => {
+        const deadline = Date.now() + 30000;
+        do {
+          const current = await checkRide();
+          if (current.kind === "settled") throw new Error("Ride settled during boarding. Retry to reconcile.");
+          if (!waitForAll || current.seated.every(Boolean)) return current.seated;
+          await sleep(400);
+        } while (Date.now() < deadline);
+        throw new Error("Not all five seats confirmed on the saved Railcar Match");
       });
       await Promise.all(pages.map(p => p.getByRole("button", { name: /Play again/i }).first().waitFor({ timeout: 180000 })));
       if ((await checkRide()).kind !== "settled") throw new Error("Awaiting Railcar receipt. Retry with the same Tournament.");
