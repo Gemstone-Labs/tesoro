@@ -32,6 +32,7 @@ Programs need Rust 1.97.1 (pinned), Anchor 0.31.1 and Solana platform tools v1.5
 ```bash
 pnpm build:programs                       # SBPFv3, platform tools v1.54 run by path, every rustc checked (an unpinned Anchor build fails)
 cargo test --workspace
+scripts/check-sbf-deployable.sh           # devnet's own deploy checks on the built programs; sends nothing (needs Rust 1.99.1)
 
 pnpm --filter @tesoro/keeper exec tsx src/paid-devnet-cli.ts --dry-run
 pnpm --filter @tesoro/keeper test
