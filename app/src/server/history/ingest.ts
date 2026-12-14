@@ -56,6 +56,7 @@ export function payloadOf(r: MatchRecord, ctx: IngestContext): Record<string, un
       return {
         ...base,
         type: "start",
+        paid_entry: true,
         event_id: `${id}:start`,
         game: ctx.gameOf(r.game) ?? r.game,
         entry: r.entry,
@@ -100,7 +101,7 @@ export function payloadOf(r: MatchRecord, ctx: IngestContext): Record<string, un
     case "ride":
       return { ...base, type: "ride", event_id: `${id}:ride`, ride: r.ride };
     case "won":
-      return { ...base, type: "won", event_id: `${id}:won`, game: ctx.gameOf(r.game) ?? r.game, entry: r.entry, entry_exact: r.entryExact ?? String(r.entry), winner: r.winner, loser: r.loser, points: r.txp, pool_fee: 0, pool_fee_exact: "0", season: r.tournament, ts: r.ts, challenge: r.challenge, asset: r.asset, opened_at: r.openedAt };
+      return { ...base, type: "won", paid_entry: true, event_id: `${id}:won`, game: ctx.gameOf(r.game) ?? r.game, entry: r.entry, entry_exact: r.entryExact ?? String(r.entry), winner: r.winner, loser: r.loser, points: r.txp, pool_fee: 0, pool_fee_exact: "0", season: r.tournament, ts: r.ts, challenge: r.challenge, asset: r.asset, opened_at: r.openedAt };
     case "chunk":
       return { ...base, type: "chunk", event_id: `${id}:chunk:${r.chunkNo}`, chunk_no: r.chunkNo, ...(r.seatLines ? { seat_lines: r.seatLines } : {}) };
     case "settled":
