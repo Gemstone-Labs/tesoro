@@ -392,6 +392,20 @@ describe("the safety sweep: candidates from the database", () => {
     assert.equal(store.load().fullScanAt, T0);
   });
 
+  it("the hourly sweep keeps working without marking anyone gone when confirmation fails", async () => {
+    const current = head(1, { stage: "closed" });
+    const unlisted = head(2);
+    const { deps, calls } = withDb([current], [current, unlisted]);
+    deps.readHeads = async addresses => {
+      calls.reads.push(addresses.map(a => a.toBase58()));
+      throw new Error("RPC unavailable");
+    };
+    const report = await run(deps, memorySweepStore(), T0);
+    assert.deepEqual(calls.reads, [[unlisted.address.toBase58()]]);
+    assert.deepEqual(calls.gone, []);
+    assert.deepEqual(report.candidates.map(c => c.address), [current.address]);
+  });
+
   it("a Match with nothing to do is not a miss", async () => {
     const quiet = head(1, { openedAt: T0 - 30 });
     const { deps } = withDb([quiet], []);

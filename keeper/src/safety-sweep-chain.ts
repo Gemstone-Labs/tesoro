@@ -22,14 +22,25 @@ import { decodeCar } from "../../app/src/lib/chain/many-seat.ts";
 import { finishCarOf, railcarRideStep, reconcileRailcarTables, rideProgress } from "./railcar-sweep.ts";
 import { sendIxs } from "./send.ts";
 
+type GameChain = Ctx["burst" | "holdem" | "duel" | "vanguard"];
+type Assignment = NonNullable<Awaited<ReturnType<GameChain["readAssignment"]>>>;
+type Table = NonNullable<Awaited<ReturnType<GameChain["readTableOnBase"]>>>;
+
 /** The chain of each Game the sweep can finalize: its Assignment, base's committed copy of the Table, and `finalize`. */
 function gameOf(ctx: Ctx, game: PublicKey) {
-  const adapters = [
+  const adapters: {
+    id: PublicKey;
+    chain: Pick<GameChain, "readAssignment" | "readTableOnBase" | "refundUntabled"> & {
+      finalize(payer: Ctx["hsigner"], a: Assignment): Promise<string>;
+      finalizeIx(caller: PublicKey, a: Assignment): Promise<unknown>;
+    };
+    canFinalize(base: Table, a: Assignment, now: number): boolean;
+  }[] = [
     { id: BLOCK_PUZZLE_PROGRAM_ID, chain: ctx.burst, canFinalize: burstCanFinalize },
     { id: HOLDEM_PROGRAM_ID, chain: ctx.holdem, canFinalize: holdemCanFinalize },
     { id: TRADING_DUEL_PROGRAM_ID, chain: ctx.duel, canFinalize: duelCanFinalize },
     { id: VANGUARD_PROGRAM_ID, chain: ctx.vanguard, canFinalize: vanguardCanFinalize },
-  ] as unknown as { id: PublicKey; chain: any; canFinalize(base: any, a: any, now: number): boolean }[];
+  ];
   return adapters.find((g) => g.id.equals(game)) ?? null;
 }
 
@@ -87,7 +98,7 @@ export async function markGone(db: Rpc, addresses: PublicKey[]): Promise<void> {
   if (addresses.length) await db("open_match_account_gone", { p_match_states: addresses.map((a) => a.toBase58()) });
 }
 
-/** Reads Match heads by address (a sliced `getMultipleAccounts`, 1 credit per 100); accounts that are missing or not Matches are `gone`. */
+/** Reads Match heads by address (a sliced `getMultipleAccounts`, 1 credit per 100); only an explicit null proves an account is gone. */
 export async function readHeadsByAddress(rpc: Pick<ScanRpc, "call">, addresses: PublicKey[]): Promise<{ heads: Head[]; gone: PublicKey[] }> {
   const heads: Head[] = [];
   const gone: PublicKey[] = [];
@@ -95,12 +106,16 @@ export async function readHeadsByAddress(rpc: Pick<ScanRpc, "call">, addresses: 
     const batch = addresses.slice(i, i + READ_BATCH);
     const res = await rpc.call("getMultipleAccounts", [batch.map((a) => a.toBase58()), { encoding: "base64", commitment: "confirmed", dataSlice: { offset: 0, length: SLICE_LEN } }]);
     const value = res.value as ({ data: [string, string] } | null)[];
+    if (value.length !== batch.length) throw new Error("incomplete getMultipleAccounts response");
     batch.forEach((address, j) => {
       const row = value[j];
-      // A car is not a MatchState, and must not be told to the database as gone.
-      const head = row ? anyHeadOf(address, Buffer.from(row.data[0], "base64")) : null;
+      if (row === null) {
+        gone.push(address);
+        return;
+      }
+      // An allocated legacy Match is ineligible for this sweep but still exists for rollback.
+      const head = anyHeadOf(address, Buffer.from(row.data[0], "base64"));
       if (head) heads.push(head);
-      else gone.push(address);
     });
   }
   return { heads, gone };
@@ -109,7 +124,7 @@ export async function readHeadsByAddress(rpc: Pick<ScanRpc, "call">, addresses: 
 /** The sweep over the real chain. Matches are found with a sliced, paged scan on the base layer. */
 export function realSweepDeps(ctx: Ctx, env: NodeJS.ProcessEnv = process.env): SweepDeps {
   const gpa = new Connection(ctx.settings.gpaRpc, { commitment: "confirmed", fetch: solanaFetch, disableRetryOnRateLimit: true });
-  const rpc = makeScanRpc(ctx.settings.gpaRpc, solanaFetch, (p, c) => gpa.getProgramAccounts(p, c as any) as any);
+  const rpc = makeScanRpc(ctx.settings.gpaRpc, solanaFetch, (p, c) => gpa.getProgramAccounts(p, c).then(rows => [...rows]));
   const subject = (address: PublicKey) => `match=${address.toBase58().slice(0, 8)}`;
   const db = historyRpc(env);
   if (!db) log("sweep", "-", "no SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY: every run scans the chain");

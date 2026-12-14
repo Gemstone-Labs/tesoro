@@ -324,7 +324,15 @@ async function findHeads(deps: SweepDeps, state: SweepState, now: number, dryRun
   if (!dryRun) next.fullScanAt = now;
   if (!dbAddresses) return { heads, dbIds: null };
   const live = new Set(heads.map((h) => label(h.address)));
-  await tellGone(dbAddresses.filter((a) => !live.has(label(a))));
+  // The full scan returns only eligible v2 Matches. Confirm absence before retiring a database candidate.
+  const unlisted = dbAddresses.filter((a) => !live.has(label(a)));
+  if (!dryRun && unlisted.length) {
+    const confirmed = await deps.readHeads!(unlisted).catch((e) => {
+      log("sweep", "-", `could not confirm missing Match accounts: ${String(e.message ?? e).slice(0, 160)}`);
+      return null;
+    });
+    if (confirmed) await tellGone(confirmed.gone);
+  }
   return { heads, dbIds: new Set(dbAddresses.map(label)) };
 }
 

@@ -1,4 +1,4 @@
-import { matchPda } from "../../app/src/lib/chain/core/pdas.ts";
+import { CORE_ID, matchPda } from "../../app/src/lib/chain/core/pdas.ts";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import anchor from "@coral-xyz/anchor";
@@ -6,7 +6,7 @@ import { PublicKey } from "@solana/web3.js";
 import { loadIdl } from "./runtime.ts";
 import { Raced } from "./act.ts";
 import { dbMatches, markGone, readHeadsByAddress, untabledOrRaced, waitingOf } from "./safety-sweep-chain.ts";
-import { SLICE_LEN } from "./safety-sweep.ts";
+import { FULL_SCAN_SECS, SLICE_LEN, headOf, memorySweepStore, safetySweep, type SweepDeps } from "./safety-sweep.ts";
 
 const coder = new anchor.BorshAccountsCoder(loadIdl("tesoro_core"));
 const { BN } = anchor;
@@ -24,7 +24,7 @@ const fixture = Buffer.from(
 );
 
 describe("reading Match heads by address", () => {
-  it("batches 100 addresses a call, slices the data, and calls a missing or non-Match account gone", async () => {
+  it("batches 100 addresses a call, slices the data, and reports only explicit nulls as gone", async () => {
     const addresses = Array.from({ length: 205 }, (_, i) => new PublicKey(Buffer.concat([Buffer.alloc(31), Buffer.from([i + 1])])));
     addresses[0] = matchPda(key(3), 9n);
     const calls: { n: number; config: { dataSlice: unknown } }[] = [];
@@ -40,11 +40,42 @@ describe("reading Match heads by address", () => {
     assert.deepEqual(calls.map((c) => c.n), [100, 100, 5]);
     assert.deepEqual(calls[0].config.dataSlice, { offset: 0, length: SLICE_LEN });
     assert.deepEqual(heads.map((h) => h.address.toBase58()), [addresses[0].toBase58()]);
-    assert.equal(gone.length, 204);
+    assert.deepEqual(gone, addresses.slice(2));
   });
 });
 
 describe("the database side", () => {
+  for (const mode of ["db", "full"] as const) {
+    it(`${mode} sweep ignores a present legacy Match and reports only the absent account`, async () => {
+      const n = Buffer.alloc(8);
+      n.writeBigUInt64LE(9n);
+      const [legacy] = PublicKey.findProgramAddressSync([Buffer.from("match"), key(3).toBuffer(), n], CORE_ID);
+      const current = matchPda(key(3), 9n);
+      const missing = matchPda(key(3), 10n);
+      const gone: PublicKey[] = [];
+      const rpc = {
+        call: async (_method: string, [keys]: unknown[]) => ({
+          value: (keys as string[]).map(k => k === missing.toBase58() ? null : { data: [fixture.toString("base64"), "base64"] }),
+        }),
+      };
+      const unexpected = async (): Promise<never> => assert.fail("the only eligible Match is still open");
+      const deps: SweepDeps = {
+        dbMatches: async () => [legacy, current, missing],
+        readHeads: addresses => readHeadsByAddress(rpc, addresses),
+        scan: async () => [legacy, current].flatMap(address => headOf(address, fixture) ?? []),
+        markGone: async addresses => { gone.push(...addresses); },
+        committed: unexpected, progress: unexpected, finalize: unexpected, finish: unexpected, refund: unexpected,
+      };
+      const now = 1_700_000_200;
+      const store = memorySweepStore({ seen: {}, fullScanAt: now - (mode === "full" ? FULL_SCAN_SECS : 60) });
+      const report = await safetySweep(deps, store, { now });
+      assert.equal(report.mode, mode);
+      assert.deepEqual(report.scanned, { open: 1 });
+      assert.deepEqual(report.candidates, []);
+      assert.deepEqual(gone, [missing]);
+    });
+  }
+
   it("lists candidates and reports gone accounts through the two functions of migration 0024", async () => {
     const seen: [string, unknown][] = [];
     const db = async (fn: string, args: Record<string, unknown>) => {
