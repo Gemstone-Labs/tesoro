@@ -23,8 +23,10 @@ export function TournamentReveal({ t, me, onClose, onGoToPrize }: { t: PastTourn
   const [skipped, setSkipped] = useState(false);
   const [reduced] = useState(() => window.matchMedia("(prefers-reduced-motion: reduce)").matches);
   const dialog = useRef<HTMLDivElement>(null);
-  const shown = skipped || reduced ? steps.length : Math.min(1 + ticks, steps.length);
-  const playing = verified && !reduced && shown < steps.length;
+  // One stage per step, then the end: the viewer's win and the whole draw.
+  const end = steps.length + 1;
+  const shown = skipped || reduced ? end : Math.min(1 + ticks, end);
+  const playing = verified && !reduced && shown < end;
 
   useEffect(() => {
     void run();
@@ -56,13 +58,13 @@ export function TournamentReveal({ t, me, onClose, onGoToPrize }: { t: PastTourn
 
 /**
  * The visuals only: swap this for another design without touching the check or the timing. `steps` are the check's own recomputed
- * prizes. While it plays, one step fills the screen; at the end (or after Skip, or with reduced motion) the viewer's win comes first,
- * then every step, so the whole draw stays readable.
+ * prizes. `shown` counts stages: 1 to `steps.length` puts that one step on the screen; past them is the end (also after Skip or with
+ * reduced motion), where the viewer's win comes first, then every step, so the whole draw stays readable.
  */
 export function RevealView({ n, me, check, steps, shown, onSkip, onRetry, onClose, onGoToPrize }: { n: number; me: string | null; check: DrawCheck; steps: RevealStep[]; shown: number; onSkip: () => void; onRetry: () => void; onClose: () => void; onGoToPrize: () => void }) {
-  const done = shown >= steps.length;
+  const done = shown > steps.length;
   const won = wonWords(steps);
-  const playing = done ? steps : steps.slice(shown - 1, shown);
+  const onScreen = done ? steps : steps.slice(shown - 1, shown);
   return (
     <div className="tn-reveal-body">
       <header className="tn-reveal-head">
@@ -91,7 +93,7 @@ export function RevealView({ n, me, check, steps, shown, onSkip, onRetry, onClos
       {check.state === "done" && check.ok && (
         <div className="tn-reveal-steps" aria-live="polite">
           {done && won && <WonStep words={won} total={myAwards(steps).total} me={me} onGoToPrize={onGoToPrize} />}
-          {playing.map((s) => (s.id === "grand" ? <GrandStep key={s.id} s={s} /> : s.id === "big" ? <BigStep key={s.id} s={s} /> : <SmallStep key={s.id} s={s} />))}
+          {onScreen.map((s) => (s.id === "grand" ? <GrandStep key={s.id} s={s} /> : s.id === "big" ? <BigStep key={s.id} s={s} /> : <SmallStep key={s.id} s={s} />))}
         </div>
       )}
     </div>

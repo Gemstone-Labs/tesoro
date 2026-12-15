@@ -82,14 +82,14 @@
 .tn-reveal-step { display: grid; gap: 14px; justify-items: stretch; animation: tn-reveal-in 0.4s ease-out; }
 .tn-reveal-unavailable { display: grid; gap: 8px; padding: 14px 18px; background: var(--surface); --edge: linear-gradient(180deg, var(--danger), rgba(242, 104, 90, 0.3)); }
 
-.tn-rv-card { --edge: var(--edge-gold); --t: 1.5px; display: grid; justify-items: center; gap: 2px; padding: 16px 18px 18px; background: var(--surface); text-align: center; }
+.tn-rv-card { --edge: var(--edge-gold); --t: 2px; display: grid; justify-items: center; gap: 2px; padding: 16px 18px 18px; background: var(--surface); text-align: center; }
 .tn-rv-label { font-family: var(--f-display); font-size: clamp(22px, 7vw, 30px); font-weight: 700; line-height: 1.05; text-transform: uppercase; letter-spacing: 0.01em; color: var(--fg); }
 .tn-rv-fig { font-family: var(--f-display); font-size: clamp(56px, 18vw, 84px); font-weight: 800; line-height: 1; letter-spacing: -0.01em; background: var(--gold-facet); -webkit-background-clip: text; background-clip: text; color: transparent; }
 
-.tn-rv-avatar { --c: 26%; --t: 2px; justify-self: center; width: min(76vw, 300px); height: min(76vw, 300px); background: #05080a; }
-.tn-rv-avatar img { padding: 12%; object-fit: contain; }
+.tn-rv-avatar { --c: 26%; --t: 2px; justify-self: center; width: min(76vw, 300px); height: min(76vw, 300px); background: var(--shell); }
+.tn-rv-avatar img { padding: 13%; }
 
-.tn-rv-name { --edge: var(--edge-gold); display: grid; place-items: center; align-content: center; gap: 2px; min-height: 64px; padding: 10px 12px; background: var(--surface); font-family: var(--f-display); font-size: var(--fs-22); font-weight: 700; text-align: center; overflow-wrap: anywhere; }
+.tn-rv-name { --edge: var(--edge-gold); --t: 1.5px; display: grid; place-items: center; align-content: center; gap: 2px; min-height: 64px; padding: 10px 12px; background: var(--surface); font-family: var(--f-display); font-size: var(--fs-22); font-weight: 700; text-align: center; overflow-wrap: anywhere; }
 .tn-rv-grand .tn-rv-name { min-height: 80px; font-size: clamp(36px, 12vw, 52px); line-height: 1; }
 .tn-rv-name.me { --edge: var(--edge-em); }
 .tn-rv-name.rolled-over { --t: 2px; --edge: linear-gradient(180deg, #ffe7a0 0, #f0b340 50%, rgba(214, 150, 40, 0.7) 100%); }
@@ -99,7 +99,7 @@
 .tn-rv-line { --edge: var(--edge-1); padding: 12px 16px; background: var(--surface); text-align: center; font-size: var(--fs-16); color: var(--fg); }
 .tn-rv-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 
-.tn-rv-small { gap: 10px; padding: 40px 20px 44px; font-size: var(--fs-17); font-weight: 600; }
+.tn-rv-small { gap: 10px; align-content: center; min-height: min(62vh, 480px); padding: 40px 20px 44px; font-size: var(--fs-17); font-weight: 600; }
 .tn-rv-small-head { font-size: clamp(40px, 13vw, 60px); line-height: 1.02; }
 .tn-rv-small-head .tn-rv-fig { font-size: inherit; }
 .tn-rv-small .meta { font-weight: 500; }

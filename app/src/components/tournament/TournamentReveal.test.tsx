@@ -40,8 +40,15 @@ describe("Tournament reveal", () => {
     expect(big).not.toContain("$42,500");
   });
 
+  it("gives the small prizes their own screen before the end", () => {
+    const html = text(render(ok, 3));
+    expect(html).toContain("3 prizes of $100");
+    expect(html).not.toContain("Big prize 1");
+    expect(html).toContain("Skip");
+  });
+
   it("shows small prizes as a count and size, and tells a rolled-over big prize from a paid one", () => {
-    const html = render(ok, 3);
+    const html = render(ok, 4);
     expect(html).toContain("Big prize 1");
     expect(html).toContain("Rolled into the next Tournament");
     expect(text(html)).toContain("3 prizes of $100");
@@ -50,13 +57,13 @@ describe("Tournament reveal", () => {
   });
 
   it("gives the viewer a You won moment at the end, first on the screen, and none before it", () => {
-    const end = text(render(ok, 3, "Ana"));
+    const end = text(render(ok, 4, "Ana"));
     expect(end).toContain("You won 2 prizes: $42,600");
     expect(end).toContain("Go to my prize");
     expect(end.indexOf("You won")).toBeLessThan(end.indexOf("Grand prize"));
-    expect(render(ok, 1, "Ana")).not.toContain("You won 2 prizes");
-    expect(render(ok, 3, "Zed")).not.toContain("You won");
-    expect(render(ok, 3, "Zed")).not.toContain("Go to my prize");
+    expect(text(render(ok, 3, "Ana"))).not.toContain("You won 2 prizes");
+    expect(render(ok, 4, "Zed")).not.toContain("You won");
+    expect(render(ok, 4, "Zed")).not.toContain("Go to my prize");
   });
 
   it("shows nothing of the draw until the check passes, and says so when it fails", () => {
