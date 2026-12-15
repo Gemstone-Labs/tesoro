@@ -55,6 +55,9 @@ export const supabaseFriendsStore: FriendsStore = {
     if (r.startsWith("recorded:")) return { status: "recorded", toThisFriendToday: Number(r.slice("recorded:".length)) };
     return { status: r as ChallengeStatus };
   },
+  async challengesToday(from, now) {
+    return Number(await call("friends_challenges_today", { p_from: from, p_now: iso(now) }));
+  },
   async link(me, newCode) {
     await check(db().from("friend_links").upsert({ account: me, code: newCode }, { onConflict: "account", ignoreDuplicates: true }), "link save");
     const row = await check(db().from("friend_links").select("code").eq("account", me).single(), "link read");

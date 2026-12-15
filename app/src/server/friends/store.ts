@@ -34,6 +34,8 @@ export interface FriendsStore {
   redeem(me: string, code: string, now: number): Promise<{ status: RedeemStatus; owner?: string }>;
   /** `toThisFriendToday`: friend Challenges from `from` to `to` in the last day, this one included. */
   challenge(from: string, to: string, matchId: string, now: number): Promise<{ status: ChallengeStatus; toThisFriendToday?: number }>;
+  /** Paid and free Challenges `from` opened in the day up to `now`: they share one cap. */
+  challengesToday(from: string, now: number): Promise<number>;
   /** My Friend link code, made with `newCode` the first time. */
   link(me: string, newCode: string): Promise<string>;
   resetLink(me: string, newCode: string): Promise<string>;
@@ -139,7 +141,7 @@ export class MemoryFriendsStore implements FriendsStore {
     if (!this.are(from, to)) return { status: "not-friends" };
     for (const [id, c] of this.challenges) if (c.from === from && c.at < now - 7 * DAY_MS) this.challenges.delete(id);
     if (this.challenges.has(matchId)) return { status: "duplicate" };
-    if (this.challengesToday(from, now) >= MAX_CHALLENGES_PER_DAY) return { status: "challenge-cap" };
+    if ((await this.challengesToday(from, now)) >= MAX_CHALLENGES_PER_DAY) return { status: "challenge-cap" };
     this.challenges.set(matchId, { from, to, at: now });
     const toThisFriendToday = [...this.challenges.values()].filter((c) => c.from === from && c.to === to && c.at > now - DAY_MS).length;
     return { status: "recorded", toThisFriendToday };
@@ -176,8 +178,7 @@ export class MemoryFriendsStore implements FriendsStore {
     };
   }
 
-  /** Paid and free Challenges `from` opened in the day up to `now`: they share one cap. */
-  private challengesToday(from: string, now: number) {
+  async challengesToday(from: string, now: number) {
     const paid = [...this.challenges.values()].filter((c) => c.from === from && c.at > now - DAY_MS).length;
     return paid + [...this.free.values()].filter((r) => r.opener === from && r.created > now - DAY_MS).length;
   }
@@ -185,7 +186,7 @@ export class MemoryFriendsStore implements FriendsStore {
   async inviteFree(row: FreeRow): Promise<FreeInviteStatus> {
     if (this.free.has(row.id)) return "exists";
     if (!this.are(row.opener, row.guest)) return "not-friends";
-    if (this.challengesToday(row.opener, row.created) >= MAX_CHALLENGES_PER_DAY) return "too-many";
+    if ((await this.challengesToday(row.opener, row.created)) >= MAX_CHALLENGES_PER_DAY) return "too-many";
     this.free.set(row.id, structuredClone(row));
     return "created";
   }

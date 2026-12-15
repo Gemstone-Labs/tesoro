@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { MAX_MOVES, replay, type Move, type State } from "@/games/block-puzzle/engine";
 import type { FreeMatch, FreeRun, FreeSummary } from "@/lib/friends/free";
 import { DemoHttpError } from "../request-auth";
+import { CHALLENGE_CAP_LINE } from "./rules";
 import type { FriendsStore } from "./store";
 
 /** How long an invitation waits to be accepted, and then how long each Player has to play. */
@@ -124,7 +125,7 @@ export async function freeAction(store: FriendsStore, me: string, b: Record<stri
       cancelled: false,
       logs: [[], []],
     });
-    if (status === "too-many") refuse("You can send 10 Challenges a day, free and paid together. Try again tomorrow.");
+    if (status === "too-many") refuse(CHALLENGE_CAP_LINE);
     if (status === "not-friends") refuse();
   }
   for (let i = 0; i < 6; i++) {

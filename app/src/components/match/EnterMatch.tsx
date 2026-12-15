@@ -47,7 +47,7 @@ function explain(e: unknown): { text: string; short?: boolean } {
   // short: the Player is short of Gemas, so the screen offers Buy Gemas instead of Retry
   if (errorNameOf(e) === "NotEnoughGemas") return { text: entryError(e), short: true };
   if (e instanceof ChallengeError || e instanceof QueueUnconfirmedError) return { text: e.message };
-  if (e instanceof DemoError) return { text: e.message };
+  if (e instanceof DemoError || e instanceof FriendsError) return { text: e.message };
   return { text: entryError(e) };
 }
 
@@ -90,6 +90,13 @@ export function EnterMatch(props: EnterKind) {
         await new Promise((r) => setTimeout(r, 1200));
       }
     }
+  };
+  /** A Challenge for a Friend counts toward the opener's daily cap: refused before any Gemas go in, not after. */
+  const checkRoom = async () => {
+    if (!pickedFriend) return;
+    await friends.act("challenge-check").catch((e) => {
+      if (e instanceof FriendsError && e.code === "challenge-cap") throw e;
+    });
   };
   const [freshRead, setFreshRead] = useState<"ok" | "failed" | null>(null);
   const [ageServer, setAgeServer] = useState<boolean | null>(null);
@@ -205,6 +212,7 @@ export function EnterMatch(props: EnterKind) {
             entered(r, game);
           }
         } else if (props.kind === "challenge-new") {
+          await checkRoom();
           const id = await createChallenge(signer, props.entry, auth.getAccessToken, props.game, setStatus);
           await tellFriend(id);
           rememberEntered(id, { game, entry: props.entry, challenge: true });

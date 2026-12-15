@@ -282,6 +282,20 @@ describe("friend Challenges", () => {
     expect(await a.call({ op: "challenge", matchId: mk(999), to: b.account })).toEqual({ status: "challenge-cap" });
   });
 
+  it("checks the shared cap before a paid Challenge for a Friend opens, so no Gemas go on one the Friend never sees", async () => {
+    const { w, a, b } = await friends();
+    expect(await a.call({ op: "challenge-check" })).toEqual({ status: "room" });
+    for (let i = 0; i < 6; i++) {
+      w.open.set(mk(201 + i), { game: "block-puzzle", entry: 500, opener: a.account });
+      await a.call({ op: "challenge", matchId: mk(201 + i), to: b.account });
+    }
+    for (let i = 0; i < 4; i++) await a.call({ op: "free-invite", id: crypto.randomUUID(), to: b.account });
+    const refused = await a.call({ op: "challenge-check" }).catch((e: DemoHttpError) => [e.code, e.message]);
+    expect(refused).toEqual(["challenge-cap", "You can send 10 Challenges a day, free and paid together. Try again tomorrow."]);
+    w.advance(DAY);
+    expect(await a.call({ op: "challenge-check" })).toEqual({ status: "room" });
+  });
+
   it("drops Challenges from someone who is no longer a Friend", async () => {
     const { w, a, b } = await friends();
     w.open.set(mk(15), { game: "holdem", entry: 500, opener: a.account });
