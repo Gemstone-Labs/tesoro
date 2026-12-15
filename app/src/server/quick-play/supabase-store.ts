@@ -16,12 +16,12 @@ function db(): SupabaseClient {
 /** Postgres through the service role (migration 0033_quick_play_settings.sql). */
 export const supabaseQuickPlayStore: QuickPlayStore = {
   async get(account) {
-    const { data, error } = await db().from("quick_play_settings").select("games, entry").eq("account", account).maybeSingle();
+    const { data, error } = await db().from("quick_play_settings").select("games").eq("account", account).maybeSingle();
     if (error) throw new Error(`Quick play read failed: ${error.message}`);
-    return data ? { games: data.games, entry: data.entry } : null;
+    return data ? { games: data.games } : null;
   },
   async put(account, setting, at) {
-    const { error } = await db().from("quick_play_settings").upsert({ account, games: setting.games, entry: setting.entry, updated_at: at }, { onConflict: "account" });
+    const { error } = await db().from("quick_play_settings").upsert({ account, games: setting.games, updated_at: at }, { onConflict: "account" });
     if (error) throw new Error(`Quick play save failed: ${error.message}`);
   },
 };
