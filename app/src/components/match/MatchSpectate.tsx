@@ -172,7 +172,7 @@ function SpectateCard({ seen, m, onSignIn }: { seen: Spectated; m: ChainMatch; o
         {onSignIn ? (
           <Button variant="money" size="lg" onClick={onSignIn}>Sign in to play</Button>
         ) : (
-          <Button variant="money" size="lg" href={`/play/queue?${gameQuery(m.game, m.game === "trading-duel" ? m.asset : null)}entry=${m.entry}`}>
+          <Button variant="money" size="lg" href={`/play/queue?${gameQuery(m.game)}entry=${m.entry}`}>
             Play {GAME_NAMES[m.game]}
           </Button>
         )}

@@ -1,4 +1,5 @@
 import type { ChainMatch } from "./read";
+import { enterable } from "./queue";
 
 /** Why a Challenge link cannot be joined, in the words its page shows. */
 export const CHALLENGE_TEXT = {
@@ -7,6 +8,7 @@ export const CHALLENGE_TEXT = {
   taken: "Someone already joined this Challenge.",
   ended: "This Challenge has ended.",
   "not-challenge": "This link is not a Challenge.",
+  asset: "Trading Duel plays SOL only now, so this Challenge can't be accepted.",
 };
 export type ChallengeProblem = keyof typeof CHALLENGE_TEXT;
 
@@ -26,5 +28,6 @@ export function challengeOffer(m: ChainMatch | null): ChallengeOffer {
   if (m.seat !== null) return { kind: "yours" };
   if (m.status === "active") return gone("taken");
   if (m.status !== "open") return gone("ended");
+  if (!enterable(m.game, m.asset)) return gone("asset");
   return { kind: "offer", entry: m.entry, opener: m.opener };
 }

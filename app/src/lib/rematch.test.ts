@@ -20,10 +20,10 @@ describe("rematchHref", () => {
   it("carries entry and opponent for Block Burst", () => {
     expect(rematchHref({ game: "block-puzzle", entry: 1000, opponent: OPP })).toBe(`/play/challenge?entry=1000&opponent=${OPP}`);
   });
-  it("carries the Game and the Trading Duel asset", () => {
+  it("carries the Game", () => {
     expect(rematchHref({ game: "holdem", entry: 500, opponent: OPP })).toBe(`/play/challenge?game=holdem&entry=500&opponent=${OPP}`);
     expect(rematchHref({ game: "vanguard", entry: 500, opponent: OPP })).toBe(`/play/challenge?game=vanguard&entry=500&opponent=${OPP}`);
-    expect(rematchHref({ game: "trading-duel", asset: 1, entry: 2500, opponent: OPP })).toBe(`/play/challenge?game=trading-duel&asset=eth&entry=2500&opponent=${OPP}`);
+    expect(rematchHref({ game: "trading-duel", entry: 2500, opponent: OPP })).toBe(`/play/challenge?game=trading-duel&entry=2500&opponent=${OPP}`);
   });
 });
 

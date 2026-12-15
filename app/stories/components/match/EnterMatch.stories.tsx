@@ -6,7 +6,7 @@ import type { ChainMatch } from "@/lib/chain/read";
 import type { GameId } from "@/lib/mock";
 import { withSpectated } from "../support/spectated";
 
-type Props = { kind: "queue" | "challenge-new" | "challenge-join"; entry: number; game?: GameId; asset?: 0 | 1 | 2; id?: string };
+type Props = { kind: "queue" | "challenge-new" | "challenge-join"; entry: number; game?: GameId; id?: string };
 const Enter = (p: Props) => <EnterMatch {...(p.kind === "challenge-join" ? { kind: p.kind, id: p.id ?? "" } : (p as Props & { kind: "queue" }))} />;
 
 const ANA = "3CypGMXD3iWa4DX9RTnuGH967GBSeL46NaM3CFU9NhJU";
@@ -27,7 +27,7 @@ type Story = StoryObj<typeof meta>;
 
 /** The page Play now opens: a public $5 Match, whose win earns 500 TXP. With no wallet to sign, it waits at the first step. */
 export const Queue: Story = {};
-export const TradingDuel: Story = { args: { kind: "queue", entry: 5, game: "trading-duel", asset: 1 } };
+export const TradingDuel: Story = { args: { kind: "queue", entry: 5, game: "trading-duel" } };
 /** A Block Burst Challenge is private: the winner takes both entries, no TXP. */
 export const NewChallenge: Story = { args: { kind: "challenge-new", entry: 5, game: "block-puzzle" } };
 export const HoldemChallenge: Story = { args: { kind: "challenge-new", entry: 10, game: "holdem" } };

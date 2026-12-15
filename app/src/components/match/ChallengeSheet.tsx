@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
-import { AssetPicker, Button, EntryPicker, GamePicker, Sheet } from "@/components/ui";
+import { Button, EntryPicker, GamePicker, Sheet } from "@/components/ui";
 import { useAccount } from "@/lib/account";
 import { BRAND } from "@/lib/brand";
 import { fmtEntryUsd } from "@/lib/format";
@@ -45,12 +45,10 @@ export function ChallengeSheet({ open, onClose, player, name }: { open: boolean;
   };
   const [game, setGame] = useState<GameId>("block-puzzle");
   const [entry, setEntry] = useState<EntrySize>(ENTRY_SIZES[1]);
-  const [asset, setAsset] = useState<0 | 1 | 2>(0);
   return (
     <Sheet open={open} onClose={onClose} title={`Challenge ${name}`}>
       <div className="stack-lg">
         <GamePicker games={GAME_LIST} value={game} onChange={setGame} name="cs-game" />
-        {game === "trading-duel" && <AssetPicker value={asset} onChange={setAsset} name="cs-asset" />}
         {friend && game === "block-puzzle" && (
           <div className="stack">
             <Button block disabled={sending} onClick={() => void sendFree()}>
@@ -71,7 +69,7 @@ export function ChallengeSheet({ open, onClose, player, name }: { open: boolean;
         <Button
           variant="money"
           block
-          onClick={() => auth.gate("Challenge a Player", () => router.push(`/play/challenge?${gameQuery(game, asset)}entry=${entry}&opponent=${player}`))}
+          onClick={() => auth.gate("Challenge a Player", () => router.push(`/play/challenge?${gameQuery(game)}entry=${entry}&opponent=${player}`))}
         >
           Continue · {fmtEntryUsd(entry)}
         </Button>

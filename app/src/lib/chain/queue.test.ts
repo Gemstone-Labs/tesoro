@@ -294,25 +294,24 @@ describe("txOutcome", () => {
   });
 });
 
-describe("queueEntry for Trading Duel", () => {
+describe("queueEntry for Trading Duel (SOL only)", () => {
   const SOL = "opener-1";
   const ETH = "opener-2";
   const duelMatch = (id: string, asset: number) => match(id, { game: "trading-duel", session: null, asset });
 
-  it("joins only a Match of its own asset (the Match's `meta.asset`) and opens one of that asset otherwise", async () => {
-    const matches = new Map([[SOL, duelMatch(SOL, 0)]]);
-    const w = world({ list: [SOL], matches });
-    const deps: QueueDeps = { ...w.deps, game: "trading-duel", asset: 1, newId: () => "opener-3" };
-    const r = await queueEntry(deps);
+  it("never joins an open Match on another asset: it opens a new one instead", async () => {
+    const matches = new Map([[ETH, duelMatch(ETH, 1)], ["opener-4", duelMatch("opener-4", 2)]]);
+    const w = world({ list: [ETH, "opener-4"], matches });
+    const r = await queueEntry({ ...w.deps, game: "trading-duel", newId: () => "opener-3" });
     expect(r).toEqual({ id: "opener-3", via: "opened" });
-    expect(w.calls).not.toContain(`join ${SOL}`);
+    expect(w.calls.filter((c) => c.startsWith("join"))).toEqual([]);
   });
 
-  it("joins an open Match of the same asset", async () => {
-    const matches = new Map([[ETH, duelMatch(ETH, 1)]]);
-    const w = world({ list: [ETH], matches });
-    const r = await queueEntry({ ...w.deps, game: "trading-duel", asset: 1 });
-    expect(r).toEqual({ id: ETH, via: "joined" });
+  it("joins an open SOL Match", async () => {
+    const matches = new Map([[ETH, duelMatch(ETH, 1)], [SOL, duelMatch(SOL, 0)]]);
+    const w = world({ list: [ETH, SOL], matches });
+    const r = await queueEntry({ ...w.deps, game: "trading-duel" });
+    expect(r).toEqual({ id: SOL, via: "joined" });
   });
 });
 
