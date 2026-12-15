@@ -67,15 +67,22 @@ describe("quickPlay: else open one", () => {
     expect(w.debits.get("Ben")).toBe(ENTRY);
   });
 
-  it("opens in the busiest Game when its listed Matches turn out to be taken", async () => {
+  it("opens in the Game with the most Players waiting at other entries", async () => {
     const w = new QuickPlayWorld();
-    const taken = [w.seed("holdem", ENTRY, "Ana"), w.seed("holdem", ENTRY, "Cy")];
-    for (const id of taken) w.entries.get(id)!.joiner = "Di";
-    const games = w.quickGames("Ben", ["vanguard", "holdem"], ENTRY);
-    games[1].deps.listCandidates = async () => taken;
-    const r = await quickPlay(games);
+    w.seed("vanguard", 1000, "Ana");
+    w.seed("holdem", 1000, "Cy");
+    w.seed("holdem", 2500, "Di");
+    const r = await quickPlay(w.quickGames("Ben", ["vanguard", "holdem"], ENTRY));
     expect(r).toMatchObject({ via: "opened", game: "holdem" });
     expect(w.debits.get("Ben")).toBe(ENTRY);
+  });
+
+  it("does not count seats already taken as waiting Players", async () => {
+    const w = new QuickPlayWorld();
+    for (const id of [w.seed("holdem", ENTRY, "Ana"), w.seed("holdem", ENTRY, "Cy")]) w.entries.get(id)!.joiner = "Di";
+    w.seed("block-puzzle", 1000, "Eve");
+    const r = await quickPlay(w.quickGames("Ben", ["holdem", "block-puzzle"], ENTRY));
+    expect(r).toMatchObject({ via: "opened", game: "block-puzzle" });
   });
 });
 

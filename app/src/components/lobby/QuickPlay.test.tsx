@@ -23,6 +23,7 @@ describe("QuickPlayView", () => {
     expect(html).toContain("Vanguard");
     expect(html).toContain("Block Burst");
     expect(html).toContain('href="/play/queue?entry=500&amp;games=vanguard,holdem"');
+    expect(html).toContain("the Game with the most Players waiting");
   });
 
   it("starts with one Game ticked", () => {

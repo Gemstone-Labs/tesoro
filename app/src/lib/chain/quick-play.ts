@@ -17,8 +17,10 @@ export interface QuickPlayEntered extends Entered {
  * Quick play: one tap across several Games at one entry. The Player is entered once, in at most one Match.
  *
  * 1. A Match the Player is already in, in any selected Game or in `elsewhere`, is continued: nothing new is entered.
- * 2. Else the first joinable open Match is joined, trying the Game with the most waiting Players first.
- * 3. Else one Match is opened in that same busiest Game (ties go to `games` order) and the Player waits there like a normal Queue entry.
+ * 2. Else the first joinable open Match at this entry is joined, trying the Game with the most of them listed first.
+ * 3. Else one Match is opened in the Game with the most waiting Players at any entry (`waiting`, the Lobby's count; ties go to
+ *    `games` order) and the Player waits there like a normal Queue entry. At this entry nobody joinable is waiting by then, so
+ *    the Game's whole Queue is what tells the busy Games apart.
  *
  * Games outside `games` are never read, so the Player is never paired outside their choice. `games` must be in a fixed order
  * (the Lobby's) so two Players who see the same lists open in the same Game and `mergeQueue` can fold them together.
@@ -38,8 +40,7 @@ export async function quickPlay(games: QuickPlayGame[], elsewhere: QuickPlayGame
   const held = await alreadyIn();
   if (held) return held;
 
-  const waiting = await Promise.all(games.map(async (g) => (await g.deps.listCandidates().catch(() => [])).length));
-  const order = games.map((g, i) => ({ g, n: waiting[i], i })).sort((a, b) => b.n - a.n || a.i - b.i).map((x) => x.g);
+  const order = await rank(games, async (g) => (await g.deps.listCandidates()).length);
 
   for (const g of order) {
     const joined = await tryJoin(g.deps);
@@ -49,8 +50,15 @@ export async function quickPlay(games: QuickPlayGame[], elsewhere: QuickPlayGame
   const nowIn = await alreadyIn();
   if (nowIn) return nowIn;
 
-  const opened = await openQueueMatch(order[0].deps);
-  return { ...opened, game: order[0].game };
+  const [busiest] = await rank(games, (g) => g.deps.waiting?.() ?? Promise.resolve(0));
+  const opened = await openQueueMatch(busiest.deps);
+  return { ...opened, game: busiest.game };
+}
+
+/** `games` by `count`, most first; ties and failed reads keep `games` order. */
+async function rank(games: QuickPlayGame[], count: (g: QuickPlayGame) => Promise<number>): Promise<QuickPlayGame[]> {
+  const n = await Promise.all(games.map((g) => count(g).catch(() => 0)));
+  return games.map((g, i) => ({ g, n: n[i], i })).sort((a, b) => b.n - a.n || a.i - b.i).map((x) => x.g);
 }
 
 /**

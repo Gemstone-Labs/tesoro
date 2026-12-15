@@ -32,6 +32,8 @@ export interface QueueDeps {
   entrant?: SideKeys;
   /** Open Queue Match keys at this entry, oldest first. A list read: it may lag the chain. */
   listCandidates(): Promise<string[]>;
+  /** Players waiting in this Game's Queue at any entry whom this Player could play (the Lobby's "N waiting"). A list read. */
+  waiting?(): Promise<number>;
   /** Fresh read of one Match as this Account sees it. */
   readMatch(id: string): Promise<ChainMatch | null>;
   join(id: string): Promise<unknown>;

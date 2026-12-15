@@ -13,7 +13,7 @@ export function QuickPlayView({ chosen, entry, onToggle, onEntry }: { chosen: Re
   return (
     <section className="quick-play" aria-labelledby="quick-play-h">
       <h2 id="quick-play-h" className="h-section">Quick play</h2>
-      <p className="meta">Tick the Games you will play. You join the first open Match in any of them, or open one and wait.</p>
+      <p className="meta">Tick the Games you will play. You join an open Match in any of them. If none is open, you open one in the Game with the most Players waiting and wait there.</p>
       <fieldset className="quick-games">
         <legend className="sr-only">Games to search</legend>
         {QUICK_PLAY_GAMES.map((g) => (

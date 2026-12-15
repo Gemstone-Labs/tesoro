@@ -18,9 +18,9 @@ import { entryError } from "./entry-errors";
 import { matchKeyOf } from "./match-id";
 import { queueLockName, recentQueueEntry, rememberQueueEntry, withEntryLock } from "./entry-lock";
 import { enterOnce, type QuickPlayEntered, type QuickPlayGame } from "./quick-play";
-import { mergeQueue, queueEntry, type Entered, type MergeDeps, type Merged, type QueueDeps } from "./queue";
+import { canJoinSeat, mergeQueue, queueEntry, type Entered, type MergeDeps, type Merged, type QueueDeps } from "./queue";
 import { CHALLENGE_TEXT, challengeOffer, type ChallengeProblem } from "./challenge-offer";
-import { fetchAccountState, fetchMatch, listLiveMatchIds, listQueueMatchIds, type AccountSnapshot, type ChainMatch } from "./read";
+import { fetchAccountState, fetchMatch, listLiveMatchIds, listQueueMatchIds, queueSeats, type AccountSnapshot, type ChainMatch } from "./read";
 import { filterByLease, freshLeases } from "./presence";
 import { BRAND } from "../brand";
 
@@ -113,15 +113,18 @@ export async function unfinishedMatches(me: PublicKey, game: GameId): Promise<Ch
 /** The parts of a Queue entry that do not depend on how the entry is funded. */
 export function queueDeps(signer: ChainSigner, me: PublicKey, game: GameId, entry: number, asset: 0 | 1 | 2 = 0): Omit<QueueDeps, "join" | "open"> {
   const chain = getChain();
+  const entrant = { player: me.toBase58(), funder: me.toBase58() };
+  // Block Burst: a Match whose opener left the Queue page would be a seat nobody sits in (Challenges are not in these lists).
+  const present = async (ids: string[]) => (game === "block-puzzle" ? filterByLease(ids, await freshLeases(ids)) : ids);
   return {
     game,
     entry,
     asset: game === "trading-duel" ? asset : undefined,
-    entrant: { player: me.toBase58(), funder: me.toBase58() },
-    listCandidates: async () => {
-      const ids = await listQueueMatchIds(entry, me, game, game === "trading-duel" ? asset : undefined);
-      // Block Burst: a Match whose opener left the Queue page would be a seat nobody sits in (Challenges are not in this list).
-      return game === "block-puzzle" ? filterByLease(ids, await freshLeases(ids)) : ids;
+    entrant,
+    listCandidates: async () => present(await listQueueMatchIds(entry, me, game, game === "trading-duel" ? asset : undefined)),
+    waiting: async () => {
+      const seats = (await queueSeats())[game].filter((s) => canJoinSeat(s, entrant) && (game !== "trading-duel" || s.asset === asset));
+      return (await present(seats.flatMap((s) => (s.match ? [s.match] : [])))).length;
     },
     readMatch: (id) => fetchMatch(id, me),
     settle: (e) => chain.txOutcome(e),
