@@ -11,13 +11,6 @@ import { XIcon } from "./icons";
 export { ENTRY_SIZES } from "@/lib/cluster-settings";
 import { ENTRY_SIZES } from "@/lib/cluster-settings";
 
-/** The assets Trading Duel can trade, by `?asset=` index (see lib/chain/match-id.ts). */
-export const DUEL_ASSETS = [
-  { id: 0, symbol: "SOL", name: "Solana" },
-  { id: 1, symbol: "ETH", name: "Ethereum" },
-  { id: 2, symbol: "HYPE", name: "Hyperliquid" },
-] as const;
-
 /** A chain's mark in its brand colours, flat, for pickers. */
 export function ChainGlyph({ asset, size = 18 }: { asset: 0 | 1 | 2; size?: number }) {
   const uid = useId();
@@ -49,31 +42,6 @@ export function ChainGlyph({ asset, size = 18 }: { asset: 0 | 1 | 2; size?: numb
         />
       )}
     </svg>
-  );
-}
-
-/**
- * Radio group over Trading Duel's assets, as a rail: a steel piece slides to the chosen asset. Neutral, never
- * emerald (no Gemas move here). `compact` keeps the asset name for screen readers only.
- */
-export function AssetPicker({ value, onChange, name, compact }: { value: 0 | 1 | 2; onChange: (v: 0 | 1 | 2) => void; name?: string; compact?: boolean }) {
-  const auto = useId();
-  const group = name ?? auto;
-  return (
-    <fieldset className={`cut pick-rail assets${compact ? " compact" : ""}`} style={{ ["--i" as string]: value }}>
-      <legend className="sr-only">Asset</legend>
-      <span className="pick-thumb" aria-hidden="true" />
-      {DUEL_ASSETS.map((a) => (
-        <label key={a.id} className="asset">
-          <input type="radio" name={group} value={a.id} checked={value === a.id} onChange={() => onChange(a.id)} />
-          <span className="cut">
-            <ChainGlyph asset={a.id} />
-            <b>{a.symbol}</b>
-            <small className={compact ? "sr-only" : undefined}>{a.name}</small>
-          </span>
-        </label>
-      ))}
-    </fieldset>
   );
 }
 

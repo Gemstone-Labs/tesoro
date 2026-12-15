@@ -37,7 +37,7 @@ const ixCoder = new BorshInstructionCoder(coreIdl as unknown as Idl);
 const args = (name: string, ix: Ix) => {
   const d = ixCoder.decode(ix.data)!;
   expect(d.name).toBe(name);
-  return d.data as { entry: { toString(): string }; private: boolean };
+  return d.data as { entry: { toString(): string }; private: boolean; asset: number };
 };
 let manager: SeatKeyManager;
 

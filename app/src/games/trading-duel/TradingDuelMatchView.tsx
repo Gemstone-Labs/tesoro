@@ -70,11 +70,10 @@ export function TradingDuelMatchView({ matchId }: { matchId: string }) {
         outcome={outcome}
         delta={delta}
         entry={m.entry}
-        asset={m.asset}
         scoreNote={duel?.status === STATUS.over ? `${asset.symbol} ended at ${usdMid(duel.track.last ?? duel.anchor, asset)}${isDraw(duel) ? " · no winner: both entries refunded" : ""}` : undefined}
         momentKey={m.id.toString()}
         matchId={m.id.toString()}
-        playAgainHref={`/play/queue?game=trading-duel&asset=${asset.symbol.toLowerCase()}&entry=${m.entry}`}
+        playAgainHref={`/play/queue?game=trading-duel&entry=${m.entry}`}
         opponent={m.opponent}
         isPrivate={m.challenge}
         txp={m.settled?.txp}

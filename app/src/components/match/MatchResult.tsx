@@ -33,8 +33,6 @@ export interface MatchResultProps {
   /** A line under the tiles about how the game ended (Trading Duel: the closing price). */
   scoreNote?: string;
   playAgainHref: string;
-  /** Trading Duel: the asset index, so a Challenge from the result trades the same one. */
-  asset?: number | null;
   /** The opponent of this Match, when known: Add a friend. */
   opponent?: string | null;
   /** A private Match (a Challenge): the winner takes both entries and earns no TXP. */
@@ -79,7 +77,7 @@ function TxpTile({ txp, delay }: { txp: number; delay: string }) {
 }
 
 /** My record against this opponent, all games, counting this Match; blank while the history loads. Links to a Challenge for the same Game and entry. */
-function RecordTile({ opponent, game, asset, entry, matchId, outcome, delay }: { opponent: string; game: GameId; asset?: number | null; entry: number; matchId: string; outcome: "won" | "lost" | "draw"; delay: string }) {
+function RecordTile({ opponent, game, entry, matchId, outcome, delay }: { opponent: string; game: GameId; entry: number; matchId: string; outcome: "won" | "lost" | "draw"; delay: string }) {
   const rows = useRecordRows();
   const name = usePlayerLabel(opponent);
   const rec = rows ? recordIncluding(rows, opponent, { id: matchId, result: outcome }) : null;
@@ -90,7 +88,7 @@ function RecordTile({ opponent, game, asset, entry, matchId, outcome, delay }: {
       <small>Challenge <span aria-hidden="true">→</span></small>
     </>
   );
-  return <Link href={`/play/challenge?${gameQuery(game, asset)}entry=${entry}&opponent=${opponent}`} className="cut cut-card mr-tile mr-rise link" style={{ "--d": delay } as Css}>{body}</Link>;
+  return <Link href={`/play/challenge?${gameQuery(game)}entry=${entry}&opponent=${opponent}`} className="cut cut-card mr-tile mr-rise link" style={{ "--d": delay } as Css}>{body}</Link>;
 }
 
 /**
@@ -190,7 +188,7 @@ export function MatchResult(p: MatchResultProps) {
         {(txpWin || record) && (
           <div className="mr-tiles">
             {txpWin && <TxpTile txp={txp} delay="1100ms" />}
-            {record && <RecordTile {...record} game={p.game} asset={p.asset} entry={p.entry} delay="1190ms" />}
+            {record && <RecordTile {...record} game={p.game} entry={p.entry} delay="1190ms" />}
           </div>
         )}
         {p.scoreNote && <p className="note">{p.scoreNote}</p>}

@@ -5,13 +5,13 @@ import { canJoinSeat } from "./queue";
 import { canRematch, rematchHref } from "../rematch";
 import { gameQuery } from "../game-params";
 
-/** The Player's own settled Matches that can be replayed: no Backer rows, no refunds, one per Game + asset + entry, newest first. */
+/** The Player's own settled Matches that can be replayed: no Backer rows, no refunds, one per Game + entry, newest first. */
 export function playAgainRows(rows: HistoryRow[], limit = 3): HistoryRow[] {
   const seen = new Set<string>();
   const out: HistoryRow[] = [];
   for (const r of [...rows].sort((a, b) => b.at - a.at)) {
     if (r.role !== "player" || unplayed(r.result)) continue;
-    const key = `${r.game}|${r.asset ?? 0}|${r.entry}`;
+    const key = `${r.game}|${r.entry}`;
     if (seen.has(key)) continue;
     seen.add(key);
     out.push(r);
@@ -24,9 +24,9 @@ export function playAgainRows(rows: HistoryRow[], limit = 3): HistoryRow[] {
 export function playAgainTarget(r: HistoryRow): { href: string; sameOpponent: boolean } {
   if (r.game === "railcar") return { href: "/play/railcar", sameOpponent: false };
   if (canRematch({ role: r.role, outcome: r.result as "won" | "lost" | "draw", opponent: r.opp })) {
-    return { href: rematchHref({ game: r.game, asset: r.asset, entry: r.entry, opponent: r.opp! }), sameOpponent: true };
+    return { href: rematchHref({ game: r.game, entry: r.entry, opponent: r.opp! }), sameOpponent: true };
   }
-  return { href: `/play/queue?${gameQuery(r.game, r.asset)}entry=${r.entry}`, sameOpponent: false };
+  return { href: `/play/queue?${gameQuery(r.game)}entry=${r.entry}`, sameOpponent: false };
 }
 
 export interface GameFacts {

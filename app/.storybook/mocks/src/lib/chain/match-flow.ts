@@ -20,7 +20,7 @@ export const enterQueue = async (...a: Parameters<typeof real.enterQueue>): Prom
   if (screenData().entered === "existing") return { id: "11111111111111111111111111111111-3581887481018", via: "existing" };
   return real.enterQueue(...a);
 };
-export const createChallenge = async (...a: Parameters<typeof real.createChallenge>) => (flowFrame() ? (await flowEntry(a[5])).id : real.createChallenge(...a));
+export const createChallenge = async (...a: Parameters<typeof real.createChallenge>) => (flowFrame() ? (await flowEntry(a[4])).id : real.createChallenge(...a));
 export const joinChallenge = async (...a: Parameters<typeof real.joinChallenge>) => (flowFrame() ? void (await flowEntry()) : real.joinChallenge(...a));
 
 export const refundMatch = async () => "demo-refund";
