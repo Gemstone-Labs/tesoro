@@ -1,0 +1,54 @@
+-- Free Challenges (product backlog 03): Block Burst between two Friends with no entry. Nothing here is a Match:
+-- no Match key, no Gemas, no TXP, no history event and no prize chance. The Friends API (service role) writes it.
+create table public.free_burst (
+  id uuid primary key,
+  opener text not null,
+  guest text not null check (guest <> opener),
+  created bigint not null,
+  version integer not null,
+  seed text not null,
+  ends bigint not null,
+  cancelled boolean not null,
+  logs jsonb not null
+);
+create index free_burst_opener on public.free_burst (opener, created);
+create index free_burst_guest on public.free_burst (guest, created);
+alter table public.free_burst enable row level security;
+revoke all on public.free_burst from public, anon, authenticated;
+grant select on public.free_burst to service_role;
+
+-- Result: created | exists (the id is taken: a retried invite) | not-friends | too-many.
+create function public.free_burst_invite(p_id uuid, p_opener text, p_guest text, p_created bigint, p_seed text, p_max integer)
+returns text language plpgsql as $$
+begin
+  perform public.friends_lock(p_opener, p_guest);
+  if exists (select 1 from public.free_burst where id = p_id) then return 'exists'; end if;
+  if not public.friends_are(p_opener, p_guest) then return 'not-friends'; end if;
+  if (select count(*) from public.free_burst where opener = p_opener and created > p_created - 86400000) >= p_max then
+    return 'too-many';
+  end if;
+  insert into public.free_burst (id, opener, guest, created, version, seed, ends, cancelled, logs)
+  values (p_id, p_opener, p_guest, p_created, 0, p_seed, 0, false, '[[],[]]'::jsonb);
+  return 'created';
+end $$;
+
+-- Writes the row only over version p_version - 1. Starting the clock (ends goes from 0) also needs the pair to still be
+-- Friends, under the same lock as friend removal; a Challenge already playing finishes even if one removes the other.
+create function public.free_burst_save(p_id uuid, p_version integer, p_ends bigint, p_cancelled boolean, p_logs jsonb)
+returns boolean language plpgsql as $$
+declare
+  cur public.free_burst;
+begin
+  select * into cur from public.free_burst where id = p_id;
+  if not found then return false; end if;
+  if cur.ends = 0 and p_ends <> 0 then
+    perform public.friends_lock(cur.opener, cur.guest);
+    if not public.friends_are(cur.opener, cur.guest) then return false; end if;
+  end if;
+  update public.free_burst set version = p_version, ends = p_ends, cancelled = p_cancelled, logs = p_logs
+  where id = p_id and version = p_version - 1;
+  return found;
+end $$;
+
+revoke execute on function public.free_burst_invite(uuid, text, text, bigint, text, integer) from public, anon, authenticated;
+revoke execute on function public.free_burst_save(uuid, integer, bigint, boolean, jsonb) from public, anon, authenticated;

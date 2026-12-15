@@ -1,3 +1,4 @@
+import type { FreeInviteStatus, FreeRow } from "./free";
 import { MAX_CHALLENGES_PER_DAY, MAX_FRIENDS, MAX_OUTGOING, isWaiting, pairOf, showsAsSent, type AcceptStatus, type ChallengeStatus, type FriendRequestRow, type RedeemStatus, type RequestStatus } from "./rules";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -43,6 +44,13 @@ export interface FriendsStore {
   createSession(tokenHash: string, s: FriendsSession, nonce: string): Promise<boolean>;
   getSession(tokenHash: string, now: number): Promise<FriendsSession | null>;
   deleteSession(tokenHash: string): Promise<void>;
+  /** A new Free Challenge between Friends, at most MAX_CHALLENGES_PER_DAY a day per opener; "exists" leaves the stored one as it was. */
+  inviteFree(row: FreeRow): Promise<FreeInviteStatus>;
+  readFree(id: string): Promise<FreeRow | null>;
+  /** Writes `row` only if the stored version is `row.version - 1`; starting the clock also needs the pair to still be Friends. */
+  saveFree(row: FreeRow): Promise<boolean>;
+  /** Mine, opened since `since`, newest first. */
+  listFree(me: string, since: number): Promise<FreeRow[]>;
 }
 
 interface Friendship {
@@ -61,6 +69,7 @@ export class MemoryFriendsStore implements FriendsStore {
   readonly challenges = new Map<string, { from: string; to: string; at: number }>();
   readonly sessions = new Map<string, FriendsSession>();
   readonly nonces = new Set<string>();
+  readonly free = new Map<string, FreeRow>();
   private nextId = 1;
 
   private rk = (from: string, to: string) => `${from}>${to}`;
@@ -165,6 +174,31 @@ export class MemoryFriendsStore implements FriendsStore {
         .filter(([, c]) => c.to === me && c.at > now - 2 * DAY_MS && this.are(me, c.from))
         .map(([matchId, c]) => ({ matchId, from: c.from, at: c.at })),
     };
+  }
+
+  async inviteFree(row: FreeRow): Promise<FreeInviteStatus> {
+    if (this.free.has(row.id)) return "exists";
+    if (!this.are(row.opener, row.guest)) return "not-friends";
+    if ([...this.free.values()].filter((r) => r.opener === row.opener && r.created > row.created - DAY_MS).length >= MAX_CHALLENGES_PER_DAY) return "too-many";
+    this.free.set(row.id, structuredClone(row));
+    return "created";
+  }
+
+  async readFree(id: string) {
+    const row = this.free.get(id);
+    return row ? structuredClone(row) : null;
+  }
+
+  async saveFree(row: FreeRow) {
+    const stored = this.free.get(row.id);
+    if (stored?.version !== row.version - 1) return false;
+    if (row.ends && !stored.ends && !this.are(row.opener, row.guest)) return false;
+    this.free.set(row.id, structuredClone(row));
+    return true;
+  }
+
+  async listFree(me: string, since: number) {
+    return [...this.free.values()].filter((r) => r.created >= since && (r.opener === me || r.guest === me)).sort((x, y) => y.created - x.created).map((r) => structuredClone(r));
   }
 
   async markSeen(me: string) {
