@@ -34,6 +34,12 @@ export type FreeRun = "ready" | "playing" | "done" | "unplayed";
 
 export type FreeSummary = Pick<FreeMatch, "id" | "opener" | "guest" | "phase" | "myRun" | "theirRun">;
 
+/**
+ * When this Player's run ends on the page's clock (`performance.now()`, like `sentAt`, when the request that brought `m` went out):
+ * the server's time left counted from the send, not the arrival, so the round trip comes off it and the page ends first.
+ */
+export const pageDeadline = (sentAt: number, m: Pick<FreeMatch, "ends" | "now">) => sentAt + m.ends - m.now;
+
 export const FREE_PREFIX = "free-";
 export const freeHref = (id: string) => `/play/challenge/${FREE_PREFIX}${id}`;
 

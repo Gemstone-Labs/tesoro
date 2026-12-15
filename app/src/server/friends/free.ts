@@ -8,8 +8,13 @@ import type { FriendsStore } from "./store";
 /** How long an invitation waits to be accepted, and then how long each Player has to play. */
 export const FREE_INVITE_MS = 86_400_000;
 export const FREE_RUN_MS = 90_000;
-/** Moves placed in the last second can still be on their way when a Player's clock ends. */
-export const FREE_LATE_MS = 3_000;
+/**
+ * How long after a Player's 90 seconds their last moves are still taken. The page's clock ends at least one round trip before
+ * this server's and sends the log at once, but that save can wait behind one already in flight: two slow phone requests of
+ * about 5 seconds each. Every move is still replayed against the Seed, and a Free Challenge has nothing to win, so a page
+ * that plays on into these seconds gains nothing worth refusing an honest Player's last moves for.
+ */
+export const FREE_LATE_MS = 10_000;
 
 /**
  * One stored Free Challenge (migration 0034_free_burst.sql). Times are epoch ms. `accepted` is 0 until the guest accepts;

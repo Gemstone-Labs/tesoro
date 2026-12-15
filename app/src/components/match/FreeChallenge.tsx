@@ -8,7 +8,7 @@ import { replay, type Move } from "@/games/block-puzzle/engine";
 import { useAccount } from "@/lib/account";
 import { fmtWhen } from "@/lib/format";
 import { friendsCall } from "@/lib/friends/client";
-import { freeOutcome, type FreeMatch, type FreeRun } from "@/lib/friends/free";
+import { freeOutcome, pageDeadline, type FreeMatch, type FreeRun } from "@/lib/friends/free";
 import { useFriends } from "@/lib/friends/FriendsProvider";
 
 const FREE_LINE = "Free: no Gemas, no TXP, no prize chances.";
@@ -46,6 +46,8 @@ function FreeGame({ id, me }: { id: string; me: string }) {
   const [base, setBase] = useState<{ moves: Move[]; revision: number }>({ moves: [], revision: 0 });
   // When the 90 seconds end, on this page's clock.
   const [deadline, setDeadline] = useState(0);
+  // Moves this page placed that the server refused because they reached it after the run ended.
+  const [late, setLate] = useState(0);
   const moves = useRef<Move[]>([]);
   const saved = useRef(0);
   const pending = useRef(false);
@@ -62,8 +64,9 @@ function FreeGame({ id, me }: { id: string; me: string }) {
       pending.current = true;
       try {
         const op = action ?? (moves.current.length > saved.current ? "free-play" : "free-read");
+        const sentAt = performance.now();
         const next = (await friendsCall(op, { id, moves: op === "free-play" ? moves.current.slice() : undefined }, getAccessToken)) as FreeMatch;
-        if (next.ends) setDeadline((d) => d || performance.now() + next.ends - next.now);
+        if (next.ends) setDeadline((d) => d || pageDeadline(sentAt, next));
         // The server's log wins: after a reload, or when another tab played, the board restarts from it.
         const local = moves.current;
         if (next.moves.length > local.length || next.moves.some((m, i) => m.piece !== local[i].piece || m.x !== local[i].x || m.y !== local[i].y)) {
@@ -71,6 +74,10 @@ function FreeGame({ id, me }: { id: string; me: string }) {
           setBase((b) => ({ moves: next.moves.slice(), revision: b.revision + 1 }));
         }
         saved.current = next.moves.length;
+        if (next.myRun === "done" && moves.current.length > next.moves.length) {
+          setLate(moves.current.length - next.moves.length);
+          moves.current = next.moves.slice();
+        }
         setMatch(next);
         setError("");
       } catch (e) {
@@ -180,6 +187,11 @@ function FreeGame({ id, me }: { id: string; me: string }) {
             </p>
             {phase === "not-played" && <p className="meta">A free Challenge needs both Players to play within a day of accepting.</p>}
           </>
+        )}
+        {late > 0 && side && (
+          <p className="meta">
+            Your last {late === 1 ? "move" : `${late} moves`} reached us after your 90 seconds ended, so your saved score is {side.mine ?? 0}.
+          </p>
         )}
         {phase === "cancelled" && <p>This Challenge was cancelled.</p>}
         {phase === "expired" && <p>This Challenge ran out before it was accepted.</p>}

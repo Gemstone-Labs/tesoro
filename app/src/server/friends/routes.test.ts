@@ -7,6 +7,7 @@ import { DemoHttpError, type AuthEnv } from "../request-auth";
 import { MAX_FRIENDS, MAX_OUTGOING, pairOf } from "./rules";
 import { handleFriends, requestIsHttps, startSession, type FriendsDeps, type OpenChallenge } from "./routes";
 import { MemoryFriendsStore } from "./store";
+import { FREE_LATE_MS, FREE_RUN_MS } from "./free";
 
 const NOW = 1_800_000_000_000;
 const DAY = 86_400_000;
@@ -402,7 +403,7 @@ describe("Free Challenge", () => {
     expect(await code(a.call({ ...play, moves: [...play.moves, { piece: 1, x: 9, y: 9 }] }))).toBe("free-unavailable");
   });
 
-  it("refuses moves after a Player's own 90 seconds (and 3 late ones), while the other's clock still runs", async () => {
+  it("takes moves up to 10 seconds after a Player's own 90 (a slow last upload), then refuses them, while the other's clock still runs", async () => {
     const { w, a, b } = await pair();
     const id = crypto.randomUUID();
     await a.call({ op: "free-invite", id, to: b.account });
@@ -410,10 +411,10 @@ describe("Free Challenge", () => {
     await a.call({ op: "free-start", id });
     const one = [{ piece: 0, x: 0, y: 0 }];
     const two = [...one, { piece: 1, x: 4, y: 4 }];
-    w.advance(92_000);
+    w.advance(98_000);
     await b.call({ op: "free-start", id });
     expect(await a.call({ op: "free-play", id, moves: one })).toMatchObject({ myRun: "playing", moves: one });
-    w.advance(1_000);
+    w.advance(2_000);
     expect(await a.call({ op: "free-play", id, moves: two })).toMatchObject({ myRun: "done", moves: one });
     expect(await b.call({ op: "free-play", id, moves: two })).toMatchObject({ myRun: "playing", moves: two });
   });
@@ -426,14 +427,14 @@ describe("Free Challenge", () => {
     const two = [{ piece: 0, x: 0, y: 0 }, { piece: 1, x: 4, y: 4 }];
     await a.call({ op: "free-start", id });
     const aPlayed = await a.call({ op: "free-play", id, moves: two });
-    w.advance(93_000);
+    w.advance(FREE_RUN_MS + FREE_LATE_MS);
     expect(await a.call({ op: "free-read", id })).toMatchObject({ phase: "playing", myRun: "done", theirRun: "ready", scores: [aPlayed.scores[0], null], winner: null });
     w.advance(7_200_000);
     await b.call({ op: "free-start", id });
     const bPlayed = await b.call({ op: "free-play", id, moves: two.slice(0, 1) });
     expect(bPlayed).toMatchObject({ phase: "playing", theirRun: "done", scores: [null, bPlayed.scores[1]] });
     expect((await a.call({ op: "free-read", id })).scores).toEqual([aPlayed.scores[0], null]);
-    w.advance(93_000);
+    w.advance(FREE_RUN_MS + FREE_LATE_MS);
     const results = [await a.call({ op: "free-read", id }), await b.call({ op: "free-read", id }), await b.call({ op: "free-accept", id })];
     for (const r of results) expect(r).toMatchObject({ phase: "finished", winner: a.account, scores: [aPlayed.scores[0], bPlayed.scores[1]], entry: 0, txp: 0, prizeEligible: false });
     expect((await b.call({ op: "list" })).free).toMatchObject([{ id, phase: "finished" }]);
@@ -450,7 +451,7 @@ describe("Free Challenge", () => {
     w.advance(1_000);
     expect(await b.call({ op: "free-start", id })).toMatchObject({ phase: "playing", myRun: "unplayed", seed: "", ends: 0 });
     expect(await a.call({ op: "free-read", id })).toMatchObject({ phase: "playing", myRun: "playing", theirRun: "unplayed" });
-    w.advance(92_000);
+    w.advance(FREE_RUN_MS + FREE_LATE_MS - 1_000);
     const results = [await a.call({ op: "free-read", id }), await b.call({ op: "free-start", id }), await b.call({ op: "free-play", id, moves: [{ piece: 0, x: 0, y: 0 }] })];
     for (const r of results) expect(r).toMatchObject({ phase: "not-played", winner: null, scores: [played.scores[0], null] });
     expect((await b.call({ op: "list" })).free).toMatchObject([{ id, phase: "not-played", myRun: "unplayed", theirRun: "done" }]);
@@ -519,7 +520,7 @@ describe("Free Challenge", () => {
     const play = { op: "free-play", id, moves: [{ piece: 0, x: 0, y: 0 }] };
     await Promise.all([a.call({ op: "free-start", id }), b.call({ op: "free-start", id })]);
     await Promise.all([a.call(play), b.call(play)]);
-    w.advance(93_000);
+    w.advance(FREE_RUN_MS + FREE_LATE_MS);
     const r = await b.call({ op: "free-read", id });
     expect(r).toMatchObject({ phase: "finished", winner: null });
     expect(r.scores[0]).toBe(r.scores[1]);
