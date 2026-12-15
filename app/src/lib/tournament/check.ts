@@ -87,6 +87,10 @@ export async function checkDraw(i: CheckInput): Promise<{ ok: boolean; lines: Ch
 
 type Reader = { getMultipleAccountsInfo(keys: PublicKey[], commitment?: "confirmed"): Promise<(AccountInfo<Buffer> | null)[]> };
 
+/** What `runDrawCheck` compares the listed prizes on: each prize's number, point and winner. Payouts and page polls leave it unchanged. */
+export const drawKey = (n: number, listed: Pick<PastPrize, "number" | "point" | "account">[]): string =>
+  `${n}:${listed.map((p) => `${p.number}/${p.point ?? "-"}/${p.account ?? "-"}`).join(",")}`;
+
 /** The saved copy needs just the Tournament fingerprint. Live records also verify the review flags. */
 export async function runDrawCheck(conn: Reader, n: bigint, listed: PastPrize[], fetchRecords: (n: bigint) => Promise<RecordSource>) {
   const [info] = await conn.getMultipleAccountsInfo([tournamentPda(n)], "confirmed");

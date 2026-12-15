@@ -17,7 +17,9 @@ export function TournamentReveal({ t, me, onClose }: { t: PastTournament; me: st
   const { check, run } = useDrawCheck(t);
   const verified = check.state === "done" && check.ok === true && !!check.drawn;
   const steps = useMemo(() => (verified && check.drawn ? buildReveal(verifiedPrizes(t.prizes, check.drawn), me) : []), [verified, check.drawn, t.prizes, me]);
-  const [ticks, setTicks] = useState(0);
+  // The animation belongs to one verified draw: a new one (a re-check) starts it again from the grand prize.
+  const [clock, setClock] = useState<{ of: DrawCheck["drawn"]; ticks: number }>({ of: undefined, ticks: 0 });
+  const ticks = clock.of === check.drawn ? clock.ticks : 0;
   const [skipped, setSkipped] = useState(false);
   const [reduced] = useState(() => window.matchMedia("(prefers-reduced-motion: reduce)").matches);
   const dialog = useRef<HTMLDivElement>(null);
@@ -30,9 +32,9 @@ export function TournamentReveal({ t, me, onClose }: { t: PastTournament; me: st
 
   useEffect(() => {
     if (!playing) return;
-    const timer = setTimeout(() => setTicks((n) => n + 1), STEP_MS);
+    const timer = setTimeout(() => setClock({ of: check.drawn, ticks: ticks + 1 }), STEP_MS);
     return () => clearTimeout(timer);
-  }, [playing, ticks]);
+  }, [playing, ticks, check.drawn]);
 
   useEffect(() => {
     const back = document.activeElement as HTMLElement | null;
