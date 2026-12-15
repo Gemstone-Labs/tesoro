@@ -37,12 +37,12 @@ describe("Quick play setting route", () => {
     return { store, as };
   };
 
-  it("reads nothing before the Player saves, then what they saved, keyed by their Account", async () => {
+  it("reads nothing before the Player saves, then the Games they saved (never an entry), keyed by their Account", async () => {
     const { store, as } = setup();
     const kp = Keypair.generate();
     expect(await as(kp)({ auth: auth(kp, "get") })).toEqual({ setting: null });
-    expect(await as(kp)({ auth: auth(kp, "set"), games: ["block-puzzle", "holdem"], entry: 5 })).toEqual({ setting: { games: ["holdem", "block-puzzle"], entry: 5 } });
-    expect(await as(kp)({ auth: auth(kp, "get") })).toEqual({ setting: { games: ["holdem", "block-puzzle"], entry: 5 } });
+    expect(await as(kp)({ auth: auth(kp, "set"), games: ["block-puzzle", "holdem"], entry: 5 })).toEqual({ setting: { games: ["holdem", "block-puzzle"] } });
+    expect(await as(kp)({ auth: auth(kp, "get") })).toEqual({ setting: { games: ["holdem", "block-puzzle"] } });
     expect([...store.rows.keys()]).toEqual([accountPda(kp.publicKey).toBase58()]);
   });
 
@@ -50,16 +50,15 @@ describe("Quick play setting route", () => {
     const { as } = setup();
     const a = Keypair.generate();
     const b = Keypair.generate();
-    await as(a)({ auth: auth(a, "set"), games: ["holdem"], entry: 10 });
+    await as(a)({ auth: auth(a, "set"), games: ["holdem"] });
     expect(await as(b)({ auth: auth(b, "get") })).toEqual({ setting: null });
   });
 
-  it("refuses a setting with no Game, a Game that is not head-to-head or an entry off the ladder", async () => {
+  it("refuses a setting with no Game or a Game that is not head-to-head", async () => {
     const { store, as } = setup();
     const kp = Keypair.generate();
-    expect(await code(as(kp)({ auth: auth(kp, "set"), games: [], entry: 1 }))).toBe("bad-setting");
-    expect(await code(as(kp)({ auth: auth(kp, "set"), games: ["railcar"], entry: 1 }))).toBe("bad-setting");
-    expect(await code(as(kp)({ auth: auth(kp, "set"), games: ["holdem"], entry: 2 }))).toBe("bad-setting");
+    expect(await code(as(kp)({ auth: auth(kp, "set"), games: [] }))).toBe("bad-setting");
+    expect(await code(as(kp)({ auth: auth(kp, "set"), games: ["railcar"] }))).toBe("bad-setting");
     expect(store.rows.size).toBe(0);
   });
 
@@ -68,7 +67,7 @@ describe("Quick play setting route", () => {
     const kp = Keypair.generate();
     const other = Keypair.generate();
     const w = kp.publicKey.toBase58();
-    const body = { auth: auth(kp, "set"), games: ["holdem"], entry: 1 };
+    const body = { auth: auth(kp, "set"), games: ["holdem"] };
     expect(await code(handleQuickPlay({ store }, body, null, w, privy, NOW))).toBe("signed-out");
     expect(await code(handleQuickPlay({ store }, { ...body, auth: auth(other, "set") }, `Bearer u-${w}`, w, privy, NOW))).toBe("wallet-not-yours");
     expect(await code(handleQuickPlay({ store }, { ...body, auth: auth(kp, "delete") }, `Bearer u-${w}`, w, privy, NOW))).toBe("bad-request");
