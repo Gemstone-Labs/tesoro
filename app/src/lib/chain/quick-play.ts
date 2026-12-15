@@ -1,4 +1,6 @@
+import { QUICK_PLAY_GAMES } from "@/lib/games";
 import type { GameId } from "@/lib/mock/types";
+import { queueLockName, rememberQueueEntry, withEntryLocks, type Locks } from "./entry-lock";
 import { existingEntry, openQueueMatch, tryJoin, type Entered, type QueueDeps } from "./queue";
 
 /** A selected Game with the Queue entry that would run in it. */
@@ -49,4 +51,21 @@ export async function quickPlay(games: QuickPlayGame[], elsewhere: QuickPlayGame
 
   const opened = await openQueueMatch(order[0].deps);
   return { ...opened, game: order[0].game };
+}
+
+/**
+ * Every head-to-head entry of one Account, Quick play or Play now (`games` of one): holds the entry lock of every head-to-head
+ * Game, in the one fixed order, and is not entered when it already has a Match in any of them. So two tabs of one browser,
+ * whichever Games each picked, end in one Match with one entry.
+ */
+export function enterOnce(account: string, games: readonly GameId[], forGame: (game: GameId) => QuickPlayGame, locks?: Locks): Promise<QuickPlayEntered> {
+  return withEntryLocks(
+    QUICK_PLAY_GAMES.map((g) => queueLockName(account, g)),
+    async () => {
+      const r = await quickPlay(QUICK_PLAY_GAMES.filter((g) => games.includes(g)).map(forGame), QUICK_PLAY_GAMES.filter((g) => !games.includes(g)).map(forGame));
+      rememberQueueEntry(queueLockName(account, r.game), r.id);
+      return r;
+    },
+    locks,
+  );
 }

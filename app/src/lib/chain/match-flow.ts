@@ -16,8 +16,8 @@ import { decodeAccount } from "./core/state";
 import { createAccountIx as coreCreateAccountIx } from "./core/ix";
 import { entryError } from "./entry-errors";
 import { matchKeyOf } from "./match-id";
-import { queueLockName, recentQueueEntry, rememberQueueEntry, withEntryLock, withEntryLocks } from "./entry-lock";
-import { quickPlay, type QuickPlayEntered } from "./quick-play";
+import { queueLockName, recentQueueEntry, rememberQueueEntry, withEntryLock } from "./entry-lock";
+import { enterOnce, type QuickPlayEntered, type QuickPlayGame } from "./quick-play";
 import { mergeQueue, queueEntry, type Entered, type MergeDeps, type Merged, type QueueDeps } from "./queue";
 import { CHALLENGE_TEXT, challengeOffer, type ChallengeProblem } from "./challenge-offer";
 import { fetchAccountState, fetchMatch, listLiveMatchIds, listQueueMatchIds, type AccountSnapshot, type ChainMatch } from "./read";
@@ -144,9 +144,26 @@ function plainQueueDeps(signer: ChainSigner, me: PublicKey, getToken: GetToken, 
   };
 }
 
-/** Queue: join the oldest open public Match at this entry from another Account, else open one. */
+/** The Queue entry of one Account in one head-to-head Game, as Quick play and Play now search it. */
+function headToHead(signer: ChainSigner, me: PublicKey, getToken: GetToken, entry: number, onStep?: (s: string) => void, asset: 0 | 1 | 2 = 0) {
+  return (game: GameId): QuickPlayGame => ({
+    game,
+    deps: { ...plainQueueDeps(signer, me, getToken, game, entry, asset, onStep), recentEntry: () => recentQueueEntry(queueLockName(me.toBase58(), game)) },
+  });
+}
+
+/**
+ * Queue (Play now): join the oldest open public Match at this entry from another Account, else open one.
+ * A head-to-head Game enters through `enterOnce`, so a Match the Player already has in any head-to-head Game (a Quick play in
+ * another tab included) is continued instead of entering a second one.
+ */
 export async function enterQueue(signer: ChainSigner, entry: number, getToken: GetToken, game: GameId = "block-puzzle", onStep?: (s: string) => void, asset: 0 | 1 | 2 = 0): Promise<Entered> {
   const snap = await ensureReady(signer, getToken);
+  if (QUICK_PLAY_GAMES.includes(game)) {
+    const forGame = headToHead(signer, snap.accountKey, getToken, entry, onStep, asset);
+    const plain = headToHead(signer, snap.accountKey, getToken, entry, onStep);
+    return enterOnce(snap.accountKey.toBase58(), [game], (g) => (g === game ? forGame(g) : plain(g)));
+  }
   const common = { signer, getToken, game, entry, onStep };
   // One Queue entry per Account and Game at a time, across tabs and page instances; the next one finds the Match it entered (ticket 63).
   const lock = queueLockName(snap.accountKey.toBase58(), game);
@@ -163,25 +180,10 @@ export async function enterQueue(signer: ChainSigner, entry: number, getToken: G
   });
 }
 
-/**
- * Quick play: one entry in the first joinable Match across `games`, else one opened in the busiest of them.
- * The entry locks of every head-to-head Game are held together, in the one fixed order, so a second tab (whatever it selected) or a
- * single-Game entry of the same Account waits and then finds the Match this one entered (see `quickPlay`).
- */
+/** Quick play: one entry in the first joinable Match across `games`, else one opened in one of them (see `quickPlay`, `enterOnce`). */
 export async function enterQuickPlay(signer: ChainSigner, entry: number, getToken: GetToken, games: GameId[], onStep?: (s: string) => void): Promise<QuickPlayEntered> {
   const snap = await ensureReady(signer, getToken);
-  const account = snap.accountKey.toBase58();
-  const lockOf = (game: GameId) => queueLockName(account, game);
-  const forGame = (game: GameId) => ({
-    game,
-    deps: { ...plainQueueDeps(signer, snap.accountKey, getToken, game, entry, 0, onStep), recentEntry: () => recentQueueEntry(lockOf(game)) },
-  });
-  return withEntryLocks(QUICK_PLAY_GAMES.map(lockOf), async () => {
-    const chosen = QUICK_PLAY_GAMES.filter((g) => games.includes(g));
-    const r = await quickPlay(chosen.map(forGame), QUICK_PLAY_GAMES.filter((g) => !games.includes(g)).map(forGame));
-    rememberQueueEntry(lockOf(r.game), r.id);
-    return r;
-  });
+  return enterOnce(snap.accountKey.toBase58(), games, headToHead(signer, snap.accountKey, getToken, entry, onStep));
 }
 
 /**

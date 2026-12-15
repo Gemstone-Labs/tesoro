@@ -1,6 +1,6 @@
 import type { GameId } from "@/lib/mock/types";
 
-type Locks = { request<T>(name: string, fn: () => Promise<T>): Promise<T> };
+export type Locks = { request<T>(name: string, fn: () => Promise<T>): Promise<T> };
 
 /** The lock one Account's Queue entry for one Game holds, across this browser's tabs and page instances. */
 export const queueLockName = (account: string, game: GameId) => `tesoro-queue-entry-${account}-${game}`;

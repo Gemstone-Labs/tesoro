@@ -1,9 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { TxUnconfirmedError } from "../../games/block-puzzle/tx";
 import type { GameId } from "@/lib/mock/types";
-import { queueLockName, withEntryLocks } from "./entry-lock";
-import { QueueUnconfirmedError } from "./queue";
-import { quickPlay } from "./quick-play";
+import { QueueUnconfirmedError, type Entered } from "./queue";
+import { enterOnce, quickPlay } from "./quick-play";
 import { QuickPlayWorld } from "./quick-play.fixture";
 
 const ALL: GameId[] = ["vanguard", "holdem", "trading-duel", "block-puzzle"];
@@ -108,16 +107,8 @@ describe("quickPlay: races", () => {
 
   it("a second tab of the same Player (same lock) finds the Match the first entered", async () => {
     const w = new QuickPlayWorld();
-    const names = ALL.map((g) => queueLockName("Ben", g));
-    const tails = new Map<string, Promise<unknown>>();
-    const locks = {
-      request<T>(name: string, fn: () => Promise<T>): Promise<T> {
-        const run = (tails.get(name) ?? Promise.resolve()).then(fn, fn);
-        tails.set(name, run.catch(() => undefined));
-        return run;
-      },
-    };
-    const tab = () => withEntryLocks(names, () => quickPlay(w.quickGames("Ben", ALL, ENTRY)), locks);
+    const locks = browserLocks();
+    const tab = () => enterOnce("Ben", ALL, (g) => ({ game: g, deps: w.deps("Ben", g, ENTRY) }), locks);
     const [one, two] = await Promise.all([tab(), tab()]);
     expect([one.via, two.via].sort()).toEqual(["existing", "opened"]);
     expect(one.id).toBe(two.id);
@@ -193,5 +184,52 @@ describe("quickPlay: races", () => {
 
   it("needs at least one Game", async () => {
     await expect(quickPlay([])).rejects.toThrow();
+  });
+});
+
+/** Web Locks as one browser shares them between its tabs. */
+function browserLocks() {
+  const tails = new Map<string, Promise<unknown>>();
+  return {
+    request<T>(name: string, fn: () => Promise<T>): Promise<T> {
+      const run = (tails.get(name) ?? Promise.resolve()).then(fn, fn);
+      tails.set(name, run.catch(() => undefined));
+      return run;
+    },
+  };
+}
+
+describe("one Match per Player across Quick play and Play now", () => {
+  type Tab = (inside: () => void) => Promise<Entered>;
+  /** One tab's entry: Quick play over `games`, or Play now when `games` is one Game. */
+  const tab =
+    (w: QuickPlayWorld, locks: ReturnType<typeof browserLocks>, games: GameId[]): Tab =>
+    (inside) =>
+      enterOnce("Ben", games, (g) => (inside(), { game: g, deps: w.deps("Ben", g, ENTRY) }), locks);
+  /** Tab A takes its locks first; tab B starts while A still holds them. */
+  const race = async (a: Tab, b: Tab) => {
+    let second: Promise<Entered> | undefined;
+    const first = a(() => {
+      second ??= b(() => undefined);
+    });
+    return [await first, await second!];
+  };
+
+  it("Quick play in one tab, then Play now for a different Game in another: one Match, one entry", async () => {
+    const w = new QuickPlayWorld();
+    const locks = browserLocks();
+    const [q, p] = await race(tab(w, locks, ["vanguard", "holdem"]), tab(w, locks, ["holdem"]));
+    expect(seats(w, "Ben")).toBe(1);
+    expect(w.debits.get("Ben")).toBe(ENTRY);
+    expect(p.id).toBe(q.id);
+  });
+
+  it("Play now in one tab, then Quick play in another: one Match, one entry", async () => {
+    const w = new QuickPlayWorld();
+    const locks = browserLocks();
+    const [p, q] = await race(tab(w, locks, ["holdem"]), tab(w, locks, ["vanguard", "trading-duel"]));
+    expect(seats(w, "Ben")).toBe(1);
+    expect(w.debits.get("Ben")).toBe(ENTRY);
+    expect(q.id).toBe(p.id);
   });
 });
