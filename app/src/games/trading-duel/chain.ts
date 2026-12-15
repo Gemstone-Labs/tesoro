@@ -89,6 +89,9 @@ export const ASSETS: Asset[] = [
 /** The asset a Match trades: `meta.asset` of its tesoro_core MatchState. */
 export const assetOfIndex = (index: number): Asset | null => ASSETS[index] ?? null;
 
+/** Whether trading_duel's `assign_match` gives a Match on this asset a table: SOL only. ETH and HYPE stay in `ASSETS` for Matches assigned before. */
+export const assignableAsset = (index: number): boolean => index === 0;
+
 const pda = (seeds: Buffer[]) => PublicKey.findProgramAddressSync(seeds, TRADING_DUEL_PROGRAM_ID)[0];
 const u16le = (n: number) => {
   const b = Buffer.alloc(2);

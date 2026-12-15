@@ -6,7 +6,7 @@ import { resetMayProceed } from "./end-state.ts";
 import { matchLabel, matchRefOf } from "./kit.ts";
 import { shortKey } from "./env.ts";
 import { pk } from "./runtime.ts";
-import { assetOfIndex } from "../../app/src/games/trading-duel/chain.ts";
+import { assignableAsset } from "../../app/src/games/trading-duel/chain.ts";
 
 /**
  * The table scheduler (ticket 19t): one job, one loop, for every Game that plays on persistent tables.
@@ -575,7 +575,7 @@ export async function runGame(ctx: Ctx, a: GameAdapter, set: GameSettings, match
 
   let assigned = 0;
   const assignedNow = new Set<string>();
-  const assignable = waiting.filter((w) => a.id !== "trading-duel" || assetOfIndex(Number(w.inner.meta?.asset)) !== null);
+  const assignable = waiting.filter((w) => a.id !== "trading-duel" || assignableAsset(Number(w.inner.meta?.asset)));
   if (doUpkeep && operatorOk && sponsorReady && sched.assign) {
     for (const { match, row } of planAssignments(rows, assignable, promised, ctx.now)) {
       const w = waiting.find((x) => x.address.equals(match.address))!;

@@ -5,8 +5,9 @@ import { Keypair, PublicKey, type TransactionInstruction } from "@solana/web3.js
 import { permissionPdaFromAccount } from "@magicblock-labs/ephemeral-rollups-sdk";
 import coreIdl from "../../lib/chain/idl/tesoro_core.json";
 import duelIdl from "../../lib/chain/idl/trading_duel.json";
-import { ASSETS, TRADING_DUEL_PROGRAM_ID, TradingDuelChain, assignmentPda, bookPda, keypairSigner, magicFeeVaultPda, sponsorPda, tablePda, type Assignment } from "./chain";
+import { ASSETS, TRADING_DUEL_PROGRAM_ID, TradingDuelChain, assetOfIndex, assignableAsset, assignmentPda, bookPda, keypairSigner, magicFeeVaultPda, sponsorPda, tablePda, type Assignment } from "./chain";
 import { NO_PICK } from "./grid";
+import { plainError } from "../../lib/errors";
 import { world } from "../../lib/chain/core/match-fixture";
 
 /** The instructions the client would send, captured instead of sent. */
@@ -167,5 +168,17 @@ describe("base layer instructions", () => {
     expect(sent[0].ix.keys[0].isSigner).toBe(true);
     // generation u16, index u16, epoch u64
     expect([...sent[0].ix.data.subarray(8)]).toEqual([0, 0, 2, 0, 4, 0, 0, 0, 0, 0, 0, 0]);
+  });
+});
+
+describe("Trading Duel assigns SOL only", () => {
+  it("gives a table to a SOL Match and to no other asset, while ETH and HYPE still read for Matches assigned before", () => {
+    expect([0, 1, 2, 3, 255, -1].map(assignableAsset)).toEqual([true, false, false, false, false, false]);
+    expect([1, 2].map((i) => assetOfIndex(i)?.symbol)).toEqual(["ETH", "HYPE"]);
+  });
+  it("the chain's refusal of another asset reads as a plain line", () => {
+    const refused = duelIdl.errors.find((e) => e.name === "InvalidAsset")!;
+    expect(refused.code).toBe(6007);
+    expect(plainError(new Error(`tx failed\nProgram log: AnchorError occurred. Error Code: InvalidAsset. Error Number: 6007. Error Message: ${refused.msg}.`))).toBe("Trading Duel plays SOL only");
   });
 });

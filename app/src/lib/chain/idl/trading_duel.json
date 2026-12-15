@@ -4219,7 +4219,7 @@
     {
       "code": 6007,
       "name": "InvalidAsset",
-      "msg": "Unknown asset"
+      "msg": "Trading Duel plays SOL only"
     },
     {
       "code": 6008,
