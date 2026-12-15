@@ -90,3 +90,13 @@ export function myAwards(steps: RevealStep[]): { count: number; total: bigint } 
   }
   return { count, total };
 }
+
+/** The words above the viewer's total in the "You won" moment, or null when nothing in the draw is theirs. */
+export function wonWords(steps: RevealStep[]): string | null {
+  const { count } = myAwards(steps);
+  if (count === 0) return null;
+  if (count > 1) return `You won ${count} prizes:`;
+  const grand = steps.some((s) => s.id === "grand" && s.awards.some((a) => a.mine));
+  const big = steps.some((s) => s.id === "big" && s.awards.some((a) => a.mine));
+  return grand ? "You won the grand prize:" : big ? "You won a big prize:" : "You won a prize:";
+}
