@@ -11,17 +11,26 @@
  * succeeded or refused with one of its own errors. No log from our program (the loader refused the file, the program is
  * not deployed) or a run the VM aborted counts as NOT EXECUTED. Exit 0 only when both programs executed.
  *
- * Run it between a program upgrade and reopening play, with `--expect-sbpf 3`: it then also requires both deployed files
- * to be that SBPF version, and the Railcar Table it proves to have been delegated before Railcar's last deployment.
+ * What a pass establishes, and what it does not. It establishes two things that are observed SEPARATELY: (1) the
+ * executable each layer SERVES for the program (account bytes) is the expected build, and (2) a simulation of the
+ * program on that layer ran the program's own code. It does NOT establish that the validator executed the served bytes:
+ * a validator that served new bytes but executed an older cached copy would pass both. Which build ran is settled only
+ * by a behaviour the two builds differ on (the runbook's B10 car-21 reconciliation). A simulation alone cannot tell
+ * the builds apart (an old Railcar refuses the dummy Match exactly like the new one).
  *
- * A simulation cannot tell WHICH build ran (an old Railcar refuses the dummy Match exactly like the new one), so
- * `--expect-sha <program>=<sha256>:<length>` (repeatable; tesoro_core, railcar) also reads each executable as the
- * layer serves it and requires the first <length> ELF bytes to hash to <sha256>: the base layer's ProgramData and, for
- * every rollup a delegated Table names, the program account that rollup holds (it serves the ELF as a LoaderV4
- * account; the earlier devnet read found it equal to the base copy). A rollup copy that still differs is re-read for
- * `--wait-secs` (default 120, every 5 s) before it counts as stale and fails. `--expect-sbpf` requires a railcar sha.
+ * `--expect-sha <program>=<sha256>:<length>` (repeatable; tesoro_core, railcar) reads each executable as the layer
+ * serves it and requires the first <length> ELF bytes to hash to <sha256>: the base layer's ProgramData and, for every
+ * rollup a delegated Table names, the program account that rollup holds (a LoaderV4 account). A copy that still
+ * differs, or cannot be read, is re-read until that program's own deadline (`--wait-secs`, default 120, every 5 s,
+ * restarted for each program and layer) before it counts as stale and fails; a transport error is retried inside the
+ * deadline like a mismatch.
  *
- *   pnpm --filter @tesoro/keeper exec tsx scripts/program-canary.ts [--expect-sbpf 3] [--expect-sha railcar=<sha>:<len>]... [--wait-secs 120] [--rpc <url>] [--cluster test|mainnet]
+ * `--expect-sbpf <program>=<n>` (repeatable; a bare `--expect-sbpf <n>` means both) requires that program's served file
+ * to be that SBPF version, and needs the program's `--expect-sha`. For Railcar it also requires a proven Table that was
+ * delegated BEFORE Railcar's last deployment (the delegation-age rule: only where Railcar was upgraded). A program with
+ * no `--expect-sbpf` has no version requirement (the untouched SBPFv0 baseline).
+ *
+ *   pnpm --filter @tesoro/keeper exec tsx scripts/program-canary.ts [--expect-sbpf [<tesoro_core|railcar>=]3]... [--expect-sha railcar=<sha>:<len>]... [--wait-secs 120] [--rpc <url>] [--cluster test|mainnet]
  */
 import { getAuthToken, DELEGATION_PROGRAM_ID } from "@magicblock-labs/ephemeral-rollups-sdk";
 import { createHash } from "node:crypto";
@@ -33,12 +42,26 @@ import { refreshListingIx } from "../src/core-ix.ts";
 import { assertCluster, clusterOf, exitOnUnknownFlag, parseArgs } from "../src/cli-args.ts";
 import { BPF_LOADER_UPGRADEABLE, programDataOf } from "../src/kit.ts";
 
-const USAGE = "usage: program-canary.ts [--expect-sbpf <n>] [--expect-sha <tesoro_core|railcar>=<sha256>:<length>]... [--wait-secs <n>] [--rpc <url>] [--cluster test|mainnet]";
+const USAGE = "usage: program-canary.ts [--expect-sbpf [<tesoro_core|railcar>=]<n>]... [--expect-sha <tesoro_core|railcar>=<sha256>:<length>]... [--wait-secs <n>] [--rpc <url>] [--cluster test|mainnet]";
 const argv = process.argv.slice(2);
 exitOnUnknownFlag(argv, { bare: [], valued: ["expect-sbpf", "expect-sha", "wait-secs", "rpc", "cluster"] }, USAGE);
 const a = parseArgs(argv);
 const cluster = clusterOf(a.value("cluster") ?? "test");
-const expectSbpf = a.value("expect-sbpf") === undefined ? null : Number(a.value("expect-sbpf"));
+const expectSbpf = new Map<string, number>();
+for (const kv of a.values("expect-sbpf")) {
+  const m = kv.match(/^(?:(tesoro_core|railcar)=)?([0-9]+)$/);
+  if (!m) {
+    console.error(`--expect-sbpf ${kv}: expected [<tesoro_core|railcar>=]<n>\n${USAGE}`);
+    process.exit(2);
+  }
+  for (const name of m[1] ? [m[1]] : ["tesoro_core", "railcar"]) {
+    if (expectSbpf.has(name)) {
+      console.error(`--expect-sbpf names ${name} twice\n${USAGE}`);
+      process.exit(2);
+    }
+    expectSbpf.set(name, Number(m[2]));
+  }
+}
 const expectedShas = new Map<string, { sha: string; length: number }>();
 for (const kv of a.values("expect-sha")) {
   const m = kv.match(/^(tesoro_core|railcar)=([0-9a-f]{64}):([1-9][0-9]*)$/);
@@ -48,9 +71,11 @@ for (const kv of a.values("expect-sha")) {
   }
   expectedShas.set(m[1], { sha: m[2], length: Number(m[3]) });
 }
-if (expectSbpf !== null && !expectedShas.has("railcar")) {
-  console.error(`--expect-sbpf needs --expect-sha railcar=<sha256>:<length>: a passing simulation does not say which Railcar build ran\n${USAGE}`);
-  process.exit(2);
+for (const name of expectSbpf.keys()) {
+  if (!expectedShas.has(name)) {
+    console.error(`--expect-sbpf for ${name} needs --expect-sha ${name}=<sha256>:<length>: a version alone does not say which build is served\n${USAGE}`);
+    process.exit(2);
+  }
 }
 const waitSecs = a.value("wait-secs") === undefined ? 120 : Number(a.value("wait-secs"));
 if (!Number.isFinite(waitSecs) || waitSecs < 0) {
@@ -73,7 +98,8 @@ async function deployed(name: string, program: PublicKey): Promise<{ slot: bigin
   if (!info) throw new Error(`${name} has no ProgramData account on the base layer`);
   const v = { slot: info.data.readBigUInt64LE(4), sbpf: info.data.readUInt32LE(45 + 0x30) };
   console.log(`${name} ${program.toBase58()}: deployed at slot ${v.slot}, SBPFv${v.sbpf}`);
-  if (expectSbpf !== null && v.sbpf !== expectSbpf) fail(`${name} is SBPFv${v.sbpf}, expected SBPFv${expectSbpf}: the upgrade is not on chain`);
+  const want = expectSbpf.get(name);
+  if (want !== undefined && v.sbpf !== want) fail(`${name} is SBPFv${v.sbpf}, expected SBPFv${want}: the expected deployment is not on chain`);
   return v;
 }
 
@@ -106,19 +132,28 @@ async function servedElf(conn: Connection, program: PublicKey, length: number): 
   return { sha: createHash("sha256").update(elf).digest("hex"), sbpf: elf.readUInt32LE(0x30), loader };
 }
 
-/** Requires every expected executable on `conn`, re-reading a stale copy for `waitSecs`. True only when each one matches. */
+/** Requires every expected executable on `conn`. Each program gets its own deadline; a stale copy or a transport error is re-read until it. True only when each one matches. */
 async function identityOn(where: string, conn: Connection): Promise<boolean> {
-  const deadline = Date.now() + waitSecs * 1000;
   let all = true;
   for (const [name, want] of expectedShas) {
     const program = name === "railcar" ? RAILCAR_PROGRAM_ID : CORE;
-    let seen = await servedElf(conn, program, want.length);
-    while ((seen?.sha !== want.sha || (expectSbpf !== null && seen.sbpf !== expectSbpf)) && Date.now() < deadline) {
+    const sbpf = expectSbpf.get(name);
+    const deadline = Date.now() + waitSecs * 1000;
+    let seen: Awaited<ReturnType<typeof servedElf>> = null;
+    let error = "";
+    for (;;) {
+      try {
+        seen = await servedElf(conn, program, want.length);
+        error = "";
+      } catch (e) {
+        seen = null;
+        error = e instanceof Error ? e.message : String(e);
+      }
+      if ((seen?.sha === want.sha && (sbpf === undefined || seen.sbpf === sbpf)) || Date.now() >= deadline) break;
       await new Promise((r) => setTimeout(r, 5000));
-      seen = await servedElf(conn, program, want.length);
     }
-    const ok = seen !== null && seen.sha === want.sha && (expectSbpf === null || seen.sbpf === expectSbpf);
-    console.log(`  ${where}: ${name} executable ${ok ? "MATCHES" : "DIFFERS"} (served ${seen ? `sha ${seen.sha}, SBPFv${seen.sbpf}, loader ${seen.loader}` : "nothing readable"}; expected sha ${want.sha} over ${want.length} bytes)`);
+    const ok = seen !== null && seen.sha === want.sha && (sbpf === undefined || seen.sbpf === sbpf);
+    console.log(`  ${where}: ${name} served executable ${ok ? "MATCHES" : "DIFFERS"} (served ${seen ? `sha ${seen.sha}, SBPFv${seen.sbpf}, loader ${seen.loader}` : `nothing readable${error ? `: ${error}` : ""}`}; expected sha ${want.sha} over ${want.length} bytes${sbpf === undefined ? "" : `, SBPFv${sbpf}`})`);
     if (!ok) all = false;
   }
   return all;
@@ -207,9 +242,9 @@ for (let i = 0; i < cfg.tables; i++) {
   const { nextCar } = decodeTable(live.data);
   const ok = await executes(`Table ${i} (delegated at slot ${since}, ${before ? "before" : "after"} Railcar's deployment, on ${rollups[validator]})`, conn, payer, RAILCAR_PROGRAM_ID, skipCarIx(payer, i, nextCar, PublicKey.default));
   if (!ok) fail(`Railcar did not execute on Table ${i}`);
-  else if (before || expectSbpf === null) proven++;
+  else if (before || !expectSbpf.has("railcar")) proven++;
 }
-if (proven === 0) fail(expectSbpf === null ? "no delegated Railcar Table executed" : "no Railcar Table delegated before Railcar's last deployment executed");
+if (proven === 0) fail(!expectSbpf.has("railcar") ? "no delegated Railcar Table executed" : "no Railcar Table delegated before Railcar's last deployment executed");
 
 console.log(failed ? "\nCANARY FAILED" : `\nCANARY OK: tesoro_core executes on the base layer, Railcar executes on ${proven} delegated Table(s)`);
 process.exit(failed ? 1 : 0);
