@@ -45,13 +45,14 @@ function runOf(row: FreeRow, side: 0 | 1, state: State, now: number): FreeRun {
   return state.over || now >= start + FREE_RUN_MS + FREE_LATE_MS ? "done" : "playing";
 }
 
-function inspect(row: FreeRow, me: string, now: number): FreeMatch {
+/** Both Players' boards replayed from their logs, or null when a stored log no longer replays. */
+function statesOf(row: FreeRow): [State, State] | null {
+  const [a, b] = row.logs.map((log) => replay(BigInt(row.seed), log));
+  return a.ok && b.ok ? [a.state, b.state] : null;
+}
+
+function inspect(row: FreeRow, me: string, now: number, states = statesOf(row) ?? refuse()): FreeMatch {
   const mine: 0 | 1 = me === row.opener ? 0 : 1;
-  const states = row.logs.map((log) => {
-    const r = replay(BigInt(row.seed), log);
-    if (!r.ok) refuse();
-    return r.state;
-  });
   const runs = [runOf(row, 0, states[0], now), runOf(row, 1, states[1], now)];
   const phase: FreeMatch["phase"] = row.cancelled
     ? "cancelled"
@@ -88,14 +89,15 @@ function inspect(row: FreeRow, me: string, now: number): FreeMatch {
   };
 }
 
-/** The Friends page list: open and finished Challenges, not cancelled or expired ones. */
+/** The Friends page list: open and finished Challenges, not cancelled or expired ones, nor one whose stored moves no longer replay. */
 export function summaries(rows: FreeRow[], me: string, now: number): FreeSummary[] {
   return rows
-    .map((row) => {
-      const { id, opener, guest, phase, myRun, theirRun } = inspect(row, me, now);
-      return { id, opener, guest, phase, myRun, theirRun };
-    })
-    .filter((r) => r.phase !== "expired" && r.phase !== "cancelled");
+    .flatMap((row) => {
+      const states = statesOf(row);
+      if (!states) return [];
+      const { id, opener, guest, phase, myRun, theirRun } = inspect(row, me, now, states);
+      return phase === "expired" || phase === "cancelled" ? [] : [{ id, opener, guest, phase, myRun, theirRun }];
+    });
 }
 
 function parseMoves(raw: unknown): Move[] {

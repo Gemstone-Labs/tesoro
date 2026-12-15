@@ -345,6 +345,15 @@ describe("Free Challenge", () => {
     return { w, a, b };
   };
 
+  it("leaves out a stored Challenge whose moves no longer replay, and still lists the rest for both Players", async () => {
+    const { w, a, b } = await pair();
+    const [good, broken] = [crypto.randomUUID(), crypto.randomUUID()];
+    await a.call({ op: "free-invite", id: good, to: b.account });
+    await a.call({ op: "free-invite", id: broken, to: b.account });
+    w.store.free.get(broken)!.logs[0] = [{ piece: 0, x: 99, y: 99 }];
+    for (const p of [a, b]) expect((await p.call({ op: "list" })).free).toMatchObject([{ id: good }]);
+  });
+
   it("shares one 10-a-day count with paid Challenges; retries are not counted", async () => {
     const { w, a, b } = await pair();
     const refused = (p: Promise<unknown>) => p.then(() => "ok", (e: DemoHttpError) => e.message);
