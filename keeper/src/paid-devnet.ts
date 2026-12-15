@@ -1,3 +1,4 @@
+import { BorshAccountsCoder, type Idl } from "@coral-xyz/anchor";
 import { createInitializeMint2Instruction, createMintToCheckedInstruction, MINT_SIZE } from "@solana/spl-token";
 import { PublicKey, SystemProgram, type AccountInfo, type BlockhashWithExpiryBlockHeight, type Connection, type VersionedTransaction } from "@solana/web3.js";
 import { coreIx } from "../../app/src/lib/chain/core-ix.ts";
@@ -6,6 +7,7 @@ import { CORE_ID, authorityPda, configPda, reservePda, rolloverPda, usdoMintPda 
 import { UPGRADEABLE_LOADER, programDataPda } from "../../app/src/lib/chain/game-record.ts";
 import { TOKEN_PROGRAM_ID, ataOf, createAtaIdempotentIx, tokenAmount } from "../../app/src/lib/chain/core/token.ts";
 import { compileTx } from "../../app/src/lib/chain/tx-fit.ts";
+import coreIdl from "../../app/src/lib/chain/idl/tesoro_core.json" with { type: "json" };
 
 /** Parse human units without floating-point rounding. */
 export function units(value: string, decimals: number) {
@@ -68,6 +70,45 @@ export function openFirstTournament(payer: PublicKey, blockhash: string) {
 
 type Info = AccountInfo<Buffer> | null;
 export const coreProgramData = () => programDataPda(CORE_ID);
+
+const coder = new BorshAccountsCoder(coreIdl as unknown as Idl);
+const big = (v: { toString(): string }) => BigInt(v.toString());
+
+/** Config's admin, KYC key, fee account and settings, in the shape `update_config` takes. */
+export function readConfigSettings(info: Info) {
+  if (!info || !info.owner.equals(CORE_ID)) throw new Error("Missing Config");
+  const c = coder.decode("Config", info.data);
+  const s = c.settings;
+  const p = s.prize_rules;
+  return {
+    admin: (c.admin as PublicKey).toBase58(),
+    kyc: (c.kyc_authority as PublicKey).toBase58(),
+    feeAccount: (c.fee_account as PublicKey).toBase58(),
+    settings: {
+      purchase_fee_bps: s.purchase_fee_bps as number,
+      cashout_fee_bps: s.cashout_fee_bps as number,
+      prize_rules: { grand_bps: p.grand_bps as number, big_count: p.big_count as number, big_bps: p.big_bps as number, small_bps: p.small_bps as number, small_prize: big(p.small_prize), max_small: p.max_small as number },
+      max_payout_per_txp: big(s.max_payout_per_txp),
+      tournament_secs: big(s.tournament_secs),
+      seal_grace_secs: big(s.seal_grace_secs),
+      review_secs: big(s.review_secs),
+      claim_secs: big(s.claim_secs),
+    },
+  };
+}
+
+/**
+ * `update_config` changing only the small prize (USDO millionths): every other setting, the KYC key and the fee account are
+ * Config's current ones. Tournaments opened after it use the new prize; an open Tournament keeps the rules it opened with.
+ */
+export function setSmallPrize(config: Info, admin: PublicKey, smallPrize: bigint, blockhash: string) {
+  const c = readConfigSettings(config);
+  if (c.admin !== admin.toBase58()) throw new Error(`Sign with Config's admin ${c.admin}`);
+  const settings = { ...c.settings, prize_rules: { ...c.settings.prize_rules, small_prize: smallPrize } };
+  return compileTx(admin, blockhash, [
+    coreIx("update_config", { admin, config: configPda(), fee_account: new PublicKey(c.feeAccount) }, { settings, kyc_authority: new PublicKey(c.kyc) }),
+  ], { units: 50_000 });
+}
 
 /** Only core's upgrade authority may create Config: refuse any other admin before a transaction is built. */
 export function checkSetupAdmin(programData: Info, admin: PublicKey) {
