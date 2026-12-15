@@ -14,11 +14,12 @@ const recorded = {
     prize({ kind: "big", index: 0, number: 1, amount: String(4_250n * USDO), account: "Cy", state: "rolled-over" }),
     prize({ kind: "small", index: 0, number: 2, account: "Ana", state: "paid" }),
     prize({ kind: "small", index: 1, number: 3, account: "Ben", state: "paid" }),
+    prize({ kind: "small", index: 2, number: 4, account: "Cy", state: "waiting" }),
   ],
 };
 const ok = { state: "done" as const, lines: [], ok: true };
 const render = (check: Parameters<typeof RevealView>[0]["check"], shown: number, me: string | null = null) =>
-  renderToStaticMarkup(<RevealView n={7} check={check} steps={buildReveal(recorded, me)} shown={shown} onSkip={() => {}} onRetry={() => {}} onClose={() => {}} />);
+  renderToStaticMarkup(<RevealView n={7} check={check} steps={buildReveal(recorded.prizes, me)} shown={shown} onSkip={() => {}} onRetry={() => {}} onClose={() => {}} />);
 
 describe("Tournament reveal", () => {
   it("starts with the grand prize and its winner's tag, then adds one step at a time", () => {
@@ -34,8 +35,8 @@ describe("Tournament reveal", () => {
     const html = render(ok, 3);
     expect(html).toContain("Big prize 1");
     expect(html).toContain("Rolled into the next Tournament");
-    expect(html).toContain("2 prizes of $100");
-    expect(html).toContain("2 paid");
+    expect(html).toContain("3 prizes of $100");
+    expect(html).toContain("2 paid · 1 being paid");
     expect(html).not.toContain("Skip");
   });
 

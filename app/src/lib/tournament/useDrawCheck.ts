@@ -4,9 +4,10 @@ import { useCallback, useState } from "react";
 import { plainError } from "@/lib/errors";
 import { getChain } from "@/lib/chain/client";
 import { runDrawCheck, type CheckLine, type RecordSource } from "./check";
+import type { DrawnPrize } from "./draw-check";
 import type { PastTournament } from "./view";
 
-export type DrawCheck = { state: "idle" | "running" | "done" | "failed"; lines: CheckLine[]; ok?: boolean; error?: string };
+export type DrawCheck = { state: "idle" | "running" | "done" | "failed"; lines: CheckLine[]; ok?: boolean; error?: string; drawn?: DrawnPrize[] };
 
 async function fetchRecords(n: bigint): Promise<RecordSource> {
   const res = await fetch(`/api/tournament/records?n=${n}`);
@@ -22,7 +23,7 @@ export function useDrawCheck(t: Pick<PastTournament, "n" | "prizes">) {
     setCheck({ state: "running", lines: [] });
     try {
       const r = await runDrawCheck(getChain().base, BigInt(t.n), t.prizes, fetchRecords);
-      setCheck({ state: "done", lines: r.lines, ok: r.ok });
+      setCheck({ state: "done", lines: r.lines, ok: r.ok, drawn: r.drawn });
     } catch (e) {
       setCheck({ state: "failed", lines: [], error: plainError(e) });
     }

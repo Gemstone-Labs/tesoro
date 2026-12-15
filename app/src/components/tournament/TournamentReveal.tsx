@@ -3,33 +3,36 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { PlayerName } from "@/components/account/Player";
 import { Button } from "@/components/ui";
-import { buildReveal, myAwards, type RevealAward, type RevealStep } from "@/lib/tournament/reveal";
+import { buildReveal, myAwards, verifiedPrizes, type AwardStatus, type RevealAward, type RevealStep } from "@/lib/tournament/reveal";
 import { useDrawCheck, type DrawCheck } from "@/lib/tournament/useDrawCheck";
 import type { PastTournament } from "@/lib/tournament/view";
 import { STATE_WORDS, usd } from "@/lib/tournament/words";
 
 const STEP_MS = 2200;
 
+const SMALL_WORDS: Record<AwardStatus, string> = { paid: "paid", drawn: "being paid", pending: "waiting for a claim", "rolled-over": "rolled into the next Tournament" };
+
 /** Full-screen, read-only replay of a drawn Tournament. It plays only once the browser's own check of the draw passes. */
 export function TournamentReveal({ t, me, onClose }: { t: PastTournament; me: string | null; onClose: () => void }) {
   const { check, run } = useDrawCheck(t);
-  const steps = useMemo(() => buildReveal(t, me), [t, me]);
+  const verified = check.state === "done" && check.ok === true && !!check.drawn;
+  const steps = useMemo(() => (verified && check.drawn ? buildReveal(verifiedPrizes(t.prizes, check.drawn), me) : []), [verified, check.drawn, t.prizes, me]);
   const [ticks, setTicks] = useState(0);
   const [skipped, setSkipped] = useState(false);
   const [reduced] = useState(() => window.matchMedia("(prefers-reduced-motion: reduce)").matches);
   const dialog = useRef<HTMLDivElement>(null);
-  const verified = check.state === "done" && check.ok === true;
-  const shown = !verified ? 0 : skipped || reduced ? steps.length : Math.min(1 + ticks, steps.length);
+  const shown = skipped || reduced ? steps.length : Math.min(1 + ticks, steps.length);
+  const playing = verified && !reduced && shown < steps.length;
 
   useEffect(() => {
     void run();
   }, [run]);
 
   useEffect(() => {
-    if (!verified || reduced) return;
-    const timer = setInterval(() => setTicks((n) => n + 1), STEP_MS);
-    return () => clearInterval(timer);
-  }, [verified, reduced]);
+    if (!playing) return;
+    const timer = setTimeout(() => setTicks((n) => n + 1), STEP_MS);
+    return () => clearTimeout(timer);
+  }, [playing, ticks]);
 
   useEffect(() => {
     const back = document.activeElement as HTMLElement | null;
@@ -49,7 +52,7 @@ export function TournamentReveal({ t, me, onClose }: { t: PastTournament; me: st
   );
 }
 
-/** The visuals only: swap this for the picked design without touching the check or the timing. */
+/** The visuals only: swap this for the picked design without touching the check or the timing. `steps` are the check's own recomputed prizes. */
 export function RevealView({ n, check, steps, shown, onSkip, onRetry, onClose }: { n: number; check: DrawCheck; steps: RevealStep[]; shown: number; onSkip: () => void; onRetry: () => void; onClose: () => void }) {
   const done = shown >= steps.length;
   const mine = myAwards(steps);
@@ -114,7 +117,7 @@ function Award({ a }: { a: RevealAward }) {
 }
 
 function SmallStep({ s }: { s: Extract<RevealStep, { id: "small" }> }) {
-  const parts = [s.paid > 0 && `${s.paid.toLocaleString("en-US")} paid`, s.pending > 0 && `${s.pending.toLocaleString("en-US")} being paid`, s.rolledOver > 0 && `${s.rolledOver.toLocaleString("en-US")} rolled into the next Tournament`].filter(Boolean);
+  const parts = (Object.keys(SMALL_WORDS) as AwardStatus[]).filter((k) => s.counts[k] > 0).map((k) => `${s.counts[k].toLocaleString("en-US")} ${SMALL_WORDS[k]}`);
   return (
     <section className="cut cut-card tn-reveal-step tn-reveal-small" aria-label="Prizes">
       <b className="tn-fig tnum">{s.count.toLocaleString("en-US")} prizes of {usd(s.size)}</b>
