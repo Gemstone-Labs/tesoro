@@ -42,11 +42,3 @@
   .game-practice { display: inline-flex; }
   .game-cell .game-how { display: inline-flex; --corner: 16px; }
 }
-
-.quick-play { display: grid; gap: 0.75rem; }
-.quick-games { display: flex; flex-wrap: wrap; gap: 0.5rem; border: 0; padding: 0; margin: 0; }
-.quick-game input { position: absolute; opacity: 0; }
-.quick-game .cut-chip { color: var(--fg-2); }
-.quick-game input:checked + .cut-chip { color: var(--fg); background: var(--surface-2); --edge: var(--edge-2); }
-/* the chip's edge is its focus ring (DESIGN.md: no outline on a cut shape) */
-.quick-game input:focus-visible + .cut-chip::after { --t: 2px; background: var(--fg); }

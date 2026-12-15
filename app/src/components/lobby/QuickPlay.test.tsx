@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { quickGamesFromParam } from "@/lib/games";
-import { QuickPlayView } from "./QuickPlay";
+import { QuickPlayButtonView, QuickPlaySettingsView } from "./QuickPlay";
 import { quickPlayHref } from "./quick-play-link";
 
 describe("Quick play link", () => {
@@ -15,26 +15,50 @@ describe("Quick play link", () => {
   });
 });
 
-describe("QuickPlayView", () => {
-  const view = (chosen: string[]) => renderToStaticMarkup(<QuickPlayView chosen={new Set(chosen as never[])} entry={500 as never} onToggle={() => {}} onEntry={() => {}} />);
+describe("QuickPlayButtonView", () => {
+  const view = (setting: { games: string[]; entry: number } | null, changeHref: string | null = "/account/A#quick-play") =>
+    renderToStaticMarkup(<QuickPlayButtonView setting={setting as never} changeHref={changeHref} />);
 
-  it("shows every Game ticked or not, and the link with the ticked Games", () => {
-    const html = view(["holdem", "vanguard"]);
-    expect(html).toContain("Vanguard");
-    expect(html).toContain("Block Burst");
-    expect(html).toContain('href="/play/queue?entry=500&amp;games=vanguard,holdem"');
-    expect(html).toContain("the Game with the most Players waiting");
+  it("enters with the setting and shows the entry it will use", () => {
+    const html = view({ games: ["vanguard", "holdem"], entry: 5 });
+    expect(html).toContain('href="/play/queue?entry=5&amp;games=vanguard,holdem"');
+    expect(html).toContain("Quick play · $5");
   });
 
-  it("starts with one Game ticked", () => {
-    const html = view(["holdem"]);
-    expect(html).toContain('href="/play/queue?entry=500&amp;games=holdem"');
-    expect(html).not.toContain("Tick at least");
+  it("links to the Player's own Account to change it, and not when signed out", () => {
+    expect(view({ games: ["holdem"], entry: 1 })).toContain('href="/account/A#quick-play"');
+    const out = view({ games: ["holdem"], entry: 1 }, null);
+    expect(out).not.toContain("/account/");
+    expect(out).toContain("Quick play · $1");
   });
 
-  it("holds the button back and says why with no Game ticked", () => {
-    const html = view([]);
+  it("holds the button back while the setting is read", () => {
+    const html = view(null);
     expect(html).not.toContain("/play/queue");
-    expect(html).toContain("Tick at least one Game");
+    expect(html).toContain("disabled");
+  });
+});
+
+describe("QuickPlaySettingsView", () => {
+  const view = (games: string[], entry = 1, error: string | null = null) =>
+    renderToStaticMarkup(
+      <QuickPlaySettingsView games={new Set(games as never[])} entry={entry} onToggle={() => {}} onEntry={() => {}} onSave={() => {}} busy={false} changed error={error} />,
+    );
+
+  it("lists every head-to-head Game with the chosen ones ticked", () => {
+    const html = view(["holdem", "vanguard"]);
+    for (const name of ["Vanguard", "Hold", "Trading Duel", "Block Burst"]) expect(html).toContain(name);
+    expect(html.match(/checked=""/g)?.length).toBe(3); // two Games and the entry
+  });
+
+  it("keeps the last ticked Game from being unticked", () => {
+    const html = view(["holdem"]);
+    expect(html).toContain('<input type="checkbox" disabled="" checked=""/>');
+    expect(html.match(/disabled=""/g)?.length).toBe(1);
+    expect(html).toContain("At least one Game stays on");
+  });
+
+  it("shows why a save did not go through", () => {
+    expect(view(["holdem"], 1, "Sign in to save Quick play.")).toContain("Sign in to save Quick play.");
   });
 });

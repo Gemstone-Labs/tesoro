@@ -18,6 +18,7 @@ import { shownIdentity } from "@/lib/identity/display";
 import { useIdentity } from "@/lib/identity/store";
 import { GemasPanel } from "./GemasPanel";
 import { Protections } from "./Protections";
+import { QuickPlaySettings } from "@/components/lobby/QuickPlay";
 import { RecentMatches } from "./RecentMatches";
 import "./account.css";
 import { BRAND } from "@/lib/brand";
@@ -104,6 +105,8 @@ function Loaded({ address, data, stale }: { address: string; data: PlayerAccount
       {played ? <GemasPanel rows={rows} /> : <NoMatches own={own} name={who.label} hasGemas={snapshot ? gemas.total > 0 : null} />}
 
       {own && <Protections />}
+
+      {own && <QuickPlaySettings />}
 
       {played && !showAll && <RecentMatches rows={rows} now={now} allHref={own ? "/matches" : undefined} onAll={() => setExpanded(true)} />}
 

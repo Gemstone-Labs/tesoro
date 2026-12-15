@@ -194,7 +194,7 @@ The waiting line for one game at one entry size, where Players are paired with t
 _Avoid_: lobby, matchmaking pool
 
 **Quick play**:
-One Queue entry across the head-to-head Games a Player ticks (one or more of Block Burst, Hold'em, Trading Duel and Vanguard; Railcar stays separate), at one entry size. It joins an open public Match in any ticked Game; if none is open, it opens one in the ticked Game with the most Players waiting and waits there like any Queue entry. A Player is entered once: a Match they already have in any head-to-head Game is continued instead. Trading Duel is searched for SOL only.
+One Queue entry across the head-to-head Games in the Player's Quick play setting (one or more of Block Burst, Hold'em, Trading Duel and Vanguard; Railcar stays separate), at one entry size. The Play page shows one Quick play button above the Game tiles, with the entry it will use; the Games and the entry are set on the Player's own Account page and follow them across devices (stored off chain per Account). With no setting, or signed out, it uses all four Games and the smallest entry. It joins an open public Match in any of those Games; if none is open, it opens one in the Game with the most Players waiting and waits there like any Queue entry. A Player is entered once: a Match they already have in any head-to-head Game is continued instead. Trading Duel is searched for SOL only.
 _Avoid_: matchmaking, auto-match, any game
 
 **Challenge**:

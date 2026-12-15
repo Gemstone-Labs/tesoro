@@ -14,7 +14,7 @@ import "@/components/lobby/play-home.css";
 const subscribeNothing = () => () => {};
 
 /**
- * Play is home: what's open for you, recent wins, then every Game. A Game's tile opens its page (entry, Play now).
+ * Play is home: what's open for you, recent wins, then Quick play above every Game. A Game's tile opens its page (entry, Play now).
  * Continue shows nothing while it loads, so a Player with nothing open never sees a placeholder come and go. A Player whose last
  * read found something open sees a same-height placeholder, since the row is likely to come back; it folds away if it doesn't.
  */
@@ -59,8 +59,8 @@ export function PlayHome() {
   return (
     <div className="play-home">
       {slot}
-      <QuickPlay />
       <LiveWins />
+      <QuickPlay />
       <GameGrid />
     </div>
   );
