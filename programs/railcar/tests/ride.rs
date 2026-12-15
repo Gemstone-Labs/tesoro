@@ -2231,6 +2231,131 @@ fn a_table_passes_over_a_car_that_will_never_ride() {
     assert_eq!(code(&err), rcode(railcar::RailcarError::CannotSkip));
 }
 
+/// Car 0 (Table 0) emptied and refunded; cars 1 and 2 departed.
+/// Table 0 waits at car 0, Table 1 at car 1.
+fn tables_waiting_at_cars_zero_and_one() -> (Env, [Car; 3]) {
+    let mut env = Env::new(2);
+    let ana = env.rider();
+    let car0 = env.queue(&ana).expect("open");
+    env.step_off(&ana, &car0).expect("step off");
+    let ends = env.core_car(&car0).inner.boarding_ends();
+    env.set_time(ends);
+    env.refund_car(&car0).expect("refund the empty car");
+    let car1 = next_departed(&mut env);
+    let car2 = next_departed(&mut env);
+    assert_eq!((car1.no, car2.no), (1, 2));
+    (env, [car0, car1, car2])
+}
+
+/// Makes `car` a car of the core before paid entry: its Match is `data` at an address that is
+/// not a `["v2", "match", ..]` one, still owned by core (the old core is gone, nothing closes it).
+fn make_old_generation(env: &mut Env, car: &Car, data: Vec<u8>) -> Car {
+    let old_match = a(env.next_key().pubkey());
+    env.svm
+        .set_account(
+            s(old_match),
+            Account {
+                lamports: SOL,
+                data,
+                owner: s(tesoro_core::ID),
+                executable: false,
+                rent_epoch: 0,
+            },
+        )
+        .expect("old Match");
+    let mut c: railcar::state::Car = env.load(car.key);
+    c.tesoro_match = old_match;
+    env.put(car.key, &c, railcar::ID);
+    Car {
+        tesoro: old_match,
+        ..*car
+    }
+}
+
+#[test]
+fn a_table_passes_over_a_car_of_the_core_before_paid_entry() {
+    // the old core's Match record: the same discriminator, another length
+    let (mut env, [car0, _, car2]) = tables_waiting_at_cars_zero_and_one();
+    let mut old = ManySeatMatch::DISCRIMINATOR.to_vec();
+    old.resize(ManySeatMatch::SPACE + 300, 0);
+    let old0 = make_old_generation(&mut env, &car0, old);
+    let err = env.start_ride(&car2).unwrap_err();
+    assert_eq!(code(&err), rcode(railcar::RailcarError::WrongCar));
+    env.skip_car(&old0)
+        .expect("Table 0 passes the old car over");
+    env.start_ride(&car2).expect("car 2 rides");
+    // and its Car closes, the rent back to whoever opened it
+    env.close_car(&old0).expect("close the old car");
+    assert!(env.svm.get_account(&s(old0.key)).is_none());
+
+    // even a record that reads as a current Match, at an address that is not a v2 one
+    let (mut env, [car0, _, car2]) = tables_waiting_at_cars_zero_and_one();
+    let copy = env.svm.get_account(&s(car2.tesoro)).expect("Match").data;
+    let old0 = make_old_generation(&mut env, &car0, copy);
+    env.skip_car(&old0)
+        .expect("Table 0 passes the old car over");
+    env.start_ride(&car2).expect("car 2 rides");
+}
+
+#[test]
+fn a_car_of_this_core_is_never_passed_over_as_an_old_one() {
+    let (mut env, [_, car1, _]) = tables_waiting_at_cars_zero_and_one();
+    // car 1 is on its way: its Match is core's, at its v2 address
+    let err = env.skip_car(&car1).unwrap_err();
+    assert_eq!(code(&err), rcode(railcar::RailcarError::CannotSkip));
+    // a Match account that is not core's proves nothing
+    let mut foreign = ManySeatMatch::DISCRIMINATOR.to_vec();
+    foreign.resize(ManySeatMatch::SPACE + 300, 0);
+    let old1 = make_old_generation(&mut env, &car1, foreign);
+    let mut acct = env.svm.get_account(&s(old1.tesoro)).expect("Match");
+    acct.owner = s(railcar::ID);
+    env.svm.set_account(s(old1.tesoro), acct).expect("set");
+    let err = env.skip_car(&old1).unwrap_err();
+    assert_eq!(code(&err), rcode(railcar::RailcarError::CannotSkip));
+    let err = env.close_car(&old1).unwrap_err();
+    assert_eq!(code(&err), rcode(railcar::RailcarError::NotFrozen));
+}
+
+#[test]
+fn an_old_cores_match_closes_only_the_car_that_names_it() {
+    let (mut env, [car0, car1, _]) = tables_waiting_at_cars_zero_and_one();
+    let mut old = ManySeatMatch::DISCRIMINATOR.to_vec();
+    old.resize(ManySeatMatch::SPACE + 300, 0);
+    let old0 = make_old_generation(&mut env, &car0, old);
+    // car 1 is on its way; car 0's old Match says nothing about it
+    let c: railcar::state::Car = env.load(car1.key);
+    let close = ix(
+        railcar::ID,
+        railcar::accounts::CloseCar {
+            caller: a(env.oracle.pubkey()),
+            car: car1.key,
+            car_payer: c.payer,
+            receipt: receipt(car1.tesoro),
+            match_state: old0.tesoro,
+        },
+        railcar::instruction::CloseCar {},
+        vec![],
+    );
+    let payer = env.oracle.insecure_clone();
+    let err = env.send(&[close], &payer, &[]).unwrap_err();
+    assert_eq!(code(&err), rcode(railcar::RailcarError::NotFrozen));
+    let skip = ix(
+        railcar::ID,
+        railcar::accounts::SkipCar {
+            caller: a(payer.pubkey()),
+            table: car1.table,
+            config: config_addr(),
+            car: car1.key,
+            match_state: old0.tesoro,
+            receipt: receipt(car1.tesoro),
+        },
+        railcar::instruction::SkipCar {},
+        vec![],
+    );
+    let err = env.send(&[skip], &payer, &[]).unwrap_err();
+    assert_eq!(code(&err), rcode(railcar::RailcarError::WrongCar));
+}
+
 #[test]
 fn only_one_car_boards_at_a_time() {
     let mut env = Env::new(2);

@@ -28,7 +28,7 @@ A Railcar upgrade is not done until `pnpm --filter @tesoro/keeper exec tsx scrip
 
 ## Paid entry 05 · Devnet rehearsal prepared 2026-12-12
 
-**No deployment or live draw yet.** The RPC at `https://rpc.magicblock.app/devnet` returned the devnet genesis and an initialized six-decimal SPL mint at `4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU`. The keeper dry run found no v2 Config and sent zero transactions. The unsigned setup was 760 bytes. No production credentials were used.
+**No deployment or live draw yet.** Use a dedicated six-decimal test USDC mint with the deployer as mint authority. Issue test USDC only to the five bots until the rehearsal ends. The earlier unsigned setup used a different mint and sent zero transactions.
 
 ### What the rehearsal should pay
 
@@ -41,8 +41,8 @@ In the five-bot LiteSVM test the grand winner passes test KYC and claims. With o
 ### Before the orchestrator starts
 
 - Confirm the coordinated release window. Production and the VPS keeper share devnet. Keep admissions paused through the cutover. Use a build that includes tickets 12 and 13 (integration fc58e730). Build with the deployment keys in the release environment and run the account-size preflight above. Test builds made with `--throwaway-keys` are for LiteSVM only.
-- Confirm the settings with the founders. The rehearsal uses 15% purchase and 5% cash-out, 25% grand, ten at 2.5% each, 50% in whole 100 USDO prizes up to 4,096, and 19,000 millionths per TXP. The clock is one hour, 60 seconds of grace, ten minutes of review and two hours to claim. These are test values. Only the payout cap has been confirmed in the plan.
-- Coordinate Core, the four table Games, Railcar, keeper and app. Apply history migrations 0029 through 0032 in order. Configure the test KYC signer and provider, history and the Tournament timer. Prepare fresh bot wallets with SOL for rent and fees and the devnet USDC above. Keep bot and KYC keys separate from the admin.
+- Confirm the settings with the founders. The rehearsal uses 15% purchase and 5% cash-out, 25% grand, ten at 2.5% each, 50% in whole 100 USDO prizes up to 4,096, and 19,000 millionths per TXP. The clock is one hour, 60 seconds of grace, ten minutes of review and two hours to claim. These are test values. The sponsor caps are 3 SOL for Accounts and 1 SOL for Profiles.
+- Coordinate Core, the four table Games, Railcar, keeper and app. Apply history migrations 0029 through 0032 in order. Configure the test KYC signer and provider, history and the Tournament timer. Prepare five fresh bot wallets with SOL for rent and fees. Fund them separately from the rollback reserve. Keep bot and KYC keys separate from the admin.
 - Sponsor lookup table (tickets 12 and 19), after the program deploys: `node app/scripts/sponsor-lookup-table.mjs extend <payer-file> HcQqickLYCgnPkkmWZgHFjq5sThNeow19WnLZDwKF3KZ CHbSyR6HQ3XYyqNBFBqANmBGsRcB9kVjGWiX92WQK2ms` (the payer is the table's authority, the deployer `7zr1j185…`; it reads Railcar's Table count from its config and sends the missing addresses in batches of 25). Then `node app/scripts/sponsor-lookup-table.mjs check HcQqickLYCgnPkkmWZgHFjq5sThNeow19WnLZDwKF3KZ` must exit 0: it reads each Game's operator and Railcar's Tables at one slot and lists anything the table lacks. Keep the table first in `TESORO_SPONSOR_LOOKUP_TABLES`, set `KEEPER_LOOKUP_TABLES` to it in the VPS keeper env (the Railcar sweep sizes and sends a full car's finalize with it), restart the keeper, and restart the sponsor or wait five minutes before enabling settlement. If a Game's operator or Railcar's Table count changes later, run `check` again. Check registered Games, listings, Tables, permissions, operator funds and price feeds.
 
 Read-only preflight (ticket 19) at devnet slot 532730249 on 13 December 2026: production and staging list `HcQqickLYCgnPkkmWZgHFjq5sThNeow19WnLZDwKF3KZ` then `AdEzQnnAPAnMAtoPWNYpCVEC8raiCGZwwTbZgEhLYPoG`; both active, authority `7zr1j185…`. All four Games' operator is `CHbSyR6H…`, Railcar has 2 Tables. `check` needs 35 addresses and the first table lacks 25: the 19 of 29 found on 12 December plus Railcar's authority, event authority, Game record, ProgramData and both Tables. The VPS keeper env names no lookup table. No extension sent.
@@ -61,20 +61,48 @@ pnpm exec tsx src/tournament-run-cli.ts --dry-run
 
 Use an isolated local development server with the matching build, test cluster, `NEXT_PUBLIC_DEV_WALLET=1`, all Games enabled, the test ID provider, and working history and sponsor services. Only use five disposable devnet wallets. The driver loads each wallet into its own ephemeral browser context at the trusted loopback origin. Set `APP` to that origin, `PW` to the installed playwright-core directory and optionally `CHROMIUM` to the executable. The browser check above runs only against local control fixtures. To drive the real Railcar screen, start Storybook from `app/` and, from `keeper/` like the commands above, run `BASE=<storybook origin> PW=... node --test ../app/scripts/railcar-rehearsal-check.mjs`: five pages share one car, board, wait for Step off and Jump last to first, each Jump after the one before lands.
 
-For the approved window only, capture stdout and the full confirmed signatures. Setup creates the admin's fee account, Config, USDO mint, Reserve and Rollover, selects ORAO backup and opens Tournament 1 and its Pool atomically. The hour starts immediately. The bot runner expects five dedicated test keys named `bot-0.json` through `bot-4.json` in a private directory. Use each index once and check the receipt before retrying.
+For the approved window only, capture stdout and confirmed signatures. Set `ADMIN_FILE` to the deployer keypair path, `TEST_KYC_ADDRESS` to the separate test signer, `RELAYER` to the sponsor relayer address and `BOT_DIR` to a private directory containing `bot-0.json` through `bot-4.json`. Keep the directory and its hidden receipts across retries. The mint commands send immediately. Create the mint once and save the printed address as `USDC_MINT`.
 
 ```sh
-pnpm exec tsx src/paid-devnet-cli.ts --send --keypair "$ADMIN_FILE" --kyc "$TEST_KYC_ADDRESS"
-pnpm exec tsx src/paid-bots-cli.ts --send --keys "$BOT_DIR" --buy "$BOT_INDEX"
-pnpm exec tsx src/paid-bots-cli.ts --send --keys "$BOT_DIR" --pair "$ROUND_INDEX"
-pnpm exec tsx ../app/scripts/paid-play.mjs --send --app "$APP" --keys "$BOT_DIR" --play "$ROUND_INDEX"
-pnpm exec tsx ../app/scripts/paid-play.mjs --send --app "$APP" --keys "$BOT_DIR" --ride
-# After the keeper has sealed, drawn, resolved the big prizes and paid small prizes
-pnpm exec tsx ../app/scripts/paid-play.mjs --send --app "$APP" --keys "$BOT_DIR" --claim-grand
-# After the claim deadline and the keeper's rollover
-pnpm exec tsx src/paid-bots-cli.ts --send --keys "$BOT_DIR" --cash-out "$WINNER_INDEX"
-pnpm exec tsx src/paid-devnet-cli.ts --check-reserve
+pnpm exec tsx src/paid-devnet-cli.ts --create-test-usdc --keypair "$ADMIN_FILE"
 ```
+
+Before setup, issue 180 test USDC each to bots 0 and 1 and 10 each to bots 2 through 4. Check each wallet balance and signature before retrying any issuance. Repeating it adds more tokens.
+
+```sh
+for i in 0 1 2 3 4; do
+  wallet=$(solana address -k "$BOT_DIR/bot-$i.json") || break
+  amount=10
+  if [ "$i" -lt 2 ]; then amount=180; fi
+  pnpm exec tsx src/paid-devnet-cli.ts --mint-test-usdc "$USDC_MINT" --keypair "$ADMIN_FILE" --to "$wallet" --amount "$amount" || break
+done
+pnpm exec tsx src/paid-devnet-cli.ts --dry-run --usdc-mint "$USDC_MINT" --kyc "$TEST_KYC_ADDRESS"
+```
+
+Setup creates the fee account, Config, USDO mint, Reserve and Rollover, selects ORAO backup and opens Tournament 1 and its Pool atomically. The hour starts immediately. Set `SPONSOR_FUND_SOL` to the separately budgeted SOL for rent repayments. Caps limit spending. The PDA needs funding above its own rent minimum. Verify each command before proceeding.
+
+```sh
+pnpm exec tsx src/paid-devnet-cli.ts --send --keypair "$ADMIN_FILE" --kyc "$TEST_KYC_ADDRESS" --usdc-mint "$USDC_MINT"
+pnpm exec tsx src/sponsor-init-cli.ts --dry-run --accounts-cap-sol 3 --profiles-cap-sol 1 --relayer "$RELAYER" --fund "$SPONSOR_FUND_SOL"
+pnpm exec tsx src/sponsor-init-cli.ts --send --keypair "$ADMIN_FILE" --accounts-cap-sol 3 --profiles-cap-sol 1 --relayer "$RELAYER" --fund "$SPONSOR_FUND_SOL"
+```
+
+Record the Tournament number once at the start of each run. Initial setup opens 1. For a later run use its actual open number. Keep that value through the claim and cash-out even after the keeper opens the next Tournament. Bots 0 and 1 need capacity for 16 Matches in that direction. After a full run only four of 20 remain until the 24-hour window ends. Use fresh funded wallets for a second run inside that window. Keep the original wallets for outstanding claims.
+
+```sh
+TOURNAMENT=1
+pnpm exec tsx src/paid-bots-cli.ts --send --tournament "$TOURNAMENT" --keys "$BOT_DIR" --buy "$BOT_INDEX"
+pnpm exec tsx src/paid-bots-cli.ts --send --tournament "$TOURNAMENT" --keys "$BOT_DIR" --pair "$ROUND_INDEX"
+pnpm exec tsx ../app/scripts/paid-play.mjs --send --tournament "$TOURNAMENT" --app "$APP" --keys "$BOT_DIR" --play "$ROUND_INDEX"
+pnpm exec tsx ../app/scripts/paid-play.mjs --send --tournament "$TOURNAMENT" --app "$APP" --keys "$BOT_DIR" --ride
+# After the keeper seals, draws, resolves the big prizes and pays small prizes
+pnpm exec tsx ../app/scripts/paid-play.mjs --send --tournament "$TOURNAMENT" --app "$APP" --keys "$BOT_DIR" --claim-grand
+# After the claim deadline and the keeper's rollover
+pnpm exec tsx src/paid-bots-cli.ts --send --tournament "$TOURNAMENT" --keys "$BOT_DIR" --cash-out "$WINNER_INDEX"
+pnpm exec tsx src/paid-devnet-cli.ts --check-reserve --usdc-mint "$USDC_MINT"
+```
+
+Run the buy command for each BOT_INDEX from 0 through 4. After an interruption, reuse the same directory and Tournament. If boarding cannot be confirmed, inspect the recorded Railcar Match and its settlement receipt before any further purchase.
 
 The pair command opens and joins a Match for bots 0 and 1 in one transaction, with wallets as seat signers. It prints the Match key. Alternate pair and play for indices 0–15. Wait for each Match to close and check the entries and TXP against history before proceeding. A closed Match may be a draw or refund. Run the ride once after the table Games. The driver attempts three Jumps, but Impact can come first. Verify the actual TXP and prize plan before sealing. A five-bot rehearsal needs at least 10,527 TXP for the proposed 50% small-prize share to pay 100 USDO at this cap. If the run falls short, record the shortfall and repeat the rehearsal. Use the claim command only for the drawn grand winner. The browser driver prints observed base-layer signatures. Confirm all missing signatures against the keeper, provider and rollup logs.
 

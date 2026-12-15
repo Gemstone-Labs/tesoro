@@ -67,3 +67,18 @@ describe("Tournament page", () => {
     expect(html).toContain("Waiting for its claim");
   });
 });
+
+it("identifies each outstanding grand prize card and waits for ID status before offering a check", async () => {
+  state.me = view.past[0].prizes[0].account;
+  const { ClaimScreen } = await import("./ClaimScreen");
+  view.past.push({ ...view.past[0], n: 17 });
+  try {
+    const html = renderToStaticMarkup(<ClaimScreen />);
+    expect(html).toContain('data-prize="7:0"');
+    expect(html).toContain('data-prize="17:0"');
+    expect(html).not.toContain("Start the ID check");
+  } finally {
+    view.past.pop();
+    state.me = null;
+  }
+});

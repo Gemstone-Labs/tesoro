@@ -1,7 +1,7 @@
 import "./polyfill";
 import { PublicKey, SystemProgram, type AccountMeta, type TransactionInstruction } from "@solana/web3.js";
 import { coreIx, metaOf } from "./core-ix";
-import { accountPda, gameRecordPda, protectionsPda, receiptPda, shardOf, shardPda, tournamentPda, txpRecordPda } from "./core/pdas";
+import { accountPda, gameRecordPda, matchPda, protectionsPda, receiptPda, shardOf, shardPda, tournamentPda, txpRecordPda } from "./core/pdas";
 import coreIdlJson from "./idl/tesoro_core.json";
 import { layoutOf, type IdlWithTypes } from "./idl-layout";
 
@@ -133,6 +133,16 @@ export function decodeCar(address: PublicKey, data: Uint8Array): CarView {
     end: endOf(data[f("kind")]),
     owed: data[f("owed")],
   };
+}
+
+/**
+ * A Match account the core before paid entry left behind: still core's, yet not a car at its own `["v2", "match", opener, n]`
+ * address. That core is gone, so nothing will ever settle, refund or close it. Railcar's `old_generation_match` is the same test.
+ */
+export function isOldGenerationMatch(address: PublicKey, info: { owner: PublicKey; data: Uint8Array }): boolean {
+  if (!info.owner.equals(CORE_ID)) return false;
+  if (info.data.length !== carLen()) return true;
+  return !matchPda(key(info.data, carFieldAt("opener")), u64(info.data, carFieldAt("n"))).equals(address);
 }
 
 /** One seat of a page (`ledger::many_seat::Seat`, 80 bytes: state, 7 reserved, `limit_from` i64, Player Account, seat key). */

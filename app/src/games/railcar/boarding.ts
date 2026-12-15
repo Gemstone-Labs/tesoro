@@ -36,11 +36,18 @@ export const isStaleBoard = (e: unknown): boolean =>
 const BOARD_ATTEMPTS = 5;
 
 /** Runs a board, building it again from fresh state (the attempt reads the chain itself) when only a stale snapshot failed it. */
-export async function boardWithRetry(attempt: () => Promise<void>, o: { waitMs?: (n: number) => number } = {}): Promise<void> {
+export async function boardWithRetry(
+  attempt: (checkTarget: (carNo: bigint, match: string) => void) => Promise<void>,
+  o: { waitMs?: (n: number) => number; target?: string | null } = {},
+): Promise<void> {
+  // A rehearsal targets one car even if the Queue moves while a stale transaction is retried.
+  const checkTarget = (carNo: bigint, match: string) => {
+    if (o.target != null && o.target !== `${carNo}:${match}`) throw new Error("Railcar boarding changed. Check the saved Match.");
+  };
   const waitMs = o.waitMs ?? ((n: number) => 700 * n);
   for (let n = 1; ; n++) {
     try {
-      return await attempt();
+      return await attempt(checkTarget);
     } catch (e) {
       if (n >= BOARD_ATTEMPTS || !isStaleBoard(e)) throw e;
       await new Promise((r) => setTimeout(r, waitMs(n)));
