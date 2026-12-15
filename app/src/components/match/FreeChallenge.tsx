@@ -163,7 +163,9 @@ function FreeGame({ id, me }: { id: string; me: string }) {
         )}
         {match && side && phase === "playing" && match.myRun !== "ready" && (
           <>
-            <p className="tnum">Your score: {side.mine ?? 0}</p>
+            <p>
+              Your score: <b className="tnum">{side.mine ?? 0}</b>
+            </p>
             <Busy>
               {match.theirRun === "playing" ? `${otherName} is playing now…` : `Waiting for ${otherName} to play, by ${fmtWhen(match.playBy)}.`}
             </Busy>
