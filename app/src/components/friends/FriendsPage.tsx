@@ -15,7 +15,7 @@ import { historyGameName, unplayed, type HistoryRow } from "@/lib/chain/history"
 import { playedRows } from "@/lib/chain/player-account";
 import { usePlayerAccount } from "@/lib/chain/usePlayerAccount";
 import { fmtGemas } from "@/lib/format";
-import { freeHref } from "@/lib/friends/free";
+import { freeHref, type FreeSummary } from "@/lib/friends/free";
 import { useFriends } from "@/lib/friends/FriendsProvider";
 import { readShape, writeShape } from "@/lib/friends/memory";
 import { useFriendLink } from "@/lib/friends/useFriendLink";
@@ -125,7 +125,7 @@ export function FriendsPage() {
                 <li key={c.id} className="fr-row fr-challenge">
                   <Who
                     account={sent ? c.guest : c.opener}
-                    sub={c.phase === "waiting" ? (sent ? "waiting to accept" : "challenged you") : c.phase === "playing" ? "playing now" : "finished"}
+                    sub={freeLine(c, sent)}
                   />
                   <span className="fr-game">
                     <span className="cut cut-chip fr-thumb">
@@ -137,7 +137,7 @@ export function FriendsPage() {
                     </span>
                   </span>
                   <span className="fr-actions">
-                    <Button variant="light" href={freeHref(c.id)}>{c.phase === "finished" ? "Result" : "Open"}</Button>
+                    <Button variant="light" href={freeHref(c.id)}>{c.phase === "finished" || c.phase === "not-played" ? "Result" : c.phase === "playing" && c.myRun === "ready" ? "Play" : "Open"}</Button>
                   </span>
                 </li>
               );
@@ -470,4 +470,12 @@ function FriendLink() {
       </Sheet>
     </div>
   );
+}
+
+function freeLine(c: FreeSummary, sent: boolean): string {
+  if (c.phase === "waiting") return sent ? "waiting to accept" : "challenged you";
+  if (c.phase === "finished") return "finished";
+  if (c.phase === "not-played") return "not played";
+  if (c.myRun === "ready") return "your turn to play";
+  return c.theirRun === "playing" ? "playing now" : "waiting for their run";
 }

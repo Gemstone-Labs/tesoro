@@ -6,14 +6,19 @@ import { Busy, Button, Card } from "@/components/ui";
 import { BlockPuzzleGame } from "@/games/block-puzzle/BlockPuzzleGame";
 import { replay, type Move } from "@/games/block-puzzle/engine";
 import { useAccount } from "@/lib/account";
+import { fmtWhen } from "@/lib/format";
 import { friendsCall } from "@/lib/friends/client";
-import { freeOutcome, type FreeMatch } from "@/lib/friends/free";
+import { freeOutcome, type FreeMatch, type FreeRun } from "@/lib/friends/free";
 import { useFriends } from "@/lib/friends/FriendsProvider";
 
 const FREE_LINE = "Free: no Gemas, no TXP, no prize chances.";
-type Action = "free-accept" | "free-cancel";
+const RUN_WORDS: Record<FreeRun, string> = { ready: "hasn’t played yet", playing: "playing now", done: "has played", unplayed: "didn’t play" };
+type Action = "free-accept" | "free-cancel" | "free-start";
 
-/** A Free Challenge's page (`/play/challenge/free-<id>`): accept or cancel it, play it, and read its result. */
+/**
+ * A Free Challenge's page (`/play/challenge/free-<id>`): accept or cancel it, play your own 90 seconds when you like within a
+ * day of acceptance, wait for the other Player's run, and read the result.
+ */
 export function FreeChallenge({ id }: { id: string }) {
   const { me, status, unlock } = useFriends();
   const { auth } = useAccount();
@@ -87,17 +92,19 @@ function FreeGame({ id, me }: { id: string; me: string }) {
   };
 
   const phase = match?.phase;
+  const myRun = match?.myRun;
+  // Every second while this Player's clock runs; otherwise just often enough to see the other Player's run land.
   useEffect(() => {
     if (phase && phase !== "waiting" && phase !== "playing") return;
     void sync();
-    const timer = setInterval(() => void sync(), 1000);
+    const timer = setInterval(() => void sync(), myRun === "playing" ? 1000 : 5000);
     return () => clearInterval(timer);
-  }, [sync, phase]);
+  }, [sync, phase, myRun]);
 
   const side = match ? freeOutcome(match, me) : null;
   const otherName = usePlayerLabel(side?.other);
 
-  if (match && side && phase === "playing") {
+  if (match && side && match.myRun === "playing") {
     const seed = BigInt(match.seed);
     const resumed = replay(seed, base.moves);
     if (resumed.ok && !resumed.state.over && deadline)
@@ -116,8 +123,8 @@ function FreeGame({ id, me }: { id: string; me: string }) {
             },
             onEnd: () => void sync(),
           }}
-          overNote={`Waiting for ${otherName}…`}
-          matchPanel={<div className="bpx-status">{error || `${otherName} · ${side.theirs}`}</div>}
+          overNote="Saving your score…"
+          matchPanel={<div className="bpx-status">{error || `${otherName} · ${RUN_WORDS[match.theirRun]}`}</div>}
         />
       );
   }
@@ -132,24 +139,44 @@ function FreeGame({ id, me }: { id: string; me: string }) {
         {match && side && phase === "waiting" && (
           match.opener === me ? (
             <>
-              <Busy>Waiting for {otherName} to accept. Stay on this page: your 90 seconds start together.</Busy>
-              <p className="meta">The invitation ends after 24 hours.</p>
+              <Busy>Waiting for {otherName} to accept.</Busy>
+              <p className="meta">The invitation ends after 24 hours. Once accepted, you each play your 90 seconds when you like.</p>
               <Button disabled={busy} onClick={() => act("free-cancel")}>Cancel Challenge</Button>
             </>
           ) : (
             <>
-              <p>{otherName} challenged you. Your 90 seconds start when you accept.</p>
+              <p>{otherName} challenged you. After you accept, you each play your 90 seconds when you like, within a day.</p>
               <Button variant="money" block disabled={busy} onClick={() => act("free-accept")}>Accept free Challenge</Button>
             </>
           )
         )}
-        {phase === "playing" && <Busy>Your run is over. Waiting for {otherName}…</Busy>}
+        {match && side && phase === "playing" && match.myRun === "ready" && (
+          <>
+            <p>
+              Your 90 seconds start when you tap Play. Play by <b>{fmtWhen(match.playBy)}</b>.
+            </p>
+            <p className="meta">
+              {otherName}: {RUN_WORDS[match.theirRun]}. Scores show once you have both played.
+            </p>
+            <Button variant="money" block disabled={busy} onClick={() => act("free-start")}>Play</Button>
+          </>
+        )}
+        {match && side && phase === "playing" && match.myRun !== "ready" && (
+          <>
+            <p className="tnum">Your score: {side.mine ?? 0}</p>
+            <Busy>
+              {match.theirRun === "playing" ? `${otherName} is playing now…` : `Waiting for ${otherName} to play, by ${fmtWhen(match.playBy)}.`}
+            </Busy>
+            <p className="meta">The result shows once you have both played.</p>
+          </>
+        )}
         {side?.headline && (
           <>
             <h2>{side.headline}</h2>
             <p className="tnum">
-              You {side.mine} · {otherName} {side.theirs}
+              You {side.mine ?? "didn’t play"} · {otherName} {side.theirs ?? "didn’t play"}
             </p>
+            {phase === "not-played" && <p className="meta">A free Challenge needs both Players to play within a day of accepting.</p>}
           </>
         )}
         {phase === "cancelled" && <p>This Challenge was cancelled.</p>}

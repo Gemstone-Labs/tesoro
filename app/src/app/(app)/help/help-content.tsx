@@ -21,7 +21,8 @@ export const TOPICS: { id: string; title: string; qs: { q: string; a: ReactNode 
       a: (
         <p>
           Choose Challenge. A private win pays both entries as Gemas, with no fee and no TXP. With a Friend you can also send a free
-          Block Burst Challenge: no Gemas, no TXP and no prize chances, so it works with 0 Gemas. Only that Friend can accept it.
+          Block Burst Challenge: no Gemas, no TXP and no prize chances, so it works with 0 Gemas. Only that Friend can accept it. You each
+          play your 90 seconds when you like, within a day of accepting, and the result shows once you both have.
         </p>
       ),
     },

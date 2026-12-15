@@ -54,7 +54,7 @@ export function ChallengeSheet({ open, onClose, player, name }: { open: boolean;
             <Button block disabled={sending} onClick={() => void sendFree()}>
               {sending ? "Sending…" : "Send free Challenge"}
             </Button>
-            <p className="meta">Free: no Gemas, no TXP, no prize chances. Only {name} can accept, and your 90 seconds start together.</p>
+            <p className="meta">Free: no Gemas, no TXP, no prize chances. Only {name} can accept. Then you each play your 90 seconds when you like, within a day.</p>
             {freeError && <p className="status err" role="alert">{freeError}</p>}
           </div>
         )}

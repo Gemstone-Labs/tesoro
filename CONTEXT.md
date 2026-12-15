@@ -202,7 +202,7 @@ A Match opened by one Player for a specific opponent through a link, outside the
 _Avoid_: invite, private table, duel
 
 **Free Challenge**:
-A Block Burst game one Player sends to one Friend with no entry: no Gemas, no TXP, no prize chances, nothing on chain, so it works with 0 Gemas. Only that Friend can accept, within 24 hours; the opener can cancel until then. Both 90-second runs start on acceptance and share one Seed; the Friends service replays each Player's moves to score them, and both read the same result. It is not a Match: it never appears in history, a Tournament, the Leaderboard or a Player's record.
+A Block Burst game one Player sends to one Friend with no entry: no Gemas, no TXP, no prize chances, nothing on chain, so it works with 0 Gemas. Only that Friend can accept, within 24 hours; the opener can cancel until then. Each Player's 90-second run starts when that Player taps Play, any time within a day of acceptance; both runs share one Seed, hidden from each Player until their own run starts. The Friends service replays each Player's moves to score them; both read the same result once both have played, and a Player who never plays by then makes it Not played, with no winner. It is not a Match: it never appears in history, a Tournament, the Leaderboard or a Player's record.
 _Avoid_: free Match, friendly, practice Match
 
 **Keeper**:

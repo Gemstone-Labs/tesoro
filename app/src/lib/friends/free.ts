@@ -37,9 +37,13 @@ export type FreeSummary = Pick<FreeMatch, "id" | "opener" | "guest" | "phase" | 
 export const FREE_PREFIX = "free-";
 export const freeHref = (id: string) => `/play/challenge/${FREE_PREFIX}${id}`;
 
-/** One Player's side of a Free Challenge: the other Player, both scores, and the result once it is finished. */
-export function freeOutcome(m: FreeMatch, me: string): { other: string; mine: number; theirs: number; headline: "You won" | "You lost" | "Draw" | null } {
+/** One Player's side of a Free Challenge: the other Player, both scores (null while hidden or unplayed) and the result once it is in. */
+export function freeOutcome(
+  m: FreeMatch,
+  me: string,
+): { other: string; mine: number | null; theirs: number | null; headline: "You won" | "You lost" | "Draw" | "Not played" | null } {
   const first = m.opener === me;
-  const headline = m.phase !== "finished" ? null : m.winner === null ? "Draw" : m.winner === me ? "You won" : "You lost";
+  const headline =
+    m.phase === "not-played" ? "Not played" : m.phase !== "finished" ? null : m.winner === null ? "Draw" : m.winner === me ? "You won" : "You lost";
   return { other: first ? m.guest : m.opener, mine: m.scores[first ? 0 : 1], theirs: m.scores[first ? 1 : 0], headline };
 }
