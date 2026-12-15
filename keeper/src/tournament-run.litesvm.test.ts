@@ -98,7 +98,7 @@ const tournament = async (w: CoreSvm, n: bigint): Promise<TournamentState> => (a
 const programId = CORE_ID.toBytes();
 
 describe("the Tournament run in LiteSVM", { skip: coreBuilt() ? false : "needs target/deploy/tesoro_core.so (or TESORO_CORE_SO)" }, () => {
-  it("rehearses five bot purchases, a $100 payout, a big claim, rollover and cash-outs with the devnet setup", async () => {
+  it("rehearses five bot purchases, four 25 USDO payouts, a big claim, rollover and cash-outs with the devnet setup", async () => {
     const w = CoreSvm.beforeSetup();
     const setup = devnetSetup(w.admin.publicKey, w.kyc.publicKey, w.blockhash(), w.usdcMint);
     setup.sign([w.admin]);
@@ -137,7 +137,7 @@ describe("the Tournament run in LiteSVM", { skip: coreBuilt() ? false : "needs t
     await k.run();
     const drawn = await tournament(w, 1n);
     assert.equal(drawn.frozen, 232_750_000n);
-    assert.equal(drawn.plan.smallCount, 1);
+    assert.equal(drawn.plan.smallCount, 4);
     assert.ok(smallIsDone(drawn, 0));
     const paid = () => players.reduce((sum, p) => sum + w.usdo(p.wallet.publicKey), 0n);
     assert.equal(paid(), 100n * USDO);
@@ -227,17 +227,17 @@ describe("the Tournament run in LiteSVM", { skip: coreBuilt() ? false : "needs t
     const drawn0 = await tournament(w, 1n);
     assert.equal(drawn0.stage, "drawn");
 
-    // Resolve and pay: the keeper dies mid-way through the 850 small prizes, then finishes.
+    // Resolve and pay: the keeper dies mid-way through the 3,400 small prizes, then finishes.
     const rolloverBefore = w.rollover();
     const r1 = await k.run({ crashAfter: 40 });
     assert.equal(r1.crashed, true);
     const mid = await tournament(w, 1n);
     assert.equal(mid.bigResolved, 11);
-    const paidMid = Array.from({ length: 850 }, (_, i) => smallIsDone(mid, i)).filter(Boolean).length;
-    assert.ok(paidMid > 0 && paidMid < 850, `${paidMid} paid before the crash`);
+    const paidMid = Array.from({ length: 3_400 }, (_, i) => smallIsDone(mid, i)).filter(Boolean).length;
+    assert.ok(paidMid > 0 && paidMid < 3_400, `${paidMid} paid before the crash`);
     await k.run();
     const drawn = await tournament(w, 1n);
-    assert.equal(Array.from({ length: 850 }, (_, i) => smallIsDone(drawn, i)).filter(Boolean).length, 850);
+    assert.equal(Array.from({ length: 3_400 }, (_, i) => smallIsDone(drawn, i)).filter(Boolean).length, 3_400);
 
     // Every prize went where the published rule sends it.
     const records = w.records(1n).map((key) => decodeTxpRecord(key, w.info(key)!.data));
@@ -314,11 +314,11 @@ describe("the Tournament run in LiteSVM", { skip: coreBuilt() ? false : "needs t
     assert.deepEqual(
       ["TournamentOpened", "TournamentSealed", "RecordExcluded", "DrawRequested", "DrawAsked", "TournamentDrawn", "BigPrizeResolved", "BigPrizeClaimed", "SmallPrizePaid", "TournamentRolledOver"].map(count),
       // roll_over, then close_tournament for anything that reached the Pool after it.
-      [1, 1, 1, 1, 1, 1, 11, 1, 850, 2],
+      [1, 1, 1, 1, 1, 1, 11, 1, 3_400, 2],
     );
     assert.equal(new Set(events.map((e) => `${e.signature}:${e.ix}:${e.seq}`)).size, events.length);
     const paidEvents = events.filter((e) => e.name === "SmallPrizePaid");
-    assert.deepEqual(new Set(paidEvents.map((e) => Number(e.payload.prize))).size, 850);
+    assert.deepEqual(new Set(paidEvents.map((e) => Number(e.payload.prize))).size, 3_400);
     for (const e of paidEvents.filter((e) => !e.payload.to_rollover)) assert.ok(owed.has(String(e.payload.account)));
     const kept = await keptRecords(rpc, 1n);
     assert.equal(kept.length, 34);
