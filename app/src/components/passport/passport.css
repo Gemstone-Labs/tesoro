@@ -1,0 +1,7 @@
+.pp { display: grid; gap: 20px; max-width: 720px; width: 100%; margin: 0 auto; }
+.pp-hero { background: var(--surface); display: flex; align-items: center; gap: 16px; padding: 20px 16px; }
+.pp-totals { background: var(--surface); display: grid; grid-template-columns: repeat(auto-fit, minmax(84px, 1fr)); gap: 12px; padding: 16px; margin: 0; }
+.pp-n { font-size: var(--fs-20); font-weight: 800; margin: 0; }
+.pp-section { background: var(--surface); display: grid; gap: 10px; padding: 16px; }
+.pp-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.pp-list li { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }

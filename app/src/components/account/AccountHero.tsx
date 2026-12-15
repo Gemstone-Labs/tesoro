@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import { useState } from "react";
-import { Check, Copy, Pencil, Swords } from "lucide-react";
+import { Award, Check, Copy, Pencil, Swords } from "lucide-react";
 import { PlayerAvatar, PlayerName, VerifiedMark } from "@/components/account/Player";
 import { Button } from "@/components/ui";
 import { AddFriendButton } from "@/components/friends/AddFriendButton";
@@ -32,7 +32,7 @@ interface Props {
 /**
  * Who this Player is, as one tall card: the cave banner behind the avatar, name and key, three
  * facts (Playing since, Record, Backing), the Games, then the buttons: Edit profile and Friend link
- * on your own Account, Challenge and Add friend on anyone else's.
+ * on your own Account, Challenge and Add friend on anyone else's, and the Passport on both.
  */
 export function AccountHero({ address, own, visitor, s, games, now, otherNames, onChallenge }: Props) {
   const [copied, setCopied] = useState(false);
@@ -103,6 +103,9 @@ export function AccountHero({ address, own, visitor, s, games, now, otherNames, 
             {visitor && <AddFriendButton account={address} />}
           </>
         )}
+        <Button variant="light" href={`/passport/${address}`} icon={<Award aria-hidden="true" />}>
+          Passport
+        </Button>
       </div>
     </header>
   );
