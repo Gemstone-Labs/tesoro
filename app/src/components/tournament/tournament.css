@@ -45,7 +45,7 @@
 .tn-check { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 14px 0 6px; }
 .tn-check-out { flex: 1 1 100%; display: grid; gap: 6px; padding: 12px 14px; background: rgba(255, 255, 255, 0.04); }
 .tn-check-out.ok { box-shadow: inset 3px 0 var(--em-hi); }
-.tn-check-out.bad { box-shadow: inset 3px 0 #ff7a7a; }
+.tn-check-out.bad { box-shadow: inset 3px 0 var(--danger); }
 .tn-check-out ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: var(--fs-14); }
 .tn-check-out li.bad { color: #ff9a9a; }
 .tn-check-out code { font-size: var(--fs-12); overflow-wrap: anywhere; }
@@ -71,7 +71,7 @@
 .tn-claim-card ol { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
 .tn-claim-card li.done { color: var(--fg-2); text-decoration: line-through; }
 
-.tn-reveal { position: fixed; inset: 0; z-index: 60; background: var(--bg); overflow-y: auto; outline: none; padding: 16px; }
+.tn-reveal { position: fixed; inset: 0; z-index: 60; background: var(--shell); overflow-y: auto; outline: none; padding: 16px; }
 .tn-reveal-body { max-width: 560px; margin: 0 auto; display: grid; gap: 14px; }
 .tn-reveal-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .tn-reveal-actions { display: flex; gap: 8px; }
@@ -81,6 +81,6 @@
 .tn-reveal-award.me, .tn-reveal-won { box-shadow: inset 3px 0 var(--em-hi); }
 .tn-reveal-award.rolled-over { opacity: 0.7; }
 .tn-reveal-small, .tn-reveal-won, .tn-reveal-unavailable { padding: 14px 18px; background: var(--surface); }
-.tn-reveal-unavailable { display: grid; gap: 8px; box-shadow: inset 3px 0 #ff7a7a; }
+.tn-reveal-unavailable { display: grid; gap: 8px; box-shadow: inset 3px 0 var(--danger); }
 @keyframes tn-reveal-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .tn-reveal-step { animation: none; } }
