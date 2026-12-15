@@ -34,7 +34,7 @@ export function mintTestUsdc(admin: PublicKey, mint: PublicKey, to: PublicKey, a
 export const rehearsal = {
   purchase_fee_bps: 1_500,
   cashout_fee_bps: 500,
-  prize_rules: { grand_bps: 2_500, big_count: 10, big_bps: 250, small_bps: 5_000, small_prize: 100_000_000n, max_small: 4_096 },
+  prize_rules: { grand_bps: 2_500, big_count: 10, big_bps: 250, small_bps: 5_000, small_prize: 25_000_000n, max_small: 4_096 },
   max_payout_per_txp: 19_000n,
   tournament_secs: 3_600n,
   seal_grace_secs: 60n,

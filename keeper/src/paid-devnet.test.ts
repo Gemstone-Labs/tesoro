@@ -3,8 +3,13 @@ import { it } from "node:test";
 import { Keypair } from "@solana/web3.js";
 import { reservePda, tournamentPda, usdoMintPda, configPda } from "../../app/src/lib/chain/core/pdas.ts";
 import { decodeConfig, decodeTournament } from "../../app/src/lib/chain/core/state.ts";
+import { decodeTournamentState } from "../../app/src/lib/chain/core/tournament-state.ts";
 import { CoreSvm, coreBuilt } from "./core-svm.ts";
-import { checkReserve, checkSetupAdmin, coreProgramData, devnetSetup, openFirstTournament } from "./paid-devnet.ts";
+import { checkReserve, checkSetupAdmin, coreProgramData, devnetSetup, openFirstTournament, rehearsal } from "./paid-devnet.ts";
+
+it("plans small prizes of 25 USDO", () => {
+  assert.equal(rehearsal.prize_rules.small_prize, 25_000_000n);
+});
 
 it("requires a separate KYC signer", () => {
   const admin = Keypair.generate().publicKey;
@@ -38,6 +43,7 @@ it("initializes all accounts and opens the short Tournament atomically in one pa
   assert.equal(cfg.cashoutFeeBps, 500);
   const t = decodeTournament(w.info(tournamentPda(1n))!.data);
   assert.equal(t.end - t.start, 3600);
+  assert.equal(decodeTournamentState(tournamentPda(1n), w.info(tournamentPda(1n))!.data).rules.prize.smallPrize, 25_000_000n);
   const reserve = w.info(reservePda())!;
   const mint = w.info(usdoMintPda())!;
   assert.deepEqual(checkReserve(reserve, mint, w.usdcMint), { reserve: 0n, supply: 0n });
