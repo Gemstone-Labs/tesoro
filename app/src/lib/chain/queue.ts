@@ -23,8 +23,8 @@ export function canJoinSeat(seat: SideKeys, entrant: SideKeys): boolean {
   return entrant.player !== seat.player && entrant.funder !== seat.funder && entrant.player !== seat.funder;
 }
 
-/** Whether an open Match is a Queue seat at all: Trading Duel plays SOL only (`meta.asset` 0), so a Match opened on another asset before never is. */
-export const queueable = (game: GameId, asset: number): boolean => game !== "trading-duel" || asset === 0;
+/** Whether a new entry may go into a Match: Trading Duel plays SOL only (`meta.asset` 0), so a Match opened on another asset before is never joined. */
+export const enterable = (game: GameId, asset: number): boolean => game !== "trading-duel" || asset === 0;
 
 export interface QueueDeps {
   game: GameId;
@@ -97,7 +97,7 @@ function joinable(d: QueueDeps, m: ChainMatch, now: number): boolean {
     m.backerSeat === null &&
     m.deadline > now + MIN_LEFT_SECS &&
     (!d.entrant || !m.sides[0] || canJoinSeat(m.sides[0], d.entrant)) &&
-    queueable(d.game, m.asset)
+    enterable(d.game, m.asset)
   );
 }
 

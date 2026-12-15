@@ -8,7 +8,7 @@ import { isHiddenGame } from "../games";
 import { matchAddressOf, matchKeyOf, parseMatchKey } from "./match-id";
 import { readScores } from "./settled";
 import { burstSession, type BurstSession } from "./burst-read";
-import { canJoinSeat as seatsCanPair, queueable } from "./queue";
+import { canJoinSeat as seatsCanPair, enterable } from "./queue";
 import { readAccountState } from "./account-state";
 import { fetchRoutedState } from "./snapshot-wire";
 import type { WalletState } from "./core/state";
@@ -350,7 +350,7 @@ export async function listQueueMatchIds(entry: number, me: PublicKey, game: Game
         gameOf(pk(inner.game)) === game &&
         gemasOf(inner.entry) === entry &&
         !inner.meta.private &&
-        queueable(game, inner.meta.asset) &&
+        enterable(game, inner.meta.asset) &&
         seatsCanPair({ player: pk(inner.a.player).toBase58(), funder: pk(inner.a.player).toBase58() }, { player: me.toBase58(), funder: me.toBase58() }) &&
         Number(inner.deadline.toString()) > now + 60
       );
@@ -395,7 +395,7 @@ export async function queueSeats(): Promise<Record<GameId, QueueSeat[]>> {
   for (const m of all) {
     const inner = m.account.inner;
     const game = gameOf(pk(inner.game));
-    if (!game || enumKey(inner.stage) !== "open" || inner.meta.private || Number(inner.deadline.toString()) <= now || !queueable(game, inner.meta.asset)) continue;
+    if (!game || enumKey(inner.stage) !== "open" || inner.meta.private || Number(inner.deadline.toString()) <= now || !enterable(game, inner.meta.asset)) continue;
     out[game].push({
       player: pk(inner.a.player).toBase58(),
       funder: pk(inner.a.player).toBase58(),
