@@ -1,12 +1,12 @@
 -- Player Passport (product backlog ticket 05): a Player's public record, derived on every read from the settled history.
 -- Nothing is stored, so a rebuilt or re-ingested history gives the same record and the first-win achievement can be earned once.
--- It counts the Matches the Player played that had an opponent (a Queue Match, a Challenge, a Railcar ride) and settled or refunded.
+-- It counts the Matches the Player played that had an opponent (a Queue Match, a Challenge, a Railcar ride with another rider) and settled or refunded.
 -- A refund or a void is "refunded", never a loss. It reads results only: no scores, hands, boards or moves, and no Gemas, TXP or odds.
 
 create function public.player_passport(p_account text, p_games text[]) returns jsonb
 language sql stable as $$
   with played as (
-    select m.opener, m.n, m.match_key, m.game, m.entry, m.opened_at,
+    select m.opener, m.n, m.match_key, m.game, m.opened_at,
       case
         when m.status = 'refunded' or pt.result in ('refunded', 'no-show') then 'refunded'
         else pt.result
@@ -17,7 +17,9 @@ language sql stable as $$
     where pt.account = p_account and pt.role = 'player'
       and m.status in ('settled', 'refunded')
       and m.game = any (p_games)
-      and (m.many_seat or (m.a_player is not null and m.b_player is not null))
+      and case when m.many_seat
+        then (select count(*) from public.match_parties o where o.opener = m.opener and o.n = m.n and o.role = 'player') > 1
+        else m.a_player is not null and m.b_player is not null end
   ),
   per_game as (
     select game,
@@ -39,8 +41,8 @@ language sql stable as $$
     'draw', coalesce((select sum(draw) from per_game), 0)::integer,
     'refunded', coalesce((select sum(refunded) from per_game), 0)::integer,
     'games', coalesce((select jsonb_agg(jsonb_build_object('game', game, 'played', played, 'won', won, 'lost', lost, 'draw', draw, 'refunded', refunded) order by played desc, game) from per_game), '[]'::jsonb),
-    'firstWin', (select jsonb_build_object('id', match_key, 'game', game, 'entry', entry, 'opp', opp, 'at', (extract(epoch from opened_at) * 1000)::bigint) from first_win),
-    'recent', coalesce((select jsonb_agg(jsonb_build_object('id', match_key, 'game', game, 'entry', entry, 'result', outcome, 'opp', opp, 'at', (extract(epoch from opened_at) * 1000)::bigint) order by opened_at desc, n desc)
+    'firstWin', (select jsonb_build_object('id', match_key, 'game', game, 'opp', opp, 'at', (extract(epoch from opened_at) * 1000)::bigint) from first_win),
+    'recent', coalesce((select jsonb_agg(jsonb_build_object('id', match_key, 'game', game, 'result', outcome, 'opp', opp, 'at', (extract(epoch from opened_at) * 1000)::bigint) order by opened_at desc, n desc)
       from (select * from played order by opened_at desc, n desc limit 10) r), '[]'::jsonb)
   )
 $$;

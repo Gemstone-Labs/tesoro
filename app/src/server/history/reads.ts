@@ -1,6 +1,6 @@
 import { HISTORY_PAGE, type HistoryRow } from "@/lib/chain/history";
 import type { StoredRide } from "@/lib/chain/ride-record";
-import { HIDDEN_GAMES, historyGameShown } from "@/lib/games";
+import { GAME_LIST, HIDDEN_GAMES, historyGameShown } from "@/lib/games";
 import type { Win } from "@/lib/review/flags";
 import { matchKeyOf, type MatchKey } from "./match-key";
 import type { Rpc } from "./rpc";
@@ -137,18 +137,16 @@ export interface Passport {
   refunded: number;
   games: GameRecord[];
   /** The Match that earned the first-win achievement; null until the Player has won one. `opp` is null on a Railcar ride. */
-  firstWin: { id: string; game: string; entry: number; opp: string | null; at: number } | null;
-  recent: { id: string; game: string; entry: number; result: PassportResult; opp: string | null; at: number }[];
+  firstWin: { id: string; game: string; opp: string | null; at: number } | null;
+  recent: { id: string; game: string; result: PassportResult; opp: string | null; at: number }[];
 }
-
-const PASSPORT_GAMES = ["block-puzzle", "holdem", "trading-duel", "vanguard", "railcar"];
 
 /**
  * A Player's public record, derived from the settled history: results only, never scores, hands, boards or moves.
  * Games this environment hides are left out of every count.
  */
 export async function playerPassport(rpc: Rpc, account: string, shown: (game: string) => boolean = historyGameShown): Promise<Passport> {
-  return (await rpc("player_passport", { p_account: account, p_games: PASSPORT_GAMES.filter(shown) })) as Passport;
+  return (await rpc("player_passport", { p_account: account, p_games: [...GAME_LIST, "railcar"].filter(shown) })) as Passport;
 }
 
 /** The history RPC still calls Tournament numbers season and TXP points. */
