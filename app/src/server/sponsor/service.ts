@@ -82,8 +82,8 @@ export const SEAT_STEP_NAMES: ReadonlySet<string> = new Set([
 ]);
 const JOIN_SEAT_AT = (coreIdl as unknown as { instructions: { name: string; accounts: { name: string }[] }[] }).instructions.find((i) => i.name === "join_match")!.accounts.findIndex((a) => a.name === "seat_signer");
 
-/** Compute budget `assign_match` adds to a join (measured 28k to 36k CU). */
-const ASSIGN_CU = 40_000;
+/** Compute budget `assign_match` adds to a join (LiteSVM 2026-12-14: median 26k to 30k CU, max 44.6k; each missed PDA bump adds 1.5k). */
+const ASSIGN_CU = 60_000;
 
 export interface ChainReads extends CompletionChain, Partial<ClosureReads> {
   balance(key: PublicKey): Promise<bigint>;

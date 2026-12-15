@@ -6,6 +6,8 @@
 # every SBF build on the machine re-points to its own tools version, so a concurrent v1.52 build in another project
 # swaps the compiler under this one (scripts/check-sbf-toolchain.py has the story). Here the compiler runs from its
 # own directory, nothing shared is read or written, and every rustc run is logged and checked.
+# Programs build as SBPFv3 (--arch v3): devnet and mainnet refuse to deploy older versions (SIMD-0500);
+# scripts/check-sbf-syscalls.py refuses a file of another version.
 # --throwaway-keys: for CI-style test builds only. Skips the deploy-key copy, so anchor makes fresh program keypairs; the
 # .so files and IDLs it writes are NOT FOR DEPLOY. Without the flag a missing deploy-keys folder is an error.
 set -euo pipefail
@@ -41,7 +43,7 @@ scripts/sbf-private-sdk.sh "$tools" "$sdk"
 rustc_log=$(mktemp "$TMPDIR/tesoro-sbf-rustc.XXXXXX.log")
 build_log=$(mktemp "$TMPDIR/tesoro-sbf-build.XXXXXX.log")
 PATH="$tools/rust/bin:$PATH" RUSTC_WRAPPER="$PWD/scripts/sbf-rustc-wrapper.sh" TESORO_SBF_TOOLS="$tools" TESORO_SBF_RUSTC_LOG="$rustc_log" \
-  anchor build --no-idl -- --tools-version v1.54 --no-rustup-override --skip-tools-install --sbf-sdk "$sdk" 2>&1 | tee "$build_log"
+  anchor build --no-idl -- --tools-version v1.54 --arch v3 --no-rustup-override --skip-tools-install --sbf-sdk "$sdk" 2>&1 | tee "$build_log"
 # LLVM can report an unsafe frame while Cargo still exits zero.
 python3 scripts/check-sbf-build-log.py "$build_log"
 python3 scripts/check-sbf-toolchain.py rustc-log "$rustc_log"
@@ -55,7 +57,7 @@ for dir in programs/*/; do
   so="target/deploy/$(basename "$dir").so"
   if [ ! "$so" -nt "$stamp" ]; then echo "error: $so was not rebuilt" >&2; exit 1; fi
 done
-# LiteSVM enables every feature; the clusters do not. Refuse a syscall no deployed program imports.
+# LiteSVM enables every feature; the clusters do not. Refuse a file that is not SBPFv3 and a syscall no deployed program calls.
 python3 scripts/check-sbf-syscalls.py
 for dir in programs/*/; do
   grep -q cdylib "$dir/Cargo.toml" || continue
