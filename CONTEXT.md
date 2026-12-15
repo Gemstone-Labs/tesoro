@@ -46,6 +46,10 @@ _Avoid_: snapshot, Merkle root
 Where one prize lands on the sealed line: `sha256("tesoro-draw-v1" ‖ program id ‖ Tournament (u64 LE) ‖ randomness ‖ prize number (u32 LE) ‖ attempt (u32 LE))`, first 16 bytes as a little-endian u128, mod total TXP. Prize numbers run grand 0, big 1 to 10, then the small prizes. The record whose stretch holds it wins. Anyone can recompute it from chain data. The randomness is MagicBlock VRF's 32 bytes, or, when the draw fell back to the backup (ORAO VRF, after an hour of MagicBlock windows), `sha256` of ORAO's 64 bytes.
 _Avoid_: ticket number, winning number
 
+**Tournament reveal**:
+A replay of one Tournament's recorded draw, opened with "Watch the draw": the grand prize, then the big prizes with their winners' names (a short wallet address when there is none), then the small prizes as a count and size. It plays only after the browser's own check of the draw passes, shows the same winners to everyone at any time, and never claims or pays a prize.
+_Avoid_: live draw, draw show, lottery draw
+
 **USDO**:
 Tesoro's dollar token, minted only against USDC the program holds in the Reserve and burned on cash-out. Prizes are paid in USDO. A Player can spend it on Gemas or cash it out to USDC.
 _Avoid_: stablecoin (in Player copy), credit, dollars (alone)
@@ -188,6 +192,10 @@ _Avoid_: bond, stake, buy-in, bet
 **Queue**:
 The waiting line for one game at one entry size, where Players are paired with the next entrant. An entry that is not paired waits 1 hour before it can be refunded. The opener of a Block Burst Queue Match tells the Queue their page is there (a presence lease); a Match whose opener has been gone for 30 seconds is skipped by the Queue and the Play now count (Challenges ignore it).
 _Avoid_: lobby, matchmaking pool
+
+**Quick play**:
+One Queue entry across the head-to-head Games a Player ticks (one or more of Block Burst, Hold'em, Trading Duel and Vanguard; Railcar stays separate), at one entry size. It joins an open public Match in any ticked Game; if none is open, it opens one in the ticked Game with the most Players waiting and waits there like any Queue entry. A Player is entered once: a Match they already have in any head-to-head Game is continued instead. Trading Duel is searched for SOL only.
+_Avoid_: matchmaking, auto-match, any game
 
 **Challenge**:
 A Match opened by one Player for a specific opponent through a link, outside the Queue.
