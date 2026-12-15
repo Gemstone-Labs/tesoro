@@ -98,7 +98,7 @@ export function QuickPlaySettingsView({
               <input type="checkbox" checked={on} disabled={locked} onChange={() => onToggle(g)} />
               <span className="cut cut-card quick-tile" data-state={locked ? "locked" : on ? "on" : "off"}>
                 <span className="cut quick-art" aria-hidden="true">
-                  <Image src={thumbOf(g)} alt="" fill sizes="44px" />
+                  <Image src={thumbOf(g)} alt="" fill sizes="40px" />
                 </span>
                 <span className="quick-name">{GAME_NAMES[g]}</span>
                 <span className="cut quick-box" aria-hidden="true">
