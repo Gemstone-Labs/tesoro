@@ -39,6 +39,14 @@ describe("quickPlay: join first", () => {
     expect(w.seatsOf("Ana")[0].joiner).toBeNull();
     expect(w.seatsOf("Cy")[0].joiner).toBeNull();
   });
+
+  it("only reads the unselected Games for a Match the Player is already in, never to join or open there", async () => {
+    const w = new QuickPlayWorld();
+    w.seed("block-puzzle", ENTRY, "Ana");
+    const r = await quickPlay(w.quickGames("Ben", ["holdem"], ENTRY), w.quickGames("Ben", ["block-puzzle", "vanguard"], ENTRY));
+    expect(r).toMatchObject({ via: "opened", game: "holdem" });
+    expect(w.seatsOf("Ana")[0].joiner).toBeNull();
+  });
 });
 
 describe("quickPlay: else open one", () => {
@@ -123,6 +131,16 @@ describe("quickPlay: races", () => {
     const r = await quickPlay(w.quickGames("Ben", ["vanguard", "holdem"], ENTRY));
     expect(r.via).toBe("existing");
     expect(r.game).toBe("holdem");
+    expect(w.debits.get("Ben")).toBe(ENTRY);
+  });
+
+  it("two tabs with different Games: a Player already waiting in an unselected Game continues there and is not entered again", async () => {
+    const w = new QuickPlayWorld();
+    const first = await quickPlay(w.quickGames("Ben", ["vanguard", "holdem"], ENTRY));
+    w.seed("block-puzzle", ENTRY, "Ana");
+    const r = await quickPlay(w.quickGames("Ben", ["trading-duel", "block-puzzle"], ENTRY), w.quickGames("Ben", ["vanguard", "holdem"], ENTRY));
+    expect(r).toEqual({ id: first.id, via: "existing", game: first.game });
+    expect(w.seatsOf("Ana")[0].joiner).toBeNull();
     expect(w.debits.get("Ben")).toBe(ENTRY);
   });
 

@@ -191,19 +191,19 @@ export function EnterMatch(props: EnterKind) {
     void (async () => {
       try {
         setStatus("Checking your Account…");
-        const entered = (r: Entered, opened: string) => {
+        const entered = (r: Entered, inGame: GameId) => {
           if (r.via === "existing") return setExisting(r.id);
-          setStatus(r.via === "joined" ? "Opponent found." : opened);
-          if (r.via === "opened") rememberEntered(r.id, { game, entry: entryGemas, challenge: false });
+          setStatus(r.via === "joined" ? "Opponent found." : OPENED_LINE[inGame]);
+          if (r.via === "opened") rememberEntered(r.id, { game: inGame, entry: entryGemas, challenge: false });
           router.replace(`/play/match/${r.id}`);
         };
         if (props.kind === "queue") {
           if (props.games) {
             const r = await enterQuickPlay(signer, props.entry, auth.getAccessToken, props.games, setStatus);
-            entered(r, OPENED_LINE[r.game]);
+            entered(r, r.game);
           } else {
             const r = await enterQueue(signer, props.entry, auth.getAccessToken, props.game, setStatus, asset);
-            entered(r, OPENED_LINE[game]);
+            entered(r, game);
           }
         } else if (props.kind === "challenge-new") {
           const id = await createChallenge(signer, props.entry, auth.getAccessToken, props.game, asset, setStatus);
