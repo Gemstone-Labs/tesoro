@@ -7,6 +7,8 @@ import { DemoHttpError, type AuthEnv } from "../request-auth";
 import { MAX_FRIENDS, MAX_OUTGOING, pairOf } from "./rules";
 import { handleFriends, requestIsHttps, startSession, type FriendsDeps, type OpenChallenge } from "./routes";
 import { MemoryFriendsStore } from "./store";
+import { FREE_LATE_MS } from "./free";
+import { FREE_RUN_MS } from "@/lib/friends/free";
 
 const NOW = 1_800_000_000_000;
 const DAY = 86_400_000;
@@ -282,6 +284,20 @@ describe("friend Challenges", () => {
     expect(await a.call({ op: "challenge", matchId: mk(999), to: b.account })).toEqual({ status: "challenge-cap" });
   });
 
+  it("checks the shared cap before a paid Challenge for a Friend opens, so no Gemas go on one the Friend never sees", async () => {
+    const { w, a, b } = await friends();
+    expect(await a.call({ op: "challenge-check" })).toEqual({ status: "room" });
+    for (let i = 0; i < 6; i++) {
+      w.open.set(mk(201 + i), { game: "block-puzzle", entry: 500, opener: a.account });
+      await a.call({ op: "challenge", matchId: mk(201 + i), to: b.account });
+    }
+    for (let i = 0; i < 4; i++) await a.call({ op: "free-open", id: crypto.randomUUID(), to: b.account });
+    const refused = await a.call({ op: "challenge-check" }).catch((e: DemoHttpError) => [e.code, e.message]);
+    expect(refused).toEqual(["challenge-cap", "You can send 10 Challenges a day, free and paid together. Try again tomorrow."]);
+    w.advance(DAY);
+    expect(await a.call({ op: "challenge-check" })).toEqual({ status: "room" });
+  });
+
   it("drops Challenges from someone who is no longer a Friend", async () => {
     const { w, a, b } = await friends();
     w.open.set(mk(15), { game: "holdem", entry: 500, opener: a.account });
@@ -330,6 +346,30 @@ describe("Free Challenge", () => {
     return { w, a, b };
   };
 
+  it("keeps a result on the list for a day after it lands, even one accepted and played at the last moment", async () => {
+    const { w, a, b } = await pair();
+    const id = crypto.randomUUID();
+    await a.call({ op: "free-open", id, to: b.account });
+    w.advance(DAY - 1_000);
+    await b.call({ op: "free-accept", id });
+    w.advance(DAY - 1_000);
+    await a.call({ op: "free-start", id });
+    await a.call({ op: "free-play", id, moves: [{ piece: 0, x: 0, y: 0 }] });
+    w.advance(FREE_RUN_MS + FREE_LATE_MS);
+    expect((await a.call({ op: "list" })).free).toMatchObject([{ id, phase: "not-played" }]);
+    w.advance(DAY - 60_000);
+    for (const p of [a, b]) expect((await p.call({ op: "list" })).free).toMatchObject([{ id, phase: "not-played" }]);
+  });
+
+  it("leaves out a stored Challenge whose moves no longer replay, and still lists the rest for both Players", async () => {
+    const { w, a, b } = await pair();
+    const [good, broken] = [crypto.randomUUID(), crypto.randomUUID()];
+    await a.call({ op: "free-open", id: good, to: b.account });
+    await a.call({ op: "free-open", id: broken, to: b.account });
+    w.store.free.get(broken)!.logs[0] = [{ piece: 0, x: 99, y: 99 }];
+    for (const p of [a, b]) expect((await p.call({ op: "list" })).free).toMatchObject([{ id: good }]);
+  });
+
   it("shares one 10-a-day count with paid Challenges; retries are not counted", async () => {
     const { w, a, b } = await pair();
     const refused = (p: Promise<unknown>) => p.then(() => "ok", (e: DemoHttpError) => e.message);
@@ -339,23 +379,23 @@ describe("Free Challenge", () => {
     };
     for (let n = 1; n <= 6; n++) expect(await paid(n)).toEqual({ status: "recorded" });
     const ids = Array.from({ length: 5 }, () => crypto.randomUUID());
-    for (const id of ids.slice(0, 4)) expect(await a.call({ op: "free-invite", id, to: b.account })).toMatchObject({ id, phase: "waiting" });
+    for (const id of ids.slice(0, 4)) expect(await a.call({ op: "free-open", id, to: b.account })).toMatchObject({ id, phase: "waiting" });
     expect(await paid(6)).toEqual({ status: "duplicate" });
-    expect(await a.call({ op: "free-invite", id: ids[3], to: b.account })).toMatchObject({ id: ids[3] });
-    expect(await refused(a.call({ op: "free-invite", id: ids[4], to: b.account }))).toBe("You can send 10 Challenges a day, free and paid together. Try again tomorrow.");
+    expect(await a.call({ op: "free-open", id: ids[3], to: b.account })).toMatchObject({ id: ids[3] });
+    expect(await refused(a.call({ op: "free-open", id: ids[4], to: b.account }))).toBe("You can send 10 Challenges a day, free and paid together. Try again tomorrow.");
     expect(await paid(11)).toEqual({ status: "challenge-cap" });
     expect(await paid(1)).toEqual({ status: "duplicate" });
-    expect(await b.call({ op: "free-invite", id: ids[4], to: a.account })).toMatchObject({ id: ids[4] });
+    expect(await b.call({ op: "free-open", id: ids[4], to: a.account })).toMatchObject({ id: ids[4] });
     w.advance(DAY);
     expect(await paid(12)).toEqual({ status: "recorded" });
   });
 
-  it("goes only to a Friend, and both see it waiting with no entry", async () => {
+  it("goes only to a Friend, and both see it waiting", async () => {
     const { w, a, b } = await pair();
     const stranger = await w.player();
-    expect(await code(a.call({ op: "free-invite", id: crypto.randomUUID(), to: stranger.account }))).toBe("free-unavailable");
+    expect(await code(a.call({ op: "free-open", id: crypto.randomUUID(), to: stranger.account }))).toBe("free-unavailable");
     const id = crypto.randomUUID();
-    expect(await a.call({ op: "free-invite", id, to: b.account })).toMatchObject({ id, phase: "waiting", entry: 0, txp: 0, prizeEligible: false });
+    expect(await a.call({ op: "free-open", id, to: b.account })).toMatchObject({ id, phase: "waiting" });
     expect((await b.call({ op: "list" })).free).toMatchObject([{ id, opener: a.account, guest: b.account, phase: "waiting" }]);
     expect((await a.call({ op: "list" })).free).toMatchObject([{ id, phase: "waiting" }]);
     expect((await stranger.call({ op: "list" })).free).toEqual([]);
@@ -365,8 +405,8 @@ describe("Free Challenge", () => {
     const { w, a, b } = await pair();
     const outsider = await w.player();
     const id = crypto.randomUUID();
-    await a.call({ op: "free-invite", id, to: b.account });
-    expect(await a.call({ op: "free-invite", id, to: b.account })).toMatchObject({ id, phase: "waiting" });
+    await a.call({ op: "free-open", id, to: b.account });
+    expect(await a.call({ op: "free-open", id, to: b.account })).toMatchObject({ id, phase: "waiting" });
     const accept = { op: "free-accept", id };
     expect(await code(outsider.call(accept))).toBe("free-unavailable");
     expect(await code(a.call(accept))).toBe("free-unavailable");
@@ -388,18 +428,18 @@ describe("Free Challenge", () => {
     expect(await code(a.call({ ...play, moves: [...play.moves, { piece: 1, x: 9, y: 9 }] }))).toBe("free-unavailable");
   });
 
-  it("refuses moves after a Player's own 90 seconds (and 3 late ones), while the other's clock still runs", async () => {
+  it("takes moves up to 10 seconds after a Player's own 90 (a slow last upload), then refuses them, while the other's clock still runs", async () => {
     const { w, a, b } = await pair();
     const id = crypto.randomUUID();
-    await a.call({ op: "free-invite", id, to: b.account });
+    await a.call({ op: "free-open", id, to: b.account });
     await b.call({ op: "free-accept", id });
     await a.call({ op: "free-start", id });
     const one = [{ piece: 0, x: 0, y: 0 }];
     const two = [...one, { piece: 1, x: 4, y: 4 }];
-    w.advance(92_000);
+    w.advance(98_000);
     await b.call({ op: "free-start", id });
     expect(await a.call({ op: "free-play", id, moves: one })).toMatchObject({ myRun: "playing", moves: one });
-    w.advance(1_000);
+    w.advance(2_000);
     expect(await a.call({ op: "free-play", id, moves: two })).toMatchObject({ myRun: "done", moves: one });
     expect(await b.call({ op: "free-play", id, moves: two })).toMatchObject({ myRun: "playing", moves: two });
   });
@@ -407,28 +447,28 @@ describe("Free Challenge", () => {
   it("hides the other Player's score until both runs are done, then both read the same result", async () => {
     const { w, a, b } = await pair();
     const id = crypto.randomUUID();
-    await a.call({ op: "free-invite", id, to: b.account });
+    await a.call({ op: "free-open", id, to: b.account });
     await b.call({ op: "free-accept", id });
     const two = [{ piece: 0, x: 0, y: 0 }, { piece: 1, x: 4, y: 4 }];
     await a.call({ op: "free-start", id });
     const aPlayed = await a.call({ op: "free-play", id, moves: two });
-    w.advance(93_000);
+    w.advance(FREE_RUN_MS + FREE_LATE_MS);
     expect(await a.call({ op: "free-read", id })).toMatchObject({ phase: "playing", myRun: "done", theirRun: "ready", scores: [aPlayed.scores[0], null], winner: null });
     w.advance(7_200_000);
     await b.call({ op: "free-start", id });
     const bPlayed = await b.call({ op: "free-play", id, moves: two.slice(0, 1) });
     expect(bPlayed).toMatchObject({ phase: "playing", theirRun: "done", scores: [null, bPlayed.scores[1]] });
     expect((await a.call({ op: "free-read", id })).scores).toEqual([aPlayed.scores[0], null]);
-    w.advance(93_000);
+    w.advance(FREE_RUN_MS + FREE_LATE_MS);
     const results = [await a.call({ op: "free-read", id }), await b.call({ op: "free-read", id }), await b.call({ op: "free-accept", id })];
-    for (const r of results) expect(r).toMatchObject({ phase: "finished", winner: a.account, scores: [aPlayed.scores[0], bPlayed.scores[1]], entry: 0, txp: 0, prizeEligible: false });
+    for (const r of results) expect(r).toMatchObject({ phase: "finished", winner: a.account, scores: [aPlayed.scores[0], bPlayed.scores[1]] });
     expect((await b.call({ op: "list" })).free).toMatchObject([{ id, phase: "finished" }]);
   });
 
   it("says Not played, with no winner, when a Player hasn't played a day after acceptance", async () => {
     const { w, a, b } = await pair();
     const id = crypto.randomUUID();
-    await a.call({ op: "free-invite", id, to: b.account });
+    await a.call({ op: "free-open", id, to: b.account });
     await b.call({ op: "free-accept", id });
     w.advance(DAY - 1_000);
     await a.call({ op: "free-start", id });
@@ -436,13 +476,13 @@ describe("Free Challenge", () => {
     w.advance(1_000);
     expect(await b.call({ op: "free-start", id })).toMatchObject({ phase: "playing", myRun: "unplayed", seed: "", ends: 0 });
     expect(await a.call({ op: "free-read", id })).toMatchObject({ phase: "playing", myRun: "playing", theirRun: "unplayed" });
-    w.advance(92_000);
+    w.advance(FREE_RUN_MS + FREE_LATE_MS - 1_000);
     const results = [await a.call({ op: "free-read", id }), await b.call({ op: "free-start", id }), await b.call({ op: "free-play", id, moves: [{ piece: 0, x: 0, y: 0 }] })];
     for (const r of results) expect(r).toMatchObject({ phase: "not-played", winner: null, scores: [played.scores[0], null] });
     expect((await b.call({ op: "list" })).free).toMatchObject([{ id, phase: "not-played", myRun: "unplayed", theirRun: "done" }]);
 
     const neither = crypto.randomUUID();
-    await a.call({ op: "free-invite", id: neither, to: b.account });
+    await a.call({ op: "free-open", id: neither, to: b.account });
     await b.call({ op: "free-accept", id: neither });
     w.advance(DAY);
     expect(await a.call({ op: "free-read", id: neither })).toMatchObject({ phase: "not-played", winner: null, scores: [null, null] });
@@ -451,7 +491,7 @@ describe("Free Challenge", () => {
   it("each Player's 90 seconds start on their own Play, hours apart; the pieces stay hidden until then", async () => {
     const { w, a, b } = await pair();
     const id = crypto.randomUUID();
-    await a.call({ op: "free-invite", id, to: b.account });
+    await a.call({ op: "free-open", id, to: b.account });
     const accepted = await b.call({ op: "free-accept", id });
     expect(accepted).toMatchObject({ phase: "playing", seed: "", ends: 0, myRun: "ready", theirRun: "ready", playBy: NOW + DAY });
     w.advance(3_600_000);
@@ -472,7 +512,7 @@ describe("Free Challenge", () => {
     let reads = 0;
     w.deps.openChallenge = async () => (reads++, null);
     const id = crypto.randomUUID();
-    await a.call({ op: "free-invite", id, to: b.account });
+    await a.call({ op: "free-open", id, to: b.account });
     await b.call({ op: "free-accept", id });
     await a.call({ op: "free-start", id });
     await a.call({ op: "free-play", id, moves: [{ piece: 0, x: 0, y: 0 }] });
@@ -484,13 +524,13 @@ describe("Free Challenge", () => {
   it("closes on cancel or after a day, on retries too; only the opener cancels", async () => {
     const { w, a, b } = await pair();
     const cancelled = crypto.randomUUID();
-    await a.call({ op: "free-invite", id: cancelled, to: b.account });
+    await a.call({ op: "free-open", id: cancelled, to: b.account });
     expect(await code(b.call({ op: "free-cancel", id: cancelled }))).toBe("free-unavailable");
     await a.call({ op: "free-cancel", id: cancelled });
     expect(await b.call({ op: "free-accept", id: cancelled })).toMatchObject({ phase: "cancelled", playBy: 0 });
-    expect(await a.call({ op: "free-invite", id: cancelled, to: b.account })).toMatchObject({ phase: "cancelled" });
+    expect(await a.call({ op: "free-open", id: cancelled, to: b.account })).toMatchObject({ phase: "cancelled" });
     const expired = crypto.randomUUID();
-    await a.call({ op: "free-invite", id: expired, to: b.account });
+    await a.call({ op: "free-open", id: expired, to: b.account });
     w.advance(DAY);
     expect(await b.call({ op: "free-accept", id: expired })).toMatchObject({ phase: "expired", playBy: 0 });
     expect((await b.call({ op: "list" })).free).toEqual([]);
@@ -499,13 +539,13 @@ describe("Free Challenge", () => {
   it("a draw has no winner; a Friend removed after acceptance can still finish", async () => {
     const { w, a, b } = await pair();
     const id = crypto.randomUUID();
-    await a.call({ op: "free-invite", id, to: b.account });
+    await a.call({ op: "free-open", id, to: b.account });
     await b.call({ op: "free-accept", id });
     await a.call({ op: "remove", account: b.account });
     const play = { op: "free-play", id, moves: [{ piece: 0, x: 0, y: 0 }] };
     await Promise.all([a.call({ op: "free-start", id }), b.call({ op: "free-start", id })]);
     await Promise.all([a.call(play), b.call(play)]);
-    w.advance(93_000);
+    w.advance(FREE_RUN_MS + FREE_LATE_MS);
     const r = await b.call({ op: "free-read", id });
     expect(r).toMatchObject({ phase: "finished", winner: null });
     expect(r.scores[0]).toBe(r.scores[1]);
@@ -514,7 +554,7 @@ describe("Free Challenge", () => {
   it("a removed Friend can no longer accept", async () => {
     const { a, b } = await pair();
     const id = crypto.randomUUID();
-    await a.call({ op: "free-invite", id, to: b.account });
+    await a.call({ op: "free-open", id, to: b.account });
     await a.call({ op: "remove", account: b.account });
     expect(await code(b.call({ op: "free-accept", id }))).toBe("free-unavailable");
   });

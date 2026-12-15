@@ -63,7 +63,7 @@ A Match in the Queue or Railcar. Every entry is burned and the winner earns TXP.
 _Avoid_: ranked, paid Match
 
 **Private Match**:
-A Match against one chosen opponent: every Challenge, including a Friend's. The winner takes both entries as Gemas. No TXP and no fee.
+A Match against one chosen opponent: every paid Challenge, including a Friend's. The winner takes both entries as Gemas. No TXP and no fee.
 _Avoid_: wager, side bet, friendly
 
 **Purchase Fee**:
@@ -173,7 +173,7 @@ A title in Tesoro's catalogue, made by a Studio. The catalogue is four Games: Bu
 _Avoid_: app, title, Match (a single contest)
 
 **Seed**:
-The shared pieces both Players of a Block Burst Match play at the same time, so their scores are directly comparable. A score counts only as the server's replay of the Player's inputs against the Seed.
+The shared pieces both Players of a Block Burst Match or Free Challenge play, so their scores are directly comparable: at the same time in a Match, each on their own clock in a Free Challenge. A score counts only as the server's replay of the Player's inputs against the Seed.
 _Avoid_: level, round, puzzle
 In UI copy the Seed is never named: Players see "the same pieces" (Block Burst).
 
@@ -198,12 +198,12 @@ One Queue entry across the head-to-head Games in the Player's Quick play setting
 _Avoid_: matchmaking, auto-match, any game
 
 **Challenge**:
-A Match opened by one Player for a specific opponent through a link, outside the Queue.
+A game one Player opens for one chosen opponent, outside the Queue. A paid Challenge is a Private Match, sent through a link (and to a Friend's Friends page); a Free Challenge goes to a Friend only and is not a Match. A Player opens at most 10 Challenges a day, paid and free together.
 _Avoid_: invite, private table, duel
 
 **Free Challenge**:
 A Block Burst game one Player sends to one Friend with no entry: no Gemas, no TXP, no prize chances, nothing on chain, so it works with 0 Gemas. Only that Friend can accept, within 24 hours; the opener can cancel until then. A Player opens at most 10 Challenges a day, free and paid together. Each Player's 90-second run starts when that Player taps Play, any time within a day of acceptance; both runs share one Seed, hidden from each Player until their own run starts. The Friends service replays each Player's moves to score them; both read the same result once both have played, and a Player who never plays by then makes it Not played, with no winner. It is not a Match: it never appears in history, a Tournament, the Leaderboard or a Player's record.
-_Avoid_: free Match, friendly, practice Match
+_Avoid_: free Match, free invite, friendly, practice Match
 
 **Keeper**:
 The off-chain service that does only what no Player transaction can carry: the Season run, the safety sweep, the janitor and the Table-pool repair, each started by a timer and exiting when done, plus on the test cluster the Advance price writer. It pays fees and rent, holds no Player funds and is permissionless on chain. Anything a Player's next transaction can do (join with a Table assigned, finalize, settle chunks, close) is done there instead. See ADR 0016.

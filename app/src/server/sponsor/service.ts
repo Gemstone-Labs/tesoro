@@ -39,7 +39,8 @@ import type { UsageStore } from "./store";
 import { ChainTransactionFailed } from "./chain-send";
 import { completionEffects, completionInput, holdSeeds, recoverCompletions, type CompletionChain, type HoldSeed } from "./completion";
 import { releaseClosedHolds, type ClosureReads } from "./closure";
-import { assetOfIndex } from "@/games/trading-duel/chain";
+import { TRADING_DUEL_PROGRAM_ID, assetOfIndex } from "@/games/trading-duel/chain";
+import { enterable } from "@/lib/chain/queue";
 import { canAssign } from "./assign-ix";
 import { joinOf, PlayerBusy, type Assigner, type Assignment, type LeaseRef } from "./assign";
 
@@ -466,6 +467,7 @@ export class Sponsor {
         const m = await this.d.chain.account(e.matchState);
         const open = m && m.owner.equals(CORE_ID) ? matchOf(m.data) : null;
         if (!open || !e.pair || !pairPda(open.opener, e.account).equals(e.pair)) throw new DemoHttpError(400, "bad-account", "That pair counter is not for this Match and Account.");
+        if (open.game.equals(TRADING_DUEL_PROGRAM_ID) && !enterable("trading-duel", open.asset)) throw new DemoHttpError(400, "bad-asset", "Trading Duel plays SOL only.");
       }
     }
   }

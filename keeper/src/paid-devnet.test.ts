@@ -5,7 +5,7 @@ import { reservePda, tournamentPda, usdoMintPda, configPda } from "../../app/src
 import { decodeConfig, decodeTournament } from "../../app/src/lib/chain/core/state.ts";
 import { decodeTournamentState } from "../../app/src/lib/chain/core/tournament-state.ts";
 import { CoreSvm, coreBuilt } from "./core-svm.ts";
-import { checkReserve, checkSetupAdmin, coreProgramData, devnetSetup, openFirstTournament, readConfigSettings, rehearsal, setSmallPrize } from "./paid-devnet.ts";
+import { checkReserve, checkSetupAdmin, coreProgramData, devnetSetup, openFirstTournament, readConfigAdmin, rehearsal, setSmallPrize } from "./paid-devnet.ts";
 
 it("plans small prizes of 25 USDO", () => {
   assert.equal(rehearsal.prize_rules.small_prize, 25_000_000n);
@@ -62,7 +62,7 @@ it("sets the small prize for the next Tournament only, keeping every other setti
   const setup = devnetSetup(w.admin.publicKey, w.kyc.publicKey, w.blockhash(), w.usdcMint);
   setup.sign([w.admin]);
   w.sendSigned(setup);
-  const before = readConfigSettings(w.info(configPda()));
+  const before = readConfigAdmin(w.info(configPda()));
 
   const stranger = Keypair.generate();
   assert.throws(() => setSmallPrize(w.info(configPda()), stranger.publicKey, 30_000_000n, w.blockhash()), /admin/);
@@ -70,7 +70,7 @@ it("sets the small prize for the next Tournament only, keeping every other setti
   tx.sign([w.admin]);
   w.sendSigned(tx);
 
-  const after = readConfigSettings(w.info(configPda()));
+  const after = readConfigAdmin(w.info(configPda()));
   assert.deepEqual(after, { ...before, settings: { ...before.settings, prize_rules: { ...before.settings.prize_rules, small_prize: 30_000_000n } } });
   assert.equal(decodeTournamentState(tournamentPda(1n), w.info(tournamentPda(1n))!.data).rules.prize.smallPrize, 25_000_000n, "an open Tournament keeps the rules it opened with");
 });
