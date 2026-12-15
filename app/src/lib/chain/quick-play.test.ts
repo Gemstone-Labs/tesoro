@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { TxUnconfirmedError } from "../../games/block-puzzle/tx";
+import { QUICK_PLAY_GAMES } from "@/lib/games";
 import type { GameId } from "@/lib/mock/types";
 import { QueueUnconfirmedError, type Entered } from "./queue";
 import { enterOnce, quickPlay } from "./quick-play";
 import { QuickPlayWorld } from "./quick-play.fixture";
 
-const ALL: GameId[] = ["vanguard", "holdem", "trading-duel", "block-puzzle"];
+const ALL = QUICK_PLAY_GAMES;
 const ENTRY = 500;
 
 const seats = (w: QuickPlayWorld, p: string) => w.seatsOf(p).length;

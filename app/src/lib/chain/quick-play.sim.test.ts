@@ -1,12 +1,12 @@
 // Time to pairing, Quick play against a single Game: the real queueEntry / quickPlay against the in-memory world, in virtual time.
 // Prints its table: pnpm --filter @tesoro/app exec vitest run src/lib/chain/quick-play.sim.test.ts
 import { describe, expect, it } from "vitest";
-import type { GameId } from "@/lib/mock/types";
+import { QUICK_PLAY_GAMES } from "@/lib/games";
 import { queueEntry } from "./queue";
 import { quickPlay } from "./quick-play";
 import { QuickPlayWorld, T0 } from "./quick-play.fixture";
 
-const GAMES: GameId[] = ["vanguard", "holdem", "trading-duel", "block-puzzle"];
+const GAMES = QUICK_PLAY_GAMES;
 /** How the Players' favourite Games split: popular Games are busy, others thin. */
 const WEIGHTS = [0.5, 0.25, 0.15, 0.1];
 const ENTRY = 5;

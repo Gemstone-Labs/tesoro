@@ -118,7 +118,7 @@ export class QuickPlayWorld {
   }
 
   /** `deps` for several Games in the given order. */
-  quickGames(player: string, games: GameId[], entry: number, log: string[] = []): QuickPlayGame[] {
+  quickGames(player: string, games: readonly GameId[], entry: number, log: string[] = []): QuickPlayGame[] {
     return games.map((game) => ({ game, deps: this.deps(player, game, entry, log) }));
   }
 }
