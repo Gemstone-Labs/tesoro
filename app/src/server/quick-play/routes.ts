@@ -26,8 +26,8 @@ export async function handleQuickPlay(
   const req = await verifySignedRequest("tesoro-quick-play", steps, body.auth, authorization, { nonces, env, now, tokenOnly: steps, identityToken });
   const account = req.account.toBase58();
   if (req.step === "get") return { setting: await deps.store.get(account) };
-  const setting = parseQuickPlaySetting({ games: body.games, entry: body.entry });
-  if (!setting) throw new DemoHttpError(400, "bad-setting", "Pick at least one Game and an entry.");
+  const setting = parseQuickPlaySetting({ games: body.games });
+  if (!setting) throw new DemoHttpError(400, "bad-setting", "Pick at least one Game.");
   await deps.store.put(account, setting, new Date((deps.now ?? Date.now)()).toISOString());
   return { setting };
 }
