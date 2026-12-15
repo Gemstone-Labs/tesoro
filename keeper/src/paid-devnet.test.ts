@@ -3,8 +3,13 @@ import { it } from "node:test";
 import { Keypair } from "@solana/web3.js";
 import { reservePda, tournamentPda, usdoMintPda, configPda } from "../../app/src/lib/chain/core/pdas.ts";
 import { decodeConfig, decodeTournament } from "../../app/src/lib/chain/core/state.ts";
+import { decodeTournamentState } from "../../app/src/lib/chain/core/tournament-state.ts";
 import { CoreSvm, coreBuilt } from "./core-svm.ts";
-import { checkReserve, checkSetupAdmin, coreProgramData, devnetSetup, openFirstTournament } from "./paid-devnet.ts";
+import { checkReserve, checkSetupAdmin, coreProgramData, devnetSetup, openFirstTournament, readConfigSettings, rehearsal, setSmallPrize } from "./paid-devnet.ts";
+
+it("plans small prizes of 25 USDO", () => {
+  assert.equal(rehearsal.prize_rules.small_prize, 25_000_000n);
+});
 
 it("requires a separate KYC signer", () => {
   const admin = Keypair.generate().publicKey;
@@ -38,6 +43,7 @@ it("initializes all accounts and opens the short Tournament atomically in one pa
   assert.equal(cfg.cashoutFeeBps, 500);
   const t = decodeTournament(w.info(tournamentPda(1n))!.data);
   assert.equal(t.end - t.start, 3600);
+  assert.equal(decodeTournamentState(tournamentPda(1n), w.info(tournamentPda(1n))!.data).rules.prize.smallPrize, 25_000_000n);
   const reserve = w.info(reservePda())!;
   const mint = w.info(usdoMintPda())!;
   assert.deepEqual(checkReserve(reserve, mint, w.usdcMint), { reserve: 0n, supply: 0n });
@@ -49,6 +55,24 @@ it("initializes all accounts and opens the short Tournament atomically in one pa
   assert.deepEqual(checkReserve(reserve, mint, w.usdcMint), { reserve: 2n, supply: 1n });
   reserve.data.fill(0, 0, 32);
   assert.throws(() => checkReserve(reserve, mint, w.usdcMint), /Reserve/);
+});
+
+it("sets the small prize for the next Tournament only, keeping every other setting, the KYC key and the fee account", { skip: !coreBuilt() }, () => {
+  const w = CoreSvm.beforeSetup();
+  const setup = devnetSetup(w.admin.publicKey, w.kyc.publicKey, w.blockhash(), w.usdcMint);
+  setup.sign([w.admin]);
+  w.sendSigned(setup);
+  const before = readConfigSettings(w.info(configPda()));
+
+  const stranger = Keypair.generate();
+  assert.throws(() => setSmallPrize(w.info(configPda()), stranger.publicKey, 30_000_000n, w.blockhash()), /admin/);
+  const tx = setSmallPrize(w.info(configPda()), w.admin.publicKey, 30_000_000n, w.blockhash());
+  tx.sign([w.admin]);
+  w.sendSigned(tx);
+
+  const after = readConfigSettings(w.info(configPda()));
+  assert.deepEqual(after, { ...before, settings: { ...before.settings, prize_rules: { ...before.settings.prize_rules, small_prize: 30_000_000n } } });
+  assert.equal(decodeTournamentState(tournamentPda(1n), w.info(tournamentPda(1n))!.data).rules.prize.smallPrize, 25_000_000n, "an open Tournament keeps the rules it opened with");
 });
 
 it("sets up without a Tournament when asked, so listings and the sponsor go in before the hour starts; Tournament 1 opens later", { skip: !coreBuilt() }, () => {
@@ -179,6 +203,19 @@ it("refuses setup without --usdc-mint before loading keys or contacting RPC", as
   try {
     process.argv = [process.execPath, "paid-devnet-cli", "--send", "--keypair", "unused", "--kyc", Keypair.generate().publicKey.toBase58()];
     await assert.rejects(import("./paid-devnet-cli.ts"), /--usdc-mint/);
+  } finally {
+    process.argv = argv;
+  }
+});
+
+it("refuses --small-prize with setup flags or a bad amount before loading keys or contacting RPC", async () => {
+  const argv = process.argv;
+  const cli = "./paid-devnet-cli.ts";
+  try {
+    process.argv = [process.execPath, "paid-devnet-cli", "--small-prize", "25", "--kyc", Keypair.generate().publicKey.toBase58()];
+    await assert.rejects(import(`${cli}?setup-flags`), /--small-prize takes/);
+    process.argv = [process.execPath, "paid-devnet-cli", "--small-prize", "25.0000001"];
+    await assert.rejects(import(`${cli}?precision`), /precision/);
   } finally {
     process.argv = argv;
   }

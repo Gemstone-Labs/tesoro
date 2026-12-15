@@ -35,7 +35,7 @@ The most one Tournament pays out: a fixed amount per TXP, fixed when the Tournam
 _Avoid_: limit, ceiling
 
 **Grand prize, big prizes, small prizes**:
-A Tournament's prizes: one grand prize, up to ten big prizes and as many small prizes ($100 each to start) as half the Pool allows, up to a set number (at most 4,096); past that number each small prize grows, so half the Pool is still paid out. Big prizes need an ID check. One Account and one person win at most one big prize; a big prize drawn to an Account that already holds one rolls over, with no redraw. Small prizes are paid straight to the winner's wallet, with no limit per Player.
+A Tournament's prizes: one grand prize, up to ten big prizes and as many small prizes (25 USDO each to start) as half the Pool allows, up to a set number (at most 4,096); past that number each small prize grows, so half the Pool is still paid out. Big prizes need an ID check. One Account and one person win at most one big prize; a big prize drawn to an Account that already holds one rolls over, with no redraw. Small prizes are paid straight to the winner's wallet, with no limit per Player.
 _Avoid_: jackpot, reward
 
 **Sealing**:
