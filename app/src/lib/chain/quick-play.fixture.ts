@@ -93,6 +93,7 @@ export class QuickPlayWorld {
           .filter((e) => e.game === game && e.entry === entry && !e.joiner && !e.refunded && !this.lagging.has(e.id))
           .sort((a, b) => a.openedAt - b.openedAt || (a.id < b.id ? -1 : 1))
           .map((e) => e.id),
+      waiting: async () => [...this.entries.values()].filter((e) => e.game === game && e.opener !== player && !e.joiner && !e.refunded && !this.lagging.has(e.id)).length,
       readMatch: async (id) => {
         const e = this.entries.get(id);
         return e ? this.view(e, player) : null;
@@ -118,7 +119,7 @@ export class QuickPlayWorld {
   }
 
   /** `deps` for several Games in the given order. */
-  quickGames(player: string, games: GameId[], entry: number, log: string[] = []): QuickPlayGame[] {
+  quickGames(player: string, games: readonly GameId[], entry: number, log: string[] = []): QuickPlayGame[] {
     return games.map((game) => ({ game, deps: this.deps(player, game, entry, log) }));
   }
 }

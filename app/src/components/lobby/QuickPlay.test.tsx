@@ -18,17 +18,23 @@ describe("Quick play link", () => {
 describe("QuickPlayView", () => {
   const view = (chosen: string[]) => renderToStaticMarkup(<QuickPlayView chosen={new Set(chosen as never[])} entry={500 as never} onToggle={() => {}} onEntry={() => {}} />);
 
-  it("shows every Game ticked or not, and the link once two are chosen", () => {
+  it("shows every Game ticked or not, and the link with the ticked Games", () => {
     const html = view(["holdem", "vanguard"]);
     expect(html).toContain("Vanguard");
     expect(html).toContain("Block Burst");
     expect(html).toContain('href="/play/queue?entry=500&amp;games=vanguard,holdem"');
-    expect(html).not.toContain("Tick at least two Games");
+    expect(html).toContain("the Game with the most Players waiting");
   });
 
-  it("holds the button back and says why with fewer than two Games", () => {
+  it("starts with one Game ticked", () => {
     const html = view(["holdem"]);
+    expect(html).toContain('href="/play/queue?entry=500&amp;games=holdem"');
+    expect(html).not.toContain("Tick at least");
+  });
+
+  it("holds the button back and says why with no Game ticked", () => {
+    const html = view([]);
     expect(html).not.toContain("/play/queue");
-    expect(html).toContain("Tick at least two Games");
+    expect(html).toContain("Tick at least one Game");
   });
 });

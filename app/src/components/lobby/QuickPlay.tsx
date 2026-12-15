@@ -9,11 +9,11 @@ import { quickPlayHref } from "./quick-play-link";
 
 /** What the section shows: which Games are ticked, the entry and where Quick play goes. Kept apart from the state so its look can be swapped. */
 export function QuickPlayView({ chosen, entry, onToggle, onEntry }: { chosen: ReadonlySet<GameId>; entry: EntrySize; onToggle: (g: GameId) => void; onEntry: (e: EntrySize) => void }) {
-  const ready = chosen.size >= 2;
+  const ready = chosen.size > 0;
   return (
     <section className="quick-play" aria-labelledby="quick-play-h">
       <h2 id="quick-play-h" className="h-section">Quick play</h2>
-      <p className="meta">Tick the Games you will play. You join the first open Match in any of them, or open one and wait.</p>
+      <p className="meta">Tick the Games you will play. You join an open Match in any of them. If none is open, you open one in the Game with the most Players waiting and wait there.</p>
       <fieldset className="quick-games">
         <legend className="sr-only">Games to search</legend>
         {QUICK_PLAY_GAMES.map((g) => (
@@ -27,7 +27,7 @@ export function QuickPlayView({ chosen, entry, onToggle, onEntry }: { chosen: Re
       <Button variant="money" block href={ready ? quickPlayHref(chosen, entry) : undefined} disabled={!ready}>
         Quick play
       </Button>
-      {!ready && <p className="meta">Tick at least two Games.</p>}
+      {!ready && <p className="meta">Tick at least one Game.</p>}
     </section>
   );
 }

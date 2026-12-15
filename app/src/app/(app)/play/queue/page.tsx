@@ -8,6 +8,6 @@ export default async function QueuePage({ searchParams }: PageProps<"/play/queue
   const entry = ENTRY_SIZES.find((e) => String(e) === sp.entry) ?? ENTRY_SIZES[1];
   const game = gameFromParam(sp.game);
   const quick = quickGamesFromParam(typeof sp.games === "string" ? sp.games : undefined);
-  if (quick.length > 1) return <EnterMatch kind="queue" entry={entry} game={quick[0]} games={quick} />;
+  if (quick.length > 0) return <EnterMatch kind="queue" entry={entry} game={quick[0]} games={quick} />;
   return <EnterMatch kind="queue" entry={entry} game={game} asset={assetFromParam(sp.asset)} />;
 }
