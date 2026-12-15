@@ -12,8 +12,8 @@
  */
 import { GEMA, prizePlan, publicWinTxp, TXP_PER_GEMA_BURNED, USDO, type PrizePlan, type PrizeRules } from "./rules";
 
-/** The founders' proposed starting prize rules: grand 25%, ten big prizes of 2.5%, 50% in $100 prizes. */
-export const STARTING_PRIZE_RULES: PrizeRules = { grandBps: 2_500, bigCount: 10, bigBps: 250, smallBps: 5_000, smallPrize: 100n * USDO, maxSmall: 4_096 };
+/** The founders' starting prize rules: grand 25%, ten big prizes of 2.5%, 50% in 25 USDO prizes. */
+export const STARTING_PRIZE_RULES: PrizeRules = { grandBps: 2_500, bigCount: 10, bigBps: 250, smallBps: 5_000, smallPrize: 25n * USDO, maxSmall: 4_096 };
 
 export type Scenario = {
   seed: number;
