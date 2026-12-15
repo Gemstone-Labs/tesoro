@@ -201,6 +201,10 @@ _Avoid_: matchmaking, auto-match, any game
 A Match opened by one Player for a specific opponent through a link, outside the Queue.
 _Avoid_: invite, private table, duel
 
+**Free Challenge**:
+A Block Burst game one Player sends to one Friend with no entry: no Gemas, no TXP, no prize chances, nothing on chain, so it works with 0 Gemas. Only that Friend can accept, within 24 hours; the opener can cancel until then. Both 90-second runs start on acceptance and share one Seed; the Friends service replays each Player's moves to score them, and both read the same result. It is not a Match: it never appears in history, a Tournament, the Leaderboard or a Player's record.
+_Avoid_: free Match, friendly, practice Match
+
 **Keeper**:
 The off-chain service that does only what no Player transaction can carry: the Season run, the safety sweep, the janitor and the Table-pool repair, each started by a timer and exiting when done, plus on the test cluster the Advance price writer. It pays fees and rent, holds no Player funds and is permissionless on chain. Anything a Player's next transaction can do (join with a Table assigned, finalize, settle chunks, close) is done there instead. See ADR 0016.
 _Avoid_: bot, cranker, relayer (the relayer is the fee payer of free Player transactions)
