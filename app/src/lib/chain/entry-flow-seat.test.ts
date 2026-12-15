@@ -79,6 +79,13 @@ describe("opening a Match", () => {
     expect(args("open_match", sent[1].ixs[0]).private).toBe(true);
   });
 
+  it("opens every Trading Duel on SOL (`meta.asset` 0), public or Challenge, and every Hold'em at turbo speed (1)", async () => {
+    await openEntry({ signer: wallet, getToken: async () => null, game: "trading-duel", entry: 1, private: false });
+    await openEntry({ signer: wallet, getToken: async () => null, game: "trading-duel", entry: 1, private: true });
+    await openEntry({ signer: wallet, getToken: async () => null, game: "holdem", entry: 1, private: false });
+    expect(sent.map((t) => args("open_match", t.ixs[0]).asset)).toEqual([0, 0, 1]);
+  });
+
   it("reuses the key when the page reloads before the Match lands (same n, same key)", async () => {
     const a = await openEntry({ signer: wallet, getToken: async () => null, game: "block-puzzle", entry: 5, private: false });
     const first = (await manager.find(a.key, walletKp.publicKey))!;

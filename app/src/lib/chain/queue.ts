@@ -23,11 +23,12 @@ export function canJoinSeat(seat: SideKeys, entrant: SideKeys): boolean {
   return entrant.player !== seat.player && entrant.funder !== seat.funder && entrant.player !== seat.funder;
 }
 
+/** Whether an open Match is a Queue seat at all: Trading Duel plays SOL only (`meta.asset` 0), so a Match opened on another asset before never is. */
+export const queueable = (game: GameId, asset: number): boolean => game !== "trading-duel" || asset === 0;
+
 export interface QueueDeps {
   game: GameId;
   entry: number;
-  /** Trading Duel: the asset index (0 SOL, 1 ETH, 2 HYPE) this Queue is for. Other Games ignore it. */
-  asset?: number;
   /** Who enters and who pays: seats tesoro_core would refuse to this pair are skipped. */
   entrant?: SideKeys;
   /** Open Queue Match keys at this entry, oldest first. A list read: it may lag the chain. */
@@ -96,8 +97,7 @@ function joinable(d: QueueDeps, m: ChainMatch, now: number): boolean {
     m.backerSeat === null &&
     m.deadline > now + MIN_LEFT_SECS &&
     (!d.entrant || !m.sides[0] || canJoinSeat(m.sides[0], d.entrant)) &&
-    // Trading Duel: the Queue is per asset, which the Match records (`meta.asset`).
-    (d.game !== "trading-duel" || d.asset === undefined || m.asset === d.asset)
+    queueable(d.game, m.asset)
   );
 }
 
