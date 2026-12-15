@@ -22,8 +22,9 @@
  * serves it and requires the first <length> ELF bytes to hash to <sha256>: the base layer's ProgramData and, for every
  * rollup a delegated Table names, the program account that rollup holds (a LoaderV4 account). A copy that still
  * differs, or cannot be read, is re-read until that program's own deadline (`--wait-secs`, default 120, every 5 s,
- * restarted for each program and layer; a HARD limit: no read starts after it, the last sleep is cut to it and an
- * outstanding read is abandoned at it) before it counts as stale and fails; a transport error is retried inside the
+ * restarted for each program and layer; a HARD limit, see src/served-wait.ts: no read starts after it, the last sleep is cut
+ * to it, both account reads of one attempt and every outstanding read are abandoned at it, and a read that completes
+ * after it is discarded even if it matches; a very small value can fail on a slow RPC, so it must be at least 1) before it counts as stale and fails; a transport error is retried inside the
  * deadline like a mismatch.
  *
  * `--expect-sbpf <program>=<n>` (repeatable; a bare `--expect-sbpf <n>` means both) requires that program's served file
@@ -34,14 +35,14 @@
  *   pnpm --filter @tesoro/keeper exec tsx scripts/program-canary.ts [--expect-sbpf [<tesoro_core|railcar>=]3]... [--expect-sha railcar=<sha>:<len>]... [--wait-secs 120] [--rpc <url>] [--cluster test|mainnet]
  */
 import { getAuthToken, DELEGATION_PROGRAM_ID } from "@magicblock-labs/ephemeral-rollups-sdk";
-import { createHash } from "node:crypto";
 import { ComputeBudgetProgram, Connection, Keypair, PublicKey, TransactionMessage, VersionedTransaction, type TransactionInstruction } from "@solana/web3.js";
 import nacl from "tweetnacl";
 import { configPda as railcarConfigPda, decodeConfig, decodeTable, RAILCAR_PROGRAM_ID, skipCarIx, tablePda } from "../../app/src/games/railcar/chain.ts";
 import { CORE_ID, gameRecordPda } from "../../app/src/lib/chain/core/pdas.ts";
 import { refreshListingIx } from "../src/core-ix.ts";
 import { assertCluster, clusterOf, exitOnUnknownFlag, parseArgs } from "../src/cli-args.ts";
-import { BPF_LOADER_UPGRADEABLE, programDataOf } from "../src/kit.ts";
+import { programDataOf } from "../src/kit.ts";
+import { readUntil, servedElf } from "../src/served-wait.ts";
 
 const USAGE = "usage: program-canary.ts [--expect-sbpf [<tesoro_core|railcar>=]<n>]... [--expect-sha <tesoro_core|railcar>=<sha256>:<length>]... [--wait-secs <n>] [--rpc <url>] [--cluster test|mainnet]";
 const argv = process.argv.slice(2);
@@ -85,8 +86,8 @@ for (const name of expectSbpf.keys()) {
   }
 }
 const waitSecs = a.value("wait-secs") === undefined ? 120 : Number(a.value("wait-secs"));
-if (!Number.isFinite(waitSecs) || waitSecs < 0) {
-  console.error(`--wait-secs must be a number of seconds\n${USAGE}`);
+if (!Number.isFinite(waitSecs) || waitSecs < 1) {
+  console.error(`--wait-secs must be a number of seconds, at least 1 (it is a hard deadline per program and layer: a very small value can fail on a slow RPC)\n${USAGE}`);
   process.exit(2);
 }
 const base = new Connection(a.value("rpc") ?? cluster.solana.defaultRpc!, "confirmed");
@@ -110,44 +111,6 @@ async function deployed(name: string, program: PublicKey): Promise<{ slot: bigin
   return v;
 }
 
-const LOADER_V4 = "LoaderV411111111111111111111111111111111111";
-const ELF_MAGIC = Buffer.from([0x7f, 0x45, 0x4c, 0x46]);
-
-/**
- * The first `length` ELF bytes of `program` as `conn` serves them. The base layer holds a Program account that points at
- * ProgramData (ELF after its 45-byte header); a rollup holds the program itself as a LoaderV4 account (ELF from byte 0,
- * or after a 48-byte header). Null when the layer serves no such executable.
- */
-async function servedElf(conn: Connection, program: PublicKey, length: number): Promise<{ sha: string; sbpf: number; loader: string } | null> {
-  const info = await conn.getAccountInfo(program);
-  if (!info) return null;
-  let data: Buffer;
-  let offset: number;
-  const loader = info.owner.toBase58();
-  if (info.owner.equals(BPF_LOADER_UPGRADEABLE)) {
-    if (info.data.length !== 36 || !new PublicKey(info.data.subarray(4, 36)).equals(programDataOf(program))) return null;
-    const pd = await conn.getAccountInfo(programDataOf(program));
-    if (!pd) return null;
-    data = pd.data;
-    offset = 45;
-  } else if (loader === LOADER_V4) {
-    data = info.data;
-    offset = data.subarray(0, 4).equals(ELF_MAGIC) ? 0 : 48;
-  } else return null;
-  if (data.length < offset + length || !data.subarray(offset, offset + 4).equals(ELF_MAGIC)) return null;
-  const elf = data.subarray(offset, offset + length);
-  return { sha: createHash("sha256").update(elf).digest("hex"), sbpf: elf.readUInt32LE(0x30), loader };
-}
-
-/** Rejects when `p` does not settle within `ms`. */
-function bounded<T>(p: Promise<T>, ms: number): Promise<T> {
-  let timer: NodeJS.Timeout;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`read timed out after ${ms} ms`)), ms);
-  });
-  return Promise.race([p, timeout]).finally(() => clearTimeout(timer));
-}
-
 /** Requires every expected executable on `conn`. Each program gets its own deadline; a stale copy or a transport error is re-read until it. True only when each one matches. */
 async function identityOn(where: string, conn: Connection): Promise<boolean> {
   let all = true;
@@ -155,24 +118,11 @@ async function identityOn(where: string, conn: Connection): Promise<boolean> {
     const program = name === "railcar" ? RAILCAR_PROGRAM_ID : CORE;
     const sbpf = expectSbpf.get(name);
     const deadline = Date.now() + waitSecs * 1000;
-    let seen: Awaited<ReturnType<typeof servedElf>> = null;
-    let error = "";
-    for (let attempt = 0; ; attempt++) {
-      const remaining = deadline - Date.now();
-      if (attempt > 0 && remaining <= 0) break; // the deadline is hard: no read starts after it
-      try {
-        // an outstanding read is bounded by the time left (the first read always gets a 20 s transport allowance)
-        seen = await bounded(servedElf(conn, program, want.length), attempt === 0 ? Math.max(remaining, 20_000) : Math.max(remaining, 1));
-        error = "";
-      } catch (e) {
-        seen = null;
-        error = e instanceof Error ? e.message : String(e);
-      }
-      if (seen?.sha === want.sha && (sbpf === undefined || seen.sbpf === sbpf)) break;
-      const nap = Math.min(5000, deadline - Date.now());
-      if (nap <= 0) break;
-      await new Promise((r) => setTimeout(r, nap));
-    }
+    const { value: seen, error } = await readUntil({
+      read: (dl) => servedElf(conn, program, want.length, dl),
+      matches: (v) => v.sha === want.sha && (sbpf === undefined || v.sbpf === sbpf),
+      deadline,
+    });
     const ok = seen !== null && seen.sha === want.sha && (sbpf === undefined || seen.sbpf === sbpf);
     console.log(`  ${where}: ${name} served executable ${ok ? "MATCHES" : "DIFFERS"} (served ${seen ? `sha ${seen.sha}, SBPFv${seen.sbpf}, loader ${seen.loader}` : `nothing readable${error ? `: ${error}` : ""}`}; expected sha ${want.sha} over ${want.length} bytes${sbpf === undefined ? "" : `, SBPFv${sbpf}`})`);
     if (!ok) all = false;
