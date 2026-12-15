@@ -41,6 +41,11 @@ describe("PoolChest", () => {
     expect(renderToStaticMarkup(<PoolChest />)).toBe("");
   });
 
+  it("hides old prizes on a failed refresh", () => {
+    state.error = true;
+    expect(renderToStaticMarkup(<PoolChest />)).toBe("");
+  });
+
   it("keeps the standalone SVG Chest export", () => {
     expect(renderToStaticMarkup(<Chest pop={1} />)).toContain('class="chest-lid pop"');
   });

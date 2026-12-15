@@ -6,7 +6,7 @@ import { buyPlan, cashOutPlan, usdoField } from "@/lib/wallet/plan";
 import { BuyGemasView, type BuyViewProps } from "./BuyGemasSheet";
 import { CashOutView, type CashOutViewProps } from "./CashOutSheet";
 import { CASH_OUT_REASON, WalletScreen } from "./WalletScreen";
-import { NOT_SET_UP } from "@/lib/wallet/buying";
+import { buyingOf, NOT_SET_UP, UNREAD, walletRead } from "@/lib/wallet/buying";
 
 const k = () => Keypair.generate().publicKey;
 const M = 1_000_000n;
@@ -68,7 +68,9 @@ describe("Buy Gemas sheet", () => {
   it("before setup: says setup is pending and keeps the button off", () => {
     const plan = buyPlan(null, { usdc: 40n * M, usdo: 0n }, { gemas: 10n, payWith: "usdc" });
     const html = renderToStaticMarkup(<BuyGemasView {...buyProps(10n, { plan, buying: { kind: "not-set-up" } })} />);
-    expect(text(html)).toContain(NOT_SET_UP);
+    expect(text(html)).toContain("Setup is still in progress. You can’t buy Gemas or cash out yet.");
+    expect(html).not.toContain("Gemas to buy");
+    expect(html).not.toContain("starts a new Tournament");
     expect(html).toMatch(/<button[^>]*disabled[^>]*>Buy Gemas/);
   });
 
@@ -83,10 +85,21 @@ describe("Buy Gemas sheet", () => {
   it("when the Wallet couldn't be read: says so with Try again and keeps the button off", () => {
     const plan = buyPlan(null, { usdc: 0n, usdo: 0n }, { gemas: 10n, payWith: "usdc" });
     const html = renderToStaticMarkup(<BuyGemasView {...buyProps(10n, { plan, buying: { kind: "unread" } })} />);
-    expect(text(html)).toContain("Your Wallet couldn’t be read, so Gemas can’t be bought right now.");
+    expect(text(html)).toContain(UNREAD);
     expect(html).toMatch(/<button[^>]*>Try again/);
     expect(text(html)).not.toContain(NOT_SET_UP);
     expect(html).toMatch(/<button[^>]*disabled[^>]*>Buy Gemas/);
+  });
+
+  it("drops the old payment options on failure and checks the new balance on recovery", () => {
+    const stale = renderToStaticMarkup(<BuyGemasView {...buyProps(10n, { hasUsdo: true, buying: { kind: "unread" } })} />);
+    expect(stale).not.toContain("Pay with USDO");
+    expect(stale).not.toContain("You pay");
+    expect(stale).toMatch(/<button[^>]*disabled[^>]*>Buy Gemas/);
+    const plan = buyPlan(config, { usdc: 2n * M, usdo: 0n }, { gemas: 10n, payWith: "usdc" });
+    const fresh = renderToStaticMarkup(<BuyGemasView {...buyProps(10n, { plan })} />);
+    expect(text(fresh)).toContain("You have $2.00 USDC");
+    expect(fresh).toMatch(/<button[^>]*disabled[^>]*>Buy Gemas/);
   });
 
   it("set up with no Tournament running: the purchase is on and starts one", () => {
@@ -133,7 +146,7 @@ describe("Cash out sheet", () => {
 
 describe("Wallet screen", () => {
   it("shows Gemas, USDO, this Tournament's TXP and the Pool", () => {
-    const t = text(renderToStaticMarkup(<WalletScreen wallet={wallet()} now={1_799_900_000} onBuy={vi.fn()} onCashOut={vi.fn()} />));
+    const t = text(renderToStaticMarkup(<WalletScreen wallet={wallet()} buying={{ kind: "open", n: 7n, end: 1_800_000_000 }} onBuy={vi.fn()} onCashOut={vi.fn()} />));
     expect(t).toContain("20");
     expect(t).toContain("$12.50");
     expect(t).toContain("Your TXP, Tournament 7");
@@ -143,20 +156,20 @@ describe("Wallet screen", () => {
   });
 
   it("turns Cash out off under 1 USDO and says why", () => {
-    const html = renderToStaticMarkup(<WalletScreen wallet={wallet({ usdo: 999_999n })} now={1_799_900_000} onBuy={vi.fn()} onCashOut={vi.fn()} />);
+    const html = renderToStaticMarkup(<WalletScreen wallet={wallet({ usdo: 999_999n })} buying={{ kind: "open", n: 7n, end: 1_800_000_000 }} onBuy={vi.fn()} onCashOut={vi.fn()} />);
     expect(html).toMatch(/<button[^>]*disabled[^>]*>Cash out/);
     expect(text(html)).toContain(CASH_OUT_REASON);
   });
 
   it("keeps Cash out on from 1 USDO", () => {
-    const html = renderToStaticMarkup(<WalletScreen wallet={wallet({ usdo: M })} now={1_799_900_000} onBuy={vi.fn()} onCashOut={vi.fn()} />);
+    const html = renderToStaticMarkup(<WalletScreen wallet={wallet({ usdo: M })} buying={{ kind: "open", n: 7n, end: 1_800_000_000 }} onBuy={vi.fn()} onCashOut={vi.fn()} />);
     expect(html).not.toMatch(/<button[^>]*disabled[^>]*>Cash out/);
   });
 });
 
 describe("Wallet screen, by whether Gemas can be bought", () => {
   const NOW = 1_799_900_000;
-  const screen = (w: WalletState | null, failed = false) => renderToStaticMarkup(<WalletScreen wallet={w} failed={failed} onRetry={vi.fn()} now={NOW} onBuy={vi.fn()} onCashOut={vi.fn()} />);
+  const screen = (w: WalletState | null, failed = false) => renderToStaticMarkup(<WalletScreen wallet={w} buying={buyingOf(walletRead(w), { failed, now: NOW })} onRetry={vi.fn()} onBuy={vi.fn()} onCashOut={vi.fn()} />);
   const buyOff = /<button[^>]*disabled[^>]*>Buy Gemas/;
   const notSetUp = wallet({ config: null, tournament: null, account: null, txp: 0n, usdo: 0n, usdc: 0n });
 
@@ -173,6 +186,7 @@ describe("Wallet screen, by whether Gemas can be bought", () => {
 
   it("while loading: Buy Gemas is off and no figure is shown", () => {
     const html = screen(null);
+    expect(text(html)).toContain("Reading your Wallet…");
     expect(html).toMatch(buyOff);
     expect(text(html)).not.toContain("$0.00");
     expect(text(html)).not.toContain(NOT_SET_UP);
@@ -180,11 +194,20 @@ describe("Wallet screen, by whether Gemas can be bought", () => {
 
   it("when the read failed: says so with Try again, Buy Gemas off and no balances", () => {
     const html = screen(null, true);
-    expect(text(html)).toContain("Your Wallet couldn’t be loaded.");
+    expect(text(html)).toContain(UNREAD);
     expect(html).toMatch(/<button[^>]*>Try again/);
     expect(html).toMatch(buyOff);
     expect(text(html)).not.toContain("$0.00");
     expect(text(html)).not.toContain(NOT_SET_UP);
+  });
+
+  it("when a read fails after a good one: the earlier balances go and Buy Gemas is off until a read succeeds", () => {
+    const html = screen(wallet(), true);
+    expect(text(html)).toContain(UNREAD);
+    expect(html).toMatch(buyOff);
+    expect(text(html)).not.toContain("$12.50");
+    expect(text(html)).not.toContain("Tournament 7");
+    expect(screen(wallet(), false)).not.toMatch(buyOff);
   });
 
   it("set up with no Tournament yet: Buy Gemas is on and the next purchase starts one", () => {

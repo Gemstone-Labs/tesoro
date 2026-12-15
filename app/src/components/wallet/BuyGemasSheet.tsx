@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Button, GemaMark, Sheet } from "@/components/ui";
+import { Busy, Button, GemaMark, Sheet } from "@/components/ui";
 import { useAccount } from "@/lib/account";
 import { backLink } from "@/lib/deposit/back-link";
 import type { DepositIntent } from "@/lib/deposit/bus";
@@ -9,9 +9,8 @@ import type { PayWith } from "@/lib/chain/core/ix";
 import { walletError } from "@/lib/wallet/errors";
 import { buyPlan, fmtGemasBase, fmtPct, fmtUsd6, parseGemaCount, type BuyPlan } from "@/lib/wallet/plan";
 import { buyGemas } from "@/lib/wallet/send";
-import { buyingOf, canBuy, NOT_SET_UP, type Buying } from "@/lib/wallet/buying";
-import { useNowSecs } from "@/lib/chain/useNowSecs";
-import { walletRead } from "./WalletScreen";
+import { canBuy, NOT_SET_UP, UNREAD, type Buying } from "@/lib/wallet/buying";
+import { useBuying } from "@/lib/wallet/useBuying";
 import "./wallet.css";
 import { GEMA } from "@/lib/chain/core/money";
 
@@ -76,12 +75,26 @@ export function BuyGemasView(p: BuyViewProps) {
       </div>
     );
   }
+  if (!canBuy(p.buying)) {
+    return (
+      <div className="pw-sheet">
+        {p.buying.kind === "not-set-up" && <p className="pw-problem" role="status">{NOT_SET_UP}</p>}
+        {p.buying.kind === "loading" && <Busy>Reading your Wallet…</Busy>}
+        {p.buying.kind === "unread" && (
+          <div className="pw-state" role="alert">
+            <p>{UNREAD}</p>
+            <Button size="sm" onClick={p.onReload}>Try again</Button>
+          </div>
+        )}
+        <Button variant="money" size="lg" block disabled>Buy Gemas</Button>
+      </div>
+    );
+  }
   const picked = parseGemaCount(p.gemasText);
-  const live = canBuy(p.buying);
-  const problem = live ? plan.problem : null;
-  const off = !live || plan.problem !== null || !p.canSign;
+  const { problem } = plan;
+  const submitOff = problem !== null || !plan.quote || !p.canSign;
   return (
-    <form className="pw-sheet" onSubmit={(e) => { e.preventDefault(); if (!off) p.onSubmit(); }}>
+    <form className="pw-sheet" onSubmit={(e) => { e.preventDefault(); if (!submitOff) p.onSubmit(); }}>
       <div className="pw-panel cut">
         <div className="pw-panel-head"><span className="label">How many Gemas</span><span className="meta">1 Gema = $1</span></div>
         <label className="pw-fig">
@@ -104,7 +117,7 @@ export function BuyGemasView(p: BuyViewProps) {
           </div>
         )}
       </div>
-      {live && plan.quote && (
+      {plan.quote && (
         <dl className="pw-lines">
           <div><dt>You pay</dt><dd>{fmtUsd6(plan.quote.amount)} {COIN[p.payWith]}</dd></div>
           <div><dt>Purchase Fee {fmtPct(plan.maxFeeBps)}</dt><dd>{fmtUsd6(plan.quote.fee)}</dd></div>
@@ -119,16 +132,8 @@ export function BuyGemasView(p: BuyViewProps) {
       )}
       {problem?.kind === "amount" && <p className="pw-problem">Pick at least 1 Gema.</p>}
       {p.buying.kind === "opens-next" && !problem && <p className="pw-fine">This purchase starts a new Tournament.</p>}
-      {p.buying.kind === "not-set-up" && <p className="pw-problem" role="status">{NOT_SET_UP}</p>}
-      {p.buying.kind === "loading" && <p className="pw-fine" role="status">Reading your Wallet…</p>}
-      {p.buying.kind === "unread" && (
-        <div className="pw-state" role="alert">
-          <p>Your Wallet couldn’t be read, so Gemas can’t be bought right now.</p>
-          <Button size="sm" onClick={p.onReload}>Try again</Button>
-        </div>
-      )}
-      <Button type="submit" variant="money" size="lg" block disabled={off}>
-        {live && plan.quote && !problem ? `Buy ${fmtGemasBase(plan.quote.amount)} ${plan.quote.amount === GEMA ? "Gema" : "Gemas"} for ${fmtUsd6(plan.quote.amount)}` : "Buy Gemas"}
+      <Button type="submit" variant="money" size="lg" block disabled={submitOff}>
+        {plan.quote && !problem ? `Buy ${fmtGemasBase(plan.quote.amount)} ${plan.quote.amount === GEMA ? "Gema" : "Gemas"} for ${fmtUsd6(plan.quote.amount)}` : "Buy Gemas"}
       </Button>
     </form>
   );
@@ -144,7 +149,8 @@ export function BuyGemasSheet({ open, onClose, intent }: { open: boolean; onClos
 }
 
 function BuyGemasForm({ onClose, intent }: { onClose: () => void; intent: DepositIntent | null }) {
-  const { wallet, auth, gemas, error: readError, refresh } = useAccount();
+  const account = useAccount();
+  const { wallet, auth, gemas, refresh } = account;
   const [step, setStep] = useState<BuyStep>("form");
   // A game that sent the Player here says how many Gemas its entry needs: start with the ones they are short.
   const short = intent?.need ? Math.max(1, intent.need - gemas.available) : null;
@@ -152,13 +158,12 @@ function BuyGemasForm({ onClose, intent }: { onClose: () => void; intent: Deposi
   const [payWith, setPayWith] = useState<PayWith>("usdc");
   const [error, setError] = useState<string | null>(null);
   const [bought, setBought] = useState(0n);
-  const now = useNowSecs();
 
   const balances = useMemo(() => ({ usdc: wallet?.usdc ?? 0n, usdo: wallet?.usdo ?? 0n }), [wallet]);
   const hasUsdo = balances.usdo > 0n;
   const coin: PayWith = payWith === "usdo" && !hasUsdo ? "usdc" : payWith;
   const plan = buyPlan(wallet?.config ?? null, balances, { gemas: parseGemaCount(gemasText) ?? 0n, payWith: coin });
-  const buying = buyingOf(walletRead(wallet), { failed: readError !== null, now });
+  const buying = useBuying(account);
 
   const submit = async () => {
     if (!auth.signer || !wallet || !canBuy(buying) || plan.problem || !plan.quote) return;

@@ -95,6 +95,14 @@ describe("Tournament page, by whether Gemas can be bought", () => {
     expect(html).not.toContain("Gemas purchase");
   });
 
+  it("drops a previous purchase promise on a failed refresh", () => {
+    state.data = { now: 1_000, setUp: true, current: null, past: [] };
+    state.error = true;
+    const html = renderToStaticMarkup(<TournamentPage />);
+    expect(html).not.toContain("Gemas purchase");
+    expect(html).toContain("Try again");
+  });
+
   it("when the read failed: says so with Try again", () => {
     state.data = null;
     state.error = true;

@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/nextjs-vite";
 import Tournament from "@/app/(app)/tournament/page";
 import Claim from "@/app/(app)/tournament/claim/page";
+import { demoSnapshot, demoWallet } from "@/lib/chain/fixture";
 import { withScreen } from "./support/screen";
 
 const meta = {
@@ -37,7 +38,12 @@ export const ReviewBeforeTheDraw: Story = { parameters: { screen: { tournament: 
 export const FirstTournament: Story = { parameters: { screen: { tournament: "first" } } };
 
 /** Set up, but nothing bought yet: the first purchase opens Tournament 1. */
-export const NoTournamentYet: Story = { parameters: { screen: { tournament: "none" } } };
+export const NoTournamentYet: Story = {
+  parameters: {
+    screen: { tournament: "none" },
+    data: { snapshot: (a: string) => ({ ...demoSnapshot(a), wallet: demoWallet({ tournament: null, txp: 0n }) }) },
+  },
+};
 
 /** No Config on this network yet: setup is pending and no purchase is promised. */
 export const NotSetUp: Story = { parameters: { screen: { tournament: "not-set-up" } } };
