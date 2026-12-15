@@ -7,7 +7,8 @@ create table public.free_burst (
   created bigint not null,
   version integer not null,
   seed text not null,
-  ends bigint not null,
+  accepted bigint not null,
+  starts jsonb not null,
   cancelled boolean not null,
   logs jsonb not null
 );
@@ -27,28 +28,29 @@ begin
   if (select count(*) from public.free_burst where opener = p_opener and created > p_created - 86400000) >= p_max then
     return 'too-many';
   end if;
-  insert into public.free_burst (id, opener, guest, created, version, seed, ends, cancelled, logs)
-  values (p_id, p_opener, p_guest, p_created, 0, p_seed, 0, false, '[[],[]]'::jsonb);
+  insert into public.free_burst (id, opener, guest, created, version, seed, accepted, starts, cancelled, logs)
+  values (p_id, p_opener, p_guest, p_created, 0, p_seed, 0, '[0,0]'::jsonb, false, '[[],[]]'::jsonb);
   return 'created';
 end $$;
 
--- Writes the row only over version p_version - 1. Starting the clock (ends goes from 0) also needs the pair to still be
--- Friends, under the same lock as friend removal; a Challenge already playing finishes even if one removes the other.
-create function public.free_burst_save(p_id uuid, p_version integer, p_ends bigint, p_cancelled boolean, p_logs jsonb)
+-- Writes the row only over version p_version - 1. Accepting (accepted goes from 0) also needs the pair to still be Friends,
+-- under the same lock as friend removal; an accepted Challenge can still be played even if one removes the other.
+-- Each Player's 90 seconds start on their own Play (starts = [opener, guest] epoch ms, 0 until then).
+create function public.free_burst_save(p_id uuid, p_version integer, p_accepted bigint, p_starts jsonb, p_cancelled boolean, p_logs jsonb)
 returns boolean language plpgsql as $$
 declare
   cur public.free_burst;
 begin
   select * into cur from public.free_burst where id = p_id;
   if not found then return false; end if;
-  if cur.ends = 0 and p_ends <> 0 then
+  if cur.accepted = 0 and p_accepted <> 0 then
     perform public.friends_lock(cur.opener, cur.guest);
     if not public.friends_are(cur.opener, cur.guest) then return false; end if;
   end if;
-  update public.free_burst set version = p_version, ends = p_ends, cancelled = p_cancelled, logs = p_logs
+  update public.free_burst set version = p_version, accepted = p_accepted, starts = p_starts, cancelled = p_cancelled, logs = p_logs
   where id = p_id and version = p_version - 1;
   return found;
 end $$;
 
 revoke execute on function public.free_burst_invite(uuid, text, text, bigint, text, integer) from public, anon, authenticated;
-revoke execute on function public.free_burst_save(uuid, integer, bigint, boolean, jsonb) from public, anon, authenticated;
+revoke execute on function public.free_burst_save(uuid, integer, bigint, jsonb, boolean, jsonb) from public, anon, authenticated;

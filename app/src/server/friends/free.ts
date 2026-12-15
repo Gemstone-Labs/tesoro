@@ -1,15 +1,19 @@
 import { randomBytes } from "node:crypto";
-import { MAX_MOVES, replay, type Move } from "@/games/block-puzzle/engine";
-import type { FreeMatch, FreeSummary } from "@/lib/friends/free";
+import { MAX_MOVES, replay, type Move, type State } from "@/games/block-puzzle/engine";
+import type { FreeMatch, FreeRun, FreeSummary } from "@/lib/friends/free";
 import { DemoHttpError } from "../request-auth";
 import type { FriendsStore } from "./store";
 
+/** How long an invitation waits to be accepted, and then how long each Player has to play. */
 export const FREE_INVITE_MS = 86_400_000;
 export const FREE_RUN_MS = 90_000;
-/** Moves placed in the last second can still be on their way when the clock ends. */
+/** Moves placed in the last second can still be on their way when a Player's clock ends. */
 export const FREE_LATE_MS = 3_000;
 
-/** One stored Free Challenge (migration 0034_free_burst.sql). Times are epoch ms; `ends` is 0 until accepted. */
+/**
+ * One stored Free Challenge (migration 0034_free_burst.sql). Times are epoch ms. `accepted` is 0 until the guest accepts;
+ * `starts` and `logs` are [opener, guest], and a start is 0 until that Player taps Play.
+ */
 export interface FreeRow {
   id: string;
   opener: string;
@@ -17,7 +21,8 @@ export interface FreeRow {
   created: number;
   version: number;
   seed: string;
-  ends: number;
+  accepted: number;
+  starts: [number, number];
   cancelled: boolean;
   logs: [Move[], Move[]];
 }
@@ -28,32 +33,47 @@ function refuse(message = "This free Challenge is unavailable. Check your Friend
   throw new DemoHttpError(409, "free-unavailable", message);
 }
 
+function runOf(row: FreeRow, side: 0 | 1, state: State, now: number): FreeRun {
+  const start = row.starts[side];
+  if (!start) return now >= row.accepted + FREE_INVITE_MS ? "unplayed" : "ready";
+  return state.over || now >= start + FREE_RUN_MS + FREE_LATE_MS ? "done" : "playing";
+}
+
 function inspect(row: FreeRow, me: string, now: number): FreeMatch {
+  const mine: 0 | 1 = me === row.opener ? 0 : 1;
   const states = row.logs.map((log) => {
     const r = replay(BigInt(row.seed), log);
     if (!r.ok) refuse();
     return r.state;
   });
-  const scores: [number, number] = [states[0].score, states[1].score];
+  const runs = [runOf(row, 0, states[0], now), runOf(row, 1, states[1], now)];
   const phase: FreeMatch["phase"] = row.cancelled
     ? "cancelled"
-    : !row.ends
+    : !row.accepted
       ? now >= row.created + FREE_INVITE_MS
         ? "expired"
         : "waiting"
-      : now >= row.ends + FREE_LATE_MS || states.every((s) => s.over)
+      : runs.every((r) => r === "done")
         ? "finished"
-        : "playing";
-  const winner = phase !== "finished" || scores[0] === scores[1] ? null : scores[0] > scores[1] ? row.opener : row.guest;
+        : runs.every((r) => r === "done" || r === "unplayed")
+          ? "not-played"
+          : "playing";
+  const over = phase === "finished" || phase === "not-played";
+  const score = (side: 0 | 1) => (row.starts[side] && (side === mine || over) ? states[side].score : null);
+  const scores: FreeMatch["scores"] = [score(0), score(1)];
+  const winner = phase !== "finished" || states[0].score === states[1].score ? null : states[0].score > states[1].score ? row.opener : row.guest;
   return {
     id: row.id,
     opener: row.opener,
     guest: row.guest,
     phase,
-    seed: row.ends ? row.seed : "",
-    moves: row.logs[me === row.opener ? 0 : 1],
+    myRun: row.accepted ? runs[mine] : "ready",
+    theirRun: row.accepted ? runs[1 - mine] : "ready",
+    seed: row.starts[mine] ? row.seed : "",
+    moves: row.logs[mine],
     scores,
-    ends: row.ends,
+    ends: row.starts[mine] && row.starts[mine] + FREE_RUN_MS,
+    playBy: row.accepted && row.accepted + FREE_INVITE_MS,
     now,
     winner,
     entry: 0,
@@ -66,8 +86,8 @@ function inspect(row: FreeRow, me: string, now: number): FreeMatch {
 export function summaries(rows: FreeRow[], me: string, now: number): FreeSummary[] {
   return rows
     .map((row) => {
-      const { id, opener, guest, phase } = inspect(row, me, now);
-      return { id, opener, guest, phase };
+      const { id, opener, guest, phase, myRun, theirRun } = inspect(row, me, now);
+      return { id, opener, guest, phase, myRun, theirRun };
     })
     .filter((r) => r.phase !== "expired" && r.phase !== "cancelled");
 }
@@ -84,15 +104,26 @@ const sameMove = (a: Move, b: Move) => a.piece === b.piece && a.x === b.x && a.y
 const UUID = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 
 /**
- * Every Free Challenge action (op free-invite, free-read, free-accept, free-cancel, free-play) for `me`. Changes are
- * compare-and-swap on the row's version, so a retry or a second tab can't restart the clock or rewrite a saved move.
+ * Every Free Challenge action (op free-invite, free-read, free-accept, free-cancel, free-start, free-play) for `me`.
+ * Changes are compare-and-swap on the row's version, so a retry or a second tab can't restart a clock or rewrite a saved move.
  */
 export async function freeAction(store: FriendsStore, me: string, b: Record<string, unknown>, clock: () => number): Promise<FreeMatch> {
   const { id, op } = b;
   if (typeof id !== "string" || !UUID.test(id)) refuse();
   if (op === "free-invite") {
     if (typeof b.to !== "string" || b.to === me) refuse();
-    const status = await store.inviteFree({ id, opener: me, guest: b.to, created: clock(), version: 0, seed: randomBytes(8).readBigUInt64LE().toString(), ends: 0, cancelled: false, logs: [[], []] });
+    const status = await store.inviteFree({
+      id,
+      opener: me,
+      guest: b.to,
+      created: clock(),
+      version: 0,
+      seed: randomBytes(8).readBigUInt64LE().toString(),
+      accepted: 0,
+      starts: [0, 0],
+      cancelled: false,
+      logs: [[], []],
+    });
     if (status === "too-many") refuse("Too many free Challenges today. Try again tomorrow.");
     if (status === "not-friends") refuse();
   }
@@ -101,19 +132,22 @@ export async function freeAction(store: FriendsStore, me: string, b: Record<stri
     if (!row || (row.opener !== me && row.guest !== me)) refuse();
     const now = clock();
     const match = inspect(row, me, now);
+    const side = me === row.opener ? 0 : 1;
     if (op === "free-invite" && (me !== row.opener || row.guest !== b.to)) refuse();
     if (op === "free-accept" && me !== row.guest) refuse();
     if (op === "free-cancel" && me !== row.opener) refuse();
     const next: FreeRow = { ...row, version: row.version + 1 };
     if (op === "free-accept" && match.phase === "waiting") {
-      next.ends = now + FREE_RUN_MS;
+      next.accepted = now;
     } else if (op === "free-cancel" && match.phase === "waiting") {
       next.cancelled = true;
-    } else if (op === "free-play" && match.phase === "playing") {
+    } else if (op === "free-start" && match.myRun === "ready" && match.phase === "playing") {
+      next.starts = side === 0 ? [now, row.starts[1]] : [row.starts[0], now];
+    } else if (op === "free-play" && match.myRun === "playing") {
       const moves = parseMoves(b.moves);
       if (moves.length <= match.moves.length) return match;
       if (match.moves.some((m, j) => !sameMove(m, moves[j]))) refuse();
-      next.logs = me === row.opener ? [moves, row.logs[1]] : [row.logs[0], moves];
+      next.logs = side === 0 ? [moves, row.logs[1]] : [row.logs[0], moves];
     } else return match;
     const result = inspect(next, me, now);
     if (await store.saveFree(next)) return result;

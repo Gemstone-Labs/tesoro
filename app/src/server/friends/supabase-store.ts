@@ -124,7 +124,7 @@ export const supabaseFriendsStore: FriendsStore = {
     return (await check(db().from("free_burst").select().eq("id", id).maybeSingle(), "free read")) as FreeRow | null;
   },
   async saveFree(row) {
-    return (await call("free_burst_save", { p_id: row.id, p_version: row.version, p_ends: row.ends, p_cancelled: row.cancelled, p_logs: row.logs })) === "true";
+    return (await call("free_burst_save", { p_id: row.id, p_version: row.version, p_accepted: row.accepted, p_starts: row.starts, p_cancelled: row.cancelled, p_logs: row.logs })) === "true";
   },
   async listFree(me, since) {
     const rows = await check(db().from("free_burst").select().or(`opener.eq.${me},guest.eq.${me}`).gte("created", since).order("created", { ascending: false }), "free list");

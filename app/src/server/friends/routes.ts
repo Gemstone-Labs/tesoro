@@ -119,6 +119,7 @@ export async function handleFriends(deps: FriendsDeps, body: unknown, ctx: Frien
     case "free-read":
     case "free-accept":
     case "free-cancel":
+    case "free-start":
     case "free-play":
       return { result: await freeAction(deps.store, me, b.op === "free-invite" ? { ...b, to: account(b.to) } : b, deps.now ?? Date.now) };
     case "list":

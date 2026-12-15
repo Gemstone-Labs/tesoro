@@ -8,15 +8,20 @@ export interface FreeMatch {
   id: string;
   opener: string;
   guest: string;
-  phase: "waiting" | "playing" | "finished" | "cancelled" | "expired";
-  /** Empty until the Friend accepts, so nobody can try the pieces first. */
+  /** "playing" from acceptance until both runs are done ("finished") or a Player let the day run out ("not-played"). */
+  phase: "waiting" | "playing" | "finished" | "not-played" | "cancelled" | "expired";
+  myRun: FreeRun;
+  theirRun: FreeRun;
+  /** Empty until this Player taps Play, so nobody can try the pieces first. */
   seed: string;
   /** This Player's own saved moves. */
   moves: Move[];
-  /** [opener, guest], each replayed from its move log on the server. */
-  scores: [number, number];
-  /** Server time the 90 seconds end (0 until accepted) and the server's time now, so a client can count down. */
+  /** [opener, guest], each replayed from its move log on the server. The other Player's stays null until the result. */
+  scores: [number | null, number | null];
+  /** Server time this Player's 90 seconds end (0 until they tap Play) and the server's time now, so a client can count down. */
   ends: number;
+  /** Server time both Players must have played by: a day after acceptance (0 until then). */
+  playBy: number;
   now: number;
   winner: string | null;
   entry: 0;
@@ -24,7 +29,10 @@ export interface FreeMatch {
   prizeEligible: false;
 }
 
-export type FreeSummary = Pick<FreeMatch, "id" | "opener" | "guest" | "phase">;
+/** One Player's 90-second run: not started, under way, over, or never started before the day ran out. */
+export type FreeRun = "ready" | "playing" | "done" | "unplayed";
+
+export type FreeSummary = Pick<FreeMatch, "id" | "opener" | "guest" | "phase" | "myRun" | "theirRun">;
 
 export const FREE_PREFIX = "free-";
 export const freeHref = (id: string) => `/play/challenge/${FREE_PREFIX}${id}`;

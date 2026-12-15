@@ -47,7 +47,7 @@ export interface FriendsStore {
   /** A new Free Challenge between Friends, at most MAX_CHALLENGES_PER_DAY a day per opener; "exists" leaves the stored one as it was. */
   inviteFree(row: FreeRow): Promise<FreeInviteStatus>;
   readFree(id: string): Promise<FreeRow | null>;
-  /** Writes `row` only if the stored version is `row.version - 1`; starting the clock also needs the pair to still be Friends. */
+  /** Writes `row` only if the stored version is `row.version - 1`; accepting also needs the pair to still be Friends. */
   saveFree(row: FreeRow): Promise<boolean>;
   /** Mine, opened since `since`, newest first. */
   listFree(me: string, since: number): Promise<FreeRow[]>;
@@ -192,7 +192,7 @@ export class MemoryFriendsStore implements FriendsStore {
   async saveFree(row: FreeRow) {
     const stored = this.free.get(row.id);
     if (stored?.version !== row.version - 1) return false;
-    if (row.ends && !stored.ends && !this.are(row.opener, row.guest)) return false;
+    if (row.accepted && !stored.accepted && !this.are(row.opener, row.guest)) return false;
     this.free.set(row.id, structuredClone(row));
     return true;
   }
