@@ -31,8 +31,8 @@ import "./enter.css";
 import { BRAND } from "@/lib/brand";
 
 export type EnterKind =
-  | { kind: "queue"; entry: number; game?: GameId; asset?: 0 | 1 | 2; /** Quick play: search these Games, in this order, instead of one. */ games?: GameId[] }
-  | { kind: "challenge-new"; entry: number; game?: GameId; asset?: 0 | 1 | 2; /** A Rematch: the opponent of the Match being replayed. */ opponent?: string }
+  | { kind: "queue"; entry: number; game?: GameId; /** Quick play: search these Games, in this order, instead of one. */ games?: GameId[] }
+  | { kind: "challenge-new"; entry: number; game?: GameId; /** A Rematch: the opponent of the Match being replayed. */ opponent?: string }
   | { kind: "challenge-join"; id: string };
 
 /** What the Queue says once a seat is open: every Game starts when someone joins. */
@@ -98,7 +98,6 @@ export function EnterMatch(props: EnterKind) {
   const [ageError, setAgeError] = useState<string | null>(null);
   const seats = useQueue();
   const game: GameId = props.kind === "challenge-join" ? "block-puzzle" : (props.game ?? "block-puzzle");
-  const asset = props.kind === "challenge-join" ? 0 : (props.asset ?? 0);
   const signer = auth.signer;
   const signedOut = auth.status === "signed-out";
   const key = props.kind === "challenge-join" ? props.id : String(props.entry);
@@ -202,11 +201,11 @@ export function EnterMatch(props: EnterKind) {
             const r = await enterQuickPlay(signer, props.entry, auth.getAccessToken, props.games, setStatus);
             entered(r, r.game);
           } else {
-            const r = await enterQueue(signer, props.entry, auth.getAccessToken, props.game, setStatus, asset);
+            const r = await enterQueue(signer, props.entry, auth.getAccessToken, props.game, setStatus);
             entered(r, game);
           }
         } else if (props.kind === "challenge-new") {
-          const id = await createChallenge(signer, props.entry, auth.getAccessToken, props.game, asset, setStatus);
+          const id = await createChallenge(signer, props.entry, auth.getAccessToken, props.game, setStatus);
           await tellFriend(id);
           rememberEntered(id, { game, entry: props.entry, challenge: true });
           router.replace(`/play/match/${id}`);
@@ -224,7 +223,6 @@ export function EnterMatch(props: EnterKind) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [signer, key, loading, needsGemas, rechecking, gate, confirmed]);
 
-  const assetName = game === "trading-duel" ? (["SOL", "ETH", "HYPE"][asset] ?? "SOL") : "";
   const quickGames = props.kind === "queue" ? props.games : undefined;
   const title = quickGames ? "Quick play" : props.kind === "queue" ? "Play now" : props.kind === "challenge-new" ? "New Challenge" : "Challenge";
   const meKey = me?.toBase58() ?? null;
@@ -232,7 +230,7 @@ export function EnterMatch(props: EnterKind) {
   // A Player you back never is: tesoro_core refuses that join.
   const waiting =
     props.kind === "queue" && seats
-      ? (quickGames ?? [game]).flatMap((g) => seatsAt(seats[g].filter((w) => g !== "trading-duel" || w.asset === asset), props.entry, meKey ?? undefined).open)
+      ? (quickGames ?? [game]).flatMap((g) => seatsAt(seats[g], props.entry, meKey ?? undefined).open)
       : [];
   const found = status === "Opponent found.";
   const busy = !signedOut && existing === null && !needsGemas && !failure && gate !== "ask";
@@ -248,7 +246,7 @@ export function EnterMatch(props: EnterKind) {
       <header className="enter-head">
         <span className="enter-kicker">
           {quickGames ? quickGames.map((g) => GAME_NAMES[g]).join(" · ") : GAME_NAMES[game]}
-          {!quickGames && assetName ? ` · ${assetName}` : ""}
+          {!quickGames && game === "trading-duel" ? " · SOL" : ""}
         </span>
         <h1 className="enter-title">{found ? "Opponent found" : title}</h1>
       </header>
@@ -313,7 +311,7 @@ export function EnterMatch(props: EnterKind) {
             <p className="status err" role="status">You need {fmtGemas(entryGemas)} Gemas to enter. You have {fmtGemas(gemas.available)}.</p>
             <div className="hstack wrap">
               <GetGemasButton intent={{ game, need: entryGemas }} />
-              <Button href={practiceHref(game, props.asset)}>Practice free</Button>
+              <Button href={practiceHref(game)}>Practice free</Button>
               <Button href="/play">Back to games</Button>
             </div>
           </>

@@ -26,4 +26,14 @@ describe("challengeOffer: what a Challenge link shows before anything is spent",
     expect(challengeOffer(match({ status: "active" }))).toMatchObject({ kind: "gone", text: "Someone already joined this Challenge." });
     expect(challengeOffer(match({ status: "refunded" }))).toMatchObject({ kind: "gone", text: "This Challenge has ended." });
   });
+
+  it("a Trading Duel Challenge opened on ETH or HYPE before Trading Duel became SOL only cannot be accepted", () => {
+    const duel = (asset: number) => match({ game: "trading-duel", asset });
+    expect(challengeOffer(duel(0))).toEqual({ kind: "offer", entry: 5, opener: ANA });
+    for (const asset of [1, 2]) expect(challengeOffer(duel(asset))).toMatchObject({ kind: "gone", problem: "asset", text: "Trading Duel plays SOL only now, so this Challenge can't be accepted." });
+  });
+
+  it("the Player who sent a retired-asset Challenge still goes on to it (to play it out or take the entry back)", () => {
+    expect(challengeOffer(match({ game: "trading-duel", asset: 1, seat: 0 }))).toEqual({ kind: "yours" });
+  });
 });

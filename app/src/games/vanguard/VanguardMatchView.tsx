@@ -52,7 +52,6 @@ export function VanguardMatchView({ matchId }: { matchId: string }) {
         outcome={outcome}
         delta={matchDelta(m)}
         entry={m.entry}
-        asset={m.asset}
         momentKey={m.id.toString()}
         matchId={m.id.toString()}
         playAgainHref={`/play/queue?game=vanguard&entry=${m.entry}`}

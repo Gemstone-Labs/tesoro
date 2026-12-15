@@ -1,6 +1,6 @@
 import { EnterMatch } from "@/components/match/EnterMatch";
 import { ENTRY_SIZES } from "@/lib/cluster-settings";
-import { assetFromParam, gameFromParam } from "@/lib/game-params";
+import { gameFromParam } from "@/lib/game-params";
 import { quickGamesFromParam } from "@/lib/games";
 
 export default async function QueuePage({ searchParams }: PageProps<"/play/queue">) {
@@ -9,5 +9,5 @@ export default async function QueuePage({ searchParams }: PageProps<"/play/queue
   const game = gameFromParam(sp.game);
   const quick = quickGamesFromParam(typeof sp.games === "string" ? sp.games : undefined);
   if (quick.length > 0) return <EnterMatch kind="queue" entry={entry} game={quick[0]} games={quick} />;
-  return <EnterMatch kind="queue" entry={entry} game={game} asset={assetFromParam(sp.asset)} />;
+  return <EnterMatch kind="queue" entry={entry} game={game} />;
 }

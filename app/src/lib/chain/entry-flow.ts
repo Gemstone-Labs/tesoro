@@ -64,10 +64,16 @@ async function nextMatchOf(wallet: PublicKey): Promise<bigint> {
 }
 
 /**
+ * What a new Match records as `meta.asset`: for Hold'em the speed (1, turbo: the 5-level sit-and-go every Hold'em Match plays),
+ * 0 otherwise. For Trading Duel 0 is SOL, the only asset it plays.
+ */
+const matchAsset = (game: GameId): number => (game === "holdem" ? 1 : 0);
+
+/**
  * Opens a Match: public (the Queue) or private (a Challenge: the winner takes both entries, no TXP). `n` comes from the
  * Account, so the key is known before the transaction lands.
  */
-export async function openEntry(a: EntryArgs & { private: boolean; asset?: number }): Promise<OpenedEntry> {
+export async function openEntry(a: EntryArgs & { private: boolean }): Promise<OpenedEntry> {
   walletOnly(a.signer);
   const game = GAME_IDS[a.game];
   if (!a.private) await assertGameListed(getChain().base, game);
@@ -80,7 +86,7 @@ export async function openEntry(a: EntryArgs & { private: boolean; asset?: numbe
   const { sig } = await sendEntryTx(
     both,
     a.getToken,
-    async (payer) => [openMatchIx({ payer, wallet: a.signer.publicKey, seat: seat.publicKey, game, entry: entryUnits(a.entry), private: a.private, n, asset: a.asset ?? 0 })],
+    async (payer) => [openMatchIx({ payer, wallet: a.signer.publicKey, seat: seat.publicKey, game, entry: entryUnits(a.entry), private: a.private, n, asset: matchAsset(a.game) })],
     { selfPay: both },
   );
   return { key, sig };

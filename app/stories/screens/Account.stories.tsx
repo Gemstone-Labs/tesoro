@@ -79,7 +79,7 @@ export const NoAccount: Story = page(DEMO_NO_ACCOUNT);
 /** The Challenge sheet opened on another Player: Game, entry and the note that you send the link yourself. */
 export const ChallengeSheetOpen: Story = { ...page(demoKey(53)), play: press("Challenge") };
 
-/** The Challenge sheet with Trading Duel picked: the asset picker (SOL, ETH, HYPE) appears. */
+/** The Challenge sheet with Trading Duel picked: no asset to choose, it plays SOL. */
 export const ChallengeSheetTradingDuel: Story = {
   ...page(demoKey(54)),
   play: async (ctx) => {

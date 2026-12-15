@@ -54,8 +54,8 @@ describe("accountHistory and paging", () => {
 });
 
 describe("Trading Duel history", () => {
-  it("reads the asset and the opening time from the id", () => {
-    const m = match("trading-duel", 500, true, 7, [0, 0]);
+  it("reads the asset and the opening time: a Match played on ETH before SOL only still shows as ETH", () => {
+    const m = { ...match("trading-duel", 500, true, 7, [0, 0]), asset: 1 };
     const r = historyRow(m)!;
     expect(r).toMatchObject({ game: "trading-duel", result: "won", asset: 1 });
     expect(Math.abs(Date.now() - r.at - 7 * 60_000)).toBeLessThan(5_000);
