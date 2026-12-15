@@ -37,3 +37,11 @@ export function recentQueueEntry(name: string, now = Date.now()): string | null 
     return null;
   }
 }
+
+/**
+ * Runs `fn` while holding every lock in `names`, taken in the order given. Callers pass the Games in one fixed order, so two
+ * Quick plays (or a Quick play and a single-Game entry) can never wait on each other.
+ */
+export function withEntryLocks<T>(names: string[], fn: () => Promise<T>, locks?: Locks): Promise<T> {
+  return names.reduceRight<() => Promise<T>>((inner, name) => () => withEntryLock(name, inner, locks), fn)();
+}

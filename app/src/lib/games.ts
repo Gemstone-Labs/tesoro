@@ -35,3 +35,12 @@ export const isGameId = (v: unknown): v is GameId => known(v) && !HIDDEN_GAMES.h
  * does not show (Railcar before its launch, a program the build does not know) reach Production: only shown Games pass.
  */
 export const historyGameShown = (game: string): boolean => isGameId(game) || (RAILCAR_SHOWN && game === "railcar");
+
+/** The head-to-head Games Quick play can search across, in the one fixed order every Player's entry uses (Railcar has its own page). */
+export const QUICK_PLAY_GAMES: readonly GameId[] = (["vanguard", "holdem", "trading-duel", "block-puzzle"] as GameId[]).filter((g) => !HIDDEN_GAMES.has(g));
+
+/** The Games of a `?games=holdem,vanguard` Quick play link, in the fixed order; unknown names are dropped. */
+export const quickGamesFromParam = (raw: string | undefined): GameId[] => {
+  const asked = new Set((raw ?? "").split(","));
+  return QUICK_PLAY_GAMES.filter((g) => asked.has(g));
+};

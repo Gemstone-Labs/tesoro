@@ -3,6 +3,7 @@ import { ComputeBudgetProgram, PublicKey, type TransactionInstruction } from "@s
 import { isSeatKey, type ChainSigner } from "@/games/block-puzzle/chain";
 import { seatKeys } from "@/lib/seat/seat-key";
 import type { GameId } from "@/lib/mock/types";
+import { QUICK_PLAY_GAMES } from "@/lib/games";
 import { getChain } from "./client";
 import { SponsorError, sponsorStatus, sponsoredSend } from "./sponsor-client";
 import { sendSponsoredOrOwn } from "./sponsored-or-own";
@@ -15,7 +16,8 @@ import { decodeAccount } from "./core/state";
 import { createAccountIx as coreCreateAccountIx } from "./core/ix";
 import { entryError } from "./entry-errors";
 import { matchKeyOf } from "./match-id";
-import { queueLockName, recentQueueEntry, rememberQueueEntry, withEntryLock } from "./entry-lock";
+import { queueLockName, recentQueueEntry, rememberQueueEntry, withEntryLock, withEntryLocks } from "./entry-lock";
+import { quickPlay, type QuickPlayEntered } from "./quick-play";
 import { mergeQueue, queueEntry, type Entered, type MergeDeps, type Merged, type QueueDeps } from "./queue";
 import { CHALLENGE_TEXT, challengeOffer, type ChallengeProblem } from "./challenge-offer";
 import { fetchAccountState, fetchMatch, listLiveMatchIds, listQueueMatchIds, type AccountSnapshot, type ChainMatch } from "./read";
@@ -157,6 +159,27 @@ export async function enterQueue(signer: ChainSigner, entry: number, getToken: G
       onStep,
     });
     rememberQueueEntry(lock, r.id);
+    return r;
+  });
+}
+
+/**
+ * Quick play: one entry in the first joinable Match across `games`, else one opened in the busiest of them.
+ * The entry locks of every head-to-head Game are held together, in the one fixed order, so a second tab (whatever it selected) or a
+ * single-Game entry of the same Account waits and then finds the Match this one entered (see `quickPlay`).
+ */
+export async function enterQuickPlay(signer: ChainSigner, entry: number, getToken: GetToken, games: GameId[], onStep?: (s: string) => void): Promise<QuickPlayEntered> {
+  const snap = await ensureReady(signer, getToken);
+  const account = snap.accountKey.toBase58();
+  const lockOf = (game: GameId) => queueLockName(account, game);
+  const forGame = (game: GameId) => ({
+    game,
+    deps: { ...plainQueueDeps(signer, snap.accountKey, getToken, game, entry, 0, onStep), recentEntry: () => recentQueueEntry(lockOf(game)) },
+  });
+  return withEntryLocks(QUICK_PLAY_GAMES.map(lockOf), async () => {
+    const chosen = QUICK_PLAY_GAMES.filter((g) => games.includes(g));
+    const r = await quickPlay(chosen.map(forGame), QUICK_PLAY_GAMES.filter((g) => !games.includes(g)).map(forGame));
+    rememberQueueEntry(lockOf(r.game), r.id);
     return r;
   });
 }
