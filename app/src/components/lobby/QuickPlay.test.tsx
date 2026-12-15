@@ -66,6 +66,18 @@ describe("QuickPlaySettingsView", () => {
     expect(html).toContain("At least one Game stays on");
   });
 
+  it("shows each Game as a tile with its art, a tick on the chosen ones and a lock on the last one", () => {
+    const tiles = (html: string) => html.split('class="quick-game"').slice(1);
+    const all = tiles(view(["holdem", "vanguard"]));
+    expect(all).toHaveLength(4);
+    for (const t of all) expect(t).toMatch(/<img[^>]+tile/);
+    expect(all.filter((t) => t.includes('data-state="on"'))).toHaveLength(2);
+    expect(all.filter((t) => t.includes('data-state="off"'))).toHaveLength(2);
+    const locked = tiles(view(["holdem"]));
+    expect(locked.filter((t) => t.includes('data-state="locked"'))).toHaveLength(1);
+    expect(locked.find((t) => t.includes('data-state="locked"'))).toContain("Hold");
+  });
+
   it("shows why a save did not go through", () => {
     expect(view(["holdem"], "Sign in to save Quick play.")).toContain("Sign in to save Quick play.");
   });

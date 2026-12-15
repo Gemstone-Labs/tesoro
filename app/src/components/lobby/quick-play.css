@@ -1,10 +1,31 @@
 .quick-play { display: grid; gap: 0.5rem; justify-items: center; }
+.quick-play > .status { justify-self: stretch; }
 .quick-change { font-size: var(--fs-14); color: var(--fg-2); text-decoration: underline; text-underline-offset: 3px; }
 .quick-change:hover { color: var(--fg); }
 .quick-settings { display: grid; gap: 0.75rem; padding: 1rem; }
-.quick-games { display: flex; flex-wrap: wrap; gap: 0.5rem; border: 0; padding: 0; margin: 0; }
+.quick-settings > .status .btn { margin-left: auto; flex: none; white-space: nowrap; }
+
+/* The Games as a 2x2 grid of tiles: art, name, tick box. Off tiles dim; the last one on carries a lock. */
+.quick-games { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.5rem; border: 0; padding: 0; margin: 0; min-width: 0; }
+.quick-game { display: block; min-width: 0; cursor: pointer; }
 .quick-game input { position: absolute; opacity: 0; }
-.quick-game .cut-chip { color: var(--fg-2); }
-.quick-game input:checked + .cut-chip { color: var(--fg); background: var(--surface-2); --edge: var(--edge-2); }
-/* the chip's edge is its focus ring (DESIGN.md: no outline on a cut shape) */
-.quick-game input:focus-visible + .cut-chip::after { --t: 2px; background: var(--fg); }
+.quick-tile {
+  display: flex; align-items: center; gap: 8px; min-height: 60px; padding: 8px;
+  background: var(--surface-2); --edge: var(--edge-2);
+}
+.quick-art { --c: 6px; position: relative; width: 40px; height: 40px; flex: none; overflow: hidden; }
+.quick-art img { object-fit: cover; }
+.quick-name { flex: 1; min-width: 0; font-family: var(--f-display); font-size: var(--fs-16); font-weight: 800; line-height: 1; text-transform: uppercase; color: var(--fg); text-wrap: balance; }
+.quick-box {
+  --c: 4px; --edge: var(--line-2); display: grid; place-items: center; width: 22px; height: 22px; flex: none;
+  background: var(--shell); color: var(--fg);
+}
+.quick-box svg { width: 14px; height: 14px; stroke-width: 3; }
+.quick-tile[data-state="on"] .quick-box { --edge: var(--fg); }
+.quick-tile[data-state="off"] { background: var(--shell); --edge: var(--edge-1); }
+.quick-tile[data-state="off"] :is(.quick-art, .quick-name) { opacity: 0.45; }
+.quick-tile[data-state="off"] .quick-art img { filter: saturate(0.3); }
+.quick-tile[data-state="locked"] .quick-box { color: var(--fg-2); }
+.quick-game:has(input:disabled) { cursor: default; }
+/* the tile's edge is its focus ring (DESIGN.md: no outline on a cut shape) */
+.quick-game input:focus-visible + .quick-tile::after { --t: 2px; background: var(--fg); }
