@@ -7,8 +7,9 @@ export type TournamentKind = "live" | "claim" | "review" | "first" | "loading" |
 const USDO = 1_000_000n;
 const now = () => Math.floor(Date.now() / 1000);
 const plan = (pool: bigint) => {
-  const smallCount = Number((pool / 2n) / (100n * USDO));
-  return { grand: String(pool / 4n), bigEach: String(pool / 40n), bigCount: 10, smallPrize: String(100n * USDO), smallCount, remainder: String(pool / 2n - BigInt(smallCount) * 100n * USDO) };
+  const smallPrize = 25n * USDO;
+  const smallCount = Number((pool / 2n) / smallPrize);
+  return { grand: String(pool / 4n), bigEach: String(pool / 40n), bigCount: 10, smallPrize: String(smallPrize), smallCount, remainder: String(pool / 2n - BigInt(smallCount) * smallPrize) };
 };
 const sig = (i: number) => `${"5".repeat(20)}${String(i).padStart(4, "0")}xQ9dK2mT7vLp3sRb8NcYwZa`;
 

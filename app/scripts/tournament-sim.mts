@@ -21,7 +21,7 @@ const scenarios: [string, Omit<Scenario, "funding">][] = [
 
 const usd = (n: number) => `$${n.toLocaleString("en-US", { maximumFractionDigits: 0 })}`;
 const pct = (n: number) => `${(n * 100).toFixed(2)}%`;
-console.log(`Purchase Fee ${purchaseFeeBps / 100}%, Cash-out Fee ${cashOutFeeBps / 100}%, prize rules 25% / 10 x 2.5% / 50% in $100 prizes\n`);
+console.log(`Purchase Fee ${purchaseFeeBps / 100}%, Cash-out Fee ${cashOutFeeBps / 100}%, prize rules 25% / 10 x 2.5% / 50% in ${rules.smallPrize / USDO} USDO prizes\n`);
 console.log("| Scenario | Pool funded | Pool | Tesoro revenue | Return per $1 played | Bot $200 self-play net | $5 Player: any prize | $5 Player: grand |");
 console.log("|---|---|---|---|---|---|---|---|");
 for (const [name, scenario] of scenarios) for (const [fundingName, funding] of fundings) {
