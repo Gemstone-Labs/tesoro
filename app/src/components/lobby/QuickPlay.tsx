@@ -1,8 +1,10 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { AlertIcon, Button, EntryPicker } from "@/components/ui";
+import { AlertIcon, Button, CheckIcon, EntryPicker, LockIcon } from "@/components/ui";
+import { thumbOf } from "@/lib/art";
 import { ENTRY_SIZES } from "@/lib/cluster-settings";
 import { QUICK_PLAY_GAMES } from "@/lib/games";
 import { fmtEntryUsd } from "@/lib/format";
@@ -88,12 +90,24 @@ export function QuickPlaySettingsView({
       <p className="meta">Quick play on the Play page joins an open Match in any of these Games at the entry you pick there. If none is open, it opens one in the Game with the most Players waiting.</p>
       <fieldset className="quick-games">
         <legend className="sr-only">Games Quick play may use</legend>
-        {QUICK_PLAY_GAMES.map((g) => (
-          <label key={g} className="quick-game">
-            <input type="checkbox" checked={games.has(g)} disabled={last && games.has(g)} onChange={() => onToggle(g)} />
-            <span className="cut cut-chip">{GAME_NAMES[g]}</span>
-          </label>
-        ))}
+        {QUICK_PLAY_GAMES.map((g) => {
+          const on = games.has(g);
+          const locked = last && on;
+          return (
+            <label key={g} className="quick-game">
+              <input type="checkbox" checked={on} disabled={locked} onChange={() => onToggle(g)} />
+              <span className="cut cut-card quick-tile" data-state={locked ? "locked" : on ? "on" : "off"}>
+                <span className="cut quick-art" aria-hidden="true">
+                  <Image src={thumbOf(g)} alt="" fill sizes="44px" />
+                </span>
+                <span className="quick-name">{GAME_NAMES[g]}</span>
+                <span className="cut quick-box" aria-hidden="true">
+                  {locked ? <LockIcon /> : on ? <CheckIcon /> : null}
+                </span>
+              </span>
+            </label>
+          );
+        })}
       </fieldset>
       {last && <p className="meta">At least one Game stays on.</p>}
       {error && (
