@@ -1,9 +1,11 @@
-import type { PastPrize, PastTournament, PrizeState } from "./view";
+import type { DrawnPrize } from "./draw-check";
+import type { PastPrize, PrizeState } from "./view";
 import { prizeName } from "./words";
 
 /** What the reveal shows for a recorded draw: grand prize first, then the big prizes, then the small prizes as one count. */
 
-export type AwardStatus = "paid" | "pending" | "rolled-over";
+/** Drawn: chosen, payout not yet sent. Pending: waiting for the winner's claim. */
+export type AwardStatus = "drawn" | "pending" | "paid" | "rolled-over";
 
 export interface RevealAward {
   name: string;
@@ -19,46 +21,55 @@ export interface RevealAward {
 export type RevealStep =
   | { id: "grand"; awards: RevealAward[] }
   | { id: "big"; awards: RevealAward[] }
-  | { id: "small"; count: number; size: string; paid: number; pending: number; rolledOver: number; mine: number };
+  | { id: "small"; count: number; size: string; counts: Record<AwardStatus, number>; mine: number };
 
 const STATUS_OF: Record<PrizeState, AwardStatus> = {
   paid: "paid",
   claimed: "paid",
   "to-claim": "pending",
-  waiting: "pending",
+  waiting: "drawn",
   "rolled-over": "rolled-over",
 };
 
 export const statusOf = (state: PrizeState): AwardStatus => STATUS_OF[state];
 
-const award = (p: PastPrize, me: string | null): RevealAward => ({
-  name: prizeName(p),
-  amount: p.amount,
-  point: p.point,
-  account: p.account,
-  mine: !!me && p.account === me && statusOf(p.state) !== "rolled-over",
-  status: statusOf(p.state),
-  state: p.state,
-});
+const isMine = (p: PastPrize, me: string | null) => !!me && p.account === me && statusOf(p.state) !== "rolled-over";
 
-export function buildReveal(t: Pick<PastTournament, "prizes">, me: string | null): RevealStep[] {
-  const grand = t.prizes.filter((p) => p.kind === "grand").sort((a, b) => a.index - b.index);
-  const big = t.prizes.filter((p) => p.kind === "big").sort((a, b) => a.index - b.index);
-  const small = t.prizes.filter((p) => p.kind === "small");
+/**
+ * The prizes exactly as the browser's check recomputed them: who and how much come from `drawn`, only the payout state from
+ * the page's list (the check does not cover payouts). Call it with a passing check's `drawn`.
+ */
+export function verifiedPrizes(listed: PastPrize[], drawn: DrawnPrize[]): PastPrize[] {
+  const byNumber = new Map(listed.map((p) => [p.number, p]));
+  return drawn.map((d) => {
+    const l = byNumber.get(d.number);
+    return {
+      kind: d.kind,
+      index: d.index,
+      arg: d.arg,
+      number: d.number,
+      amount: d.amount.toString(),
+      point: d.point.toString(),
+      account: d.record?.account ?? null,
+      state: l?.state ?? "waiting",
+      signature: l?.signature ?? null,
+    };
+  });
+}
+
+export function buildReveal(prizes: PastPrize[], me: string | null): RevealStep[] {
+  const ordered = [...prizes].sort((a, b) => a.number - b.number);
+  const award = (p: PastPrize): RevealAward => ({ name: prizeName(p), amount: p.amount, point: p.point, account: p.account, mine: isMine(p, me), status: statusOf(p.state), state: p.state });
+  const grand = ordered.filter((p) => p.kind === "grand");
+  const big = ordered.filter((p) => p.kind === "big");
+  const small = ordered.filter((p) => p.kind === "small");
   const steps: RevealStep[] = [];
-  if (grand.length > 0) steps.push({ id: "grand", awards: grand.map((p) => award(p, me)) });
-  if (big.length > 0) steps.push({ id: "big", awards: big.map((p) => award(p, me)) });
+  if (grand.length > 0) steps.push({ id: "grand", awards: grand.map(award) });
+  if (big.length > 0) steps.push({ id: "big", awards: big.map(award) });
   if (small.length > 0) {
-    const status = small.map((p) => statusOf(p.state));
-    steps.push({
-      id: "small",
-      count: small.length,
-      size: small[0].amount,
-      paid: status.filter((s) => s === "paid").length,
-      pending: status.filter((s) => s === "pending").length,
-      rolledOver: status.filter((s) => s === "rolled-over").length,
-      mine: me ? small.filter((p) => p.account === me && statusOf(p.state) !== "rolled-over").length : 0,
-    });
+    const counts: Record<AwardStatus, number> = { drawn: 0, pending: 0, paid: 0, "rolled-over": 0 };
+    for (const p of small) counts[statusOf(p.state)] += 1;
+    steps.push({ id: "small", count: small.length, size: small[0].amount, counts, mine: small.filter((p) => isMine(p, me)).length });
   }
   return steps;
 }
@@ -71,12 +82,11 @@ export function myAwards(steps: RevealStep[]): { count: number; total: bigint } 
     if (s.id === "small") {
       count += s.mine;
       total += BigInt(s.size) * BigInt(s.mine);
-    } else {
-      for (const a of s.awards) {
-        if (!a.mine) continue;
-        count += 1;
-        total += BigInt(a.amount);
-      }
+      continue;
+    }
+    for (const a of s.awards.filter((x) => x.mine)) {
+      count += 1;
+      total += BigInt(a.amount);
     }
   }
   return { count, total };
