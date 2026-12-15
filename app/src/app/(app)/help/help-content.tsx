@@ -16,7 +16,16 @@ export const TOPICS: { id: string; title: string; qs: { q: string; a: ReactNode 
   ] },
   { id: "matches", title: "Matches", qs: [
     { q: "How does a Match work?", a: <p>Enter with 1, 5 or 10 Gemas. In a public Match both entries are spent and the winner earns 100 TXP per Gema of their entry. A draw or abandoned Match returns both entries.</p> },
-    { q: "Can I play a friend?", a: <p>Choose Challenge. A private win pays both entries as Gemas, with no fee and no TXP.</p> },
+    {
+      q: "Can I play a friend?",
+      a: (
+        <p>
+          Choose Challenge. A private win pays both entries as Gemas, with no fee and no TXP. With a Friend you can also send a free
+          Block Burst Challenge: no Gemas, no TXP and no prize chances, so it works with 0 Gemas. Only that Friend can accept it. You each
+          play your 90 seconds when you like, within a day of accepting, and the result shows once you both have.
+        </p>
+      ),
+    },
       {
         q: "How does Block Burst work?",
         a: (

@@ -114,8 +114,8 @@ export interface MatchRun {
   /** Milliseconds left of the run on the table's clock. */
   remainingMs: () => number;
   entry: number;
-  /** What a win gives: TXP in a public Match, both entries in a private one. */
-  win: WinOf;
+  /** What a win gives: TXP in a public Match, both entries in a private one, nothing in a Free Challenge. */
+  win: WinOf | { kind: "free" };
   onMove: (move: { piece: number; x: number; y: number }) => void;
   onEnd: (final: { score: number; moves: number; reason: Reason }) => void;
 }
@@ -238,9 +238,10 @@ export function BlockPuzzleGame({ run, matchPanel, overNote }: { run?: MatchRun;
     const seed = run ? run.seed : fixed !== undefined ? BigInt(Math.abs(fixed)) : randomSeed();
     resetEffects();
     scorePresentation.reset();
+    if (run?.resume) scorePresentation.settle(run.resume.score);
     const initial = { st: run?.resume ?? newState(seed), colors: Array<number>(64).fill(NO_COLOR), lines: 0, gemsCleared: 0 };
     gameRef.current = initial;
-    scoreRef.current = { score: 0, moves: 0 };
+    scoreRef.current = { score: initial.st.score, moves: initial.st.moves };
     comboRef.current = 0;
     accepting.current = !!run;
     setGame(initial);
@@ -499,7 +500,7 @@ export function BlockPuzzleGame({ run, matchPanel, overNote }: { run?: MatchRun;
         const cy = Math.floor(i / SIZE);
         const filled = (st.occ >> BigInt(i)) & 1n;
         const isGem = (st.gems >> BigInt(i)) & 1n;
-        const color = game.colors[i];
+        const color = game.colors[i] === NO_COLOR ? 0 : game.colors[i];
         const cls = ["bp-cell"];
         if (filled) cls.push(`k${color}`, "on");
         if (filled && fresh.has(i)) cls.push("drop");
@@ -554,7 +555,9 @@ export function BlockPuzzleGame({ run, matchPanel, overNote }: { run?: MatchRun;
           <span className="mono">{fmtClock(phase === "idle" || phase === "count" ? DURATION_MS : remaining)}</span>
         </div>
         <div className="bpx-stake">
-          {run ? (
+          {run?.win.kind === "free" ? (
+            <span className="cut cut-chip game-tag">Free</span>
+          ) : run ? (
             run.win.kind === "txp" ? (
               <span className="bpx-pot" aria-label={`Win ${fmtN(run.win.txp)} TXP, entry ${fmtN(run.entry)} Gemas`}>
                 <small>Win</small>

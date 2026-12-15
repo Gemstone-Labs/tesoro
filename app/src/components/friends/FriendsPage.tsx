@@ -15,6 +15,7 @@ import { historyGameName, unplayed, type HistoryRow } from "@/lib/chain/history"
 import { playedRows } from "@/lib/chain/player-account";
 import { usePlayerAccount } from "@/lib/chain/usePlayerAccount";
 import { fmtGemas } from "@/lib/format";
+import { freeHref, type FreeSummary } from "@/lib/friends/free";
 import { useFriends } from "@/lib/friends/FriendsProvider";
 import { readShape, writeShape } from "@/lib/friends/memory";
 import { useFriendLink } from "@/lib/friends/useFriendLink";
@@ -110,6 +111,37 @@ export function FriendsPage() {
             {view.incoming.map((r) => (
               <RequestRow key={r.account} account={r.account} />
             ))}
+          </ul>
+        </section>
+      )}
+
+      {view.free.length > 0 && (
+        <section className="cut cut-card fr-section" aria-labelledby="fr-free">
+          <h2 id="fr-free" className="fr-h">Free Challenges</h2>
+          <ul className="fr-list">
+            {view.free.map((c) => {
+              const sent = c.opener === view.me;
+              return (
+                <li key={c.id} className="fr-row fr-challenge">
+                  <Who
+                    account={sent ? c.guest : c.opener}
+                    sub={freeLine(c, sent)}
+                  />
+                  <span className="fr-game">
+                    <span className="cut cut-chip fr-thumb">
+                      <Image src={art.thumb["block-puzzle"]} alt="" width={32} height={32} />
+                    </span>
+                    <span>
+                      <b>{GAME_NAMES["block-puzzle"]}</b>
+                      <small>Free</small>
+                    </span>
+                  </span>
+                  <span className="fr-actions">
+                    <Button variant="light" href={freeHref(c.id)}>{c.phase === "finished" || c.phase === "not-played" ? "Result" : c.phase === "playing" && c.myRun === "ready" ? "Play" : "Open"}</Button>
+                  </span>
+                </li>
+              );
+            })}
           </ul>
         </section>
       )}
@@ -438,4 +470,12 @@ function FriendLink() {
       </Sheet>
     </div>
   );
+}
+
+function freeLine(c: FreeSummary, sent: boolean): string {
+  if (c.phase === "waiting") return sent ? "waiting to accept" : "challenged you";
+  if (c.phase === "finished") return "finished";
+  if (c.phase === "not-played") return "not played";
+  if (c.myRun === "ready") return "your turn to play";
+  return c.theirRun === "playing" ? "playing now" : "waiting for their run";
 }

@@ -2,6 +2,7 @@ import "server-only";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { MAX_CHALLENGES_PER_DAY, MAX_FRIENDS, MAX_OUTGOING, showsAsSent, isWaiting, type AcceptStatus, type ChallengeStatus, type RedeemStatus, type RequestStatus } from "./rules";
 import type { FriendsList, FriendsSession, FriendsStore } from "./store";
+import type { FreeInviteStatus, FreeRow } from "./free";
 
 let client: SupabaseClient | undefined;
 
@@ -29,7 +30,7 @@ async function check<T>(p: PromiseLike<{ data: T; error: { message: string } | n
   return data;
 }
 
-/** Postgres through the service role (migration 0007_friends.sql); every change is one locked function. */
+/** Postgres through the service role (migrations 0007_friends.sql, 0034_free_burst.sql); every change is one locked function. */
 export const supabaseFriendsStore: FriendsStore = {
   async request(from, to, now) {
     const r = await call("friends_request", { p_from: from, p_to: to, p_now: iso(now), p_max_friends: MAX_FRIENDS, p_max_out: MAX_OUTGOING });
@@ -115,5 +116,18 @@ export const supabaseFriendsStore: FriendsStore = {
   },
   async deleteSession(tokenHash) {
     await check(db().from("friend_sessions").delete().eq("token_hash", tokenHash), "session delete");
+  },
+  async inviteFree(row) {
+    return (await call("free_burst_invite", { p_id: row.id, p_opener: row.opener, p_guest: row.guest, p_created: row.created, p_seed: row.seed, p_max: MAX_CHALLENGES_PER_DAY })) as FreeInviteStatus;
+  },
+  async readFree(id) {
+    return (await check(db().from("free_burst").select().eq("id", id).maybeSingle(), "free read")) as FreeRow | null;
+  },
+  async saveFree(row) {
+    return (await call("free_burst_save", { p_id: row.id, p_version: row.version, p_accepted: row.accepted, p_starts: row.starts, p_cancelled: row.cancelled, p_logs: row.logs })) === "true";
+  },
+  async listFree(me, since) {
+    const rows = await check(db().from("free_burst").select().or(`opener.eq.${me},guest.eq.${me}`).gte("created", since).order("created", { ascending: false }), "free list");
+    return rows as FreeRow[];
   },
 };
