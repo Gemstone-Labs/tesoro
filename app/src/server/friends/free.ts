@@ -124,7 +124,7 @@ export async function freeAction(store: FriendsStore, me: string, b: Record<stri
       cancelled: false,
       logs: [[], []],
     });
-    if (status === "too-many") refuse("Too many free Challenges today. Try again tomorrow.");
+    if (status === "too-many") refuse("You can send 10 Challenges a day, free and paid together. Try again tomorrow.");
     if (status === "not-friends") refuse();
   }
   for (let i = 0; i < 6; i++) {

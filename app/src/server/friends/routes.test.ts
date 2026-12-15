@@ -330,6 +330,26 @@ describe("Free Challenge", () => {
     return { w, a, b };
   };
 
+  it("shares one 10-a-day count with paid Challenges; retries are not counted", async () => {
+    const { w, a, b } = await pair();
+    const refused = (p: Promise<unknown>) => p.then(() => "ok", (e: DemoHttpError) => e.message);
+    const paid = (n: number) => {
+      w.open.set(mk(n), { game: "block-puzzle", entry: 500, opener: a.account });
+      return a.call({ op: "challenge", matchId: mk(n), to: b.account });
+    };
+    for (let n = 1; n <= 6; n++) expect(await paid(n)).toEqual({ status: "recorded" });
+    const ids = Array.from({ length: 5 }, () => crypto.randomUUID());
+    for (const id of ids.slice(0, 4)) expect(await a.call({ op: "free-invite", id, to: b.account })).toMatchObject({ id, phase: "waiting" });
+    expect(await paid(6)).toEqual({ status: "duplicate" });
+    expect(await a.call({ op: "free-invite", id: ids[3], to: b.account })).toMatchObject({ id: ids[3] });
+    expect(await refused(a.call({ op: "free-invite", id: ids[4], to: b.account }))).toBe("You can send 10 Challenges a day, free and paid together. Try again tomorrow.");
+    expect(await paid(11)).toEqual({ status: "challenge-cap" });
+    expect(await paid(1)).toEqual({ status: "duplicate" });
+    expect(await b.call({ op: "free-invite", id: ids[4], to: a.account })).toMatchObject({ id: ids[4] });
+    w.advance(DAY);
+    expect(await paid(12)).toEqual({ status: "recorded" });
+  });
+
   it("goes only to a Friend, and both see it waiting with no entry", async () => {
     const { w, a, b } = await pair();
     const stranger = await w.player();

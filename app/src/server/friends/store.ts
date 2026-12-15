@@ -44,7 +44,7 @@ export interface FriendsStore {
   createSession(tokenHash: string, s: FriendsSession, nonce: string): Promise<boolean>;
   getSession(tokenHash: string, now: number): Promise<FriendsSession | null>;
   deleteSession(tokenHash: string): Promise<void>;
-  /** A new Free Challenge between Friends, at most MAX_CHALLENGES_PER_DAY a day per opener; "exists" leaves the stored one as it was. */
+  /** A new Free Challenge between Friends; with paid Challenges, at most MAX_CHALLENGES_PER_DAY a day per opener; "exists" leaves the stored one as it was. */
   inviteFree(row: FreeRow): Promise<FreeInviteStatus>;
   readFree(id: string): Promise<FreeRow | null>;
   /** Writes `row` only if the stored version is `row.version - 1`; accepting also needs the pair to still be Friends. */
@@ -138,8 +138,8 @@ export class MemoryFriendsStore implements FriendsStore {
   async challenge(from: string, to: string, matchId: string, now: number): Promise<{ status: ChallengeStatus; toThisFriendToday?: number }> {
     if (!this.are(from, to)) return { status: "not-friends" };
     for (const [id, c] of this.challenges) if (c.from === from && c.at < now - 7 * DAY_MS) this.challenges.delete(id);
-    if ([...this.challenges.values()].filter((c) => c.from === from && c.at > now - DAY_MS).length >= MAX_CHALLENGES_PER_DAY) return { status: "challenge-cap" };
     if (this.challenges.has(matchId)) return { status: "duplicate" };
+    if (this.challengesToday(from, now) >= MAX_CHALLENGES_PER_DAY) return { status: "challenge-cap" };
     this.challenges.set(matchId, { from, to, at: now });
     const toThisFriendToday = [...this.challenges.values()].filter((c) => c.from === from && c.to === to && c.at > now - DAY_MS).length;
     return { status: "recorded", toThisFriendToday };
@@ -176,10 +176,16 @@ export class MemoryFriendsStore implements FriendsStore {
     };
   }
 
+  /** Paid and free Challenges `from` opened in the day up to `now`: they share one cap. */
+  private challengesToday(from: string, now: number) {
+    const paid = [...this.challenges.values()].filter((c) => c.from === from && c.at > now - DAY_MS).length;
+    return paid + [...this.free.values()].filter((r) => r.opener === from && r.created > now - DAY_MS).length;
+  }
+
   async inviteFree(row: FreeRow): Promise<FreeInviteStatus> {
     if (this.free.has(row.id)) return "exists";
     if (!this.are(row.opener, row.guest)) return "not-friends";
-    if ([...this.free.values()].filter((r) => r.opener === row.opener && r.created > row.created - DAY_MS).length >= MAX_CHALLENGES_PER_DAY) return "too-many";
+    if (this.challengesToday(row.opener, row.created) >= MAX_CHALLENGES_PER_DAY) return "too-many";
     this.free.set(row.id, structuredClone(row));
     return "created";
   }
