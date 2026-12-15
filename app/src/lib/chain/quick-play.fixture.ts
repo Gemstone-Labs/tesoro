@@ -49,7 +49,7 @@ export class QuickPlayWorld {
 
   refund(player: string, id: string) {
     const e = this.entries.get(id);
-    if (!e || e.opener !== player || e.joiner || e.refunded) throw new TxFailedError("refund refused");
+    if (!e || e.opener !== player || e.joiner || e.refunded) throw new TxFailedError("refund", "refund refused");
     e.refunded = true;
     this.debit(player, -e.entry);
   }
@@ -100,7 +100,7 @@ export class QuickPlayWorld {
       join: async (id) => {
         const e = this.entries.get(id);
         await Promise.resolve();
-        if (!e || e.joiner || e.refunded || e.opener === player) throw new TxFailedError("seat taken");
+        if (!e || e.joiner || e.refunded || e.opener === player) throw new TxFailedError("join", "seat taken");
         e.joiner = player;
         this.debit(player, e.entry);
         log.push(`join ${id}`);

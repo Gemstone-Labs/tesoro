@@ -56,7 +56,7 @@ console.log(`Entry ${ENTRY}, patience ${PATIENCE_S}s, ${PLAYERS} Players, Game s
 console.log("Players/min | policy | mean wait s | p50 s | p90 s | gave up (of 400)");
 for (const perMinute of [1, 3, 10]) {
   for (const policy of ["single", "quick"] as const) {
-    const rows = [];
+    const rows: Awaited<ReturnType<typeof run>>[] = [];
     for (let seed = 1; seed <= 5; seed++) rows.push(await run(policy, perMinute, seed));
     const avg = (k: "mean" | "p50" | "p90" | "unpaired") => rows.reduce((a, r) => a + r[k], 0) / rows.length;
     console.log(`${String(perMinute).padStart(11)} | ${policy.padEnd(6)} | ${avg("mean").toFixed(1).padStart(11)} | ${avg("p50").toFixed(1).padStart(5)} | ${avg("p90").toFixed(1).padStart(5)} | ${avg("unpaired").toFixed(0)}`);
