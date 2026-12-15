@@ -210,11 +210,12 @@ it("refuses setup without --usdc-mint before loading keys or contacting RPC", as
 
 it("refuses --small-prize with setup flags or a bad amount before loading keys or contacting RPC", async () => {
   const argv = process.argv;
+  const cli = "./paid-devnet-cli.ts";
   try {
     process.argv = [process.execPath, "paid-devnet-cli", "--small-prize", "25", "--kyc", Keypair.generate().publicKey.toBase58()];
-    await assert.rejects(import("./paid-devnet-cli.ts?setup-flags"), /--small-prize takes/);
+    await assert.rejects(import(`${cli}?setup-flags`), /--small-prize takes/);
     process.argv = [process.execPath, "paid-devnet-cli", "--small-prize", "25.0000001"];
-    await assert.rejects(import("./paid-devnet-cli.ts?precision"), /precision/);
+    await assert.rejects(import(`${cli}?precision`), /precision/);
   } finally {
     process.argv = argv;
   }
