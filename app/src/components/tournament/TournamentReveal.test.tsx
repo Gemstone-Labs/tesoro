@@ -3,7 +3,10 @@ import { describe, expect, it, vi } from "vitest";
 import { buildReveal } from "@/lib/tournament/reveal";
 import type { PastPrize } from "@/lib/tournament/view";
 
-vi.mock("@/components/account/Player", () => ({ PlayerName: ({ account }: { account: string }) => <span>tag:{account}</span> }));
+vi.mock("@/components/account/Player", () => ({
+  PlayerName: ({ account }: { account: string }) => <span>tag:{account}</span>,
+  PlayerAvatar: ({ account }: { account: string }) => <i data-avatar={account} />,
+}));
 const { RevealView } = await import("./TournamentReveal");
 
 const USDO = 1_000_000n;
@@ -19,31 +22,48 @@ const recorded = {
 };
 const ok = { state: "done" as const, lines: [], ok: true };
 const render = (check: Parameters<typeof RevealView>[0]["check"], shown: number, me: string | null = null) =>
-  renderToStaticMarkup(<RevealView n={7} check={check} steps={buildReveal(recorded.prizes, me)} shown={shown} onSkip={() => {}} onRetry={() => {}} onClose={() => {}} />);
+  renderToStaticMarkup(<RevealView n={7} check={check} me={me} steps={buildReveal(recorded.prizes, me)} shown={shown} onSkip={() => {}} onRetry={() => {}} onClose={() => {}} onGoToPrize={() => {}} />);
+/** What a reader sees: the markup's text with the tags taken out. */
+const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
 
 describe("Tournament reveal", () => {
-  it("starts with the grand prize and its winner's tag, then adds one step at a time", () => {
+  it("starts with the grand prize, its winner's tag and picture, then shows one step at a time", () => {
     const html = render(ok, 1);
     expect(html).toContain("Grand prize");
     expect(html).toContain("tag:Ana");
+    expect(html).toContain('data-avatar="Ana"');
     expect(html).toContain("$42,500");
+    expect(html).not.toContain("Big prize 1");
+    expect(html).toContain("Skip");
+    const big = render(ok, 2);
+    expect(big).toContain("Big prize 1");
+    expect(big).not.toContain("$42,500");
+  });
+
+  it("gives the small prizes their own screen before the end", () => {
+    const html = text(render(ok, 3));
+    expect(html).toContain("3 prizes of $100");
     expect(html).not.toContain("Big prize 1");
     expect(html).toContain("Skip");
   });
 
   it("shows small prizes as a count and size, and tells a rolled-over big prize from a paid one", () => {
-    const html = render(ok, 3);
+    const html = render(ok, 4);
     expect(html).toContain("Big prize 1");
     expect(html).toContain("Rolled into the next Tournament");
-    expect(html).toContain("3 prizes of $100");
-    expect(html).toContain("2 paid · 1 being paid");
+    expect(text(html)).toContain("3 prizes of $100");
+    expect(text(html)).toContain("2 paid · 1 being paid");
     expect(html).not.toContain("Skip");
   });
 
-  it("gives the viewer a You won moment at the end, and none before it", () => {
-    expect(render(ok, 3, "Ana")).toContain("You won 2 prizes: $42,600.");
-    expect(render(ok, 1, "Ana")).not.toContain("You won 2 prizes");
-    expect(render(ok, 3, "Zed")).not.toContain("You won");
+  it("gives the viewer a You won moment at the end, first on the screen, and none before it", () => {
+    const end = text(render(ok, 4, "Ana"));
+    expect(end).toContain("You won 2 prizes: $42,600");
+    expect(end).toContain("Go to my prize");
+    expect(end.indexOf("You won")).toBeLessThan(end.indexOf("Grand prize"));
+    expect(text(render(ok, 3, "Ana"))).not.toContain("You won 2 prizes");
+    expect(render(ok, 4, "Zed")).not.toContain("You won");
+    expect(render(ok, 4, "Zed")).not.toContain("Go to my prize");
   });
 
   it("shows nothing of the draw until the check passes, and says so when it fails", () => {

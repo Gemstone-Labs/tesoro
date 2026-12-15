@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AccountLink } from "@/components/account/AccountLink";
 import { Button } from "@/components/ui";
 import { useAccount } from "@/lib/account";
@@ -166,9 +166,23 @@ function Past({ t, me, open }: { t: PastTournament; me: string | null; open: boo
   const small = t.prizes.filter((p) => p.kind === "small");
   const pages = Math.max(1, Math.ceil(small.length / SMALL_PAGE));
   const myWins = me ? t.prizes.filter((p) => p.account === me).length : 0;
+  const box = useRef<HTMLDetailsElement>(null);
+  const [seek, setSeek] = useState(0);
+
+  // "Go to my prize" from the reveal: open this Tournament on the page holding the Player's first prize and bring its row into view.
+  const goToPrize = () => {
+    setWatching(false);
+    const firstSmall = small.findIndex((p) => p.account === me);
+    if (!big.some((p) => p.account === me) && firstSmall >= 0) setPage(Math.floor(firstSmall / SMALL_PAGE));
+    if (box.current) box.current.open = true;
+    setSeek((n) => n + 1);
+  };
+  useEffect(() => {
+    if (seek > 0) box.current?.querySelector("tr.me")?.scrollIntoView({ block: "center" });
+  }, [seek]);
 
   return (
-    <details className="cut cut-card tn-past-one" open={open}>
+    <details className="cut cut-card tn-past-one" open={open} ref={box}>
       <summary>
         <span className="tn-past-title">Tournament {t.n}</span>
         <span className="meta">
@@ -203,7 +217,7 @@ function Past({ t, me, open }: { t: PastTournament; me: string | null; open: boo
         {check.state === "failed" && <p className="meta" role="alert">{check.error}</p>}
       </div>
 
-      {watching && <TournamentReveal t={t} me={me} onClose={() => setWatching(false)} />}
+      {watching && <TournamentReveal t={t} me={me} onClose={() => setWatching(false)} onGoToPrize={goToPrize} />}
       <PrizeTable prizes={big} me={me} />
       {small.length > 0 && (
         <>

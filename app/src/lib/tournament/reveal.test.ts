@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { checkDraw } from "./check";
-import { buildReveal, myAwards, verifiedPrizes } from "./reveal";
+import { buildReveal, myAwards, verifiedPrizes, wonWords } from "./reveal";
 import { ANA, recordedDraw } from "./recorded-draw.fixture";
 import type { PastPrize } from "./view";
 
@@ -41,6 +41,15 @@ describe("buildReveal", () => {
     expect(myAwards(buildReveal(draw.prizes, "Ana"))).toEqual({ count: 2, total: 42_500n * USDO + 100n * USDO });
     expect(myAwards(buildReveal(draw.prizes, "Cy"))).toEqual({ count: 0, total: 0n });
     expect(myAwards(buildReveal(draw.prizes, null))).toEqual({ count: 0, total: 0n });
+  });
+
+  it("names what the viewer won: the grand prize, a big prize, a prize, or a count", () => {
+    expect(wonWords(buildReveal(draw.prizes, "Ana"))).toBe("You won 2 prizes:");
+    expect(wonWords(buildReveal(draw.prizes, "Dee"))).toBe("You won a big prize:");
+    expect(wonWords(buildReveal(draw.prizes, "Ben"))).toBe("You won 2 prizes:");
+    expect(wonWords(buildReveal(draw.prizes.filter((p) => p.number !== 4), "Ana"))).toBe("You won the grand prize:");
+    expect(wonWords(buildReveal(draw.prizes.filter((p) => p.number !== 6), "Ben"))).toBe("You won a prize:");
+    expect(wonWords(buildReveal(draw.prizes, "Zed"))).toBeNull();
   });
 
   it("is the same for every viewer apart from what is theirs", () => {
