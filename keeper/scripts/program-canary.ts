@@ -22,7 +22,8 @@
  * serves it and requires the first <length> ELF bytes to hash to <sha256>: the base layer's ProgramData and, for every
  * rollup a delegated Table names, the program account that rollup holds (a LoaderV4 account). A copy that still
  * differs, or cannot be read, is re-read until that program's own deadline (`--wait-secs`, default 120, every 5 s,
- * restarted for each program and layer) before it counts as stale and fails; a transport error is retried inside the
+ * restarted for each program and layer; a HARD limit: no read starts after it, the last sleep is cut to it and an
+ * outstanding read is abandoned at it) before it counts as stale and fails; a transport error is retried inside the
  * deadline like a mismatch.
  *
  * `--expect-sbpf <program>=<n>` (repeatable; a bare `--expect-sbpf <n>` means both) requires that program's served file
@@ -44,6 +45,12 @@ import { BPF_LOADER_UPGRADEABLE, programDataOf } from "../src/kit.ts";
 
 const USAGE = "usage: program-canary.ts [--expect-sbpf [<tesoro_core|railcar>=]<n>]... [--expect-sha <tesoro_core|railcar>=<sha256>:<length>]... [--wait-secs <n>] [--rpc <url>] [--cluster test|mainnet]";
 const argv = process.argv.slice(2);
+for (const [i, t] of argv.entries()) {
+  if (["--expect-sbpf", "--expect-sha", "--wait-secs", "--rpc", "--cluster"].includes(t) && (i + 1 >= argv.length || argv[i + 1].startsWith("--"))) {
+    console.error(`${t} needs a value\n${USAGE}`);
+    process.exit(2);
+  }
+}
 exitOnUnknownFlag(argv, { bare: [], valued: ["expect-sbpf", "expect-sha", "wait-secs", "rpc", "cluster"] }, USAGE);
 const a = parseArgs(argv);
 const cluster = clusterOf(a.value("cluster") ?? "test");
@@ -132,6 +139,15 @@ async function servedElf(conn: Connection, program: PublicKey, length: number): 
   return { sha: createHash("sha256").update(elf).digest("hex"), sbpf: elf.readUInt32LE(0x30), loader };
 }
 
+/** Rejects when `p` does not settle within `ms`. */
+function bounded<T>(p: Promise<T>, ms: number): Promise<T> {
+  let timer: NodeJS.Timeout;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`read timed out after ${ms} ms`)), ms);
+  });
+  return Promise.race([p, timeout]).finally(() => clearTimeout(timer));
+}
+
 /** Requires every expected executable on `conn`. Each program gets its own deadline; a stale copy or a transport error is re-read until it. True only when each one matches. */
 async function identityOn(where: string, conn: Connection): Promise<boolean> {
   let all = true;
@@ -141,16 +157,21 @@ async function identityOn(where: string, conn: Connection): Promise<boolean> {
     const deadline = Date.now() + waitSecs * 1000;
     let seen: Awaited<ReturnType<typeof servedElf>> = null;
     let error = "";
-    for (;;) {
+    for (let attempt = 0; ; attempt++) {
+      const remaining = deadline - Date.now();
+      if (attempt > 0 && remaining <= 0) break; // the deadline is hard: no read starts after it
       try {
-        seen = await servedElf(conn, program, want.length);
+        // an outstanding read is bounded by the time left (the first read always gets a 20 s transport allowance)
+        seen = await bounded(servedElf(conn, program, want.length), attempt === 0 ? Math.max(remaining, 20_000) : Math.max(remaining, 1));
         error = "";
       } catch (e) {
         seen = null;
         error = e instanceof Error ? e.message : String(e);
       }
-      if ((seen?.sha === want.sha && (sbpf === undefined || seen.sbpf === sbpf)) || Date.now() >= deadline) break;
-      await new Promise((r) => setTimeout(r, 5000));
+      if (seen?.sha === want.sha && (sbpf === undefined || seen.sbpf === sbpf)) break;
+      const nap = Math.min(5000, deadline - Date.now());
+      if (nap <= 0) break;
+      await new Promise((r) => setTimeout(r, nap));
     }
     const ok = seen !== null && seen.sha === want.sha && (sbpf === undefined || seen.sbpf === sbpf);
     console.log(`  ${where}: ${name} served executable ${ok ? "MATCHES" : "DIFFERS"} (served ${seen ? `sha ${seen.sha}, SBPFv${seen.sbpf}, loader ${seen.loader}` : `nothing readable${error ? `: ${error}` : ""}`}; expected sha ${want.sha} over ${want.length} bytes${sbpf === undefined ? "" : `, SBPFv${sbpf}`})`);
