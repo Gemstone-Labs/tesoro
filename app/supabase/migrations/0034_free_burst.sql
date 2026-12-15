@@ -18,6 +18,29 @@ alter table public.free_burst enable row level security;
 revoke all on public.free_burst from public, anon, authenticated;
 grant select on public.free_burst to service_role;
 
+-- Paid (friend_challenges) and free Challenges share one cap: how many either kind `p_from` opened in the day up to `p_now`.
+-- Callers hold friends_lock, which includes the opener, so two Challenges from one opener cannot both pass the cap.
+create function public.friends_challenges_today(p_from text, p_now timestamptz) returns bigint language sql stable as $$
+  select (select count(*) from public.friend_challenges where from_account = p_from and created_at > p_now - interval '1 day')
+       + (select count(*) from public.free_burst where opener = p_from and created > (extract(epoch from p_now) * 1000)::bigint - 86400000)
+$$;
+
+-- Replaces 0007's version: the cap counts free Challenges too, and a retried Match id is "duplicate" even at the cap.
+create or replace function public.friends_challenge(p_from text, p_to text, p_match text, p_now timestamptz, p_max_per_day integer)
+returns text language plpgsql as $$
+begin
+  perform public.friends_lock(p_from, p_to);
+  if not public.friends_are(p_from, p_to) then return 'not-friends'; end if;
+  delete from public.friend_challenges where from_account = p_from and created_at < p_now - interval '7 days';
+  if exists (select 1 from public.friend_challenges where match_id = p_match) then return 'duplicate'; end if;
+  if public.friends_challenges_today(p_from, p_now) >= p_max_per_day then return 'challenge-cap'; end if;
+  insert into public.friend_challenges (match_id, from_account, to_account, created_at) values (p_match, p_from, p_to, p_now)
+  on conflict (match_id) do nothing;
+  if not found then return 'duplicate'; end if;
+  return 'recorded:' || (select count(*) from public.friend_challenges
+    where from_account = p_from and to_account = p_to and created_at > p_now - interval '1 day');
+end $$;
+
 -- Result: created | exists (the id is taken: a retried invite) | not-friends | too-many.
 create function public.free_burst_invite(p_id uuid, p_opener text, p_guest text, p_created bigint, p_seed text, p_max integer)
 returns text language plpgsql as $$
@@ -25,7 +48,7 @@ begin
   perform public.friends_lock(p_opener, p_guest);
   if exists (select 1 from public.free_burst where id = p_id) then return 'exists'; end if;
   if not public.friends_are(p_opener, p_guest) then return 'not-friends'; end if;
-  if (select count(*) from public.free_burst where opener = p_opener and created > p_created - 86400000) >= p_max then
+  if public.friends_challenges_today(p_opener, to_timestamp(p_created / 1000.0)) >= p_max then
     return 'too-many';
   end if;
   insert into public.free_burst (id, opener, guest, created, version, seed, accepted, starts, cancelled, logs)
@@ -52,5 +75,6 @@ begin
   return found;
 end $$;
 
+revoke execute on function public.friends_challenges_today(text, timestamptz) from public, anon, authenticated;
 revoke execute on function public.free_burst_invite(uuid, text, text, bigint, text, integer) from public, anon, authenticated;
 revoke execute on function public.free_burst_save(uuid, integer, bigint, jsonb, boolean, jsonb) from public, anon, authenticated;

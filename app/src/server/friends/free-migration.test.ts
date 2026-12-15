@@ -19,6 +19,10 @@ const save = (sql: PGlite, id: string, version: number, accepted: number, starts
   sql
     .query<{ ok: boolean }>("select public.free_burst_save($1, $2, $3, $4, false, '[[],[]]'::jsonb) as ok", [id, version, accepted, JSON.stringify(starts)])
     .then((r) => r.rows[0].ok);
+const paid = (sql: PGlite, match: string, from: string, to: string, created: number) =>
+  sql
+    .query<{ s: string }>("select public.friends_challenge($1, $2, $3, to_timestamp($4 / 1000.0), 10) as s", [from, to, match, created])
+    .then((r) => r.rows[0].s);
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 
 describe("free_burst migration", () => {
@@ -30,6 +34,22 @@ describe("free_burst migration", () => {
     for (let n = 2; n <= 10; n++) expect(await invite(sql, id(n), "A", "B", n)).toBe("created");
     expect(await invite(sql, id(11), "A", "B", 11)).toBe("too-many");
     expect(await invite(sql, id(11), "B", "A", 11)).toBe("created");
+  });
+
+  it("counts paid and free Challenges together: 10 a day per opener, retries not counted", async () => {
+    const day = 86_400_000;
+    const start = 1_000 * day;
+    const sql = await db();
+    for (let n = 1; n <= 6; n++) expect(await paid(sql, `${n}`, "A", "B", start + n)).toMatch(/^recorded:/);
+    for (let n = 1; n <= 4; n++) expect(await invite(sql, id(n), "A", "B", start + 10 + n)).toBe("created");
+    expect(await paid(sql, "6", "A", "B", start + 20)).toBe("duplicate");
+    expect(await invite(sql, id(4), "A", "B", start + 20)).toBe("exists");
+    expect(await paid(sql, "11", "A", "B", start + 21)).toBe("challenge-cap");
+    expect(await invite(sql, id(11), "A", "B", start + 21)).toBe("too-many");
+    expect(await paid(sql, "1", "A", "B", start + 22)).toBe("duplicate");
+    expect(await paid(sql, "12", "B", "A", start + 21)).toMatch(/^recorded:/);
+    expect(await paid(sql, "13", "A", "B", start + day + 1)).toMatch(/^recorded:/);
+    expect(await invite(sql, id(13), "A", "B", start + day + 2)).toBe("created");
   });
 
   it("saves only over the version it read, and accepts only while the pair are still Friends", async () => {
