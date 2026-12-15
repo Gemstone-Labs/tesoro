@@ -14,6 +14,18 @@ type Raw = Record<string, any>;
 const big = (v: { toString(): string }) => BigInt(v.toString());
 const key = (v: PublicKey | number[] | Uint8Array) => (v instanceof PublicKey ? v : new PublicKey(Uint8Array.from(v)));
 
+/** Config's settings in the shape `update_config` takes them (u64s as bigint). */
+export interface ConfigSettings {
+  purchase_fee_bps: number;
+  cashout_fee_bps: number;
+  prize_rules: { grand_bps: number; big_count: number; big_bps: number; small_bps: number; small_prize: bigint; max_small: number };
+  max_payout_per_txp: bigint;
+  tournament_secs: bigint;
+  seal_grace_secs: bigint;
+  review_secs: bigint;
+  claim_secs: bigint;
+}
+
 export interface CoreConfig {
   usdcMint: PublicKey;
   usdoMint: PublicKey;
@@ -40,6 +52,28 @@ export function decodeConfig(data: Uint8Array): CoreConfig {
     tournamentSecs: Number(s.tournament_secs),
     sealGraceSecs: Number(s.seal_grace_secs),
     latestTournament: big(c.latest_tournament),
+  };
+}
+
+/** What only Config's admin changes, as `update_config` takes it: the admin, the KYC key, the fee account and the settings. */
+export function decodeConfigAdmin(data: Uint8Array): { admin: PublicKey; kycAuthority: PublicKey; feeAccount: PublicKey; settings: ConfigSettings } {
+  const c: Raw = coder.decode("Config", Buffer.from(data));
+  const s = c.settings;
+  const p = s.prize_rules;
+  return {
+    admin: c.admin,
+    kycAuthority: c.kyc_authority,
+    feeAccount: c.fee_account,
+    settings: {
+      purchase_fee_bps: s.purchase_fee_bps,
+      cashout_fee_bps: s.cashout_fee_bps,
+      prize_rules: { grand_bps: p.grand_bps, big_count: p.big_count, big_bps: p.big_bps, small_bps: p.small_bps, small_prize: big(p.small_prize), max_small: p.max_small },
+      max_payout_per_txp: big(s.max_payout_per_txp),
+      tournament_secs: big(s.tournament_secs),
+      seal_grace_secs: big(s.seal_grace_secs),
+      review_secs: big(s.review_secs),
+      claim_secs: big(s.claim_secs),
+    },
   };
 }
 

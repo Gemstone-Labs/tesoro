@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { freeOutcome, pageDeadline, type FreeMatch } from "./free";
+import { freeOutcome, pageDeadline, type FreeChallengeView } from "./free";
 
-const match = (over: Partial<FreeMatch>): FreeMatch => ({
+const match = (over: Partial<FreeChallengeView>): FreeChallengeView => ({
   id: "x", opener: "ANA", guest: "BEN", phase: "finished", myRun: "done", theirRun: "done", seed: "7", moves: [], scores: [120, 80],
-  ends: 1, playBy: 3, now: 2, winner: "ANA", entry: 0, txp: 0, prizeEligible: false, ...over,
+  ends: 1, playBy: 3, now: 2, winner: "ANA", ...over,
 });
 
 describe("Free Challenge outcome", () => {

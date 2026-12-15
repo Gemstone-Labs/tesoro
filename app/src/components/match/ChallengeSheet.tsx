@@ -8,7 +8,8 @@ import { BRAND } from "@/lib/brand";
 import { fmtEntryUsd } from "@/lib/format";
 import { ENTRY_SIZES } from "@/lib/cluster-settings";
 import { PRIVATE_WIN_LINE } from "@/lib/tournament/win";
-import { freeHref } from "@/lib/friends/free";
+import { FREE_RUN_SECONDS, freeHref } from "@/lib/friends/free";
+import { plainError } from "@/lib/errors";
 import { useFriends } from "@/lib/friends/FriendsProvider";
 import { gameQuery } from "@/lib/game-params";
 import { GAME_LIST } from "@/lib/games";
@@ -33,12 +34,12 @@ export function ChallengeSheet({ open, onClose, player, name }: { open: boolean;
     setSending(true);
     setFreeError("");
     try {
-      await friends.act("free-invite", { id, to: player });
+      await friends.act("free-open", { id, to: player });
       freeId.current = null;
       onClose();
       router.push(freeHref(id));
     } catch (e) {
-      setFreeError(e instanceof Error ? e.message : "That didn’t go through. Try again.");
+      setFreeError(plainError(e));
     } finally {
       setSending(false);
     }
@@ -52,9 +53,9 @@ export function ChallengeSheet({ open, onClose, player, name }: { open: boolean;
         {friend && game === "block-puzzle" && (
           <div className="stack">
             <Button block disabled={sending} onClick={() => void sendFree()}>
-              {sending ? "Sending…" : "Send free Challenge"}
+              {sending ? "Sending…" : "Send Free Challenge"}
             </Button>
-            <p className="meta">Free: no Gemas, no TXP, no prize chances. Only {name} can accept. Then you each play your 90 seconds when you like, within a day.</p>
+            <p className="meta">Free: no Gemas, no TXP, no prize chances. Only {name} can accept. Then you each play your {FREE_RUN_SECONDS} seconds when you like, within a day.</p>
             {freeError && <p className="status err" role="alert">{freeError}</p>}
           </div>
         )}

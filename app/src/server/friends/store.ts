@@ -1,4 +1,4 @@
-import type { FreeInviteStatus, FreeRow } from "./free";
+import type { FreeOpenStatus, FreeRow } from "./free";
 import { MAX_CHALLENGES_PER_DAY, MAX_FRIENDS, MAX_OUTGOING, isWaiting, pairOf, showsAsSent, type AcceptStatus, type ChallengeStatus, type FriendRequestRow, type RedeemStatus, type RequestStatus } from "./rules";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -34,7 +34,7 @@ export interface FriendsStore {
   redeem(me: string, code: string, now: number): Promise<{ status: RedeemStatus; owner?: string }>;
   /** `toThisFriendToday`: friend Challenges from `from` to `to` in the last day, this one included. */
   challenge(from: string, to: string, matchId: string, now: number): Promise<{ status: ChallengeStatus; toThisFriendToday?: number }>;
-  /** Paid and free Challenges `from` opened in the day up to `now`: they share one cap. */
+  /** Paid Challenges and Free Challenges `from` opened in the day up to `now`: they share one cap. */
   challengesToday(from: string, now: number): Promise<number>;
   /** My Friend link code, made with `newCode` the first time. */
   link(me: string, newCode: string): Promise<string>;
@@ -47,7 +47,7 @@ export interface FriendsStore {
   getSession(tokenHash: string, now: number): Promise<FriendsSession | null>;
   deleteSession(tokenHash: string): Promise<void>;
   /** A new Free Challenge between Friends; with paid Challenges, at most MAX_CHALLENGES_PER_DAY a day per opener; "exists" leaves the stored one as it was. */
-  inviteFree(row: FreeRow): Promise<FreeInviteStatus>;
+  openFree(row: FreeRow): Promise<FreeOpenStatus>;
   readFree(id: string): Promise<FreeRow | null>;
   /** Writes `row` only if the stored version is `row.version - 1`; accepting also needs the pair to still be Friends. */
   saveFree(row: FreeRow): Promise<boolean>;
@@ -183,7 +183,7 @@ export class MemoryFriendsStore implements FriendsStore {
     return paid + [...this.free.values()].filter((r) => r.opener === from && r.created > now - DAY_MS).length;
   }
 
-  async inviteFree(row: FreeRow): Promise<FreeInviteStatus> {
+  async openFree(row: FreeRow): Promise<FreeOpenStatus> {
     if (this.free.has(row.id)) return "exists";
     if (!this.are(row.opener, row.guest)) return "not-friends";
     if ((await this.challengesToday(row.opener, row.created)) >= MAX_CHALLENGES_PER_DAY) return "too-many";

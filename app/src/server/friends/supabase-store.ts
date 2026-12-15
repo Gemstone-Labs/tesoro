@@ -2,7 +2,8 @@ import "server-only";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { MAX_CHALLENGES_PER_DAY, MAX_FRIENDS, MAX_OUTGOING, showsAsSent, isWaiting, type AcceptStatus, type ChallengeStatus, type RedeemStatus, type RequestStatus } from "./rules";
 import type { FriendsList, FriendsSession, FriendsStore } from "./store";
-import type { FreeInviteStatus, FreeRow } from "./free";
+import type { Move } from "@/games/block-puzzle/engine";
+import type { FreeOpenStatus, FreeRow } from "./free";
 
 let client: SupabaseClient | undefined;
 
@@ -29,6 +30,35 @@ async function check<T>(p: PromiseLike<{ data: T; error: { message: string } | n
   if (error) throw new Error(`Friends ${what} failed: ${error.message}`);
   return data;
 }
+
+/** A free_burst row as Postgres returns it. */
+interface FreeColumns {
+  id: string;
+  opener: string;
+  guest: string;
+  created_at: string;
+  version: number;
+  seed: string;
+  accepted_at: string | null;
+  opener_started_at: string | null;
+  guest_started_at: string | null;
+  cancelled: boolean;
+  opener_moves: Move[];
+  guest_moves: Move[];
+}
+
+const freeRowOf = (r: FreeColumns): FreeRow => ({
+  id: r.id,
+  opener: r.opener,
+  guest: r.guest,
+  created: Date.parse(r.created_at),
+  version: r.version,
+  seed: r.seed,
+  accepted: ms(r.accepted_at),
+  starts: [ms(r.opener_started_at), ms(r.guest_started_at)],
+  cancelled: r.cancelled,
+  logs: [r.opener_moves, r.guest_moves],
+});
 
 /** Postgres through the service role (migrations 0007_friends.sql, 0034_free_burst.sql); every change is one locked function. */
 export const supabaseFriendsStore: FriendsStore = {
@@ -120,17 +150,30 @@ export const supabaseFriendsStore: FriendsStore = {
   async deleteSession(tokenHash) {
     await check(db().from("friend_sessions").delete().eq("token_hash", tokenHash), "session delete");
   },
-  async inviteFree(row) {
-    return (await call("free_burst_invite", { p_id: row.id, p_opener: row.opener, p_guest: row.guest, p_created: row.created, p_seed: row.seed, p_max: MAX_CHALLENGES_PER_DAY })) as FreeInviteStatus;
+  async openFree(row) {
+    return (await call("free_burst_open", { p_id: row.id, p_opener: row.opener, p_guest: row.guest, p_now: iso(row.created), p_seed: row.seed, p_max: MAX_CHALLENGES_PER_DAY })) as FreeOpenStatus;
   },
   async readFree(id) {
-    return (await check(db().from("free_burst").select().eq("id", id).maybeSingle(), "free read")) as FreeRow | null;
+    const row = await check(db().from("free_burst").select().eq("id", id).maybeSingle(), "free read");
+    return row ? freeRowOf(row as FreeColumns) : null;
   },
   async saveFree(row) {
-    return (await call("free_burst_save", { p_id: row.id, p_version: row.version, p_accepted: row.accepted, p_starts: row.starts, p_cancelled: row.cancelled, p_logs: row.logs })) === "true";
+    const isoOr = (t: number | null) => (t === null ? null : iso(t));
+    return (
+      (await call("free_burst_save", {
+        p_id: row.id,
+        p_version: row.version,
+        p_accepted_at: isoOr(row.accepted),
+        p_opener_started_at: isoOr(row.starts[0]),
+        p_guest_started_at: isoOr(row.starts[1]),
+        p_cancelled: row.cancelled,
+        p_opener_moves: row.logs[0],
+        p_guest_moves: row.logs[1],
+      })) === "true"
+    );
   },
   async listFree(me, since) {
-    const rows = await check(db().from("free_burst").select().or(`opener.eq.${me},guest.eq.${me}`).gte("created", since).order("created", { ascending: false }), "free list");
-    return rows as FreeRow[];
+    const rows = await check(db().from("free_burst").select().or(`opener.eq.${me},guest.eq.${me}`).gte("created_at", iso(since)).order("created_at", { ascending: false }), "free list");
+    return (rows as FreeColumns[]).map(freeRowOf);
   },
 };

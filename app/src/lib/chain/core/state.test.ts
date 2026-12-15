@@ -3,7 +3,7 @@ import { Keypair } from "@solana/web3.js";
 import { describe, expect, it } from "vitest";
 import coreIdl from "../idl/tesoro_core.json";
 import { encodeWith } from "./idl-fixture";
-import { decodeAccount, decodeConfig, decodeMatch, decodeTournament, txpOf } from "./state";
+import { decodeAccount, decodeConfig, decodeConfigAdmin, decodeMatch, decodeTournament, txpOf } from "./state";
 
 const coder = new BorshAccountsCoder(coreIdl as unknown as Idl);
 const k = () => Keypair.generate().publicKey;
@@ -49,6 +49,32 @@ describe("core account decoders", () => {
       tournamentSecs: 604_800,
       sealGraceSecs: 3_600,
       latestTournament: 7n,
+    });
+  });
+
+  it("read what update_config takes from Config: admin, KYC key, fee account and settings", async () => {
+    const [admin, kyc, fee] = [k(), k(), k()];
+    const prize_rules = { grand_bps: 2_500, big_count: 10, big_bps: 250, small_bps: 5_000, small_prize: new BN(25_000_000), max_small: 4_096 };
+    const data = await encodeWith("Config", {
+      bump: 1, admin, rules_version: 2, usdc_mint: k(), usdo_mint: k(), reserve: k(), rollover: k(), fee_account: fee, authority_bump: 255,
+      settings: { purchase_fee_bps: 1_500, cashout_fee_bps: 500, prize_rules, max_payout_per_txp: new BN(19_000), tournament_secs: new BN(604_800), seal_grace_secs: new BN(3_600), review_secs: new BN(86_400), claim_secs: new BN(2_592_000) },
+      kyc_authority: kyc,
+      latest_tournament: new BN(7),
+    });
+    expect(decodeConfigAdmin(data)).toEqual({
+      admin,
+      kycAuthority: kyc,
+      feeAccount: fee,
+      settings: {
+        purchase_fee_bps: 1_500,
+        cashout_fee_bps: 500,
+        prize_rules: { grand_bps: 2_500, big_count: 10, big_bps: 250, small_bps: 5_000, small_prize: 25_000_000n, max_small: 4_096 },
+        max_payout_per_txp: 19_000n,
+        tournament_secs: 604_800n,
+        seal_grace_secs: 3_600n,
+        review_secs: 86_400n,
+        claim_secs: 2_592_000n,
+      },
     });
   });
 

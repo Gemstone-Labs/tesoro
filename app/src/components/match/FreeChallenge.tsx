@@ -6,9 +6,10 @@ import { Busy, Button, Card } from "@/components/ui";
 import { BlockPuzzleGame } from "@/games/block-puzzle/BlockPuzzleGame";
 import { replay, type Move } from "@/games/block-puzzle/engine";
 import { useAccount } from "@/lib/account";
+import { plainError } from "@/lib/errors";
 import { fmtWhen } from "@/lib/format";
 import { friendsCall } from "@/lib/friends/client";
-import { freeOutcome, pageDeadline, type FreeMatch, type FreeRun } from "@/lib/friends/free";
+import { FREE_RUN_SECONDS, freeOutcome, pageDeadline, type FreeChallengeView, type FreeRun } from "@/lib/friends/free";
 import { useFriends } from "@/lib/friends/FriendsProvider";
 
 const FREE_LINE = "Free: no Gemas, no TXP, no prize chances.";
@@ -16,7 +17,7 @@ const RUN_WORDS: Record<FreeRun, string> = { ready: "hasn’t played yet", playi
 type Action = "free-accept" | "free-cancel" | "free-start";
 
 /**
- * A Free Challenge's page (`/play/challenge/free-<id>`): accept or cancel it, play your own 90 seconds when you like within a
+ * A Free Challenge's page (`/play/challenge/free-<id>`): accept or cancel it, play your own run when you like within a
  * day of acceptance, wait for the other Player's run, and read the result.
  */
 export function FreeChallenge({ id }: { id: string }) {
@@ -28,7 +29,7 @@ export function FreeChallenge({ id }: { id: string }) {
         <div className="stack">
           <h1 className="page-title">Free Challenge</h1>
           <p className="meta">{FREE_LINE}</p>
-          <Button block onClick={() => auth.openSignIn("play a free Challenge")}>Sign in</Button>
+          <Button block onClick={() => auth.openSignIn("play a Free Challenge")}>Sign in</Button>
         </div>
       </Card>
     );
@@ -39,12 +40,12 @@ export function FreeChallenge({ id }: { id: string }) {
 
 function FreeGame({ id, me }: { id: string; me: string }) {
   const { auth: { getAccessToken } } = useAccount();
-  const [match, setMatch] = useState<FreeMatch>();
+  const [match, setMatch] = useState<FreeChallengeView>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   // The log the board resumes from: set when the page loads or the server's log differs from this page's.
   const [base, setBase] = useState<{ moves: Move[]; revision: number }>({ moves: [], revision: 0 });
-  // When the 90 seconds end, on this page's clock.
+  // When this Player's run ends, on this page's clock.
   const [deadline, setDeadline] = useState(0);
   // Moves this page placed that the server refused because they reached it after the run ended.
   const [late, setLate] = useState(0);
@@ -65,7 +66,7 @@ function FreeGame({ id, me }: { id: string; me: string }) {
       try {
         const op = action ?? (moves.current.length > saved.current ? "free-play" : "free-read");
         const sentAt = performance.now();
-        const next = (await friendsCall(op, { id, moves: op === "free-play" ? moves.current.slice() : undefined }, getAccessToken)) as FreeMatch;
+        const next = (await friendsCall(op, { id, moves: op === "free-play" ? moves.current.slice() : undefined }, getAccessToken)) as FreeChallengeView;
         if (next.ends) setDeadline((d) => d || pageDeadline(sentAt, next));
         // The server's log wins: after a reload, or when another tab played, the board restarts from it.
         const local = moves.current;
@@ -81,7 +82,7 @@ function FreeGame({ id, me }: { id: string; me: string }) {
         setMatch(next);
         setError("");
       } catch (e) {
-        setError(e instanceof Error ? e.message : "Reconnecting…");
+        setError(plainError(e));
       } finally {
         pending.current = false;
         if (action) setBusy(false);
@@ -147,20 +148,20 @@ function FreeGame({ id, me }: { id: string; me: string }) {
           match.opener === me ? (
             <>
               <Busy>Waiting for {otherName} to accept.</Busy>
-              <p className="meta">The invitation ends after 24 hours. Once accepted, you each play your 90 seconds when you like.</p>
+              <p className="meta">If {otherName} doesn’t accept within 24 hours, the Challenge ends. Once accepted, you each play your {FREE_RUN_SECONDS} seconds when you like.</p>
               <Button disabled={busy} onClick={() => act("free-cancel")}>Cancel Challenge</Button>
             </>
           ) : (
             <>
-              <p>{otherName} challenged you. After you accept, you each play your 90 seconds when you like, within a day.</p>
-              <Button variant="money" block disabled={busy} onClick={() => act("free-accept")}>Accept free Challenge</Button>
+              <p>{otherName} challenged you. After you accept, you each play your {FREE_RUN_SECONDS} seconds when you like, within a day.</p>
+              <Button variant="money" block disabled={busy} onClick={() => act("free-accept")}>Accept Free Challenge</Button>
             </>
           )
         )}
         {match && side && phase === "playing" && match.myRun === "ready" && (
           <>
             <p>
-              Your 90 seconds start when you tap Play. Play by <b>{fmtWhen(match.playBy)}</b>.
+              Your {FREE_RUN_SECONDS} seconds start when you tap Play. Play by <b>{fmtWhen(match.playBy)}</b>.
             </p>
             <p className="meta">
               {otherName}: {RUN_WORDS[match.theirRun]}. Scores show once you have both played.
@@ -185,12 +186,12 @@ function FreeGame({ id, me }: { id: string; me: string }) {
             <p className="tnum">
               You {side.mine ?? "didn’t play"} · {otherName} {side.theirs ?? "didn’t play"}
             </p>
-            {phase === "not-played" && <p className="meta">A free Challenge needs both Players to play within a day of accepting.</p>}
+            {phase === "not-played" && <p className="meta">A Free Challenge needs both Players to play within a day of accepting.</p>}
           </>
         )}
         {late > 0 && side && (
           <p className="meta">
-            Your last {late === 1 ? "move" : `${late} moves`} reached us after your 90 seconds ended, so your saved score is {side.mine ?? 0}.
+            Your last {late === 1 ? "move" : `${late} moves`} reached us after your {FREE_RUN_SECONDS} seconds ended, so your saved score is {side.mine ?? 0}.
           </p>
         )}
         {phase === "cancelled" && <p>This Challenge was cancelled.</p>}

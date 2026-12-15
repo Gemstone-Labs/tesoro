@@ -6,7 +6,7 @@ import { configPda, reservePda, tournamentPda, usdoMintPda } from "../../app/src
 import { decodeConfig } from "../../app/src/lib/chain/core/state.ts";
 import { compileTx } from "../../app/src/lib/chain/tx-fit.ts";
 import { assertCluster, clusterOf, exitOnUnknownFlag, loadKeypair } from "./cli-args.ts";
-import { checkReserve, checkSetupAdmin, coreProgramData, createTestUsdc, devnetSetup, isMint, mintTestUsdc, openFirstTournament, readConfigSettings, rehearsal, sendRehearsal, setSmallPrize, units } from "./paid-devnet.ts";
+import { checkReserve, checkSetupAdmin, coreProgramData, createTestUsdc, devnetSetup, isMint, mintTestUsdc, openFirstTournament, readConfigAdmin, rehearsal, sendRehearsal, setSmallPrize, units } from "./paid-devnet.ts";
 
 exitOnUnknownFlag(process.argv.slice(2), {
   bare: ["dry-run", "check-reserve", "send", "create-test-usdc", "no-tournament", "open-tournament"],
@@ -70,8 +70,8 @@ if (create || issue) {
 } else if (smallPrize !== undefined) {
   const signer = a.keypair ? loadKeypair(a.keypair) : undefined;
   const config = await conn.getAccountInfo(configPda());
-  const current = readConfigSettings(config);
-  const admin = signer?.publicKey ?? new PublicKey(current.admin);
+  const current = readConfigAdmin(config);
+  const admin = signer?.publicKey ?? current.admin;
   const latest = decodeConfig(config!.data).latestTournament;
   const lifetime = await conn.getLatestBlockhash();
   const tx = setSmallPrize(config, admin, smallPrize, lifetime.blockhash);
@@ -83,7 +83,7 @@ if (create || issue) {
     tx.sign([signer]);
     const slot = await sendRehearsal(conn, tx, lifetime, `small prize ${small} USDO`);
     const { value } = await conn.getAccountInfoAndContext(configPda(), { minContextSlot: slot });
-    console.log("Config small prize", readConfigSettings(value).settings.prize_rules.small_prize);
+    console.log("Config small prize", readConfigAdmin(value).settings.prize_rules.small_prize);
   }
 } else if (a["check-reserve"]) {
   await verify();

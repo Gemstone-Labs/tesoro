@@ -6,7 +6,7 @@ import { DemoHttpError, NonceStore, envFromProcess, verifySignedRequest, type Au
 import { CHALLENGE_CAP_LINE, LINK_REDEEMS_PER_DAY, MAX_CHALLENGES_PER_DAY, SESSION_DAYS, isLinkCode, newLinkCode } from "./rules";
 import type { FriendsList, FriendsSession, FriendsStore } from "./store";
 import type { FreeSummary } from "@/lib/friends/free";
-import { FREE_INVITE_MS, FREE_RUN_MS, freeAction, summaries } from "./free";
+import { FREE_LAST_CHANGE_MS, freeAction, summaries } from "./free";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -115,13 +115,13 @@ export async function handleFriends(deps: FriendsDeps, body: unknown, ctx: Frien
   const me = s.account;
   const newCode = deps.newCode ?? newLinkCode;
   switch (b.op) {
-    case "free-invite":
+    case "free-open":
     case "free-read":
     case "free-accept":
     case "free-cancel":
     case "free-start":
     case "free-play":
-      return { result: await freeAction(deps.store, me, b.op === "free-invite" ? { ...b, to: account(b.to) } : b, deps.now ?? Date.now) };
+      return { result: await freeAction(deps.store, me, b.op === "free-open" ? { ...b, to: account(b.to) } : b, deps.now ?? Date.now) };
     case "list":
       return { result: await view(deps, me, now) };
     case "request": {
@@ -185,7 +185,8 @@ async function view(deps: FriendsDeps, me: string, now: number): Promise<Friends
       return open && open.opener === c.from ? { ...c, game: open.game, entry: open.entry } : null;
     })
     .filter((c): c is NonNullable<typeof c> => c !== null);
-  const free = summaries(await deps.store.listFree(me, now - FREE_INVITE_MS - FREE_RUN_MS - DAY_MS), me, now);
+  // A result stays listed for a day after the last moment one can land.
+  const free = summaries(await deps.store.listFree(me, now - FREE_LAST_CHANGE_MS - DAY_MS), me, now);
   const freeForMe = free.filter((f) => f.guest === me && f.phase === "waiting").length;
   return { me, ...list, free, challenges, badge: list.incoming.length + challenges.length + freeForMe + list.friends.filter((f) => f.isNew).length };
 }

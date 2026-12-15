@@ -1,10 +1,14 @@
 import type { Move } from "@/games/block-puzzle/engine";
 
+/** One Player's run of a Free Challenge, in milliseconds. */
+export const FREE_RUN_MS = 90_000;
+export const FREE_RUN_SECONDS = FREE_RUN_MS / 1000;
+
 /**
  * A Free Challenge as one Player sees it (server/friends/free.ts). It lives only in the Friends store: no Match account,
- * no Gemas, no TXP and no prize chances, so `entry`, `txp` and `prizeEligible` are fixed.
+ * no Gemas, no TXP and no prize chances.
  */
-export interface FreeMatch {
+export interface FreeChallengeView {
   id: string;
   opener: string;
   guest: string;
@@ -18,34 +22,31 @@ export interface FreeMatch {
   moves: Move[];
   /** [opener, guest], each replayed from its move log on the server. The other Player's stays null until the result. */
   scores: [number | null, number | null];
-  /** Server time this Player's 90 seconds end (0 until they tap Play) and the server's time now, so a client can count down. */
+  /** Server time this Player's run ends (0 until they tap Play) and the server's time now, so a client can count down. */
   ends: number;
   /** Server time both Players must have played by: a day after acceptance (0 until then). */
   playBy: number;
   now: number;
   winner: string | null;
-  entry: 0;
-  txp: 0;
-  prizeEligible: false;
 }
 
-/** One Player's 90-second run: not started, under way, over, or never started before the day ran out. */
+/** One Player's run: not started, under way, over, or never started before the day ran out. */
 export type FreeRun = "ready" | "playing" | "done" | "unplayed";
 
-export type FreeSummary = Pick<FreeMatch, "id" | "opener" | "guest" | "phase" | "myRun" | "theirRun">;
+export type FreeSummary = Pick<FreeChallengeView, "id" | "opener" | "guest" | "phase" | "myRun" | "theirRun">;
 
 /**
  * When this Player's run ends on the page's clock (`performance.now()`, like `sentAt`, when the request that brought `m` went out):
  * the server's time left counted from the send, not the arrival, so the round trip comes off it and the page ends first.
  */
-export const pageDeadline = (sentAt: number, m: Pick<FreeMatch, "ends" | "now">) => sentAt + m.ends - m.now;
+export const pageDeadline = (sentAt: number, m: Pick<FreeChallengeView, "ends" | "now">) => sentAt + m.ends - m.now;
 
 export const FREE_PREFIX = "free-";
 export const freeHref = (id: string) => `/play/challenge/${FREE_PREFIX}${id}`;
 
 /** One Player's side of a Free Challenge: the other Player, both scores (null while hidden or unplayed) and the result once it is in. */
 export function freeOutcome(
-  m: FreeMatch,
+  m: FreeChallengeView,
   me: string,
 ): { other: string; mine: number | null; theirs: number | null; headline: "You won" | "You lost" | "Draw" | "Not played" | null } {
   const first = m.opener === me;
