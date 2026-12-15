@@ -10,7 +10,6 @@ export type AwardStatus = "drawn" | "pending" | "paid" | "rolled-over";
 export interface RevealAward {
   name: string;
   amount: string;
-  point: string | null;
   /** The Account the drawn point landed on (null when the point found no one). */
   account: string | null;
   mine: boolean;
@@ -59,7 +58,7 @@ export function verifiedPrizes(listed: PastPrize[], drawn: DrawnPrize[]): PastPr
 
 export function buildReveal(prizes: PastPrize[], me: string | null): RevealStep[] {
   const ordered = [...prizes].sort((a, b) => a.number - b.number);
-  const award = (p: PastPrize): RevealAward => ({ name: prizeName(p), amount: p.amount, point: p.point, account: p.account, mine: isMine(p, me), status: statusOf(p.state), state: p.state });
+  const award = (p: PastPrize): RevealAward => ({ name: prizeName(p), amount: p.amount, account: p.account, mine: isMine(p, me), status: statusOf(p.state), state: p.state });
   const grand = ordered.filter((p) => p.kind === "grand");
   const big = ordered.filter((p) => p.kind === "big");
   const small = ordered.filter((p) => p.kind === "small");
