@@ -5,6 +5,7 @@ import { usePlayerLabel } from "@/components/account/Player";
 import { Busy, Button, Card } from "@/components/ui";
 import { BlockPuzzleGame } from "@/games/block-puzzle/BlockPuzzleGame";
 import { replay, type Move } from "@/games/block-puzzle/engine";
+import { replayBoard } from "@/games/block-puzzle/burst-board";
 import { useAccount } from "@/lib/account";
 import { plainError } from "@/lib/errors";
 import { fmtWhen } from "@/lib/format";
@@ -121,7 +122,7 @@ function FreeGame({ id, me }: { id: string; me: string }) {
           key={base.revision}
           run={{
             seed,
-            resume: base.moves.length ? resumed.state : undefined,
+            resume: base.moves.length ? replayBoard(seed, base.moves) : undefined,
             entry: 0,
             win: { kind: "free" },
             remainingMs: () => deadline - performance.now(),
