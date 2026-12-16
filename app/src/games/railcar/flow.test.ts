@@ -3,14 +3,14 @@ import { describe, expect, it } from "vitest";
 import type { CarView, SeatPageView, SeatView } from "../../lib/chain/many-seat";
 import type { TableView } from "./chain";
 import { NO_TELLS } from "./tell-state";
-import { JUMP_NOT_STARTED, JUMP_POLL_MS, boardingSteps, departureDue, mayFinish, nextRideStep, pageIntervalMs, previousDone, queueChoice, seatToJump, sendJump, signalIntervalMs, watchedRide, withPushedTable } from "./flow";
+import { JUMP_NOT_STARTED, JUMP_POLL_MS, RESULT_LINGER_SECS, departureDue, heldResult, mayFinish, nextRideStep, pageIntervalMs, previousDone, queueChoice, seatToJump, sendJump, signalIntervalMs, watchedRide, withPushedTable } from "./flow";
 
 const key = () => Keypair.generate().publicKey;
 const T0 = 1_762_300_000;
 
 const coreCar = (o: Partial<CarView> = {}): CarView =>
-  ({ address: key(), payer: key(), opener: key(), n: 0n, game: key(), settleAuthority: key(), studioOwner: null, entry: 100n, openedAt: T0, deadlineAbs: T0 + 7 * 86_400, minSince: 0, firstMinAt: 0, departedAt: 0, platformBps: 200, studioBps: 300, listed: true, minSeats: 5, maxSeats: 100, seated: 0, pages: 0, stage: "boarding", refundAfter: T0 + 86_400, run: {} as CarView["run"], ...o }) as CarView;
-const seat = (index: number, seated = true): SeatView => ({ index, seated, shareBps: 0, placeBps: 0, place: 0, potLines: 1, hold: 0, refund: 0n, player: key(), funder: key(), pot: key(), signer: key() });
+  ({ address: key(), payer: key(), opener: key(), n: 0n, game: key(), settleAuthority: key(), entry: 1_000_000n, openedAt: T0, deadlineAbs: T0 + 7 * 86_400, minSince: 0, firstMinAt: 0, departedAt: 0, refundAfter: T0 + 86_400, tournament: 1n, minSeats: 5, maxSeats: 100, seated: 0, aboard: 0, pages: 0, stage: "boarding", end: "none", owed: 0, ...o }) as CarView;
+const seat = (index: number, seated = true): SeatView => ({ index, state: seated ? "seated" : "empty", seated, player: key(), signer: key(), limitFrom: 0 });
 const page = (index: number, seatedCount: number): SeatPageView => ({ index, matchKey: key(), payer: key(), seats: Array.from({ length: 10 }, (_, i) => seat(index * 10 + i, i < seatedCount)) });
 const config = (o: Partial<{ nextCar: bigint; boardingMatch: PublicKey }> = {}) => ({ operator: key(), tables: 2, nextCar: 4n, boardingMatch: PublicKey.default, ...o });
 
@@ -41,16 +41,6 @@ describe("the Railcar Queue: which car a Player boards", () => {
   it("a Player already aboard the boarding car goes back to it", () => {
     const car = coreCar({ seated: 6, pages: 1 });
     expect(queueChoice({ config: config({ boardingMatch: car.address }), boarding: { car, carNo: 3n, pages: [page(0, 6)] }, now: T0, mine: true })).toEqual({ kind: "seated", car: car.address, carNo: 3n });
-  });
-
-  it("an Offer whose Backer already has a seat in this car waits for the next car", () => {
-    const car = coreCar({ seated: 6, pages: 1 });
-    expect(queueChoice({ config: config({ boardingMatch: car.address }), boarding: { car, carNo: 3n, pages: [page(0, 6)] }, now: T0, mine: false, backerSeated: true }).kind).toBe("backer-seated");
-  });
-
-  it("an entry too long for one transaction is staged in an Entry Ticket before boarding", () => {
-    expect(boardingSteps(false)).toEqual(["board"]);
-    expect(boardingSteps(true)).toEqual(["stage-ticket", "board"]);
   });
 });
 
@@ -110,7 +100,7 @@ const table = (o: Partial<TableView> = {}): TableView => ({
   nextCar: 5n,
   car: key(),
   tesoroMatch: key(),
-  entry: 100n,
+  entry: 1_000_000n,
   startedSlot: 0n,
   rideSlot: 0n,
   rideTs: T0,
@@ -134,6 +124,15 @@ describe("finishing a ride from the Players' pages", () => {
   it("while boarding: send the departure when it is due", () => {
     expect(nextRideStep({ mine, core: coreCar({ seated: 3 }), rollup: null, base: null, previousReceipt: false, now: T0 })).toEqual({ kind: "wait" });
     expect(nextRideStep({ mine, core: coreCar({ seated: 6, firstMinAt: T0 }), rollup: null, base: null, previousReceipt: false, now: T0 + 30 })).toEqual({ kind: "depart" });
+  });
+
+  it("a car within the start cutoff of its refund time does not start a ride the program would refuse: it waits for core's refund", () => {
+    const core = coreCar({ stage: "departed", seated: 5, pages: 1, refundAfter: T0 + 1_199 });
+    const idle = table({ phase: "idle", carNo: 1n, nextCar: 3n });
+    expect(nextRideStep({ mine, core, rollup: idle, base: null, previousReceipt: false, now: T0 })).toEqual({ kind: "wait" });
+    expect(nextRideStep({ mine, core: { ...core, refundAfter: T0 + 1_200 }, rollup: idle, base: null, previousReceipt: false, now: T0 }).kind).toBe("wait");
+    expect(nextRideStep({ mine, core: { ...core, refundAfter: T0 + 1_201 }, rollup: idle, base: null, previousReceipt: false, now: T0 }).kind).toBe("start-ride");
+    expect(nextRideStep({ mine, core, rollup: idle, base: null, previousReceipt: false, now: T0 + 1_199 }).kind).toBe("refund");
   });
 
   it("after departure: start the ride when the Table is free for this car", () => {
@@ -191,7 +190,9 @@ describe("finishing a ride from the Players' pages", () => {
         previousReceipt: false,
         now,
       }).kind;
-    expect(waited(T0 + 86_399)).toBe("start-ride");
+    expect(waited(T0 + 86_400 - 1_201)).toBe("start-ride");
+    // inside the start cutoff the program would refuse the start: wait for the refund
+    expect(waited(T0 + 86_399)).toBe("wait");
     expect(waited(T0 + 86_400)).toBe("refund");
   });
 
@@ -219,10 +220,9 @@ describe("finishing a ride from the Players' pages", () => {
     expect(step({ dirty: true }, T0 + 86_400 + 1)).toBe("commit");
   });
 
-  it("after the result: the chunks, then the closes, then nothing", () => {
-    expect(nextRideStep({ mine, core: coreCar({ stage: "settling" }), rollup: null, base: null, previousReceipt: false, now: T0 }).kind).toBe("settle");
-    expect(nextRideStep({ mine, core: coreCar({ stage: "refunding" }), rollup: null, base: null, previousReceipt: false, now: T0 }).kind).toBe("settle");
-    expect(nextRideStep({ mine, core: coreCar({ stage: "paid" }), rollup: null, base: null, previousReceipt: false, now: T0 }).kind).toBe("close");
+  it("after the result: the pages of a refund, then the closes, then nothing", () => {
+    expect(nextRideStep({ mine, core: coreCar({ stage: "refunding" }), rollup: null, base: null, previousReceipt: false, now: T0 }).kind).toBe("refund-pages");
+    expect(nextRideStep({ mine, core: coreCar({ stage: "closed" }), rollup: null, base: null, previousReceipt: false, now: T0 }).kind).toBe("close");
     expect(nextRideStep({ mine, core: null, rollup: null, base: null, previousReceipt: false, now: T0 }).kind).toBe("done");
   });
 
@@ -234,8 +234,9 @@ describe("finishing a ride from the Players' pages", () => {
     expect(mayFinish(lost, me)).toBe(false);
     const refunded = table({ phase: "over", outcome: "refund", seats: [{ tableSeat: 0, seat: 0, order: 0, jumpMs: 0, refund: 0n, account: me, signer: PublicKey.default, brakeMs: null }] });
     expect(mayFinish(refunded, me)).toBe(true);
-    const early = table({ phase: "over", outcome: "placed", seats: [{ tableSeat: 0, seat: 0, order: 1, jumpMs: 25_000, refund: 350n, account: me, signer: PublicKey.default, brakeMs: null }] });
-    expect(mayFinish(early, me)).toBe(true);
+    const early = table({ phase: "over", outcome: "placed", seats: [{ tableSeat: 0, seat: 0, order: 1, jumpMs: 25_000, refund: 0n, account: me, signer: PublicKey.default, brakeMs: null }] });
+    // an early Jumper earns nothing, so the finish is left to the places
+    expect(mayFinish(early, me)).toBe(false);
   });
 });
 
@@ -400,5 +401,48 @@ describe("a Table the websocket pushes shows at once (ticket 41)", () => {
     expect(withPushedTable(snap, 1, table({ index: 1, carNo: 17n, phase: "over" }))).toBeNull();
     expect(withPushedTable(null, 1, glow)).toBeNull();
     expect(withPushedTable({ car: null, rollup: null }, 1, glow)).toBeNull();
+  });
+});
+
+describe("the Result of a car the page closed stays for its linger (local-stack proof: it vanished after the ride)", () => {
+  const match = Keypair.generate().publicKey;
+  type Snap = { car: { carNo: bigint; table: number; match: PublicKey } | null; loaded: { car: { stage: string } } | null; mine: boolean };
+  const shown = (stage: string, m = match, mine = true): Snap => ({ car: { carNo: 4n, table: 0, match: m }, loaded: { car: { stage } }, mine });
+  const gone: Snap = { car: null, loaded: null, mine: false };
+  // After a ride the next car is always boarding: once the page forgets its closed car, the read shows that one.
+  const nextBoarding = shown("boarding", Keypair.generate().publicKey, false);
+
+  it("keeps the finished car's Result over the car boarding next while it lingers, then lets it go", () => {
+    const first = heldResult(shown("departed"), nextBoarding, null, 1_000);
+    expect(first.snap).toEqual(shown("departed"));
+    expect(first.goneSince).toBe(1_000);
+    expect(heldResult(first.snap, nextBoarding, first.goneSince, 1_000 + RESULT_LINGER_SECS * 1000 - 1).snap).toEqual(shown("departed"));
+    expect(heldResult(first.snap, nextBoarding, first.goneSince, 1_000 + RESULT_LINGER_SECS * 1000).snap).toBe(nextBoarding);
+  });
+
+  it("holds when no car is boarding too, and holds a refunded car", () => {
+    expect(heldResult(shown("departed"), gone, null, 5).snap).toEqual(shown("departed"));
+    expect(heldResult(shown("refunding"), nextBoarding, null, 5).snap).toEqual(shown("refunding"));
+  });
+
+  it("never holds a car that was still boarding: stepping off must show the car boarding now", () => {
+    expect(heldResult(shown("boarding"), gone, null, 5).snap).toBe(gone);
+    expect(heldResult(shown("boarding"), nextBoarding, null, 5).snap).toBe(nextBoarding);
+  });
+
+  it("nothing is held once Play again drops the held car, even when no car is boarding (local-stack proof, ride 12)", () => {
+    expect(heldResult(null, gone, 1_000, 2_000)).toEqual({ snap: gone, goneSince: null });
+  });
+
+  it("keeps holding when a read finds the same car with its core Match gone (local-stack proof, ride 10)", () => {
+    const emptied: Snap = { car: { carNo: 4n, table: 0, match }, loaded: null, mine: false };
+    expect(heldResult(shown("departed"), emptied, null, 5).snap).toEqual(shown("departed"));
+  });
+
+  it("a new read of the same car, or a car the Player boarded (Play again), replaces the held Result at once", () => {
+    const same = shown("closed");
+    expect(heldResult(shown("departed"), same, 1_000, 2_000)).toEqual({ snap: same, goneSince: null });
+    const boarded = shown("boarding", Keypair.generate().publicKey, true);
+    expect(heldResult(shown("departed"), boarded, 1_000, 2_000)).toEqual({ snap: boarded, goneSince: null });
   });
 });

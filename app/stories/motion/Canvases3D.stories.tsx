@@ -1,7 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/nextjs-vite";
 import { useEffect, useState } from "react";
 import GemCanvas from "@/components/landing/gem/GemCanvas";
-import ChainsCanvas from "@/components/landing/chains/ChainsCanvas";
 import type { LiveCanvasProps } from "@/components/landing/Stage3D";
 import "./motion.css";
 
@@ -54,8 +53,6 @@ function Demo() {
   return (
     <div className="sbm">
       <Pair title="Gema showcase" Canvas={GemCanvas as Live} poster="/art/landing/gem-poster.webp" />
-      <Pair title="Multichain, wide" Canvas={ChainsCanvas as Live} layout="wide" poster="/art/landing/chains-wide.webp" />
-      <Pair title="Multichain, tall (phones)" Canvas={ChainsCanvas as Live} layout="tall" poster="/art/landing/chains-tall.webp" />
     </div>
   );
 }

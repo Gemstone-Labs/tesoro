@@ -8,10 +8,8 @@ import type { StoredRide } from "../../lib/chain/ride-record";
 import type { RideSeatView, TableView } from "./chain";
 import { RULES_CURRENT, ride } from "./engine";
 import { NO_TELLS, tellsUpTo } from "./tell-state";
-import type { FeeRates } from "./payout";
 import { railcarView, type RailcarView } from "./view";
 
-export const FIXTURE_FEES: FeeRates = { platformBps: 200, studioBps: 300, leaderboardBps: 100 };
 const T0 = 1_762_300_000;
 
 /** A fixed key per name, so a story shows the same avatar every time. */
@@ -19,21 +17,11 @@ const keyOf = (i: number) => Keypair.fromSeed(Uint8Array.from({ length: 32 }, (_
 export const PLAYERS: PublicKey[] = Array.from({ length: 100 }, (_, i) => keyOf(i));
 /** The worked example: Ana, Ben, Cy, Dee, Eve. */
 export const [ANA, BEN, CY, DEE, EVE] = PLAYERS;
-/** A Backer (not in the car): Bob. */
-export const BOB = keyOf(800);
-
-/** A seat funded by a Backer: core seat `seat`, the Player keeping `shareBps` of the winnings. */
-export interface FixtureBacking {
-  seat: number;
-  backer: PublicKey;
-  shareBps: number;
-}
 
 const coreCar = (o: Partial<CarView>): CarView =>
-  ({ address: keyOf(500), payer: ANA, opener: ANA, n: 0n, game: keyOf(501), settleAuthority: keyOf(502), studioOwner: null, entry: 100n, openedAt: T0, deadlineAbs: T0 + 7 * 86_400, minSince: 0, firstMinAt: 0, departedAt: 0, platformBps: 200, studioBps: 300, listed: true, minSeats: 5, maxSeats: 100, seated: 0, pages: 0, stage: "boarding", refundAfter: 0, run: { nPlaces: 0 } as CarView["run"], ...o }) as CarView;
+  ({ address: keyOf(500), payer: ANA, opener: ANA, n: 0n, game: keyOf(501), settleAuthority: keyOf(502), entry: 1_000_000n, openedAt: T0, deadlineAbs: T0 + 7 * 86_400, minSince: 0, firstMinAt: 0, departedAt: 0, tournament: 1n, minSeats: 5, maxSeats: 100, seated: 0, aboard: 0, pages: 0, stage: "boarding", end: null, owed: 0, refundAfter: 0, ...o }) as CarView;
 
-const seats = (n: number, backed?: FixtureBacking): SeatView[] =>
-  PLAYERS.slice(0, n).map((p, i) => ({ index: i, seated: true, shareBps: i === backed?.seat ? backed.shareBps : 0, placeBps: 0, place: 0, potLines: 1, hold: 0, refund: 0n, player: p, funder: i === backed?.seat ? backed.backer : p, pot: keyOf(600 + i), signer: p }));
+const seats = (n: number): SeatView[] => PLAYERS.slice(0, n).map((p, i) => ({ index: i, state: "seated", seated: true, player: p, signer: p, limitFrom: 0 }));
 
 const rideSeat = (i: number, order = 0, jumpMs = 0, refund = 0n): RideSeatView => ({ tableSeat: i, seat: i, order, jumpMs, refund, account: PLAYERS[i], signer: PublicKey.default, brakeMs: null });
 
@@ -52,7 +40,7 @@ const table = (n: number, o: Partial<TableView>): TableView => ({
   nextCar: 5n,
   car: keyOf(700),
   tesoroMatch: keyOf(500),
-  entry: 100n,
+  entry: 1_000_000n,
   startedSlot: 0n,
   rideSlot: 0n,
   rideTs: T0 + 60,
@@ -70,23 +58,23 @@ const table = (n: number, o: Partial<TableView>): TableView => ({
   ...o,
 });
 
-const view = (me: PublicKey | null, core: CarView, n: number, t: TableView | null, nowSec: number, o: { backed?: FixtureBacking; myBrakeMs?: number | null } = {}): RailcarView =>
-  railcarView({ me: me?.toBase58() ?? null, core, seats: seats(n, o.backed), table: t, fees: FIXTURE_FEES, nowMs: nowSec * 1000, myBrakeMs: o.myBrakeMs ?? null });
+const view = (me: PublicKey | null, core: CarView, n: number, t: TableView | null, nowSec: number, o: { myBrakeMs?: number | null } = {}): RailcarView =>
+  railcarView({ me: me?.toBase58() ?? null, core, seats: seats(n), table: t, nowMs: nowSec * 1000, myBrakeMs: o.myBrakeMs ?? null });
 
 /** Boarding below 5: no countdown yet. `me` boarded as the 3rd. */
 export const boardingWaiting = (me: PublicKey | null = CY) => view(me, coreCar({ seated: 3, pages: 1 }), 3, null, T0 + 20);
 /** Boarding with 37 aboard, 21 s to go; the Player in seat 14. */
-export const boardingCountdown = (me: PublicKey | null = PLAYERS[13], backed?: FixtureBacking) => view(me, coreCar({ seated: 37, pages: 4, firstMinAt: T0 + 30 }), 37, null, T0 + 39, { backed });
+export const boardingCountdown = (me: PublicKey | null = PLAYERS[13]) => view(me, coreCar({ seated: 37, pages: 4, firstMinAt: T0 + 30 }), 37, null, T0 + 39);
 /** The car that is boarding, seen by a Player who has not boarded. */
 export const boardingNotAboard = () => boardingCountdown(null);
 
 /** Riding with 29 aboard of 40, 1:12 on the clock, screws heard; the Player (seat 1) still aboard. */
-export function riding(me: PublicKey | null = PLAYERS[0], o: { jumpedMe?: boolean; myBrakeMs?: number; backed?: FixtureBacking } = {}): RailcarView {
+export function riding(me: PublicKey | null = PLAYERS[0], o: { jumpedMe?: boolean; myBrakeMs?: number } = {}): RailcarView {
   const n = 40;
   const out = new Set([3, 5, 8, 11, 14, 17, 20, 23, 26, 30, 33]);
   if (o.jumpedMe) out.add(0);
   const seatsT = Array.from({ length: n }, (_, i) => (out.has(i) ? rideSeat(i, [...out].indexOf(i) + 1, i === 0 ? 25_000 : 20_000 + i * 1_000) : rideSeat(i)));
-  return view(me, coreCar({ stage: "departed", seated: n, pages: 4 }), n, table(n, { tells: tellsUpTo(1), aboard: n - out.size, jumps: out.size, seats: seatsT }), T0 + 60 + 72, { backed: o.backed, myBrakeMs: o.myBrakeMs ?? null });
+  return view(me, coreCar({ stage: "departed", seated: n, pages: 4 }), n, table(n, { tells: tellsUpTo(1), aboard: n - out.size, jumps: out.size, seats: seatsT }), T0 + 60 + 72, { myBrakeMs: o.myBrakeMs ?? null });
 }
 
 /** The car just left: the ride clock waits for the draw (0:00), the car already rolls. */
@@ -98,7 +86,7 @@ export const rideDelayed = (me: PublicKey | null = PLAYERS[0], refundOpen = fals
 export const DELAYED_REFUND_AT = T0 + 60 + 86_400;
 
 /** The worked example after Impact, as `me` sees it (Dee last off by default). */
-export function workedResult(me: PublicKey | null = DEE, backed?: FixtureBacking): RailcarView {
+export function workedResult(me: PublicKey | null = DEE): RailcarView {
   const t = table(5, {
     phase: "over",
     outcome: "placed",
@@ -109,10 +97,10 @@ export function workedResult(me: PublicKey | null = DEE, backed?: FixtureBacking
     overMs: 30_000,
     seats: [rideSeat(0, 1, 8_000), rideSeat(1, 3, 28_000), rideSeat(2, 2, 27_000), rideSeat(3, 4, 29_000), rideSeat(4)],
   });
-  return view(me, coreCar({ stage: "departed", seated: 5, pages: 1 }), 5, t, T0 + 200, { backed });
+  return view(me, coreCar({ stage: "departed", seated: 5, pages: 1 }), 5, t, T0 + 200);
 }
 
-/** Nobody jumped: every entry back, no fees. */
+/** Nobody jumped: every entry back. */
 export const nobodyJumped = (me: PublicKey | null = EVE) => view(me, coreCar({ stage: "departed", seated: 5, pages: 1 }), 5, table(5, { phase: "over", outcome: "refund", reason: "nobody-jumped", overMs: 31_000 }), T0 + 200);
 
 /** A live run for the in-place story: boarding counts down, the car leaves, Players Jump, the wall. `t` = seconds since open. */
@@ -169,17 +157,17 @@ const hexOf = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2,
 
 /**
  * The worked example as the Match history keeps it (`/api/match/<id>`): the Bomb at 0:30 of track, Ana off at 0:08 (0 back),
- * Cy, Ben, Dee off at 0:27-0:29, Eve aboard; fees 30. `brake`: Dee also Braked at 0:20, so the Bomb came 2.5 s later on
- * the clock. `tamper`: the record says Ana got 40 back, which the replay does not give. `shows`: a ride that did not show
- * the panel or the sparks (it shows both unless said). `deeBackedBy`: Dee rode on a Backing (the Offer's share to Dee).
+ * Cy, Ben, Dee off at 0:27-0:29, Eve aboard;. `brake`: Dee also Braked at 0:20, so the Bomb came 2.5 s later on
+ * the clock. `tamper`: the record says Dee earned 160 TXP, which the replay does not give. `shows`: a ride that did not show
+ * the panel or the sparks (it shows both unless said).
  */
-export function storedWorkedRide(o: { brake?: boolean; tamper?: boolean; shows?: { panel?: boolean; sparks?: boolean }; deeBackedBy?: { funder: string; shareBps: number } } = {}): { id: string; game: "railcar"; entry: number; status: "settled"; openedAt: number; settledAt: number; ride: StoredRide } {
+export function storedWorkedRide(o: { brake?: boolean; tamper?: boolean; shows?: { panel?: boolean; sparks?: boolean }} = {}): { id: string; game: "railcar"; entry: number; status: "settled"; openedAt: number; settledAt: number; ride: StoredRide } {
   const who = [ANA, BEN, CY, DEE, EVE].map((k) => k.toBase58());
-  const seat = (i: number, order = 0, jumpMs = 0, back = 0) => ({ seat: i, player: who[i], funder: who[i], shareBps: 0, order, jumpMs, refund: back });
+  const seat = (i: number, order = 0, jumpMs = 0) => ({ seat: i, player: who[i], order, jumpMs });
   return {
     id: `${who[0]}-7`,
     game: "railcar",
-    entry: 100,
+    entry: 1,
     status: "settled",
     openedAt: (T0 + 60) * 1000,
     settledAt: (T0 + 200) * 1000,
@@ -189,14 +177,13 @@ export function storedWorkedRide(o: { brake?: boolean; tamper?: boolean; shows?:
       reason: "played",
       draw: hexOf(drawWithCrash(30_000, o.shows)),
       brakes: o.brake ? [{ seat: 3, ms: 20_000 }] : [],
-      seats: [seat(0, 1, 8_000, o.tamper ? 40 : 0), seat(1, 3, 28_000), seat(2, 2, 27_000), { ...seat(3, 4, 29_000), ...(o.deeBackedBy ?? {}) }, seat(4)],
+      seats: [seat(0, 1, 8_000), seat(1, 3, 28_000), seat(2, 2, 27_000), seat(3, 4, 29_000), seat(4)],
+      // 5 aboard at 1 Gema: 250 TXP, 151 / 62 / 37
       places: [
-        // core's place shares; a Backed seat's Offer share is the seat's own (Railcar's reveal), never these
-        { place: 1, seat: 3, player: who[3], funder: o.deeBackedBy?.funder ?? who[3], shareBps: 6_000, won: 103 },
-        { place: 2, seat: 1, player: who[1], funder: who[1], shareBps: 2_500, won: 42 },
-        { place: 3, seat: 2, player: who[2], funder: who[2], shareBps: 1_500, won: 25 },
+        { place: 1, seat: 3, player: who[3], txp: o.tamper ? 160 : 151 },
+        { place: 2, seat: 1, player: who[1], txp: 62 },
+        { place: 3, seat: 2, player: who[2], txp: 37 },
       ],
-      fees: [10, 15, 5],
       rules: RULES_CURRENT,
     },
   };
@@ -207,4 +194,15 @@ export function rideShow(clockMs: number, tell: number, jumped: readonly number[
   const n = 40;
   const seatsT = Array.from({ length: n }, (_, i) => (jumped.includes(i) ? rideSeat(i, jumped.indexOf(i) + 1, 20_000 + i * 1_000) : rideSeat(i)));
   return view(me, coreCar({ stage: "departed", seated: n, pages: 4 }), n, table(n, { tells: tellsUpTo(tell), aboard: n - jumped.length, jumps: jumped.length, seats: seatsT, rideTs: T0 + 60, ...(o.crashMs ? { revealed: true, revealDraw: drawWithCrash(o.crashMs), overMs: o.crashMs } : {}) }), T0 + 60 + clockMs / 1000);
+}
+
+/**
+ * A five-seat car for the rehearsal story: `boarded` Players seated in boarding order (seat i is PLAYERS[i]), the car
+ * waits until five, then rides; `jumped` lists seats in Jump order. `me` is this page's seat, null before it boards.
+ */
+export function rehearsalCar(boarded: number, jumped: readonly number[], me: number | null): RailcarView {
+  const who = me === null ? null : PLAYERS[me];
+  if (boarded < 5) return view(who, coreCar({ seated: boarded, pages: 1 }), boarded, null, T0 + 20);
+  const seatsT = Array.from({ length: 5 }, (_, i) => (jumped.includes(i) ? rideSeat(i, jumped.indexOf(i) + 1, 5_000 + jumped.indexOf(i) * 1_000) : rideSeat(i)));
+  return view(who, coreCar({ stage: "departed", seated: 5, pages: 1 }), 5, table(5, { aboard: 5 - jumped.length, jumps: jumped.length, seats: seatsT }), T0 + 60 + 10);
 }

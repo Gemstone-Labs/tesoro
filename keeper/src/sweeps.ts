@@ -6,7 +6,7 @@ import { shortKey } from "./env.ts";
 import { gameRecordOf, keyOf, programDataOf } from "./kit.ts";
 import { connLister, type Lister } from "./lists.ts";
 import { sendIxs, type SendOpts } from "./send.ts";
-import { connReader, type Reader } from "./supply.ts";
+import { connReader, type Reader } from "./reader.ts";
 import { closeOldPairs, closeOldReceipts } from "./reclaim.ts";
 import { simulate } from "./tee.ts";
 
@@ -43,7 +43,13 @@ export interface ListedGame {
   approvedSlot: bigint;
 }
 
-export const listedGameOf = (record: PublicKey, g: any): ListedGame => ({ game: keyOf(g.game), record, listedUntil: Number(g.listedUntil.toString()), approvedSlot: BigInt(g.approvedSlot.toString()) });
+export const listedGameOf = (record: PublicKey, g: { game: PublicKey; listedUntil: { toString(): string }; approvedSlot: { toString(): string } }): ListedGame => ({ game: keyOf(g.game), record, listedUntil: Number(g.listedUntil.toString()), approvedSlot: BigInt(g.approvedSlot.toString()) });
+
+export async function listedGames(ctx: Ctx, list: Lister): Promise<ListedGame[]> {
+  return (await list("GameRecord"))
+    .map(r => listedGameOf(r.pubkey, ctx.core.coder.accounts.decode("gameRecord", r.data)))
+    .filter(g => ctx.now < g.listedUntil && gameRecordOf(g.game).equals(g.record));
+}
 
 export type ListingStep = { kind: "current" } | { kind: "refresh" };
 
@@ -64,8 +70,7 @@ export const listingOutcome = (why: string | null): "ok" | "changed" | "harmless
  * means a real upgrade: not retried, and an alert goes to the admin until `list_game` is run with the new hash.
  */
 export async function listingJob(ctx: Ctx, d: SweepDeps = realSweepDeps(ctx)): Promise<number> {
-  const games = (await d.list("GameRecord")).map((r) => listedGameOf(r.pubkey, ctx.core.coder.accounts.decode("gameRecord", r.data)));
-  const live = games.filter((g) => ctx.now < g.listedUntil);
+  const live = await listedGames(ctx, d.list);
   if (!live.length) return 0;
   const datas = await d.read.many(live.map((g) => programDataOf(g.game)));
   let actions = 0;
@@ -80,7 +85,7 @@ export async function listingJob(ctx: Ctx, d: SweepDeps = realSweepDeps(ctx)): P
       continue;
     }
     const subject = `game=${shortKey(g.game)}`;
-    const ix = await refreshListingIx(ctx.core, { gameRecord: gameRecordOf(g.game), game: g.game });
+    const ix = await refreshListingIx({ gameRecord: gameRecordOf(g.game), game: g.game });
     const outcome = listingOutcome(await d.simulate([ix]));
     if (outcome === "changed") {
       raise({ key, title: "A listed Game was upgraded", detail: `The program of the listed Game ${g.game.toBase58()} changed since it was approved: it stays unlisted until the admin runs list_game with the new code hash (keeper/scripts/register-game.ts --list).` });

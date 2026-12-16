@@ -4,6 +4,8 @@ status: accepted
 
 # Cheap Matches, fees paid first, one basket per Account, half the Yield Fee to the Pool
 
+> To be superseded by ADR 0017 (paid entry, proposed 2026-12-10).
+
 Decided (founder, Oct 20, 2026). Amended while building (Oct 21, 2026): the sections "The model" and "Changed while building" describe what the code does.
 
 Measured on devnet, a Hold'em Match left about 0.026 SOL ($3.92) on chain while Tesoro earns $0.10 to $0.50 per Match. Fees reached Tesoro as Gemas that turn into SOL over up to 12 months. Gemas from different Sources looked equal but were not, and the program let the client pick which ones to bet. The Leaderboard Pool got only the 1% Leaderboard Fee. Game registration could overwrite an existing Game. This ADR changes all of that in one `tesoro_core` upgrade, before mainnet, while nobody plays.

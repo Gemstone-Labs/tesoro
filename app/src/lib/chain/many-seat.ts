@@ -1,196 +1,162 @@
 import "./polyfill";
 import { PublicKey, SystemProgram, type AccountMeta, type TransactionInstruction } from "@solana/web3.js";
-import { TESORO_CORE } from "./basket";
-import { coreIx, metaOf, walletSigned } from "./core-ix";
+import { coreIx, metaOf } from "./core-ix";
+import { accountPda, gameRecordPda, matchPda, protectionsPda, receiptPda, shardOf, shardPda, tournamentPda, txpRecordPda } from "./core/pdas";
 import coreIdlJson from "./idl/tesoro_core.json";
 import { layoutOf, type IdlWithTypes } from "./idl-layout";
-import { matchOverflowPda } from "./overflow";
 
 const coreIdl = coreIdlJson as unknown as IdlWithTypes;
 
 /**
- * Many-seat Matches (tesoro_core `ledger/many_seat`, ADR 0015): the car record, its seat pages and seat marks, read in
- * place. Every field is a byte array on chain (alignment 1, no padding); the offsets come from the IDL's type layout
- * (`idl-layout`), and many-seat.layouts.test.ts holds the decoders to bytes core's own Rust wrote. Pure: no network calls.
+ * Many-seat Matches on the paid-entry core (a Railcar car; `programs/tesoro_core/src/instructions/many_seat.rs`): the car
+ * record, its seat pages and seat marks, read in place, and core's instructions for them. A car holds Gemas only while it
+ * boards: a seat is one entry (1 Gema), and the ride's result either gives the last off TXP or refunds every seat. No Pots,
+ * lines, fees or Backing. Every field of the car is a byte array on chain (alignment 1, no padding); its offsets come from
+ * the IDL's type layout (`idl-layout`). A seat page is not in the IDL (core reads it through its own bytemuck type), so its
+ * layout is written here and `many-seat.layouts.test.ts` holds it to the Rust. Pure: no network calls.
  */
 
 export const SEATS_PER_PAGE = 10;
-/** Steps one `many_seat_chunk` takes at most (`MAX_SEAT_CHUNK_STEPS`). */
-export const MAX_SEAT_CHUNK_STEPS = 7;
-/** Lines one step-off returns at most (`MAX_RETURN_LINES`). */
-export const MAX_RETURN_LINES = 8;
+/** Most seats a car holds (Railcar's `MAX_SEATS`), so the most seat pages a car has. */
+export const MAX_CAR_SEATS = 100;
+/** Most many-seat instructions one sponsored transaction carries (page refunds, or the closes of a finished car): the sponsor's limit, which the page's batches keep to. */
+export const MAX_MANY_SEAT_BATCH = 12;
+export const MAX_SEAT_PAGES = MAX_CAR_SEATS / SEATS_PER_PAGE;
+/** Placed Players a result gives TXP to (the last three off). */
+export const PLACES = 3;
+/** Tournaments a settle may credit: the one stored at departure and, past its seal grace, the latest. */
+export const CREDITED_TOURNAMENTS = 2;
 
-export const seatPagePda = (match: PublicKey, page: number) => PublicKey.findProgramAddressSync([Buffer.from("seat_page"), match.toBuffer(), Buffer.from([page])], TESORO_CORE)[0];
-export const seatMarkPda = (match: PublicKey, account: PublicKey) => PublicKey.findProgramAddressSync([Buffer.from("seat"), match.toBuffer(), account.toBuffer()], TESORO_CORE)[0];
+const V2 = Buffer.from("v2");
+const pda = (...seeds: (string | Uint8Array)[]) => PublicKey.findProgramAddressSync([V2, ...seeds.map((s) => (typeof s === "string" ? Buffer.from(s) : s))], new PublicKey(coreIdlJson.address))[0];
+
+/** Seat page `page` of `car`: `["v2", "seat_page", car, page]`. */
+export const seatPagePda = (car: PublicKey, page: number) => pda("seat_page", car.toBuffer(), Uint8Array.of(page));
+/** An Account's seat mark in `car`: `["v2", "seat", car, account]`. */
+export const seatMarkPda = (car: PublicKey, account: PublicKey) => pda("seat", car.toBuffer(), account.toBuffer());
 
 const dv = (d: Uint8Array) => new DataView(d.buffer, d.byteOffset, d.byteLength);
-const u16 = (d: Uint8Array, at: number) => dv(d).getUint16(at, true);
-const u32 = (d: Uint8Array, at: number) => dv(d).getUint32(at, true);
 const u64 = (d: Uint8Array, at: number) => dv(d).getBigUint64(at, true);
 const i64 = (d: Uint8Array, at: number) => Number(dv(d).getBigInt64(at, true));
 const key = (d: Uint8Array, at: number) => new PublicKey(d.subarray(at, at + 32));
 
-export type CarStage = "boarding" | "departed" | "settling" | "refunding" | "paid" | "closed";
-const STAGES: Record<number, CarStage> = { 0: "boarding", 1: "departed", 2: "closed", 3: "settling", 4: "refunding", 5: "paid" };
+export type CarStage = "boarding" | "departed" | "refunding" | "closed";
+const STAGES: Record<number, CarStage> = { 0: "boarding", 1: "departed", 2: "refunding", 3: "closed" };
 
-export interface PlaceView {
-  seat: number;
-  shareBps: number;
-  /** The Player's Offer share of a Backed seat's winnings (0 unbacked). */
-  playerShareBps: number;
-  /** Forfeited Gemas this place gets on top of its entry. */
-  won: bigint;
-  player: PublicKey;
-  funder: PublicKey;
-}
-
-/** The frozen run of a Settling or Refunding car and its cursor (`SeatRun`). */
-export interface SeatRunView {
-  /** 0 a win; 4, 5, 6 refund runs. */
-  kind: number;
-  phase: "home" | "forfeits" | "done";
-  nPlaces: number;
-  placeI: number;
-  seatI: number;
-  inSeat: boolean;
-  visited: number;
-  feesCapped: boolean;
-  lineI: number;
-  seatLeft: bigint;
-  wonLeft: bigint;
-  playerLeft: bigint;
-  fees: bigint[];
-  cutLeft: bigint[];
-  chunks: number;
-  steps: number;
-  places: PlaceView[];
-}
+/** How the car ended (`RunKind` of core): a result with places, or a refund of every seat. */
+export type CarEnd = "none" | "placed" | "refund";
 
 /** A many-seat Match (`ManySeatMatch`). */
 export interface CarView {
   address: PublicKey;
+  /** Who paid the car's rent (it goes back there at `close_many_seat_match`). */
   payer: PublicKey;
   opener: PublicKey;
   n: bigint;
   game: PublicKey;
+  /** The Game's authority: only it departs and settles. */
   settleAuthority: PublicKey;
-  studioOwner: PublicKey | null;
+  /** Each seat's entry, in base units (1 Gema = 1,000,000). */
   entry: bigint;
   openedAt: number;
+  /** The car's absolute deadline: boarding stops `BOARDING_MARGIN_SECS` before it. */
   deadlineAbs: number;
   /** When the seat count last reached `minSeats` (0 below it). */
   minSince: number;
   /** When it first did; a step-off never clears it (Railcar's departure is 30 s after it). */
   firstMinAt: number;
   departedAt: number;
-  platformBps: number;
-  studioBps: number;
-  listed: boolean;
+  /** From this time anyone may refund a departed car that has no result. */
+  refundAfter: number;
+  /** The Tournament current at departure (0 before it). */
+  tournament: bigint;
   minSeats: number;
   maxSeats: number;
+  /** Seats taken right now. */
   seated: number;
+  /** Seats aboard at departure: the TXP budget's base (0 before it). */
+  aboard: number;
+  /** Seat pages created so far. */
   pages: number;
   stage: CarStage;
-  refundAfter: number;
-  run: SeatRunView;
+  /** How it ended, once its result or refund is in. */
+  end: CarEnd;
+  /** While refunding: seats still to be paid back. */
+  owed: number;
 }
 
-/** Seats and departure stop this long before the absolute deadline (`BOARDING_MARGIN_SECS`). */
+/** Seats and departure stop this long before the absolute deadline (core's `BOARDING_MARGIN_SECS` = `MATCH_TIMEOUT_SECS`). */
 export const BOARDING_MARGIN_SECS = 60 * 60;
 export const boardingEnds = (car: Pick<CarView, "deadlineAbs">) => car.deadlineAbs - BOARDING_MARGIN_SECS;
 
 const DISC = 8;
-const MATCH = layoutOf(coreIdl, "ManySeatMatch");
-const RECORD = layoutOf(coreIdl, "ManySeatRecord");
-const RUN_L = layoutOf(coreIdl, "SeatRun");
-const PLACE = layoutOf(coreIdl, "PlaceSlot");
-/** Where a car's record starts in its account, and its run. */
-const INNER = DISC + MATCH.at.inner;
-const RUN = INNER + RECORD.at.run;
-const MAX_PLACES = 10;
+// Layouts are read from the IDL on first use (layoutOf caches them).
+const MATCH = () => layoutOf(coreIdl, "ManySeatMatch");
+const RECORD = () => layoutOf(coreIdl, "ManySeatRecord");
+const INNER = () => DISC + MATCH().at.inner;
 /** Absolute offset of a `ManySeatRecord` field in a car's account (the keeper's sliced scan reads these). */
 export const carFieldAt = (field: string): number => {
-  if (!(field in RECORD.at)) throw new Error(`No ManySeatRecord field ${field}`);
-  return INNER + RECORD.at[field];
+  if (!(field in RECORD().at)) throw new Error(`No ManySeatRecord field ${field}`);
+  return INNER() + RECORD().at[field];
 };
+/** Bytes of a car account. */
+export const carLen = () => DISC + MATCH().size;
 
-function decodeRun(d: Uint8Array, at: number): SeatRunView {
-  const r = RUN_L.at;
-  const phase = d[at + r.phase];
-  const nPlaces = Math.min(d[at + r.n_places], MAX_PLACES);
-  const places: PlaceView[] = [];
-  for (let i = 0; i < nPlaces; i++) {
-    const p = at + r.places + i * PLACE.size;
-    places.push({ seat: d[p + PLACE.at.seat], shareBps: u16(d, p + PLACE.at.share_bps), playerShareBps: u16(d, p + PLACE.at.player_share_bps), won: u64(d, p + PLACE.at.won), player: key(d, p + PLACE.at.player), funder: key(d, p + PLACE.at.funder) });
-  }
-  return {
-    kind: d[at + r.kind],
-    phase: phase === 0 ? "home" : phase === 1 ? "forfeits" : "done",
-    nPlaces,
-    placeI: d[at + r.place_i],
-    seatI: d[at + r.seat_i],
-    inSeat: d[at + r.in_seat] !== 0,
-    visited: d[at + r.visited],
-    feesCapped: d[at + r.fees_capped] !== 0,
-    lineI: u32(d, at + r.line_i),
-    seatLeft: u64(d, at + r.seat_left),
-    wonLeft: u64(d, at + r.won_left),
-    playerLeft: u64(d, at + r.player_left),
-    fees: [0, 1, 2].map((c) => u64(d, at + r.fees + 8 * c)),
-    cutLeft: [0, 1, 2].map((c) => u64(d, at + r.cut_left + 8 * c)),
-    chunks: u32(d, at + r.chunks),
-    steps: u32(d, at + r.steps),
-    places,
-  };
-}
+/** `RunKind` codes of core (`ledger::lifecycle`): 7 is a placed result; any other code that ends a car is a refund. */
+const END_PLACED = 7;
+const endOf = (code: number): CarEnd => (code === 0 ? "none" : code === END_PLACED ? "placed" : "refund");
 
 export function decodeCar(address: PublicKey, data: Uint8Array): CarView {
-  if (data.length !== DISC + MATCH.size) throw new Error(`A car is ${DISC + MATCH.size} bytes, not ${data.length}`);
-  const f = (name: string) => carFieldAt(name);
+  if (data.length !== carLen()) throw new Error(`A car is ${carLen()} bytes, not ${data.length}`);
+  const f = carFieldAt;
   return {
     address,
-    payer: key(data, DISC + MATCH.at.payer),
+    payer: key(data, DISC + MATCH().at.payer),
     opener: key(data, f("opener")),
     n: u64(data, f("n")),
     game: key(data, f("game")),
     settleAuthority: key(data, f("settle_authority")),
-    studioOwner: data[f("has_studio_owner")] ? key(data, f("studio_owner")) : null,
     entry: u64(data, f("entry")),
     openedAt: i64(data, f("opened_at")),
     deadlineAbs: i64(data, f("deadline_abs")),
     minSince: i64(data, f("min_since")),
     firstMinAt: i64(data, f("first_min_at")),
     departedAt: i64(data, f("departed_at")),
-    platformBps: u16(data, f("platform_bps")),
-    studioBps: u16(data, f("studio_bps")),
-    listed: data[f("listed")] !== 0,
+    refundAfter: i64(data, f("refund_after")),
+    tournament: u64(data, f("tournament")),
     minSeats: data[f("min_seats")],
     maxSeats: data[f("max_seats")],
     seated: data[f("seated")],
+    aboard: data[f("aboard")],
     pages: data[f("pages")],
     stage: STAGES[data[f("stage")]] ?? "closed",
-    refundAfter: i64(data, f("refund_after")),
-    run: decodeRun(data, RUN),
+    end: endOf(data[f("kind")]),
+    owed: data[f("owed")],
   };
 }
 
-/** One seat of a page (`ledger::many_seat::Seat`). */
+/**
+ * A Match account the core before paid entry left behind: still core's, yet not a car at its own `["v2", "match", opener, n]`
+ * address. That core is gone, so nothing will ever settle, refund or close it. Railcar's `old_generation_match` is the same test.
+ */
+export function isOldGenerationMatch(address: PublicKey, info: { owner: PublicKey; data: Uint8Array }): boolean {
+  if (!info.owner.equals(CORE_ID)) return false;
+  if (info.data.length !== carLen()) return true;
+  return !matchPda(key(info.data, carFieldAt("opener")), u64(info.data, carFieldAt("n"))).equals(address);
+}
+
+/** One seat of a page (`ledger::many_seat::Seat`, 80 bytes: state, 7 reserved, `limit_from` i64, Player Account, seat key). */
 export interface SeatView {
   /** page * 10 + slot. */
   index: number;
+  state: "empty" | "seated" | "refunded";
   seated: boolean;
-  shareBps: number;
-  placeBps: number;
-  /** 0 unplaced, else the place (1 first). */
-  place: number;
-  potLines: number;
-  hold: number;
-  refund: bigint;
+  /** The Player's core Account (not the wallet). */
   player: PublicKey;
-  funder: PublicKey;
-  pot: PublicKey;
   /** The seat key that plays this seat (the Player's wallet when the join named none). */
   signer: PublicKey;
+  /** When the entry started counting against an Entry Limit (0: not counted). */
+  limitFrom: number;
 }
 
 export interface SeatPageView {
@@ -200,261 +166,159 @@ export interface SeatPageView {
   seats: SeatView[];
 }
 
-const PAGE = layoutOf(coreIdl, "SeatPage");
-const SEAT = layoutOf(coreIdl, "Seat");
-/** Bytes of a seat page account. */
-export const SEAT_PAGE_LEN = DISC + PAGE.size;
+const SEAT_LEN = 80;
+/** A page: discriminator 8, car 32, payer 32, bump 1, index 1, reserved 6, then ten seats. */
+const PAGE_HEAD = 72;
+const PAGE_LEN = DISC + PAGE_HEAD + SEAT_LEN * SEATS_PER_PAGE;
+const SEAT_STATES: SeatView["state"][] = ["empty", "seated", "refunded"];
 
-/** A seat page. */
 export function decodeSeatPage(data: Uint8Array): SeatPageView {
-  if (data.length !== SEAT_PAGE_LEN) throw new Error(`A seat page is ${SEAT_PAGE_LEN} bytes, not ${data.length}`);
-  const index = data[DISC + PAGE.at.index];
-  const s = SEAT.at;
+  if (data.length !== PAGE_LEN) throw new Error(`A seat page is ${PAGE_LEN} bytes, not ${data.length}`);
+  const index = data[DISC + 65];
   const seats: SeatView[] = [];
   for (let i = 0; i < SEATS_PER_PAGE; i++) {
-    const at = DISC + PAGE.at.seats + i * SEAT.size;
-    seats.push({
-      index: index * SEATS_PER_PAGE + i,
-      seated: data[at + s.state] === 1,
-      shareBps: u16(data, at + s.share_bps),
-      placeBps: u16(data, at + s.place_bps),
-      place: data[at + s.place],
-      potLines: u32(data, at + s.pot_lines),
-      hold: u32(data, at + s.hold),
-      refund: u64(data, at + s.refund),
-      player: key(data, at + s.player),
-      funder: key(data, at + s.funder),
-      pot: key(data, at + s.pot),
-      signer: key(data, at + s.signer),
-    });
+    const at = DISC + PAGE_HEAD + i * SEAT_LEN;
+    const state = SEAT_STATES[data[at]] ?? "empty";
+    seats.push({ index: index * SEATS_PER_PAGE + i, state, seated: state === "seated", limitFrom: i64(data, at + 8), player: key(data, at + 16), signer: key(data, at + 48) });
   }
-  return { matchKey: key(data, DISC + PAGE.at.match_key), payer: key(data, DISC + PAGE.at.payer), index, seats };
+  return { matchKey: key(data, DISC), payer: key(data, DISC + 32), index, seats };
 }
 
 export interface SeatMarkView {
   seat: number;
-  /** The seat stepped off and its lines are on the way back. */
-  returning: boolean;
-  hold: number;
   matchKey: PublicKey;
   account: PublicKey;
   payer: PublicKey;
-  funder: PublicKey;
-  pot: PublicKey;
 }
 
-const MARK = layoutOf(coreIdl, "SeatMark");
+const MARK_LEN = DISC + 1 + 32 + 32 + 1 + 32;
 
 export function decodeSeatMark(data: Uint8Array): SeatMarkView {
-  if (data.length !== DISC + MARK.size) throw new Error(`A seat mark is ${DISC + MARK.size} bytes, not ${data.length}`);
-  const m = (field: string) => DISC + MARK.at[field];
-  return {
-    seat: data[m("seat")],
-    returning: data[m("returning")] !== 0,
-    hold: u32(data, m("hold")),
-    matchKey: key(data, m("match_key")),
-    account: key(data, m("account")),
-    payer: key(data, m("payer")),
-    funder: key(data, m("funder")),
-    pot: key(data, m("pot")),
-  };
+  if (data.length !== MARK_LEN) throw new Error(`A seat mark is ${MARK_LEN} bytes, not ${data.length}`);
+  return { matchKey: key(data, DISC + 1), account: key(data, DISC + 33), seat: data[DISC + 65], payer: key(data, DISC + 66) };
 }
 
 // ---- Instructions ---------------------------------------------------------------------------------------------------
 
-const coreKey = (seeds: (string | Uint8Array)[]) => PublicKey.findProgramAddressSync(seeds.map((s) => (typeof s === "string" ? Buffer.from(s) : s)), TESORO_CORE)[0];
-const coreAccountOf = (authority: PublicKey) => coreKey(["account", authority.toBuffer()]);
-const countersOf = (account: PublicKey) => coreKey(["counters", account.toBuffer()]);
-const protectionsOf = (account: PublicKey) => coreKey(["protections", account.toBuffer()]);
-const basketOf = (account: PublicKey) => coreKey(["basket", account.toBuffer()]);
-const spillOf = (account: PublicKey) => coreKey(["spill", account.toBuffer()]);
-export const coreEventAuthority = coreKey(["__event_authority"]);
-const sponsorKey = coreKey(["sponsor"]);
+const CORE_ID = new PublicKey(coreIdlJson.address);
+export const coreEventAuthority = PublicKey.findProgramAddressSync([Buffer.from("__event_authority")], CORE_ID)[0];
+const coreEvents = () => ({ event_authority: coreEventAuthority, program: CORE_ID });
 const programDataOf = (program: PublicKey) => PublicKey.findProgramAddressSync([program.toBuffer()], new PublicKey("BPFLoaderUpgradeab1e11111111111111111111111"))[0];
-
-/**
- * Whether the deployed core takes a seat key on many-seat seats (seat keys ticket 08: `seat_signer` on the join).
- * Read from the IDL, so the builders follow the program the app was built
- * against: when ticket 08's IDL lands, joins name the seat key and closes pass its mark with no other change.
- */
-const coreIxAccounts = (name: string): string[] => ((coreIdlJson as { instructions: { name: string; accounts: { name: string }[] }[] }).instructions.find((i) => i.name === name)?.accounts ?? []).map((a) => a.name);
-export const SEATS_TAKE_SEAT_KEYS = coreIxAccounts("join_many_seat_match").includes("seat_signer");
-
-/** A Backer's Offer an entry boards with (`join_many_seat_match`'s optional accounts). */
-export interface SeatBacking {
-  offer: PublicKey;
-  backerAccount: PublicKey;
-}
+const gameAccounts = (game: PublicKey) => ({ game_record: gameRecordPda(game), game_program: game, program_data: programDataOf(game) });
 
 export interface JoinSeatArgs {
+  /** Pays the seat page (when this join creates it) and the seat mark. */
   payer: PublicKey;
   /** The Player's wallet (it signs the entry). */
   player: PublicKey;
+  /** The seat key that plays the seat (the wallet itself when there is none). */
+  seatSigner: PublicKey;
   car: PublicKey;
   game: PublicKey;
   page: number;
-  pot: { address: PublicKey; nonce: bigint; lines: number };
-  backing?: SeatBacking;
-  /** The seat key that will play the seat (it co-signs the join); the wallet when absent. Used once the core takes seat keys. */
-  seatSigner?: PublicKey;
-  /** Books of the Sources the entry draws (and the funder's overflow record). */
-  remaining?: AccountMeta[];
-  /** False: the seat key alone boards (the Pot is a complete Entry Ticket bound to this car). Default true. */
-  walletSigns?: boolean;
+  /** The car's entry, in base units: the terms the Player accepts. */
+  entry: bigint;
 }
 
-/** `join_many_seat_match`: takes the lowest empty seat of `page` with the Player's (or the Backer's) entry. */
+/** `join_many_seat_match`: takes the lowest empty seat of `page` with the Player's entry. */
 export function joinSeatIx(a: JoinSeatArgs): TransactionInstruction {
-  const account = coreAccountOf(a.player);
-  const b = a.backing;
-  const ix = coreIx(
+  const account = accountPda(a.player);
+  return coreIx(
     "join_many_seat_match",
     {
       payer: a.payer,
       player_authority: a.player,
+      seat_signer: a.seatSigner,
+      ...gameAccounts(a.game),
       player_account: account,
-      counters: countersOf(account),
-      protections: protectionsOf(account),
-      basket: basketOf(account),
-      spill: spillOf(account),
-      pot: a.pot.address,
+      protections: protectionsPda(account),
       match_state: a.car,
-      game_record: coreKey(["game", a.game.toBuffer()]),
-      game_program: a.game,
-      program_data: programDataOf(a.game),
       seat_page: seatPagePda(a.car, a.page),
       seat_mark: seatMarkPda(a.car, account),
-      ...(b
-        ? {
-            offer: b.offer,
-            backer_counters: countersOf(b.backerAccount),
-            backer_protections: protectionsOf(b.backerAccount),
-            backer_basket: basketOf(b.backerAccount),
-            backer_spill: spillOf(b.backerAccount),
-            funder_mark: seatMarkPda(a.car, b.backerAccount),
-          }
-        : {}),
-      ...(SEATS_TAKE_SEAT_KEYS ? { seat_signer: a.seatSigner ?? a.player } : {}),
+      ...coreEvents(),
     },
-    { pot_nonce: a.pot.nonce, pot_lines: a.pot.lines, page: a.page },
-    a.remaining ?? [],
+    { page: a.page, entry: a.entry },
   );
-  return walletSigned(ix, a.player, a.walletSigns !== false);
 }
 
 /** The page a join should name: the first page with an empty seat, or the next page to create. */
 export function joinPage(car: Pick<CarView, "pages" | "maxSeats">, pages: SeatPageView[]): number {
-  for (const p of pages) if (p.seats.some((s, i) => p.index * SEATS_PER_PAGE + i < car.maxSeats && !s.seated)) return p.index;
+  for (const p of [...pages].sort((x, y) => x.index - y.index)) if (p.seats.some((s) => p.index * SEATS_PER_PAGE + (s.index % SEATS_PER_PAGE) < car.maxSeats && s.state === "empty")) return p.index;
   return car.pages;
 }
 
 export interface StepOffArgs {
+  /** The seat's wallet or its seat key. */
   caller: PublicKey;
   car: PublicKey;
   seat: SeatView;
-  /** The Player's mark and whoever paid it. */
+  /** Who paid the seat's mark (it gets the rent back). */
   markPayer: PublicKey;
-  potPayer: PublicKey;
-  sponsor: boolean;
-  /** Books of the lines' Sources, the funder's basket and spill (`return_stepped_off`'s accounts). */
-  remaining?: AccountMeta[];
 }
 
-/** `step_off_many_seat_match`: the seat empties now; up to 8 of its lines go home in the same call. */
+/** `step_off_many_seat_match`: before departure; the entry comes back at once and the seat and its mark close. */
 export function stepOffIx(a: StepOffArgs): TransactionInstruction {
-  const backed = !a.seat.player.equals(a.seat.funder);
-  const mark = seatMarkPda(a.car, a.seat.player);
   return coreIx(
     "step_off_many_seat_match",
     {
       caller: a.caller,
       match_state: a.car,
       seat_page: seatPagePda(a.car, Math.floor(a.seat.index / SEATS_PER_PAGE)),
-      seat_mark: mark,
-      mark_payer: a.markPayer,
-      player_counters: countersOf(a.seat.player),
-      player_protections: protectionsOf(a.seat.player),
-      pot: a.seat.pot,
-      pot_payer: a.potPayer,
-      sponsor: a.sponsor ? sponsorKey : null,
-      // The Backer's mark carries a backed seat's lines home (ticket 04).
-      funder_mark: backed ? seatMarkPda(a.car, a.seat.funder) : null,
-      // The Backer's Entry Limit count of a backed seat comes back with the step-off (ticket 17).
-      funder_protections: backed ? protectionsOf(a.seat.funder) : null,
-    },
-    { seat: a.seat.index, max_lines: MAX_RETURN_LINES },
-    a.remaining ?? [],
-  );
-}
-
-/** `return_stepped_off`: anyone; up to 8 more lines of a stepped-off seat go home (`mark` is the funder's, which carries them). */
-export const returnSteppedOffIx = (a: { caller: PublicKey; mark: PublicKey; markPayer: PublicKey; pot: PublicKey; potPayer: PublicKey; sponsor: boolean; remaining?: AccountMeta[] }): TransactionInstruction =>
-  coreIx("return_stepped_off", { caller: a.caller, seat_mark: a.mark, mark_payer: a.markPayer, pot: a.pot, pot_payer: a.potPayer, sponsor: a.sponsor ? sponsorKey : null }, { max_lines: MAX_RETURN_LINES }, a.remaining ?? []);
-
-/** `many_seat_chunk`: anyone; the remaining accounts are what `aheadOf` lists for the steps. */
-export const seatChunkIx = (caller: PublicKey, car: PublicKey, steps: number, remaining: AccountMeta[]): TransactionInstruction =>
-  coreIx("many_seat_chunk", { caller, match_state: car, event_authority: coreEventAuthority, program: TESORO_CORE }, { max_steps: steps }, remaining);
-
-/** `reserve_many_seat_room`: anyone pays `account`'s overflow record for this car, so a credit that finds its stores full lands there. */
-export const reserveRoomIx = (payer: PublicKey, car: Pick<CarView, "address" | "opener" | "n">, account: PublicKey, lines: number): TransactionInstruction =>
-  coreIx("reserve_many_seat_room", { payer, match_state: car.address, record: matchOverflowPda(account, { opener: car.opener, n: car.n }), system_program: SystemProgram.programId }, { account, lines });
-
-export interface CloseSeatArgs {
-  caller: PublicKey;
-  car: PublicKey;
-  seat: SeatView;
-  markPayer: PublicKey;
-  potPayer: PublicKey;
-  sponsor: boolean;
-}
-
-/** `close_many_seat`: one paid seat (Pot, the hold left in the funder's spill, both marks of a backed seat, the funder's Entry Limit count after a refund run). */
-export function closeSeatIx(a: CloseSeatArgs): TransactionInstruction {
-  const backed = !a.seat.player.equals(a.seat.funder);
-  return coreIx(
-    "close_many_seat",
-    {
-      caller: a.caller,
-      match_state: a.car,
-      seat_page: seatPagePda(a.car, Math.floor(a.seat.index / SEATS_PER_PAGE)),
+      player_account: a.seat.player,
+      protections: protectionsPda(a.seat.player),
       seat_mark: seatMarkPda(a.car, a.seat.player),
       mark_payer: a.markPayer,
-      player_counters: countersOf(a.seat.player),
-      pot: a.seat.pot,
-      pot_payer: a.potPayer,
-      sponsor: a.sponsor ? sponsorKey : null,
-      funder_spill: a.seat.hold > 0 ? spillOf(a.seat.funder) : null,
-      funder_mark: backed ? seatMarkPda(a.car, a.seat.funder) : null,
-      // After a refund run the seat's Entry Limit count goes back to its funder (ticket 17).
-      funder_protections: protectionsOf(a.seat.funder),
+      ...coreEvents(),
     },
     { seat: a.seat.index },
   );
 }
 
 /**
- * `refund_many_seat_match`: anyone, once a Departed car's refund time has passed with no result; `caller` pays the receipt
- * (returned when the receipt closes).
+ * `refund_many_seat_match`: anyone, once a car's refund is allowed (Boarding after boarding ended, Departed from its
+ * `refundAfter`, or at once on a changed build). `caller` pays the receipt's rent.
  */
 export const refundCarIx = (caller: PublicKey, car: Pick<CarView, "address" | "game">): TransactionInstruction =>
-  coreIx("refund_many_seat_match", {
-    caller,
-    payer: caller,
-    game_record: coreKey(["game", car.game.toBuffer()]),
-    game_program: car.game,
-    program_data: programDataOf(car.game),
-    match_state: car.address,
-    receipt: coreKey(["settled", car.address.toBuffer()]),
-    system_program: SystemProgram.programId,
-    event_authority: coreEventAuthority,
-    program: TESORO_CORE,
-  });
+  coreIx("refund_many_seat_match", { caller, payer: caller, ...gameAccounts(car.game), match_state: car.address, receipt: receiptPda(car.address), system_program: SystemProgram.programId, ...coreEvents() });
 
-/** `close_many_seat_match`: a car with no seat left; remaining = every page in order, each followed by who paid it. */
-export const closeCarIx = (caller: PublicKey, car: Pick<CarView, "address" | "payer">, pages: SeatPageView[]): TransactionInstruction =>
-  coreIx(
-    "close_many_seat_match",
-    { caller, match_state: car.address, match_payer: car.payer },
-    {},
-    [...pages].sort((a, b) => a.index - b.index).flatMap((p) => [metaOf(seatPagePda(car.address, p.index), true), metaOf(p.payer, true)]),
-  );
+/**
+ * `refund_many_seat_page`: anyone; pays back every taken seat of `page` of a refunding car. Remaining = each seat's Account
+ * and its Protections (core finds them by address; Protections matter only to a seat whose entry counted against an Entry Limit).
+ */
+export function refundSeatPageIx(caller: PublicKey, car: PublicKey, page: SeatPageView): TransactionInstruction {
+  const taken = page.seats.filter((s) => s.state === "seated");
+  const remaining: AccountMeta[] = taken.flatMap((s) => [metaOf(s.player, true), ...(s.limitFrom !== 0 ? [metaOf(protectionsPda(s.player), true)] : [])]);
+  return coreIx("refund_many_seat_page", { caller, match_state: car, seat_page: seatPagePda(car, page.index), ...coreEvents() }, { page: page.index }, remaining);
+}
+
+/** `close_many_seat_match`: a Closed car; the rent goes back to its payer. */
+export const closeCarIx = (caller: PublicKey, car: Pick<CarView, "address" | "payer">): TransactionInstruction => coreIx("close_many_seat_match", { caller, match_state: car.address, payer: car.payer });
+
+/** `close_seat_page`: a page of a Closed (or gone) car; the rent goes back to the page's payer. */
+export const closeSeatPageIx = (caller: PublicKey, car: PublicKey, page: Pick<SeatPageView, "index" | "payer">): TransactionInstruction =>
+  coreIx("close_seat_page", { caller, car, seat_page: seatPagePda(car, page.index), payer: page.payer }, { page: page.index });
+
+/** `close_seat_mark`: the mark of an Account in a Closed (or gone) car; the rent goes back to the mark's payer. */
+export const closeSeatMarkIx = (caller: PublicKey, car: PublicKey, account: PublicKey, payer: PublicKey): TransactionInstruction =>
+  coreIx("close_seat_mark", { caller, car, seat_mark: seatMarkPda(car, account), payer });
+
+/**
+ * The remaining accounts of Railcar's `finalize` after the car's pages, which core's `settle_many_seat_match` reads by
+ * address: the Tournament stored at departure and, once its seal grace has passed, the latest; and, in the Tournament the
+ * TXP goes to, each placed Player's TXP record and shard (the shares are core's, so they are not known here).
+ */
+export function placedRemaining(o: { tournament: bigint; latest: bigint; players: PublicKey[]; credited: bigint[] }): AccountMeta[] {
+  const out: AccountMeta[] = [];
+  const add = (pubkey: PublicKey, isWritable: boolean) => {
+    if (!out.some((x) => x.pubkey.equals(pubkey))) out.push({ pubkey, isSigner: false, isWritable });
+  };
+  add(tournamentPda(o.tournament), false);
+  if (o.latest !== o.tournament) add(tournamentPda(o.latest), false);
+  for (const n of o.credited) {
+    for (const p of o.players) {
+      add(txpRecordPda(n, p), true);
+      add(shardPda(n, shardOf(p)), true);
+    }
+  }
+  return out;
+}

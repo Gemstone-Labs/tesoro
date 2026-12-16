@@ -5,7 +5,7 @@ import { GemaMark, GemaUsd } from "@/components/ui";
 import { useAccount } from "@/lib/account";
 import { ago } from "@/lib/catalogue";
 import { useRecentSettled } from "@/lib/chain/useRecentSettled";
-import { scoreLine, type SettledMatch } from "@/lib/chain/settled";
+import { scoreLine, wonLine, type SettledMatch } from "@/lib/chain/settled";
 import { historyGameName, matchHref } from "@/lib/chain/history";
 import { fmtGemas } from "@/lib/format";
 import { PlayerAvatar, PlayerName } from "@/components/account/Player";
@@ -25,9 +25,15 @@ export function LiveWins() {
         <b>{m.winner === me ? "You" : <PlayerName account={m.winner} />}</b>
         <span>won</span>
         <strong>
-          <GemaMark size={15} />
-          {fmtGemas(m.payout)}
-          <GemaUsd value={m.payout} />
+          {m.txp > 0 ? (
+            wonLine(m)
+          ) : (
+            <>
+              <GemaMark size={15} />
+              {fmtGemas(m.payout)}
+              <GemaUsd value={m.payout} />
+            </>
+          )}
         </strong>
         <span>
           {historyGameName(m.game)}

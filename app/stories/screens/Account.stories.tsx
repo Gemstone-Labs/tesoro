@@ -3,7 +3,6 @@ import { PublicKey } from "@solana/web3.js";
 import { Suspense } from "react";
 import { userEvent, within } from "storybook/test";
 import { AccountView } from "@/components/account/AccountView";
-import type { ChainRequest } from "@/lib/chain/backing";
 import { DEMO_NEW_ACCOUNT, DEMO_NO_ACCOUNT, demoSnapshot } from "@/lib/chain/fixture";
 import { DEMO_ME } from "../support/data";
 import { demoKey } from "./support/screen";
@@ -47,7 +46,7 @@ export const NewAccount: Story = page(DEMO_NEW_ACCOUNT);
 const asOwner = (hasGemas: boolean, key = DEMO_NEW_ACCOUNT) => ({
   snapshot: (a: string) => {
     const s = demoSnapshot(a);
-    return { ...s, accountKey: new PublicKey(key), matches: [], funded: [], positions: hasGemas ? s.positions : [], holdings: hasGemas ? s.holdings : [], ownTotal: hasGemas ? s.ownTotal : 0n, wonTotal: 0n };
+    return { ...s, accountKey: new PublicKey(key), matches: [], funded: [], wallet: hasGemas ? s.wallet : null };
   },
 });
 
@@ -70,40 +69,12 @@ export const OwnAccountNotCreatedYet: Story = {
   ...page(NOT_CREATED),
   parameters: {
     ...page(NOT_CREATED).parameters,
-    data: { ...asOwner(false, NOT_CREATED), playerAccount: () => ({ exists: false, played: [], requests: [] }) },
+    data: { ...asOwner(false, NOT_CREATED), playerAccount: () => ({ exists: false, played: [] }) },
   },
 };
 
 /** An address that has never been used on Tesoro. */
 export const NoAccount: Story = page(DEMO_NO_ACCOUNT);
-
-const ASKING = demoKey(52);
-const asking = (key: string): ChainRequest[] => {
-  const r = (n: number, game: ChainRequest["game"], entry: number, hours: number): ChainRequest => ({
-    address: new PublicKey(demoKey(n)),
-    nonce: BigInt(n),
-    player: key,
-    game,
-    entry,
-    expiresAt: Math.floor(Date.now() / 1000) + hours * 3600,
-    status: "open",
-    live: true,
-    record: { matches: 21, wins: 13 },
-    pnl: [],
-  });
-  return [r(961, "holdem", 1000, 18), r(962, "block-puzzle", 1000, 5)];
-};
-
-/** A Player who is asking to be backed: the "Asking to be backed" strip with Make an Offer, and the Backing fact in the header. */
-export const AskingToBeBacked: Story = {
-  ...page(ASKING),
-  parameters: {
-    ...page(ASKING).parameters,
-    data: {
-      playerAccount: (a: string) => ({ exists: true, played: [], requests: asking(a) }),
-    },
-  },
-};
 
 /** The Challenge sheet opened on another Player: Game, entry and the note that you send the link yourself. */
 export const ChallengeSheetOpen: Story = { ...page(demoKey(53)), play: press("Challenge") };

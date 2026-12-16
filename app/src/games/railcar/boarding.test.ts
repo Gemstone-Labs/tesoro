@@ -55,3 +55,16 @@ describe("boarding when another rider's open or join lands first", () => {
     expect(waits).toEqual([1, 2, 3, 4]);
   });
 });
+
+it("refuses a changed Match before signing, including a stale Board retry", async () => {
+  const sent: string[] = [];
+  const attempt = async (check: (carNo: bigint, match: string) => void) => {
+    const match = sent.length ? "other" : "saved";
+    check(23n, match);
+    sent.push(match);
+    if (match === "saved") throw stale();
+  };
+  await expect(boardWithRetry(attempt, { target: "23:saved", waitMs: () => 0 })).rejects.toThrow(/changed/);
+  expect(sent).toEqual(["saved"]);
+  await expect(boardWithRetry(async check => check(24n, "saved"), { target: "23:saved" })).rejects.toThrow(/changed/);
+});

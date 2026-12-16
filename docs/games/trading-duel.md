@@ -74,9 +74,9 @@ The **result ring** keeps the outcome of the last 8 finished Matches (Win0, Win1
 | no check-in | TEE | `expire_start`: past the start deadline, the Player who checked in wins; nobody checked in is a no-show (`table_kit::absence_outcome`) | anyone |
 | commit | TEE | `end_match` / `expire_start` close the Books and commit the result in the same transaction, paid by the Sponsor; `commit_table` repeats a lost commit | anyone |
 | close seats, reset | TEE | `close_seats`, then `reset_table` (committed, seats closed, 30 s after the end): wipes the Match, epoch + 1, ring kept | anyone |
-| settle | base | `finalize`: reads the committed table, then CPI `settle_match`, `refund_match` (draw) or `NoShow` | anyone |
+| settle | base | `finalize`: reads the committed table, then CPI `settle_match`, `refund_match` (draw) or `NoShow`; closes the Assignment, its rent back to the operator | anyone |
 | free slot | TEE | `release_slot` (core's receipt, 60 s old), `void_table` (core already refunded a Match the table never finished) | anyone |
-| close assignment | base | `close_assignment` (after the receipt) | anyone |
+| close assignment | base | `close_assignment`: the janitor's backstop for an Assignment `finalize` never closed (tesoro_core refunded its Match directly) | anyone |
 
 Without a result, `finalize` refunds only when the committed table has moved past the Assignment's epoch without the Match; otherwise a stuck Match refunds at tesoro_core's own deadline.
 

@@ -37,9 +37,9 @@ export const NewAccount: Story = {
   },
 };
 
-/** First load: the Account, the Requests and the leaderboard are still being read; recent wins stay hidden until some arrive. */
+/** First load: the Account is still being read; recent wins stay hidden until some arrive. */
 export const Loading: Story = {
-  parameters: { data: { snapshot: null, settled: [] }, screen: { board: "loading", leaderboard: "loading" } },
+  parameters: { data: { snapshot: null, settled: [] }, screen: {} },
 };
 
 export const SignedOut: Story = { parameters: { auth: "signed-out" } };

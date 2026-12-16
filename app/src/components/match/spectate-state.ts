@@ -1,6 +1,7 @@
-import { matchFee } from "@/lib/chain/ledger";
 import { delayedOf, refundByText, tableRefundBy } from "@/lib/chain/match-status";
 import { resultOf, type ChainMatch, type ClosedOutcome } from "@/lib/chain/read";
+import { winOf } from "@/lib/tournament/win";
+import { fmtGemas } from "@/lib/format";
 
 /**
  * Where a Match stands for someone watching it. tesoro_core's stage gives all of it but one step: an Active Match is waiting
@@ -55,7 +56,14 @@ export function winSeatOf(seen: Spectated): 0 | 1 | null {
 /** The page reads again until the Match is settled or refunded; before the first read and after an unknown Match too. */
 export const keepsReading = (seen: Spectated | null | undefined): boolean => seen === undefined || (seen !== null && !["settled", "refunded"].includes(stateOf(seen)));
 
-const isPending = (s: SpectateState) => s === "open" || s === "table" || s === "live" || s === "delayed";
+/** What winning the Match is worth: 100 TXP per Gema entered in a public Match, both entries in a private one. */
+export function spectatePrize(m: Pick<ChainMatch, "entry" | "challenge">): string {
+  const win = winOf(m.entry, m.challenge);
+  return win.kind === "txp" ? `${win.txp.toLocaleString("en-US")} TXP` : `${fmtGemas(win.gemas)} Gemas`;
+}
+
+/** Whether the outcome is still open, so the page says what a win is worth. */
+export const isPending = (s: SpectateState) => s === "open" || s === "table" || s === "live" || s === "delayed";
 
 /** The headline. `winner` is the winning Player's name once a win is fixed, null for a draw. `closed` tells how a Match in "over" ended. */
 export function spectateHeadline(s: SpectateState, winner: string | null, closed?: Spectated["closed"]): string {
@@ -71,21 +79,8 @@ export function spectateHeadline(s: SpectateState, winner: string | null, closed
   }
 }
 
-/**
- * The Fee line. While the outcome is pending it is the Fee a win takes, at the Match's own rates. Once the outcome is fixed it
- * is the Fee the chain charged: a win's Fees, 0 for a full refund, the Platform Fee of a no-show. Null when the charged
- * amount is not known yet (the history is still writing the result).
- */
-export function spectateFee(m: Pick<ChainMatch, "entry" | "fees" | "settled" | "sides">, s: SpectateState): { label: "Fee on a win" | "Fee charged"; fee: number } | null {
-  if (isPending(s)) return { label: "Fee on a win", fee: matchFee({ entry: m.entry, fees: m.fees }) };
-  if (s === "over") return null;
-  if (m.settled) return { label: "Fee charged", fee: m.settled.fee };
-  // Nobody joined: the entry goes back whole.
-  return (s === "refunding" || s === "refunded") && !m.sides[1] ? { label: "Fee charged", fee: 0 } : null;
-}
-
 /** The line under the result: what the spectator is looking at and what happens next. */
-export function spectateLine(m: Pick<ChainMatch, "deadline" | "sides" | "settled" | "winner">, s: SpectateState, nowMs: number, hidden: string): string {
+export function spectateLine(m: Pick<ChainMatch, "deadline" | "sides" | "winner">, s: SpectateState, nowMs: number, hidden: string): string {
   switch (s) {
     case "open":
     case "live":
@@ -104,11 +99,9 @@ export function spectateLine(m: Pick<ChainMatch, "deadline" | "sides" | "settled
     case "over":
       return "This Match is over and its result is final. The amounts are still being recorded and will show here by themselves.";
     case "refunding":
-      if (!m.sides[1]) return "Nobody joined. The entry is on its way back.";
-      // A no-show: each side pays its Platform Fee and gets the rest of its entry back.
-      return m.settled?.fee ? "This Match ended without a winner. Each entry is on its way back, less the Platform Fee." : "This Match ended without a winner. Both entries are on their way back.";
+      return m.sides[1] ? "This Match ended without a winner. Both entries are on their way back." : "Nobody joined. The entry is on its way back.";
     case "settling":
-      return m.winner ? "You are viewing a Match you were not part of. The result is final and the Pot is being paid out." : "You are viewing a Match you were not part of. The result is final and both entries are on their way back.";
+      return m.winner && m.winner !== "draw" ? "You are viewing a Match you were not part of. The result is final and is being recorded." : "You are viewing a Match you were not part of. The result is final and both entries are on their way back.";
     default:
       return "You are viewing a Match you were not part of. The result is final.";
   }

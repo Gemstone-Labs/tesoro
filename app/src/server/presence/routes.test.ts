@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { accountKeyOf } from "../../lib/chain/account-key";
 import coreIdl from "../../lib/chain/idl/tesoro_core.json";
 import { matchAddressOf } from "../../lib/chain/match-id";
-import { TESORO_CORE_ID } from "../../lib/chain/native";
+import { TESORO_CORE_ID } from "../../lib/chain/bytes";
 import { newNonce, signedMessage } from "../../lib/chain/signed-request";
 import { DemoHttpError, type AuthEnv } from "../request-auth";
 import { MemoryPresenceStore } from "./lease";

@@ -2,7 +2,8 @@
  * On-chain client for Railcar (programs/railcar): accounts, decoders and instruction builders. Pure: no network calls.
  *
  * Base layer: `open_car` (the first Player of a car opens core's many-seat Match), core's `join_many_seat_match` with
- * `check_departure` in the same transaction, then `finalize` (core settle by CPI) and core's chunks and closes.
+ * `check_departure` in the same transaction, then `reveal_ride` and `finalize` (core's settle by CPI: TXP to the last three off,
+ * or a full refund paid page by page) and core's closes.
  * Rollup (the Table, delegated to the TEE): `start_ride` -> VRF -> `bind_brake` for every seat -> `tick` from aboard Players'
  * pages (the Brake rides on it as a flag), `signal` from the others / `jump` -> the Table commits itself at Impact. Time is rollup slots (`SLOTS_PER_SEC`); the ride clock starts at `Table.rideSlot`.
  */
@@ -10,9 +11,9 @@ import "../../lib/chain/polyfill";
 import { BorshAccountsCoder, type Idl } from "@coral-xyz/anchor";
 import { PublicKey, SystemProgram, type AccountMeta, type TransactionInstruction } from "@solana/web3.js";
 import { DELEGATION_PROGRAM_ID, EPHEMERAL_VAULT_ID, PERMISSION_PROGRAM_ID, permissionPdaFromAccount } from "@magicblock-labs/ephemeral-rollups-sdk";
-import { TESORO_CORE, matchPda, settledPda } from "../../lib/chain/basket";
-import { idlIxBuilder, walletSigned } from "../../lib/chain/core-ix";
-import { seatPagePda } from "../../lib/chain/many-seat";
+import { CORE_ID as TESORO_CORE, matchPda, receiptPda as settledPda } from "../../lib/chain/core/pdas";
+import { idlIxBuilder } from "../../lib/chain/core-ix";
+import { coreEventAuthority, seatPagePda } from "../../lib/chain/many-seat";
 import { MAGICBLOCK } from "../../lib/cluster-settings";
 import idl from "../../lib/chain/idl/railcar.json";
 import { tellsOf, type Tells } from "./tell-state";
@@ -24,7 +25,10 @@ export const railcarIx = railcar.build;
 
 // ---- Constants (programs/railcar/src/state.rs) ----------------------------------------------------------------------
 
-export const ENTRY_GEMAS = 100;
+/** The entry in Gemas: core's `RAILCAR_ENTRY`, one Gema (`ENTRY_UNITS` base units). */
+export const ENTRY_GEMAS = 1;
+/** The same entry in base units (1 Gema = 1,000,000), as the car and `join_many_seat_match` carry it. */
+export const ENTRY_UNITS = 1_000_000n;
 export const MIN_SEATS = 5;
 export const MAX_SEATS = 100;
 export const COUNTDOWN_SECS = 30;
@@ -43,7 +47,8 @@ const REASONS: RideReason[] = ["none", "played", "nobody-jumped", "no-draw", "ou
 // ---- Addresses -------------------------------------------------------------------------------------------------------
 
 const pda = (...seeds: (string | Uint8Array)[]) => PublicKey.findProgramAddressSync(seeds.map((s) => (typeof s === "string" ? Buffer.from(s) : s)), RAILCAR_PROGRAM_ID)[0];
-const corePda = (...seeds: (string | Uint8Array)[]) => PublicKey.findProgramAddressSync(seeds.map((s) => (typeof s === "string" ? Buffer.from(s) : s)), TESORO_CORE)[0];
+/** An address of tesoro_core: every seed of the paid-entry core starts with "v2". */
+const corePda = (...seeds: (string | Uint8Array)[]) => PublicKey.findProgramAddressSync(["v2", ...seeds].map((s) => (typeof s === "string" ? Buffer.from(s) : s)), TESORO_CORE)[0];
 const le = (n: bigint | number, len: number) => {
   const b = Buffer.alloc(len);
   let v = BigInt(n);
@@ -247,19 +252,17 @@ export function decodeTable(data: Uint8Array): TableView {
 
 export interface OpenCarArgs {
   payer: PublicKey;
-  /** The opening Player's wallet (it signs, unless `seatAlone`). */
+  /** The opening Player's wallet (it signs). */
   opener: PublicKey;
   config: RailcarConfigView;
-  /** The opener's `next_match` (the new core Match is `["match", opener Account, n]`). */
+  /** The opener's `next_match` (the new core Match is `["v2", "match", opener Account, n]`). */
   n: bigint;
-  /** The wallet stays out (seat-keys ticket 14): the Entry Ticket the opener boards with, bound to this car, and its seat key. */
-  seatAlone?: { ticket: PublicKey; seat: PublicKey };
 }
 
-/** `open_car`: opens the next car (core's many-seat Match for 100 Gemas, 5 to 100 seats) when none can take seats. */
+/** `open_car`: opens the next car (core's many-seat Match for 1 Gema, 5 to 100 seats) when none can take seats. */
 export function openCarIx(a: OpenCarArgs): TransactionInstruction {
   const account = coreAccountOf(a.opener);
-  const ix = railcarIx(
+  return railcarIx(
     "open_car",
     {
       payer: a.payer,
@@ -269,26 +272,18 @@ export function openCarIx(a: OpenCarArgs): TransactionInstruction {
       boarding_match: a.config.boardingMatch,
       match_state: matchPda(account, a.n),
       core_config: corePda("config"),
-      economy: corePda("economy"),
       game_record: gameRecord(),
-      game_program: RAILCAR_PROGRAM_ID,
       program_data: programData(),
       opener_account: account,
-      counters: corePda("counters", account.toBuffer()),
       authority: authorityPda(),
-      system_program: SystemProgram.programId,
-      opener_ticket: a.seatAlone?.ticket,
-      seat_signer: a.seatAlone?.seat,
     },
     { n: a.n },
   );
-  // the IDL leaves the opener unsigned (core takes the Ticket's seat key instead): the wallet signs unless it stays out
-  return walletSigned(ix, a.opener, !a.seatAlone);
 }
 
 /** `check_departure`: anyone; makes a due car leave, else does nothing (so every join carries it). */
 export const checkDepartureIx = (carNo: bigint, match: PublicKey): TransactionInstruction =>
-  railcarIx("check_departure", { car: carPda(carNo), match_state: match, game_record: gameRecord(), game_program: RAILCAR_PROGRAM_ID, program_data: programData(), authority: authorityPda() });
+  railcarIx("check_departure", { car: carPda(carNo), match_state: match, core_config: corePda("config"), game_record: gameRecord(), program_data: programData(), authority: authorityPda() });
 
 /**
  * `reveal_ride`: anyone, once per car, after the commit and before `finalize`; publishes the ride for the round history
@@ -303,7 +298,7 @@ export function revealRideIx(caller: PublicKey, car: { carNo: bigint; table: num
       car: carPda(car.carNo),
       table: tablePda(car.table),
       match_state: car.tesoroMatch,
-      core_event_authority: corePda("__event_authority"),
+      core_event_authority: coreEventAuthority,
       tesoro_program: TESORO_CORE,
       event_authority: pda("__event_authority"),
       program: RAILCAR_PROGRAM_ID,
@@ -313,9 +308,19 @@ export function revealRideIx(caller: PublicKey, car: { carNo: bigint; table: num
   );
 }
 
-/** `finalize`: anyone, once the ride is revealed; reads the committed Table and sends core the result. Remaining = every seat page of the car. */
-export function finalizeIx(caller: PublicKey, car: { carNo: bigint; table: number; tesoroMatch: PublicKey; payer: PublicKey }, pages: number): TransactionInstruction {
-  const remaining: AccountMeta[] = Array.from({ length: pages }, (_, p) => ({ pubkey: seatPagePda(car.tesoroMatch, p), isSigner: false, isWritable: true }));
+/**
+ * The Players a finished Table places, last off first: the ones core gives TXP (core reads each one's Account from the seat
+ * page, so `finalize` needs their TXP record and shard, not their wallets).
+ */
+export const placedAccounts = (t: Pick<TableView, "places" | "seats">): PublicKey[] => t.places.filter((p) => p !== NO_SEAT).flatMap((p) => (t.seats[p] ? [t.seats[p].account] : []));
+
+/**
+ * `finalize`: anyone, once the ride is revealed; reads the committed Table and sends core the result. Remaining = every seat
+ * page of the car, then (for a placed ride) core's Tournament(s) and each placed Player's TXP record and shard
+ * (`placedRemaining` in lib/chain/many-seat.ts). Whoever calls pays the receipt and any TXP record created.
+ */
+export function finalizeIx(caller: PublicKey, car: { carNo: bigint; table: number; tesoroMatch: PublicKey; payer: PublicKey }, pages: number, placed: AccountMeta[] = []): TransactionInstruction {
+  const remaining: AccountMeta[] = [...Array.from({ length: pages }, (_, p) => ({ pubkey: seatPagePda(car.tesoroMatch, p), isSigner: false, isWritable: true })), ...placed];
   return railcarIx(
     "finalize",
     {
@@ -327,11 +332,9 @@ export function finalizeIx(caller: PublicKey, car: { carNo: bigint; table: numbe
       core_config: corePda("config"),
       game_record: gameRecord(),
       authority: authorityPda(),
-      game_program: RAILCAR_PROGRAM_ID,
       program_data: programData(),
       receipt: settledPda(car.tesoroMatch),
-      system_program: SystemProgram.programId,
-      core_event_authority: corePda("__event_authority"),
+      core_event_authority: coreEventAuthority,
     },
     {},
     remaining,

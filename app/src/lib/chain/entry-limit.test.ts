@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { PublicKey } from "@solana/web3.js";
+import { setEntryLimitIx } from "./protections-flow";
 import { ENTRY_PERIOD_SECS, decodeEntryLimit, entryLimitChange, entryLimitOptions, entryLimitView, type EntryLimitData } from "./entry-limit";
 
 const DAY = 86_400;
@@ -61,14 +63,22 @@ describe("entryLimitOptions", () => {
 });
 
 describe("decodeEntryLimit", () => {
-  it("reads the fields at their offsets after the 41-byte header", () => {
+  it("reads the fields at their offsets after the 41-byte header, the amounts from base units into whole Gemas", () => {
+    // The program counts the Entry Limit in base units, as it counts each entry (1 Gema = 1,000,000).
     const buf = new Uint8Array(145);
     const d = new DataView(buf.buffer);
-    d.setBigUint64(41, 1_500n, true);
-    d.setBigUint64(49, 2_500n, true);
+    d.setBigUint64(41, 1_500_000_000n, true);
+    d.setBigUint64(49, 2_500_000_000n, true);
     d.setBigInt64(57, 1_800_000_100n, true);
     d.setBigInt64(65, 1_800_000_000n, true);
-    d.setBigUint64(73, 500n, true);
+    d.setBigUint64(73, 500_000_000n, true);
     expect(decodeEntryLimit(buf)).toEqual({ gemas: 1_500, pendingGemas: 2_500, pendingAt: 1_800_000_100, windowStart: 1_800_000_000, windowUsed: 500 });
+  });
+});
+
+describe("setEntryLimitIx", () => {
+  it("sends the limit in base units, the unit the program counts entries in", () => {
+    const ix = setEntryLimitIx(new PublicKey(new Uint8Array(32).fill(7)), 25);
+    expect(Buffer.from(ix.data).readBigUInt64LE(8)).toBe(25_000_000n);
   });
 });

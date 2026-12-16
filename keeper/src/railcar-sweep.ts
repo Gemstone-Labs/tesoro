@@ -1,8 +1,8 @@
 import anchor from "@coral-xyz/anchor";
 import { ComputeBudgetProgram, Transaction, type Connection, type PublicKey, type TransactionInstruction } from "@solana/web3.js";
-import { RAILCAR_PROGRAM_ID, decodeCarAccount } from "../../app/src/games/railcar/chain.ts";
+import { RAILCAR_PROGRAM_ID, carPda, decodeCarAccount } from "../../app/src/games/railcar/chain.ts";
 import { finishCar, findCarRide, reconcileTables, rideSweepStep, type CarReader, type Reconciled, type SweepEnv, type SweepSend } from "../../app/src/games/railcar/sweep.ts";
-import { connReader, simulatedUnits } from "../../app/src/lib/chain/settle-plan.ts";
+import { connReader } from "../../app/src/lib/chain/tx-fit.ts";
 import { act, log, type Ctx } from "./act.ts";
 import { createHash } from "node:crypto";
 import { scanProgramAccounts, type ScanRpc } from "./credits.ts";
@@ -22,14 +22,19 @@ export function carReader(conn: Connection, rpc?: ScanRpc): CarReader {
   const plain = connReader(conn);
   if (!rpc) return plain;
   const isCar = { memcmp: { offset: 0, bytes: anchor.utils.bytes.bs58.encode(CAR_DISCRIMINATOR) } };
-  const rows = (filters: typeof isCar[]) => scanProgramAccounts(rpc, RAILCAR_PROGRAM_ID, { filters });
+  const cars = async (filters: typeof isCar[]) => {
+    const rows = await scanProgramAccounts(rpc, RAILCAR_PROGRAM_ID, { filters });
+    return rows.flatMap(({ pubkey, account }) => {
+      const { carNo } = decodeCarAccount(account.data);
+      return carPda(carNo).equals(pubkey) ? [{ carNo, data: account.data }] : [];
+    });
+  };
   return {
     ...plain,
     carByMatch: async (match) => {
-      const row = (await rows([isCar, { memcmp: { offset: CAR_MATCH_OFFSET, bytes: match.toBase58() } }]))[0];
-      return row ? { carNo: decodeCarAccount(row.account.data).carNo, data: row.account.data } : null;
+      return (await cars([isCar, { memcmp: { offset: CAR_MATCH_OFFSET, bytes: match.toBase58() } }]))[0] ?? null;
     },
-    openCars: async () => (await rows([isCar])).map((row) => ({ carNo: decodeCarAccount(row.account.data).carNo, data: row.account.data })),
+    openCars: () => cars([isCar]),
   };
 }
 
@@ -47,7 +52,7 @@ async function sendRollup(conn: Connection, ctx: Ctx, ixs: TransactionInstructio
   tx.feePayer = ctx.payer.publicKey;
   tx.recentBlockhash = (await conn.getLatestBlockhash()).blockhash;
   tx.sign(ctx.payer);
-  const sig = await conn.sendRawTransaction(tx.serialize(), { skipPreflight: true });
+  const sig = await conn.sendRawTransaction(tx.serialize(), { skipPreflight: false, preflightCommitment: "confirmed" });
   for (let i = 0; i < 60; i++) {
     const st = (await conn.getSignatureStatuses([sig])).value[0];
     if (st?.err) throw new Error(`failed ${sig}: ${JSON.stringify(st.err)}`);
@@ -73,12 +78,10 @@ async function envOf(ctx: Ctx, match: PublicKey, rpc?: ScanRpc): Promise<SweepEn
   return {
     base: carReader(ctx.conn, rpc),
     rollup: connReader(rollup),
-    core: ctx.core,
     caller,
     match,
     now: ctx.now,
-    fits: (ix) => fits(caller, [ix], opts),
-    simulate: (ix) => simulatedUnits(ctx.conn, caller, [ix], opts),
+    fitsTx: (ixs) => fits(caller, ixs, opts),
     send: (s: SweepSend) => step(ctx, match, s.what, () => (s.layer === "rollup" ? sendRollup(rollup, ctx, s.ixs, s.units) : sendIxs(ctx.conn, ctx.payer, s.ixs, { ...opts, units: s.units }))),
   };
 }
@@ -98,9 +101,8 @@ export async function railcarRideStep(ctx: Ctx, match: PublicKey, rpc?: ScanRpc)
 }
 
 /**
- * Finishes a car core is settling or has paid, with the app's finisher (room for winners, the checkpoint pages a fee cut
- * needs, chunks, seat closes, the car's close) and, for a Railcar car core refunded before it rode, its Table passing it
- * over and its Car's close.
+ * Finishes a car core is refunding or has closed, with the app's finisher (each page's refund, the closes of its marks, pages
+ * and the car) and, for a Railcar car core refunded before it rode, its Table passing it over and its Car's close.
  */
 export async function finishCarOf(ctx: Ctx, match: PublicKey, rpc?: ScanRpc): Promise<void> {
   const info = await ctx.conn.getAccountInfo(match);

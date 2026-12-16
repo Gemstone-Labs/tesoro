@@ -79,10 +79,10 @@ function Loaded({ address, data, stale }: { address: string; data: PlayerAccount
   const identity = useIdentity(address);
   const who = shownIdentity(address, identity);
   // Registry names the title does not already show.
-  const otherNames = ([[".sol", identity.sol], [".eth", identity.eth], [".hl", identity.hl]] as const).flatMap(([suffix, n]) => (n && n.name !== who.label ? [{ suffix, name: n.name }] : []));
+  const otherNames = ([[".sol", identity.sol]] as const).flatMap(([suffix, n]) => (n && n.name !== who.label ? [{ suffix, name: n.name }] : []));
   const played = rows.length > 0 || summary.notRead > 0;
 
-  // Your own Account page exists before the Account does on chain (it is created with your first Position or Match).
+  // Your own Account page exists before the Account does on chain (it is created with your first purchase or Match).
   if (!data.exists && !own) {
     return auth.status === "loading" ? null : <Notice title="Account not found" body={`There is no ${BRAND.name} Account at this address.`} />;
   }
@@ -98,7 +98,6 @@ function Loaded({ address, data, stale }: { address: string; data: PlayerAccount
         games={topGames(rows)}
         now={now}
         otherNames={otherNames}
-        requests={data.requests}
         onChallenge={() => setChallenge(true)}
       />
 
@@ -151,7 +150,7 @@ function Loaded({ address, data, stale }: { address: string; data: PlayerAccount
 
 const SHOWN: [string, string][] = [
   ["Record", "How many Matches were won, of those with a winner."],
-  ["Gemas won and lost", "After Fees, with a running total Match by Match."],
+  ["Gemas won and lost", "Your running total, Match by Match."],
   ["Recent Matches", "The latest Matches, with the full history behind them."],
 ];
 

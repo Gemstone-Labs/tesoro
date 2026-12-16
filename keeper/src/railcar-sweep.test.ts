@@ -19,6 +19,13 @@ describe("the sweep's step for a Railcar ride whose pages are gone", () => {
     assert.deepEqual(act("finalize"), { send: "finish" });
   });
 
+  it("does not start a ride within the program's start cutoff of the refund time (it would fail): it waits for core's refund", () => {
+    const near = { core: { refundAfter: T0 + 1_199 } };
+    assert.ok("wait" in act("start-ride", near));
+    assert.deepEqual(act("start-ride", { core: { refundAfter: T0 + 1_201 } }), { send: "start-ride" });
+    assert.deepEqual(act("start-ride", { ...near, now: T0 + 1_199 }), { send: "finish" });
+  });
+
   it("signals a ride still inside its cap only as a look (not a try), and as a step once the cap is over", () => {
     assert.deepEqual(act("signal", { rollup: table({ rideTs: T0 - 60 }) }), { send: "signal", untilOver: true });
     assert.deepEqual(act("signal", { rollup: table({ rideTs: T0 - RIDE_CAP_SECS }) }), { send: "signal", untilOver: false });
@@ -38,17 +45,16 @@ describe("the sweep's step for a Railcar ride whose pages are gone", () => {
     assert.deepEqual(act("refund", { core: { refundAfter: T0 } }), { send: "finish" });
   });
 
-  it("steps every seat off a car still Boarding once core's boarding has ended (an hour before its deadline), whatever the count", () => {
+  it("finishes a car still Boarding once core's boarding has ended (an hour before its deadline): the seats refund, whatever the count", () => {
     const deadlineAbs = T0 + 3_600;
     assert.deepEqual(act("wait", { core: { stage: "boarding", deadlineAbs }, now: T0 - 1 }), { wait: "nothing a page would send yet" });
-    assert.deepEqual(act("wait", { core: { stage: "boarding", deadlineAbs } }), { send: "step-off" });
-    assert.deepEqual(act("depart", { core: { stage: "boarding", deadlineAbs } }), { send: "step-off" });
+    assert.deepEqual(act("wait", { core: { stage: "boarding", deadlineAbs } }), { send: "finish" });
+    assert.deepEqual(act("depart", { core: { stage: "boarding", deadlineAbs } }), { send: "finish" });
   });
 
   it("leaves the Table's previous car, and the finisher's steps, to their own turn", () => {
     assert.ok("wait" in act("finalize-previous"));
     assert.ok("wait" in act("wait"));
-    assert.ok("wait" in act("settle", { core: { stage: "settling" } }));
   });
 });
 
@@ -57,7 +63,7 @@ describe("the keeper's Railcar reader", () => {
     const { BN, BorshAccountsCoder } = await import("@coral-xyz/anchor");
     const { readFileSync } = await import("node:fs");
     const { carPda, configPda, tablePda } = await import("../../app/src/games/railcar/chain.ts");
-    const { rideProgress } = await import("./railcar-sweep.ts");
+    const { rideProgress, carReader } = await import("./railcar-sweep.ts");
     const idl = JSON.parse(readFileSync(new URL("../../app/src/lib/chain/idl/railcar.json", import.meta.url), "utf8"));
     const coder = new BorshAccountsCoder(idl);
     const match = Keypair.generate().publicKey;
@@ -81,6 +87,12 @@ describe("the keeper's Railcar reader", () => {
     const conn = { getMultipleAccountsInfo: async (keys: PublicKey[]) => (batches.push(keys.length), keys.map(info)), getAccountInfo: async (k: PublicKey) => info(k) };
     let scans = 0;
     const rpc = { helius: false, call: async () => ({}), getProgramAccounts: async () => (scans++, [{ pubkey: carPda(0n), account: { data: carData, lamports: 1, owner: new PublicKey(idl.address), executable: false } }]) };
+    const mixed = { ...rpc, getProgramAccounts: async () => {
+      const [valid] = await rpc.getProgramAccounts();
+      return [{ ...valid, pubkey: match }, valid];
+    } };
+    assert.equal((await carReader(conn as never, mixed).openCars!()).length, 1);
+    scans = 0;
     const ctx = { conn, burst: { teeConnection: async () => conn }, hsigner: {} } as unknown as Parameters<typeof rideProgress>[0];
     assert.equal(await rideProgress(ctx, match, rpc), "0:298:riding:0:298:riding");
     assert.equal(scans, 1);

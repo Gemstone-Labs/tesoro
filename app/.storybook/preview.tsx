@@ -27,8 +27,8 @@ if (typeof window !== "undefined") {
   window.matchMedia = (q: string) => {
     const mq = realMatchMedia(q);
     if (!reducedMotion || !q.includes("prefers-reduced-motion")) return mq;
-    const matches = q.includes("reduce");
-    return Object.assign(Object.create(mq), { matches, media: q, addEventListener: () => {}, removeEventListener: () => {} });
+    // Use a real MediaQueryList so browser event listeners keep their native receiver.
+    return Object.defineProperty(mq, "matches", { value: !q.includes("no-preference") });
   };
 }
 
@@ -59,7 +59,7 @@ const withTesoro: Decorator = (Story, ctx) => {
   reducedMotion = ctx.globals.motion === "reduced";
   const guide = (ctx.parameters.guide ?? ctx.globals.guide) === "on";
   setStoryData({ data, auth, guide });
-  // The shell's top bar (Pool, season points) renders before the story's `withScreen` decorator runs.
+  // The shell's top bar (Pool, Gemas) renders before the story's `withScreen` decorator runs.
   setScreenData((ctx.parameters.screen ?? {}) as ScreenData);
   if (guide) {
     try {

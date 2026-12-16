@@ -9,16 +9,6 @@
 
 export type ClusterId = "test" | "mainnet";
 
-export interface EvmChainSettings {
-  chainId: number;
-  /** Full name used in error messages: "not <label>". */
-  label: string;
-  /** Short name used in "This server only funds <fundsLabel>". */
-  fundsLabel: string;
-  /** Env var holding this chain's RPC URL (browser/server). */
-  rpcEnv: string;
-}
-
 /**
  * MagicBlock endpoints and the one validator Game accounts may be delegated to.
  * Sources: docs.magicblock.gg "Local setup" / RPC API (validator identities, hostnames), checked live with
@@ -40,12 +30,8 @@ export interface MagicBlockSettings {
 
 export interface ClusterSettings {
   id: ClusterId;
-  /** Gemas a Player puts in a Match. Points stay one per 100 Gemas of entry. */
+  /** The entry ladder in whole Gemas ($1 / $5 / $10; tesoro_core `ENTRY_SIZES`). */
   entrySizes: readonly number[];
-  defaultHorizonMonths: number;
-  yieldModel: "simulated" | "real";
-  /** Who writes the prices Advances read: the keeper's price job, or on-chain feeds. */
-  priceSource: "keeper" | "onchain";
   inviteRequired: boolean;
   solana: {
     genesisHash: string;
@@ -61,8 +47,6 @@ export interface ClusterSettings {
     defaultRpc?: string;
     defaultGpaRpc?: string;
   };
-  ethereum: EvmChainSettings;
-  hyperevm: EvmChainSettings;
   magicblock: MagicBlockSettings;
 }
 
@@ -76,10 +60,7 @@ const MAGICBLOCK_PRICE_FEEDS = {
 export const CLUSTERS: Record<ClusterId, ClusterSettings> = {
   test: {
     id: "test",
-    entrySizes: [100, 500, 1000],
-    defaultHorizonMonths: 1,
-    yieldModel: "simulated",
-    priceSource: "keeper",
+    entrySizes: [1, 5, 10],
     inviteRequired: false,
     solana: {
       genesisHash: "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG",
@@ -91,8 +72,6 @@ export const CLUSTERS: Record<ClusterId, ClusterSettings> = {
       defaultRpc: "https://rpc.magicblock.app/devnet",
       defaultGpaRpc: "https://rpc.magicblock.app/devnet",
     },
-    ethereum: { chainId: 560048, label: "Hoodi", fundsLabel: "Hoodi", rpcEnv: "NEXT_PUBLIC_HOODI_RPC" },
-    hyperevm: { chainId: 998, label: "HyperEVM testnet", fundsLabel: "HyperEVM testnet", rpcEnv: "NEXT_PUBLIC_HYPEREVM_RPC" },
     magicblock: {
       erRpc: "https://devnet.magicblock.app",
       erWs: "wss://devnet.magicblock.app",
@@ -104,10 +83,7 @@ export const CLUSTERS: Record<ClusterId, ClusterSettings> = {
   },
   mainnet: {
     id: "mainnet",
-    entrySizes: [100, 500, 1000],
-    defaultHorizonMonths: 12,
-    yieldModel: "real",
-    priceSource: "onchain",
+    entrySizes: [1, 5, 10],
     inviteRequired: true,
     solana: {
       genesisHash: "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d",
@@ -117,8 +93,6 @@ export const CLUSTERS: Record<ClusterId, ClusterSettings> = {
       browserRpcEnv: "NEXT_PUBLIC_SOLANA_RPC",
       gpaRpcEnv: "TESORO_GPA_RPC",
     },
-    ethereum: { chainId: 1, label: "Ethereum mainnet", fundsLabel: "Ethereum mainnet", rpcEnv: "NEXT_PUBLIC_ETHEREUM_RPC" },
-    hyperevm: { chainId: 999, label: "HyperEVM mainnet", fundsLabel: "HyperEVM mainnet", rpcEnv: "NEXT_PUBLIC_HYPEREVM_RPC" },
     magicblock: {
       erRpc: "https://us.magicblock.app",
       erWs: "wss://us.magicblock.app",
@@ -187,4 +161,3 @@ export function activeMagicblock(): MagicBlockSettings {
 export const CLUSTER = activeCluster();
 export const MAGICBLOCK = activeMagicblock();
 export const ENTRY_SIZES: readonly number[] = CLUSTER.entrySizes;
-export const DEFAULT_HORIZON_MONTHS = CLUSTER.defaultHorizonMonths;

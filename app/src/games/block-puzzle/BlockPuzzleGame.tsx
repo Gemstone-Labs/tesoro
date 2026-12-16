@@ -24,6 +24,7 @@ import { useBoardPreview } from "./use-board-preview";
 import { createScorePresentation } from "./score-presentation";
 import { urgencyFor } from "./board-feedback";
 import "./block-puzzle.css";
+import type { WinOf } from "@/lib/tournament/win";
 
 const DURATION_MS = 90_000;
 const CLEAR_MS = 450;
@@ -113,6 +114,8 @@ export interface MatchRun {
   /** Milliseconds left of the run on the table's clock. */
   remainingMs: () => number;
   entry: number;
+  /** What a win gives: TXP in a public Match, both entries in a private one. */
+  win: WinOf;
   onMove: (move: { piece: number; x: number; y: number }) => void;
   onEnd: (final: { score: number; moves: number; reason: Reason }) => void;
 }
@@ -491,10 +494,9 @@ export function BlockPuzzleGame({ run, matchPanel, overNote }: { run?: MatchRun;
       aria-label="Block Burst board, 8 by 8"
       onPointerLeave={() => !dragMeta.current && setPreview(null)}
     >
-      {Array.from({ length: SIZE }, (_, cy) => (
-        <div key={cy} role="row" className="bp-row">
-      {Array.from({ length: SIZE }, (_, cx) => {
-        const i = cy * SIZE + cx;
+      {Array.from({ length: 64 }, (_, i) => {
+        const cx = i % SIZE;
+        const cy = Math.floor(i / SIZE);
         const filled = (st.occ >> BigInt(i)) & 1n;
         const isGem = (st.gems >> BigInt(i)) & 1n;
         const color = game.colors[i];
@@ -522,8 +524,6 @@ export function BlockPuzzleGame({ run, matchPanel, overNote }: { run?: MatchRun;
           />
         );
       })}
-        </div>
-      ))}
     </div>
   );
 
@@ -555,12 +555,19 @@ export function BlockPuzzleGame({ run, matchPanel, overNote }: { run?: MatchRun;
         </div>
         <div className="bpx-stake">
           {run ? (
-            <span className="bpx-pot" aria-label={`Pot ${fmtN(run.entry * 2)} Gemas, entry ${fmtN(run.entry)}`}>
-              <small>Pot</small>
-              <b className="tnum">
-                <GemaMark size={16} /> {fmtN(run.entry * 2)}
-              </b>
-            </span>
+            run.win.kind === "txp" ? (
+              <span className="bpx-pot" aria-label={`Win ${fmtN(run.win.txp)} TXP, entry ${fmtN(run.entry)} Gemas`}>
+                <small>Win</small>
+                <b className="tnum">{fmtN(run.win.txp)} TXP</b>
+              </span>
+            ) : (
+              <span className="bpx-pot" aria-label={`Pot ${fmtN(run.win.gemas)} Gemas, entry ${fmtN(run.entry)}`}>
+                <small>Pot</small>
+                <b className="tnum">
+                  <GemaMark size={16} /> {fmtN(run.win.gemas)}
+                </b>
+              </span>
+            )
           ) : (
             <span className="cut cut-chip game-tag">Practice</span>
           )}

@@ -1,0 +1,83 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { TournamentView } from "@/lib/tournament/view";
+
+const USDO = 1_000_000n;
+const plan = { grand: String(42_500n * USDO), bigEach: String(4_250n * USDO), bigCount: 10, smallPrize: String(100n * USDO), smallCount: 850, remainder: "0" };
+const view: TournamentView = {
+  now: 1_000,
+  current: { n: 8, stage: "running", start: 0, end: 1_000 + 2 * 86_400 + 3_600, sealFrom: 0, reviewUntil: 0, claimUntil: 0, totalTxp: "10000000", pool: String(150_000n * USDO), rollover: String(20_000n * USDO), promised: String(170_000n * USDO), carried: String(5n * USDO), plan, maxPayoutPerTxp: "19000" },
+  past: [
+    {
+      n: 7, stage: "drawn", end: 0, drawnAt: 500, claimUntil: 900_000, totalTxp: "10000000", randomness: "ab".repeat(32), from: "orao", oraoRequest: "11111111111111111111111111111111", plan,
+      prizes: [
+        { kind: "grand", index: 0, arg: 0, number: 0, amount: plan.grand, point: "4999999", account: "AnaAccount1111111111111111111111111111111111", state: "to-claim", signature: null },
+        { kind: "small", index: 0, arg: 0, number: 11, amount: plan.smallPrize, point: "123", account: "BenAccount1111111111111111111111111111111111", state: "paid", signature: "sigBen" },
+      ],
+    },
+  ],
+};
+const state = vi.hoisted(() => ({ me: null as string | null }));
+vi.mock("@/lib/tournament/useTournament", () => ({ useTournament: () => ({ data: view, error: false, retry: () => {} }), useServerNow: () => 1_000 }));
+vi.mock("@/lib/chain/client", () => ({ getChain: () => ({ base: {} }) }));
+vi.mock("@/components/account/AccountLink", () => ({ AccountLink: ({ children }: { children: unknown }) => children }));
+vi.mock("@/lib/account", () => ({
+  useAccount: () => (state.me ? { auth: { status: "signed-in", addresses: {} }, snapshot: { accountKey: { toBase58: () => state.me } }, wallet: { tournament: { n: 8n }, txp: 500n } } : { auth: { status: "signed-out", addresses: {} }, snapshot: null, wallet: null }),
+}));
+const { TournamentPage } = await import("./TournamentPage");
+
+describe("Tournament page", () => {
+  beforeEach(() => {
+    state.me = null;
+  });
+
+  it("shows the prizes at the live total next to the Pool and what carries, with the countdown", () => {
+    const html = renderToStaticMarkup(<TournamentPage />);
+    expect(html).toContain("Tournament 8");
+    expect(html).toContain("Prizes this Tournament");
+    expect(html).toContain("$170,000");
+    expect(html).toContain("Pool <b class=\"tnum\">$150,000</b>");
+    expect(html).toContain("carried in <b class=\"tnum\">$20,000</b>");
+    expect(html).toContain("carried forward <b class=\"tnum\">$5</b>");
+    expect(html).toContain("Ends in");
+    expect(html).toContain("2d 01h 00m");
+    expect(html).toContain("850 ×");
+    expect(html).toContain("Sign in to see your TXP and your estimated chances.");
+  });
+
+  it("gives a signed-in Player their TXP and estimated chances, labelled as estimates", () => {
+    state.me = "Someone";
+    const html = renderToStaticMarkup(<TournamentPage />);
+    expect(html).toContain(">500<");
+    expect(html).toContain("Chance of the grand prize");
+    expect(html).toContain("1 in 20,000");
+    expect(html).toContain("Estimates:");
+  });
+
+  it("lists past draws with each prize's point, winner and payout, and offers Ana her claim", () => {
+    state.me = "AnaAccount1111111111111111111111111111111111";
+    const html = renderToStaticMarkup(<TournamentPage />);
+    expect(html).toContain("You won the grand prize of Tournament 7: $42,500.");
+    expect(html).toContain('href="/tournament/claim?n=7&amp;prize=0"');
+    expect(html).not.toMatch(/ORAO|VRF|MagicBlock/);
+    expect(html).toContain("Check the draw");
+    expect(html).toContain("4,999,999");
+    expect(html).toContain('href="https://explorer.solana.com/tx/sigBen?cluster=devnet"');
+    expect(html).toContain("Waiting for its claim");
+  });
+});
+
+it("identifies each outstanding grand prize card and waits for ID status before offering a check", async () => {
+  state.me = view.past[0].prizes[0].account;
+  const { ClaimScreen } = await import("./ClaimScreen");
+  view.past.push({ ...view.past[0], n: 17 });
+  try {
+    const html = renderToStaticMarkup(<ClaimScreen />);
+    expect(html).toContain('data-prize="7:0"');
+    expect(html).toContain('data-prize="17:0"');
+    expect(html).not.toContain("Start the ID check");
+  } finally {
+    view.past.pop();
+    state.me = null;
+  }
+});

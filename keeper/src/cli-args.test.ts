@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { Keypair } from "@solana/web3.js";
-import { PROGRAMS } from "./mainnet-keys.ts";
+import { PROGRAMS } from "./programs.ts";
 import { COMPROMISED_KEY, KEEPER_CLI_FLAGS, unknownFlag, clusterOf, loadKeypair, parseArgs, programId, programOverrides, resolveKey } from "./cli-args.ts";
 
 test("parseArgs reads values, repeated values, bare flags and positionals", () => {
@@ -69,15 +69,15 @@ test("admin-cli exits 2 with usage on a missing command, an unknown command or a
   const dir = mkdtempSync(join(tmpdir(), "cli-"));
   const keyPath = join(dir, "keeper.json");
   const run = (...args: string[]) => spawnSync(process.execPath, ["--import", "tsx", join(import.meta.dirname, "admin-cli.ts"), ...args], { env: { ...process.env, KEEPER_KEYPAIR: keyPath }, encoding: "utf8" });
-  for (const args of [[], ["--help"], ["wipe"], ["fees", "--bogus"], ["fees", "--help"]]) {
+  for (const args of [[], ["--help"], ["wipe"], ["tables", "--bogus"], ["tables", "--help"]]) {
     const r = run(...args);
     assert.equal(r.status, 2, args.join(" "));
     assert.match(r.stderr, /Usage: admin-cli/);
   }
-  const noCluster = run("fees", "--dry-run");
+  const noCluster = run("tables", "--dry-run");
   assert.equal(noCluster.status, 1);
   assert.match(noCluster.stderr, /--cluster test\|mainnet is required/);
-  const wrong = run("fees", "--cluster", "mainnet", "--dry-run");
+  const wrong = run("tables", "--cluster", "mainnet", "--dry-run");
   assert.equal(wrong.status, 1);
   assert.match(wrong.stderr, /TESORO_CLUSTER selects test/);
   assert.equal(existsSync(keyPath), false);

@@ -1,10 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Connection } from "@solana/web3.js";
 import { DELEGATION_PROGRAM_ID } from "@magicblock-labs/ephemeral-rollups-sdk";
 import { TEE_RPC } from "@/games/holdem/chain";
-import { STATUS, TRADING_DUEL_PROGRAM_ID, assetOfIndex, decodeDuel, decodeTable, tablePda, type Duel } from "@/games/trading-duel/chain";
+import { STATUS, TRADING_DUEL_PROGRAM_ID, assetOfIndex, decodeDuel, decodeTable, tablePda, type Assignment, type Duel } from "@/games/trading-duel/chain";
 import { COLUMNS, NO_PICK, lockAt } from "@/games/trading-duel/grid";
 import { getTradingDuel } from "@/lib/chain/client";
 import type { ChainMatch } from "@/lib/chain/read";
@@ -14,7 +14,7 @@ import { useEndState, type EndStateRead } from "@/lib/end-state";
 /**
  * What anyone may see of a Trading Duel: while it runs, the clock, the points of the finished
  * columns and how many picks each side has locked, from the public Duel (a pick stays private
- * to its Player until its column locks); once it is committed, the final points and every pick.
+ * to its Player until its column closes); once it is committed, the final points and every pick.
  */
 export function DuelSpectate({ m }: { m: ChainMatch }) {
   const asset = assetOfIndex(m.asset);
@@ -26,6 +26,8 @@ export function DuelSpectate({ m }: { m: ChainMatch }) {
   const finished = m.status === "settled" || m.status === "refunded";
   // The table's committed copy holds the board only until the next Match on that table commits; then the history has it.
   const end = useEndState(m.address.toBase58(), finished && chainDone && !duel, "trading-duel");
+  // `finalize` closes the Assignment: a Match watched while it ran is read through the one seen then.
+  const seen = useRef<Assignment | null>(null);
 
   useEffect(() => {
     let live = true;
@@ -33,7 +35,8 @@ export function DuelSpectate({ m }: { m: ChainMatch }) {
     const read = async () => {
       const chain = getTradingDuel();
       try {
-        const a = await chain.readAssignment(m.address);
+        const a = (finished && seen.current) || (await chain.readAssignment(m.address));
+        if (a) seen.current = a;
         if (finished) {
           const d = a ? await chain.readDuelOnBase(a) : null;
           if (live) {
@@ -79,13 +82,13 @@ export function DuelSpectate({ m }: { m: ChainMatch }) {
     return <FinishedDuel symbol={symbol} sides={[side(0), side(1)]} duel={duel} chainDone={chainDone} end={end} />;
   }
   if (m.status !== "active") return null;
-  if (!duel || hidden) return <p className="mr-copy">In progress on {symbol}. Picks stay hidden until their column locks.</p>;
-  if (duel.status !== STATUS.live || duel.endsAt === 0) return <p className="mr-copy">Starting on {symbol}. Picks stay hidden until their column locks.</p>;
+  if (!duel || hidden) return <p className="mr-copy">In progress on {symbol}. Picks stay hidden until their column closes.</p>;
+  if (duel.status !== STATUS.live || duel.endsAt === 0) return <p className="mr-copy">Starting on {symbol}. Picks stay hidden until their column closes.</p>;
   const left = Math.max(0, Math.ceil(duel.endsAt - now));
   const locked = Array.from({ length: COLUMNS }, (_, c) => now - duel.startsAt >= lockAt(c)).filter(Boolean).length;
   return (
     <p className="mr-copy" role="status">
-      Live on {symbol} · {left > 0 ? `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")} left` : "closing"} · {side(0)} {duel.scores[0]} to {side(1)} {duel.scores[1]} points · {locked} of {COLUMNS} columns locked, {picks(duel, 0)} and {picks(duel, 1)} picks shown. Picks stay hidden until their column locks.
+      Live on {symbol} · {left > 0 ? `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")} left` : "closing"} · {side(0)} {duel.scores[0]} to {side(1)} {duel.scores[1]} points · {locked} of {COLUMNS} columns locked, {picks(duel, 0)} and {picks(duel, 1)} picks shown. Picks stay hidden until their column closes.
     </p>
   );
 }

@@ -6,24 +6,23 @@ import { rememberedCarGone } from "./flow";
 const key = () => Keypair.generate().publicKey;
 const ME = key();
 const car = (stage: CarView["stage"], o: Partial<CarView> = {}): CarView => ({ address: key(), opener: key(), n: 0n, stage, seated: 0, pages: 1, ...o }) as CarView;
-const seat = (player: PublicKey, seated = true): SeatView => ({ index: 0, seated, player }) as SeatView;
+const seat = (player: PublicKey, seated = true): SeatView => ({ index: 0, state: seated ? "seated" : "empty", seated, player }) as SeatView;
 
 describe("a remembered car that is gone must not hide the car boarding now", () => {
-  it("a closed car, or one the Player no longer holds a seat in while it is boarding, is gone", () => {
+  it("a car that is gone, or one the Player no longer holds a seat in while it is boarding, is gone", () => {
     expect(rememberedCarGone(null, [], ME)).toBe(true);
-    expect(rememberedCarGone(car("closed"), [seat(ME)], ME)).toBe(true);
     expect(rememberedCarGone(car("boarding"), [], ME)).toBe(true);
     expect(rememberedCarGone(car("boarding"), [seat(key())], ME)).toBe(true);
     expect(rememberedCarGone(car("boarding"), [seat(ME, false)], ME)).toBe(true);
   });
 
-  it("a car the Player sits in, or one riding, settling or paid (its Result), stays", () => {
+  it("a car the Player sits in, or one riding, refunding or closed (its Result), stays", () => {
     expect(rememberedCarGone(car("boarding"), [seat(ME)], ME)).toBe(false);
-    for (const stage of ["departed", "settling", "refunding", "paid"] as const) expect(rememberedCarGone(car(stage), [], ME)).toBe(false);
+    for (const stage of ["departed", "refunding", "closed"] as const) expect(rememberedCarGone(car(stage), [], ME)).toBe(false);
   });
 });
 
-// The snapshot the page reads, with the chain reads faked: car 8 closed after a "Nobody jumped" ride, car 9 boarding.
+// The snapshot the page reads, with the chain reads faked: car 8 refunded and gone after a "Nobody jumped" ride, car 9 boarding.
 const closed = car("closed");
 const boarding = car("boarding", { address: key() });
 const loads = new Map<string, { car: CarView; seats: SeatView[]; pages: [] }>();
@@ -43,23 +42,29 @@ describe("readSnapshot with a stale railcar:car key", () => {
 
   beforeEach(() => {
     loads.clear();
-    loads.set(closed.address.toBase58(), { car: closed, seats: [], pages: [] });
     loads.set(boarding.address.toBase58(), { car: boarding, seats: [], pages: [] });
   });
   const read = { many: async (keys: PublicKey[]) => keys.map(() => ({ data: Buffer.alloc(8) })) } as never;
   const stale = { carNo: "8", table: 0, match: closed.address.toBase58(), matchKey: "x-8" };
 
   it("forgets the closed car and offers the boarding one (Board no longer tries to open a car that is already boarding)", async () => {
-    const s = await readSnapshot(read, async () => null, ME, stale, null);
+    const s = await readSnapshot(read, async () => null, ME, stale);
     expect(s.forgot).toBe(true);
     expect(s.boarding?.loaded.car.address.toBase58()).toBe(boarding.address.toBase58());
     expect(s.car?.match.toBase58()).toBe(boarding.address.toBase58());
     expect(s.mine).toBe(false);
   });
 
+  it("shows no car when the last car's core Match is gone (the page closed it): no empty 'Waiting for 5 Players, 0 aboard' car", async () => {
+    loads.clear();
+    const s = await readSnapshot(read, async () => null, ME, null);
+    expect(s.car).toBeNull();
+    expect(s.boarding).toBeNull();
+  });
+
   it("keeps a remembered car the Player really sits in", async () => {
     loads.set(boarding.address.toBase58(), { car: boarding, seats: [seat(ME)], pages: [] });
-    const s = await readSnapshot(read, async () => null, ME, { ...stale, carNo: "8", match: boarding.address.toBase58() }, null);
+    const s = await readSnapshot(read, async () => null, ME, { ...stale, carNo: "8", match: boarding.address.toBase58() });
     expect(s.forgot).toBe(false);
     expect(s.mine).toBe(true);
   });

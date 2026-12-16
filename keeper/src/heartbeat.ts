@@ -4,10 +4,9 @@
  */
 /** One URL per job: a monitor shared by two jobs stays green when one of them dies. */
 export const HEARTBEAT_ENV = {
-  loop: "KEEPER_HEARTBEAT_URL",
   sweep: "SWEEP_HEARTBEAT_URL",
   janitor: "JANITOR_HEARTBEAT_URL",
-  season: "SEASON_HEARTBEAT_URL",
+  tournament: "TOURNAMENT_HEARTBEAT_URL",
   pool: "POOL_HEARTBEAT_URL",
 } as const;
 export const HEARTBEAT_EVERY_MS = 5 * 60_000;

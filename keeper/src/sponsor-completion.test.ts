@@ -1,17 +1,14 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import anchor from "@coral-xyz/anchor";
-import { Connection, Keypair, VersionedTransaction, type VersionedTransactionResponse } from "@solana/web3.js";
+import { Keypair, VersionedTransaction, type Connection, type VersionedTransactionResponse } from "@solana/web3.js";
 import { MemoryUsageStore } from "../../app/src/server/sponsor/store.ts";
 import { completionEffects, recoverCompletions, type CompletionStore } from "../../app/src/server/sponsor/completion.ts";
-import { closeMatchIx, closeTicketIx } from "./core-ix.ts";
-import { loadIdl } from "./runtime.ts";
+import { closeMatchIx } from "./core-ix.ts";
 import { sendIxs } from "./send.ts";
 import { keeperCompletionStore } from "./sponsor-completion.ts";
 
 const payer = Keypair.generate();
 const k = () => Keypair.generate().publicKey;
-const core = new anchor.Program(loadIdl("tesoro_core"), new anchor.AnchorProvider(new Connection("http://127.0.0.1:1"), new anchor.Wallet(payer), {}));
 
 function chain(store: CompletionStore, timeout = false) {
   let sent = 0;
@@ -45,38 +42,38 @@ describe("keeper physical close accounting", () => {
       await assert.doesNotReject(store.finishCompletion("known-close", true));
     } finally { globalThis.fetch = original; }
   });
-  it("journals close_match and releases its Match and both consumed Entry Tickets", async () => {
+  it("journals close_match and releases its Match", async () => {
     const store = new MemoryUsageStore();
-    const matchState = k(), potA = k(), potB = k();
-    const ix = await closeMatchIx(core, { caller: payer.publicKey, matchState, matchPayer: payer.publicKey, potA, potAPayer: payer.publicKey, potB, potBPayer: payer.publicKey, sponsor: null, remaining: [] });
-    for (const key of [matchState, potA, potB]) await store.hold(key.toBase58(), 300_000n);
+    const matchState = k();
+    const ix = closeMatchIx({ caller: payer.publicKey, matchState, matchPayer: payer.publicKey });
+    await store.hold(matchState.toBase58(), 300_000n);
     await store.hold("unrelated", 900n);
     const c = chain(store);
     await sendIxs(c.conn, payer, [ix], { completion: store });
     assert.equal(c.sent(), 1);
     assert.equal(await store.held(), 900n);
-    assert.deepEqual(completionEffects([ix]).closes, [matchState, potA, potB].map((x) => x.toBase58()));
+    assert.deepEqual(completionEffects([ix]).closes, [matchState.toBase58()]);
   });
 
-  it("keeps an uncertain close_ticket reserve and recovers without the Ticket inventory", async () => {
-    const store = new MemoryUsageStore(), ticket = k();
-    await store.hold(ticket.toBase58(), 300_000n);
-    const ix = await closeTicketIx(core, { caller: payer.publicKey, ticket, payer: payer.publicKey, sponsor: null });
+  it("keeps an uncertain close_match reserve and recovers without the Match inventory", async () => {
+    const store = new MemoryUsageStore(), match = k();
+    await store.hold(match.toBase58(), 300_000n);
+    const ix = closeMatchIx({ caller: payer.publicKey, matchState: match, matchPayer: payer.publicKey });
     const c = chain(store, true);
     await assert.rejects(sendIxs(c.conn, payer, [ix], { completion: store }), /timed out/);
     assert.equal(await store.held(), 300_000n);
     assert.equal(await recoverCompletions(store, c.conn), 1);
     assert.equal(await store.held(), 0n);
-    await store.hold(ticket.toBase58(), 300_000n);
+    await store.hold(match.toBase58(), 300_000n);
     assert.equal(await recoverCompletions(store, c.conn), 0);
-    assert.equal(await store.held(), 300_000n, "old proof cannot release a reused Ticket");
+    assert.equal(await store.held(), 300_000n, "old proof cannot release a reused Match address");
   });
 
   it("broadcasts nothing when the durable prepare fails", async () => {
     const store = new MemoryUsageStore();
     store.prepareCompletion = async () => { throw new Error("database unavailable"); };
     const c = chain(store);
-    const ix = await closeTicketIx(core, { caller: payer.publicKey, ticket: k(), payer: payer.publicKey, sponsor: null });
+    const ix = closeMatchIx({ caller: payer.publicKey, matchState: k(), matchPayer: payer.publicKey });
     await assert.rejects(sendIxs(c.conn, payer, [ix], { completion: store }), /database unavailable/);
     assert.equal(c.sent(), 0);
   });

@@ -12,45 +12,24 @@
       "games-trading-grid--head-start",
       "games-vanguard--practice",
       "screens-account--own",
-      "screens-backing--board",
       "screens-docs--overview",
       "screens-help--default",
       "screens-invite-entry--empty",
       "screens-landing--dark",
-      "screens-leaderboard--live-season",
+      "screens-tournament--running",
       "screens-match--block-puzzle-waiting-for-opponent",
       "screens-match-flow--block-puzzle-queue-opens",
       "screens-match-vanguard-clock-and-endings--ring-opening-turn",
       "screens-matches--history",
-      "screens-orders--open",
       "screens-page-not-found--default",
       "screens-play--block-puzzle",
       "screens-play-home--signed-in",
       "screens-review--flags",
       "screens-vanguard-resilience--reconnecting-phone",
-      "screens-vault--new-player",
-      "screens-wallet--with-positions"
+      "screens-wallet--with-gemas-usdo-and-txp",
+      "screens-wallet--new-player",
+      "screens-wallet--under-one-usdo"
     ]
   },
-  "clock": "2026-11-27T12:00:00Z",
-  "allow": [
-    {
-      "rule": "tap-target",
-      "screen": "^(screens-match-vanguard-clock-and-endings|screens-vanguard-resilience)--",
-      "match": "button\\.vg-piece",
-      "why": "Vanguard squares are 35 px, so neighbouring pieces are closer than 44 px and cannot each take a 44 px tap."
-    },
-    {
-      "rule": "tap-target",
-      "screen": "^screens-review--flags-",
-      "match": "^a \"#\\d+\"",
-      "why": "The Match ids are a run-in list wrapped on 18 px lines, so a 44 px tap area would overlap its neighbours."
-    },
-    {
-      "rule": "tap-target",
-      "screen": "^screens-help--",
-      "match": "^a\\.help-chip",
-      "why": "Ailton chose to keep the topic chips 24 px tall; rows are 8 px apart, so each takes a 32 px tap (29-11-2026)."
-    }
-  ]
+  "clock": "2026-11-27T12:00:00Z"
 }

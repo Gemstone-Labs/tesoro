@@ -21,6 +21,6 @@ const [key, file] = process.argv.slice(2);
 if (!key) throw new Error("usage: join-and-leave.mts <match key> [testers file]");
 const testers = (JSON.parse(readFileSync(join(homedir(), ".config/tesoro", file ?? "block-puzzle-fragment-testers.json"), "utf8")) as number[][]).map((k) => Keypair.fromSecretKey(Uint8Array.from(k)));
 const t0 = Date.now();
-await joinEntry({ signer: keypairSigner(testers[1]) as never, getToken: async () => null, game: "block-puzzle", entry: Number(process.env.ENTRY ?? 100), key });
+await joinEntry({ signer: keypairSigner(testers[1]) as never, getToken: async () => null, game: "block-puzzle", entry: Number(process.env.ENTRY ?? 1), key, private: false });
 console.log(`joined ${key} at ${new Date().toISOString()} (${Date.now() - t0} ms)`);
 process.exit(0);

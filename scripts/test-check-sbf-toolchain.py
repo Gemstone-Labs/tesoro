@@ -57,18 +57,29 @@ class ToolsDir(unittest.TestCase):
 
 
 class RustcLog(unittest.TestCase):
-    tools = Path.home() / ".cache/solana/v1.54/platform-tools"
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        fake_tools(root / "data/solana/v1.54")
+        fake_tools(root / "data/solana/v1.52", V152_MD)
+        (root / ".cache").mkdir()
+        (root / ".cache/solana").symlink_to(root / "data/solana")
+        self.tools = root / ".cache/solana/v1.54/platform-tools"
+
+        # The wrapper logs readlink -f, even when the guard receives a symlink.
+        self.rustc = str((self.tools / "rust/bin/rustc").resolve())
 
     def test_v152_rustc_mid_build_is_refused(self):
         # The 2026-11-23 build: the shared toolchain pointed at v1.52 for part of the build.
-        log = [f"{self.tools}/rust/bin/rustc"] * 200 + [str(self.tools.parent.parent / "v1.52/platform-tools/rust/bin/rustc")] * 185
+        log = [self.rustc] * 200 + [str((self.tools.parent.parent / "v1.52/platform-tools/rust/bin/rustc").resolve())] * 185
         out = guard.rustc_log_problems(log, self.tools)
         self.assertEqual(len(out), 1)
         self.assertIn("v1.52/platform-tools/rust/bin/rustc: not the pinned platform tools v1.54", out[0])
         self.assertIn("pnpm build:programs", out[0])
 
     def test_only_pinned_rustc_passes(self):
-        self.assertEqual(guard.rustc_log_problems([f"{self.tools}/rust/bin/rustc\n"] * 433, self.tools), [])
+        self.assertEqual(guard.rustc_log_problems([self.rustc + "\n"] * 433, self.tools), [])
 
     def test_empty_log_is_refused(self):
         out = guard.rustc_log_problems([], self.tools)
@@ -89,6 +100,17 @@ class Wrapper(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertIn("ran ", r.stdout)
             self.assertEqual(log.read_text().strip(), str((tools / "rust/bin/rustc").resolve()))
+            self.assertEqual(guard.rustc_log_problems(log.read_text().splitlines(), tools), [])
+
+    def test_pinned_rustc_behind_a_symlinked_cache_runs(self):
+        # The VPS: ~/.cache/solana is a symlink to /data/cache/solana.
+        with tempfile.TemporaryDirectory() as d:
+            fake_tools(Path(d) / "data/solana/v1.54")
+            (Path(d) / "cache").symlink_to(Path(d) / "data/solana")
+            tools = Path(d) / "cache/v1.54/platform-tools"
+            log = Path(d) / "rustc.log"
+            r = self.run_wrapper(tools, tools / "rust/bin", log)
+            self.assertEqual(r.returncode, 0, r.stderr)
             self.assertEqual(guard.rustc_log_problems(log.read_text().splitlines(), tools), [])
 
     def test_other_rustc_is_refused_and_logged(self):

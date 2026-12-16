@@ -60,7 +60,7 @@ export class Budget {
   exhausted() {
     return this.spentLastHour() >= this.capLamports;
   }
-  /** Records a known spend (e.g. a LayerZero fee) in the same units as the cap. */
+  /** Records a known spend (e.g. a draw request fee) in the same units as the cap. */
   record(amount: number) {
     this.spends.push({ at: Date.now(), lamports: amount });
   }
@@ -115,10 +115,7 @@ export async function act(rt: ActCtx, job: string, subject: string, what: string
   }
 }
 
-/**
- * `lz`: rolling cap on LayerZero fees paid on Solana.
- */
-export type Ctx = Runtime & { budget: Budget; lz: Budget };
+export type Ctx = Runtime & { budget: Budget };
 /** What `act` needs: lets tests drive it without a full runtime. */
 export type ActCtx = Pick<Ctx, "settings" | "budget" | "conn" | "payer">;
 

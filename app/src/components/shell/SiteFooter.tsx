@@ -5,17 +5,15 @@ import { BRAND } from "@/lib/brand";
 
 const CHAINS = [
   { asset: 0, name: "Solana" },
-  { asset: 1, name: "Ethereum" },
-  { asset: 2, name: "HyperEVM" },
 ] as const;
 
 const COLUMNS: { title: string; links: [label: string, href: string | null][] }[] = [
-  { title: "Play", links: [["Play", "/play"], ["Your Matches", "/matches"], ["Friends", "/friends"], ["Leaderboard", "/leaderboard"]] },
-  { title: "Money", links: [["Vault", "/vault"], ["Backing", "/backing"]] },
+  { title: "Play", links: [["Play", "/play"], ["Your Matches", "/matches"], ["Friends", "/friends"], ["Tournament", "/tournament"]] },
+  { title: "Money", links: [["Wallet", "/wallet"], ["Fees", "/docs/fees"]] },
   { title: "Learn", links: [["Docs", "/docs"], ["Help", "/help"], ["Terms", "/terms"], ["Privacy", "/privacy"]] },
 ];
 
-/** Brand block (with the social links) and link columns, then a strip with the fair-play note and the simulated-yield label. */
+/** Brand block (with the social links) and link columns, then a strip with the fair-play note. */
 export function SiteFooter() {
   return (
     <footer className="site-foot">
@@ -24,8 +22,8 @@ export function SiteFooter() {
           <Link href="/play" aria-label={`${BRAND.name}, home`}>
             <TesoroLogo height={30} />
           </Link>
-          <p>Skill games on Solana. What you lock is never played.</p>
-          <ul className="site-foot-chains" aria-label="Locks on">
+          <p>Skill games on Solana. Win TXP for the Tournament draw.</p>
+          <ul className="site-foot-chains" aria-label="Network">
             {CHAINS.map((c) => (
               <li key={c.asset} className="cut cut-chip">
                 <ChainGlyph asset={c.asset} size={16} />

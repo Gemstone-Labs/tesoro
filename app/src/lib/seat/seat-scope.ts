@@ -18,8 +18,8 @@ const disc = (idl: IdlLike, name: string): string => {
   return i.discriminator.join(",");
 };
 
-/** A head-to-head Match's finish: core's steps and the Game steps every Game shares (same discriminators in each Game). */
-const SEAT_STEPS = new Set<string>([...["match_chunk", "close_match", "refund_match"].map((n) => disc(coreIdl as IdlLike, n)), ...["finalize", "refund_untabled", "close_assignment"].map((n) => disc(holdemIdl as IdlLike, n))]);
+/** A head-to-head Match's finish: core's steps (`open_tournament` goes in front of a public finalize) and the Game steps every Game shares (same discriminators in each Game). */
+const SEAT_STEPS = new Set<string>([...["open_tournament", "close_match", "refund_match"].map((n) => disc(coreIdl as IdlLike, n)), ...["finalize", "refund_untabled", "close_assignment"].map((n) => disc(holdemIdl as IdlLike, n))]);
 
 const discOf = (ix: Pick<TransactionInstruction, "data">) => Array.from(ix.data.subarray(0, 8)).join(",");
 

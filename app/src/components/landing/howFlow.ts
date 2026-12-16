@@ -2,7 +2,7 @@
 
 export const TUBE_COUNT = 7;
 
-export const STOPS = ["position", "advance", "play", "back", "settle", "win", "lose", "foot"] as const;
+export const STOPS = ["position", "entry", "play", "back", "settle", "win", "lose", "foot"] as const;
 export type Stop = (typeof STOPS)[number];
 
 const seg = (p: number, from: number, to: number) => Math.min(1, Math.max(0, (p - from) / (to - from)));
@@ -17,7 +17,7 @@ const TUBE_SPANS: [number, number][] = [
   [0.6, 0.78],
   [0.6, 0.78],
 ];
-const NODE_AT: Record<Exclude<Stop, "position">, number> = { advance: 0.17, play: 0.38, back: 0.38, settle: 0.56, win: 0.78, lose: 0.78, foot: 0.88 };
+const NODE_AT: Record<Exclude<Stop, "position">, number> = { entry: 0.17, play: 0.38, back: 0.38, settle: 0.56, win: 0.78, lose: 0.78, foot: 0.88 };
 const NODE_RAMP = 0.07;
 
 export function howFlow(progress: number) {

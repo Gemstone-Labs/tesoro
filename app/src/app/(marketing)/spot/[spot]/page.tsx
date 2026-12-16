@@ -10,7 +10,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const spot = parseSpotSlug((await params).spot)?.spot;
   if (!spot) return {};
   const title = `#${spot} on the ${BRAND.name} waitlist · ${gemFor(spot).name}`;
-  const description = "Play casual games now with yield you haven't earned yet. Join the waitlist and open your pack.";
+  const description = "Play for TXP and a chance to win USDO. Join the waitlist and open your pack.";
   return {
     title,
     description,

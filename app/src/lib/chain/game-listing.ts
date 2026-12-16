@@ -1,5 +1,5 @@
 import type { PublicKey } from "@solana/web3.js";
-import { rdI64, rdU64 } from "./native";
+import { rdI64, rdU64 } from "./bytes";
 import { gameRecordPda, programDataPda } from "./game-record";
 
 /**
@@ -8,8 +8,8 @@ import { gameRecordPda, programDataPda } from "./game-record";
  * the slot the admin approved. Only the bytes that decide it are read.
  */
 
-/** `listed_until` (i64) and `approved_slot` (u64), 213 bytes into a GameRecord (state.rs; the layout is pinned by `GameRecord::SPACE`). */
-export const GAME_LISTING_SLICE = { offset: 213, length: 16 } as const;
+/** `listed_until` (i64) and `approved_slot` (u64), 145 bytes into a GameRecord (state.rs; checked against the IDL layout in the test). */
+export const GAME_LISTING_SLICE = { offset: 145, length: 16 } as const;
 /** The deploy slot of an upgradeable program: bytes 4..12 of its ProgramData. */
 export const PROGRAM_DATA_SLICE = { offset: 4, length: 8 } as const;
 

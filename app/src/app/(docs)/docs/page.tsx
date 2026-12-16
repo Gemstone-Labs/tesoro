@@ -1,34 +1,13 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import {
-  ArrowRight,
-  Gem,
-  HandCoins,
-  Layers,
-  Lock,
-  Network,
-  Percent,
-  Route,
-  ScrollText,
-  ShieldCheck,
-  Swords,
-  Trophy,
-  TriangleAlert,
-  UserRound,
-  Workflow,
-  Cpu,
-  Repeat,
-  Sprout,
-  Hourglass,
-  Waypoints,
-} from "lucide-react";
-import type { LucideIcon } from "lucide-react";
+import { ArrowRight, Gem, Layers, Percent, Route, ScrollText, ShieldCheck, Swords, Trophy, TriangleAlert,
+  UserRound, Workflow, Cpu, TrainFront, FilePlus2, type LucideIcon } from "lucide-react";
+import { RAILCAR_SHOWN } from "@/lib/games";
 import { ALL_PAGES } from "@/components/docs/nav";
 import { CHANGES } from "@/components/docs/changelog";
 import { StartCards } from "@/components/docs/StartCards";
 import { Cards, Row, Stats } from "@/components/docs/visual";
 import type { Tone } from "@/components/docs/visual";
-import { INSTANT_PAYOUT_PCT, REDEEM_PAYOUT_PCT, YIELD_FEE_PCT } from "@/lib/chain/yield";
 import { BRAND } from "@/lib/brand";
 
 export const metadata: Metadata = { title: "Overview", alternates: { canonical: "/docs" } };
@@ -49,40 +28,38 @@ const GROUPS: Group[] = [
   },
   {
     n: "02",
-    name: "Your Lock",
-    purpose: "Lock a staking token, take an Advance, hold Gemas, and know what it costs.",
-    start: "/docs/positions",
+    name: "Wallet",
+    purpose: "Buy Gemas with USDC or USDO and see how much you receive when you cash out.",
+    start: "/docs/gemas",
     items: [
-      { href: "/docs/positions", icon: Lock, tone: "emerald", tag: "lock · advance · pay back" },
-      { href: "/docs/gemas", icon: Gem, tone: "emerald", tag: "source · redeem" },
-      { href: "/docs/fees", icon: Percent, tone: "emerald", tag: "match · yield · redeem now" },
+      { href: "/docs/gemas", icon: Gem, tone: "emerald", tag: "play · prizes" },
+      { href: "/docs/fees", icon: Percent, tone: "emerald", tag: "purchase · cash out" },
     ],
   },
   {
     n: "03",
     name: "Play",
-    purpose: "Three head-to-head Games, the weekly Leaderboard, and why results can be trusted.",
+    purpose: "Choose a Game, join the Queue or invite a friend to a private Match.",
     start: "/docs/matches",
     items: [
       { href: "/docs/matches", icon: Swords, tone: "sapphire", tag: "queue · challenge · practice" },
-      { href: "/docs/leaderboard", icon: Trophy, tone: "emerald", tag: "seasons · top 10" },
-      { href: "/docs/fairness", icon: ShieldCheck, tone: "violet", tag: "hidden · verifiable" },
+      ...(RAILCAR_SHOWN ? [{ href: "/docs/railcar", icon: TrainFront, tone: "amber" as const, tag: "board · jump" }] : []),
     ],
   },
   {
     n: "04",
-    name: "Back a Player",
-    purpose: "Fund another Player's entry and share what they win.",
-    start: "/docs/backing",
-    items: [{ href: "/docs/backing", icon: HandCoins, tone: "emerald", tag: "request · offer · split" }],
+    name: "Tournament",
+    purpose: "See how a public win earns chances in the draw and how to claim a prize.",
+    start: "/docs/tournament",
+    items: [{ href: "/docs/tournament", icon: Trophy, tone: "emerald", tag: "TXP · draw · prizes" }],
   },
   {
     n: "05",
-    name: "Chains and limits",
-    purpose: "Where Locks live, and what can go wrong.",
-    start: "/docs/chains",
+    name: "Fairness and limits",
+    purpose: "Check a result, understand the risks and set your own limits.",
+    start: "/docs/fairness",
     items: [
-      { href: "/docs/chains", icon: Network, tone: "steel", tag: "solana · ethereum · hyperevm" },
+      { href: "/docs/fairness", icon: ShieldCheck, tone: "violet", tag: "privacy · results" },
       { href: "/docs/risks", icon: TriangleAlert, tone: "amber", tag: "limits · trust" },
     ],
   },
@@ -96,7 +73,7 @@ const GROUPS: Group[] = [
       { href: "/docs/developers/programs", icon: ScrollText, tone: "sapphire", tag: "program ids" },
       { href: "/docs/developers/settlement", icon: Route, tone: "amber", tag: "settle_match" },
       { href: "/docs/developers/rollups", icon: Cpu, tone: "violet", tag: "magicblock per" },
-      { href: "/docs/developers/cross-chain", icon: Waypoints, tone: "steel", tag: "layerzero v2" },
+      { href: "/docs/developers/list", icon: FilePlus2, tone: "violet", tag: "apply" },
     ],
   },
 ];
@@ -105,10 +82,6 @@ const page = (href: string) => ALL_PAGES.find((p) => p.href === href)!;
 
 const BUILT_ON: [string, string][] = [
   ["Solana", "#9945ff"],
-  ["MagicBlock Private Ephemeral Rollups", "#5b9cf0"],
-  ["LayerZero V2", "#8b6cf0"],
-  ["Ethereum", "#627eea"],
-  ["HyperEVM", "#2fc9aa"],
   ["Privy", "#d98c22"],
 ];
 
@@ -120,16 +93,15 @@ export default function Page() {
           <p className="dx-eyebrow">Documentation</p>
           <h1 id="docs-title">{BRAND.name} Docs</h1>
           <p className="dx-hero-lede">
-            Lock a token, then <b>play now with the yield it has not earned yet</b>. What you lock stays locked and is never played. These pages cover
-            it in plain words for players and in full detail for developers.
+            Buy Gemas and play a Match. <b>Public wins earn TXP for the Tournament draw.</b> Private wins earn Gemas.
           </p>
           <Stats
             items={[
-              { value: "3", label: "Games" },
-              { value: "3", label: "Chains" },
-              { value: "6", label: "Solana programs" },
-              { value: "$0.01", label: "1 Gema at issuance" },
-              { value: "10 min", label: "1 month of yield" },
+              { value: "$1", label: "per Gema" },
+              { value: "2", label: "Players per duel" },
+              { value: "100", label: "TXP per Gema on a public duel win" },
+              { value: "1", label: "big prize per person per Tournament" },
+              { value: "1 USDO", label: "minimum cash-out" },
             ]}
           />
         </div>
@@ -138,12 +110,12 @@ export default function Page() {
 
       <section className="dx-band" aria-labelledby="what-is">
         <h2 id="what-is">What is {BRAND.name}?</h2>
-        <p className="dx-band-big">Staking yield sits idle, and play costs the coins you locked. {BRAND.name} lets you play with the yield before it arrives.</p>
+        <p className="dx-band-big">Ana buys 5 Gemas for 5 USDC. Here are three ways she can play.</p>
         <Cards
           items={[
-            { tag: "The problem", title: "Yield waits, play costs", icon: Hourglass, tone: "amber", body: "Locked tokens earn slowly, and anything you want to play with has to come out of the amount you locked." },
-            { tag: "The fix", title: "Play now, what you lock is never played", icon: Sprout, tone: "emerald", body: `An Advance pays your Lock's projected yield upfront as Gemas. What you lock stays locked, and the Lock's own yield repays the Advance. ${BRAND.name}'s ${YIELD_FEE_PCT}% Yield Fee is taken when Gemas are cashed out.` },
-            { tag: "Why it compounds", title: "Winners redeem as yield lands", icon: Repeat, tone: "emerald", body: `Gemas you win turn into the loser's coin as that yield arrives, or right away for ${INSTANT_PAYOUT_PCT}% of their value with Redeem now (a Redeem pays ${REDEEM_PAYOUT_PCT}%). Backing and the weekly Leaderboard Pool give more Gemas a reason to move.` },
+            { tag: "Practice", title: "Try a Game", icon: Swords, tone: "sapphire", body: "Ana plays for free. She keeps all 5 Gemas and earns no TXP." },
+            { tag: "Queue", title: "Play for TXP", icon: Trophy, tone: "amber", body: "Ana spends 1 Gema on a public Match. She wins 100 TXP for the draw and has 4 Gemas left. A prize is never guaranteed." },
+            { tag: "Challenge", title: "Play a friend", icon: Gem, tone: "emerald", body: "Ana and Ben each enter for 1 Gema. If Ana wins, she takes both entries and ends with 6 Gemas. Neither earns TXP." },
           ]}
         />
         <div className="dx-works" aria-label="Built on">

@@ -1,32 +1,21 @@
 import { PublicKey } from "@solana/web3.js";
 import { utils } from "@coral-xyz/anchor";
 import coreIdl from "../lib/chain/idl/tesoro_core.json";
-import { OVERFLOW_DISC, OVERFLOW_OWNER_AT } from "../lib/chain/overflow";
+import { accountPda, matchPdaFromHead } from "../lib/chain/core/pdas";
 import { CURRENT_SIZE } from "../lib/chain/account-sizes";
 import { gpaRpc } from "../lib/chain/rpc-config";
 import { WindowLimiter } from "./rate-limit";
 
 /**
  * The only list queries the app makes, all Anchor `.all()` on tesoro_core (src/lib/chain/read.ts,
- * recent.ts, backing.ts): the account discriminator at offset 0, plus an owner key at `ownerOffset`
- * for Accounts and Positions. Owner-filtered queries are answered from the unfiltered list, so the
+ * recent.ts): the account discriminator at offset 0, plus an owner key at `ownerOffset`
+ * for Accounts. Owner-filtered queries are answered from the unfiltered list, so the
  * upstream sees at most one query per account type whatever the browser sends.
  */
-const LISTS: Record<string, { ownerOffset: number | null; disc?: number[] }> = {
+const LISTS: Record<string, { ownerOffset: number | null }> = {
   MatchState: { ownerOffset: null },
-  RequestState: { ownerOffset: null },
-  OfferState: { ownerOffset: null },
   // TesoroAccount: disc 8 + bump 1, then `authority`.
   TesoroAccount: { ownerOffset: 9 },
-  // PositionState: disc 8 + bump 1 + position_id 32, then `inner.owner`.
-  PositionState: { ownerOffset: 41 },
-  // InstantOrderState: disc 8 + bump 1 + nonce 8, then the seller's Account.
-  InstantOrderState: { ownerOffset: 17 },
-  // TicketHead: disc 8 + version/kind/state/flags 4 + padding 4, then the owner's Account.
-  TicketHead: { ownerOffset: 16 },
-  // OverflowHead: disc 8 + payer 32 + kind 1 + id 40, then the line store, whose header keeps the owner Account at byte 8.
-  // No instruction names this account type, so the IDL has no discriminator for it.
-  OverflowHead: { ownerOffset: OVERFLOW_OWNER_AT, disc: [...OVERFLOW_DISC] },
 };
 
 const CORE = coreIdl.address;
@@ -34,9 +23,6 @@ const SHAPES = new Map([
   ...coreIdl.accounts
     .filter((a) => a.name in LISTS)
     .map((a) => [utils.bytes.bs58.encode(Uint8Array.from(a.discriminator)), { name: a.name, ...LISTS[a.name] }] as const),
-  ...Object.entries(LISTS)
-    .filter(([, l]) => l.disc)
-    .map(([name, l]) => [utils.bytes.bs58.encode(Uint8Array.from(l.disc!)), { name, ...l }] as const),
 ]);
 
 export interface GpaQuery {
@@ -59,7 +45,7 @@ export class GpaUpstreamError extends Error {
   }
 }
 
-/** Accepts allowlisted discriminator/owner queries and the exact current Match/Offer layout sizes; all share one cache per discriminator. */
+/** Accepts allowlisted discriminator/owner queries and the the exact current Match layout size; all share one cache per discriminator. */
 export function parseQuery(params: URLSearchParams): GpaQuery {
   for (const k of params.keys()) if (k !== "program" && k !== "filter") throw new GpaInputError("Unsupported list query.");
   if (params.getAll("program").length !== 1 || params.get("program") !== CORE) throw new GpaInputError("Unsupported list query.");
@@ -67,7 +53,7 @@ export function parseQuery(params: URLSearchParams): GpaQuery {
   const shape = first?.startsWith("m:0:") ? SHAPES.get(first.slice(4)) : undefined;
   if (!shape) throw new GpaInputError("Unsupported list query.");
   const disc = first.slice(4);
-  const expectedSize = ({ MatchState: CURRENT_SIZE.matchState, OfferState: CURRENT_SIZE.offerState } as Record<string, number>)[shape.name];
+  const expectedSize = ({ MatchState: CURRENT_SIZE.matchState } as Record<string, number>)[shape.name];
   const sizes = filters.filter((f) => f.startsWith("s:"));
   if (sizes.length > 1 || (sizes.length && sizes[0] !== `s:${expectedSize}`)) throw new GpaInputError("Unsupported list query.");
   const owners = filters.filter((f) => !f.startsWith("s:"));
@@ -149,7 +135,14 @@ export function createListCache(opts: ListCacheOptions = {}) {
       throw new GpaUpstreamError("Upstream list query failed.", 502);
     }
     backoffStep = 0;
-    return body.result ?? [];
+    // The old core shares both discriminators and even the Account size. Filter before caching or serving fresh reads.
+    const name = SHAPES.get(q.disc)?.name;
+    return (body.result ?? []).filter((row) => {
+      const data = Buffer.from(row.account.data[0], "base64");
+      const address = name === "MatchState" ? matchPdaFromHead(data)
+        : name === "TesoroAccount" && data.length >= 41 ? accountPda(new PublicKey(data.subarray(9, 41))) : null;
+      return address?.toBase58() === row.pubkey;
+    });
   }
 
   function refresh(q: GpaQuery, entry: Entry): Promise<void> {

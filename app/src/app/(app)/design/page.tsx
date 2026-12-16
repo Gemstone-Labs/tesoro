@@ -4,18 +4,15 @@ import { useState, type ReactNode } from "react";
 import { notFound } from "next/navigation";
 import {
   BalanceCard,
-  BalanceSplit,
   Button,
   Card,
   ChainChip,
   CheckIcon,
   Chip,
-  CrossChainProgress,
   EntryPicker,
   GemaAmount,
   GemaMark,
   Label,
-  PendingBySource,
   Row,
   Sheet,
   Slider,
@@ -34,7 +31,6 @@ const SAMPLE_AUTH: AuthState = {
   email: "ana@example.com",
   addresses: {
     solana: "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU",
-    evm: "0x4Ce2a8b91F0d3E57c1A6d9f2B08E7a3d51c6F9a2",
   },
   linked: [{ family: "solana", address: "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM", client: "phantom" }],
   signOut: async () => {},
@@ -43,9 +39,7 @@ const SAMPLE_AUTH: AuthState = {
   openSignIn: () => {},
   openAccount: () => {},
   signer: null,
-  evm: null,
   externalSolana: null,
-  externalEvm: null,
   getAccessToken: async () => null,
   devWallet: false,
 };
@@ -150,15 +144,15 @@ export default function Design() {
           <Button variant="neutral">Post Request</Button>
           <Button variant="money" size="sm">Offer</Button>
           <Button size="sm">Apply</Button>
-          <Button variant="money" disabled>Redeem 0</Button>
+          <Button variant="money" disabled>Cash out 0</Button>
           <Button disabled>Disabled</Button>
         </div>
-        <Button variant="money" block>Redeem 1,599 (block)</Button>
+        <Button variant="money" block>Cash out 100</Button>
       </Section>
 
       <Section title="Chips" note="Results carry an icon and words, never colour alone.">
         <div className="hstack" style={{ flexWrap: "wrap" }}>
-          <ChainChip chain="SOL" /><ChainChip chain="ETH" /><ChainChip chain="HYPE" />
+          <ChainChip chain="SOL" />
           <Chip>Neutral</Chip>
           <Chip tone="strong">Strong</Chip>
           <Chip tone="money" icon={<CheckIcon />}>Won</Chip>
@@ -167,10 +161,10 @@ export default function Design() {
         </div>
       </Section>
 
-      <Section title="EntryPicker" note="100 / 500 / 1,000. The chosen entry is emerald and carries the Gema mark. Disabled when unaffordable.">
+      <Section title="EntryPicker" note="1 / 5 / 10. The chosen entry is emerald and carries the Gema mark. Disabled when unaffordable.">
         <div className="stack" style={{ maxWidth: 420 }}>
           <EntryPicker value={entry} onChange={setEntry} name="ds-entry" legend="Entry" />
-          <EntryPicker value={1000} onChange={() => {}} name="ds-entry-lim" legend="Entry, limited" maxAffordable={1200} />
+          <EntryPicker value={10} onChange={() => {}} name="ds-entry-lim" legend="Entry, limited" maxAffordable={5} />
         </div>
       </Section>
 
@@ -184,38 +178,20 @@ export default function Design() {
         </div>
       </Section>
 
-      <Section title="Balance, split, pending">
+      <Section title="Balance">
         <div style={grid}>
           <div className="stack">
-            <BalanceCard total={10060} />
-            <BalanceSplit redeemable={1599} pending={8461} redeemableSources={4} />
+            <BalanceCard total={20} />
           </div>
-          <Card large>
-            <PendingBySource
-              items={[
-                { key: "a", chain: "HYPE", owner: "Bob's Lock", pending: 2200, accruedShare: 0.12 },
-                { key: "b", chain: "ETH", owner: "Carol's Lock", pending: 1197, accruedShare: 0.71 },
-                { key: "c", chain: "SOL", owner: "Your Lock", pending: 4316, accruedShare: 0 },
-              ]}
-            />
-          </Card>
         </div>
       </Section>
 
-      <Section title="Slider" note="Length 1–12 months; also the Player's share of the surplus.">
+      <Section title="Slider" note="Select a duration.">
         <div style={{ maxWidth: 420 }}>
           <Slider label="Length" value={h} min={1} max={12} onChange={setH} display={`${h} ${h === 1 ? "month" : "months"}`} minLabel="1 month" maxLabel="12 months" />
         </div>
       </Section>
 
-      <Section title="CrossChainProgress" note="Success shows only at the final step. Pending never shows success early.">
-        <div style={grid}>
-          {([0, 1, 2, 3] as const).map((s) => (
-            <Card key={s} large><CrossChainProgress stage={s} chain="ETH" txHash="0x7be1…a09c" /></Card>
-          ))}
-          <Card large><CrossChainProgress stage={1} failed chain="HYPE" /></Card>
-        </div>
-      </Section>
 
       <Section title="Account sheet" note="Sample addresses; the real one reads the Privy session.">
         <div><Button onClick={() => setAccountSheet(true)}>Open Account sheet</Button></div>

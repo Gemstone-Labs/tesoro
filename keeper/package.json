@@ -4,23 +4,16 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "start": "tsx src/index.ts",
-    "once": "tsx src/index.ts --once",
     "typecheck": "tsc --noEmit",
     "test": "node --import tsx --import ./src/test-env.ts --test src/*.test.ts"
   },
   "dependencies": {
     "@coral-xyz/anchor": "0.31.1",
-    "@layerzerolabs/lz-solana-sdk-v2": "^3.0.168",
-    "@layerzerolabs/lz-v2-utilities": "^3.0.168",
     "@magicblock-labs/ephemeral-rollups-sdk": "0.17.3",
-    "@metaplex-foundation/umi": "^0.9.2",
-    "@metaplex-foundation/umi-bundle-defaults": "^0.9.2",
-    "@metaplex-foundation/umi-web3js-adapters": "^0.9.2",
+    "@solana/spl-token": "0.4.15",
     "@solana/web3.js": "^1.99.0",
     "tweetnacl": "^1.0.3",
-    "utf-8-validate": "6.0.6",
-    "viem": "^2.57.1"
+    "utf-8-validate": "6.0.6"
   },
   "devDependencies": {
     "@types/node": "^22",

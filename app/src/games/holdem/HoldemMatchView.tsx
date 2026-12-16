@@ -5,9 +5,9 @@ import { Busy, Button, Card, Chip, GemaAmount, Label, Notice } from "@/component
 import { useAccount } from "@/lib/account";
 import { useMatchSigner } from "@/lib/seat/useMatchSigner";
 import { commitCopy } from "@/lib/chain/commit-pending";
-import { matchDelta, matchFee, settledOutcome } from "@/lib/chain/ledger";
+import { matchDelta, settledOutcome } from "@/lib/chain/ledger";
+import { winOf } from "@/lib/tournament/win";
 import { refundMatch } from "@/lib/chain/match-flow";
-import { BackingSplit } from "@/components/match/BackingSplit";
 import { MatchResult } from "@/components/match/MatchResult";
 import { MatchSpectate } from "@/components/match/MatchSpectate";
 import { CANCELLING_NOTE, delayedOf } from "@/lib/chain/match-status";
@@ -55,14 +55,12 @@ export function HoldemMatchView({ matchId }: { matchId: string }) {
         delta={delta}
         entry={m.entry}
         asset={m.asset}
-        role="player"
-        backed={!!m.backing}
         momentKey={m.id.toString()}
         matchId={m.id.toString()}
         playAgainHref={`/play/queue?game=holdem&entry=${m.entry}`}
         opponent={m.opponent}
-        points={m.settled?.points}
-        split={m.backing ? <BackingSplit m={m} /> : undefined}
+        isPrivate={m.challenge}
+        txp={m.settled?.txp}
       >
         {view.error && <p className="status err" role="alert">{view.error}</p>}
       </MatchResult>
@@ -78,7 +76,7 @@ export function HoldemMatchView({ matchId }: { matchId: string }) {
         matchId={matchId}
         kind={cancelSent ? "setup" : kind}
         entry={m.entry}
-        pot={m.entry * 2 - matchFee(m)}
+        win={winOf(m.entry, m.challenge)}
         me={snapshot?.accountKey.toBase58() ?? null}
         opponent={m.opponent}
         step={cancelSent ? CANCELLING_NOTE : kind === "setup" ? view.note || "Creating your session" : kind === "closing" && !view.commit ? view.note || "Saving the result" : undefined}
@@ -86,7 +84,6 @@ export function HoldemMatchView({ matchId }: { matchId: string }) {
         delayed={kind === "closing" ? delayedOf(m, nowSecs) : null}
         deadline={m.deadline || undefined}
         challengeLink={m.challenge && kind === "waiting" ? link : null}
-        backedShareBps={m.backing && m.seat !== null ? m.backing.shareBps : null}
         error={view.error}
         actions={
           (kind === "waiting" || view.refundable) && (
@@ -121,7 +118,7 @@ export function HoldemMatchView({ matchId }: { matchId: string }) {
           <div className="stack">
             <Label>Match over</Label>
             <Busy>{view.commit ? commitCopy(view.commit).title : `${view.note || "Saving the result"}…`}</Busy>
-            <p className="note">{view.commit ? commitCopy(view.commit).line : "Saving the result and paying out the Pot. This takes a few seconds."}</p>
+            <p className="note">{view.commit ? commitCopy(view.commit).line : "Saving the result. This takes a few seconds."}</p>
           </div>
         </Card>
       )}

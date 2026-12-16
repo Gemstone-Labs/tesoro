@@ -2,14 +2,9 @@ import { CLUSTERS, activeCluster, type ClusterSettings } from "@/lib/cluster-set
 import { DemoHttpError } from "./request-auth";
 
 /**
- * The routes that spend from server keys (SOL and Hoodi ETH top-ups, the relay, the Advances) run
- * only against the active cluster's chains (src/lib/cluster-settings.ts): devnet, Hoodi and HyperEVM
- * testnet in test mode, mainnet-beta, Ethereum and HyperEVM mainnet on mainnet. Checked once per RPC URL at server start (src/instrumentation.ts)
- * and before every such request; a definite mismatch is remembered, an unreachable RPC is retried.
+ * Check the active Solana cluster at startup and before spending from server keys. Cache a mismatch and retry an unreachable RPC.
  */
 export const DEVNET_GENESIS = CLUSTERS.test.solana.genesisHash;
-export const HOODI_CHAIN_ID = CLUSTERS.test.ethereum.chainId;
-export const HYPEREVM_TESTNET_CHAIN_ID = CLUSTERS.test.hyperevm.chainId;
 
 type Check = { ok: true } | { ok: false; reason: string };
 
@@ -47,14 +42,7 @@ export function createClusterGuard(doFetch: typeof fetch = (...a) => fetch(...a)
       return genesis === cluster.solana.genesisHash ? { ok: true } : { ok: false, reason: `genesis ${String(genesis)} is not ${cluster.solana.label}` };
     });
 
-  const evm = (kind: "ethereum" | "hyperevm") => (url: string) =>
-    check(`${cluster.id}:${kind}:${url}`, async () => {
-      const id = Number(await rpc(doFetch, url, "eth_chainId"));
-      const want = cluster[kind];
-      return id === want.chainId ? { ok: true } : { ok: false, reason: `chain id ${id} is not ${want.label}` };
-    });
-
-  return { solana, ethereum: evm("ethereum"), hyperevm: evm("hyperevm"), hoodi: evm("ethereum"), cluster };
+  return { solana, cluster };
 }
 
 type Guard = ReturnType<typeof createClusterGuard>;
@@ -70,14 +58,11 @@ async function refuseUnless(check: Promise<Check>, what: string) {
   if (!(await check).ok) throw new DemoHttpError(503, "wrong-cluster", `This server only funds ${what}.`);
 }
 export const requireSolana = (url: string, guard: Guard = clusterGuard) => refuseUnless(guard.solana(url), guard.cluster.solana.fundsLabel);
-export const requireEthereum = (url: string, guard: Guard = clusterGuard) => refuseUnless(guard.ethereum(url), guard.cluster.ethereum.fundsLabel);
-export const requireHyperEvm = (url: string, guard: Guard = clusterGuard) => refuseUnless(guard.hyperevm(url), guard.cluster.hyperevm.fundsLabel);
 /** Older names for the same checks; they follow the active cluster. */
 export const requireDevnet = requireSolana;
-export const requireHoodi = requireEthereum;
 
 /**
- * The SOL, ETH and HYPE top-ups and faucets are test-mode helpers: on the mainnet cluster the Player
+ * The SOL top-ups are test-mode helpers: on the mainnet cluster the Player
  * pays their own fees, whichever relayer keys the host happens to hold (a copied test env must not
  * turn the routes into a faucet of real money).
  */

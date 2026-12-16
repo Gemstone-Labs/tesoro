@@ -6,10 +6,11 @@
   "scripts": {
     "build:programs": "./scripts/build-programs.sh",
     "test:programs": "cargo test --workspace",
-    "build:contracts": "cd contracts && forge build",
-    "test:contracts": "cd contracts && forge test",
     "dev": "pnpm --filter @tesoro/app dev",
     "build:app": "pnpm --filter @tesoro/app build",
     "prepare": "git config core.hooksPath .githooks || true"
+  },
+  "devDependencies": {
+    "@ast-grep/cli": "^0.51.3"
   }
 }

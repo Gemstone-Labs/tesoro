@@ -8,7 +8,7 @@ import { ArrowRight, Dumbbell, UserPlus, Users } from "lucide-react";
 import { AccountLink } from "@/components/account/AccountLink";
 import { HowToPlay, HowToPlayTab } from "@/components/how-to-play";
 import { MatchBanner, MatchBannerSkeleton } from "@/components/match/MatchBanner";
-import { AssetPicker, Button, EntryPicker, GemaMark } from "@/components/ui";
+import { AssetPicker, Button, EntryPicker } from "@/components/ui";
 import { gameQuery, practiceHref } from "@/lib/game-params";
 import { useAccount } from "@/lib/account";
 import { art } from "@/lib/art";
@@ -16,8 +16,8 @@ import { CATALOGUE } from "@/lib/catalogue";
 import { PLAYED, accountHistory } from "@/lib/chain/history";
 import { useChainData } from "@/lib/chain/ChainDataProvider";
 import { useTopScoresToday } from "@/lib/chain/useRecentSettled";
-import { estimatedWin } from "@/lib/chain/ledger";
-import { fmtGemas } from "@/lib/format";
+import { winTxp } from "@/lib/tournament/win";
+import { ENTRY_SIZES } from "@/lib/cluster-settings";
 import { awayNotice } from "@/lib/chain/protections";
 import { useAway } from "@/lib/chain/useAway";
 import { useQueue } from "@/components/lobby/useQueue";
@@ -25,6 +25,7 @@ import { GAME_NAMES } from "@/lib/mock";
 import type { EntrySize, GameId } from "@/lib/mock";
 import "./game.css";
 import { PlayerAvatar } from "@/components/account/Player";
+
 
 const HERO: Record<GameId, string> = {
   "block-puzzle": art.blockPuzzleHero,
@@ -37,7 +38,7 @@ export function GamePage({ game }: { game: GameId }) {
   const { snapshot, onChain, auth } = useAccount();
   const { error, refresh } = useChainData();
   const router = useRouter();
-  const [entry, setEntry] = useState<EntrySize>(500);
+  const [entry, setEntry] = useState<EntrySize>(ENTRY_SIZES[1]);
   const [asset, setAsset] = useState<0 | 1 | 2>(0);
   const [how, setHow] = useState(false);
   const top = useTopScoresToday(game === "block-puzzle");
@@ -99,7 +100,7 @@ export function GamePage({ game }: { game: GameId }) {
                       <Users aria-hidden="true" /> {waiting} waiting ·{" "}
                     </>
                   ) : null}
-                  win <GemaMark size={13} /> {fmtGemas(estimatedWin(entry))}
+                  win {winTxp(entry).toLocaleString("en-US")} TXP
                 </span>
               </Button>
             )}

@@ -29,7 +29,7 @@ pub use legacy::*;
 pub use ring::*;
 pub use seat::*;
 pub use sponsor::*;
-use tesoro_core::state::{SettlementReceipt, RECEIPT_SEED};
+use tesoro_core::state::{SettlementReceipt, RECEIPT_SEED, V2};
 pub use untabled::*;
 
 /// The MagicBlock delegation program: the owner of a delegated account.
@@ -64,7 +64,7 @@ pub enum KitError {
 /// malformed, another Match): a slot is never freed on a doubtful read.
 pub fn receipt_at(receipt: &AccountInfo, match_key: &Pubkey) -> Option<i64> {
     let (expected, _) =
-        Pubkey::find_program_address(&[RECEIPT_SEED, match_key.as_ref()], &tesoro_core::ID);
+        Pubkey::find_program_address(&[V2, RECEIPT_SEED, match_key.as_ref()], &tesoro_core::ID);
     if receipt.key != &expected || receipt.owner != &tesoro_core::ID {
         return None;
     }

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useSyncExternalStore, type ReactNode } from "react";
+import { useSyncExternalStore } from "react";
 import { BookOpen, ChevronLeft, CircleMinus, Dumbbell, Hexagon, ScrollText, UserPlus, Vibrate, VibrateOff, X, Zap, type LucideIcon } from "lucide-react";
 import { HowToPlayTab } from "@/components/how-to-play";
 import { PlayerAvatar, PlayerName } from "@/components/account/Player";
@@ -83,20 +83,10 @@ function BrakeButton({ brake }: { brake: RailcarBrake }) {
   );
 }
 
-/** An accepted Offer this page boards with (`/play/railcar?backing=<offer>`). */
-export interface RailcarOffer {
-  /** The Backer's core Account (base58). */
-  backer: string;
-  /** The Player's share of the winnings, in percent. */
-  sharePct: number;
-  /** Why it cannot board now (the Backer is in this car, the Offer is used or expired); the Board button then waits. */
-  blocked?: string;
-}
-
 /**
  * The one Railcar screen. Boarding and the Ride share the stage, so when the car leaves the layout turns into the Ride in
  * place: no navigation, no loading, the car starts rolling right. The Result follows. `busy` names the step being sent.
- * `practice`: a Practice ride (the PRACTICE tag, and the Result says what a real entry would have paid).
+ * `practice`: a Practice ride (the PRACTICE tag, and the Result says what a real entry would have earned).
  */
 export function RailcarScreen(props: RailcarScreenProps) {
   const { view, crash } = useCrashMoment(props.view);
@@ -109,13 +99,10 @@ interface RailcarScreenProps {
   busy?: string | null;
   error?: string | null;
   brake?: RailcarBrake | null;
-  offer?: RailcarOffer | null;
   watch?: RailcarWatch | null;
   practice?: boolean;
   /** A Practice ride stopped while the guide is open: the car stands still. */
   paused?: boolean;
-  /** Under the Result's amount: the Gemas this ride left waiting for room, with Claim (the live page's `RailcarWaiting`; Practice and history pass none). */
-  waiting?: ReactNode;
 }
 
 function RailcarBody({
@@ -124,16 +111,14 @@ function RailcarBody({
   busy = null,
   error = null,
   brake: brakeProp = null,
-  offer = null,
   watch = null,
   practice = false,
   paused = false,
-  waiting = null,
   crash = false,
 }: RailcarScreenProps & { crash?: boolean }) {
   // While the bomb goes off the ride is over: nothing left to press.
   const brake = crash ? null : brakeProp;
-  if (view.phase === "result") return <RailcarResult view={view} actions={actions} watch={watch} practice={practice} waiting={waiting} />;
+  if (view.phase === "result") return <RailcarResult view={view} actions={actions} watch={watch} practice={practice} />;
   const riding = view.phase === "ride";
   const aboard = riding ? view.aboard : view.riders;
   const meAboard = riding ? view.me?.aboard === true : view.mySeat !== null;
@@ -210,7 +195,6 @@ function RailcarBody({
             </p>
           )}
         </div>
-        {riding && !practice && <PrizePile prize={view.prize} pile={view.pile} />}
         <Riders riders={aboard} label={riding ? `Aboard ${aboard.length}` : null} />
         <div className="rc-acts">
           {delayed ? (
@@ -222,7 +206,7 @@ function RailcarBody({
               <>
                 <div className="rc-jump">
                   <Button variant="money" size="lg" block onClick={actions.onJump} disabled={!!busy || crash}>
-                    {busy === "jump" ? "Jumping…" : "Jump"}
+                    {busy === "jump" ? "Jumping…" : "Jump"}{" "}
                     <small>last three off paid</small>
                   </Button>
                 </div>
@@ -236,7 +220,7 @@ function RailcarBody({
                   <b>{PLACE_WORDS[view.me.after]} so far</b>
                 ) : (
                   <>
-                    {view.me.after} jumped after you: <GemaAmount value={0} size="md" />
+                    {view.me.after} jumped after you: no TXP
                   </>
                 )}
               </p>
@@ -245,18 +229,17 @@ function RailcarBody({
             <>
               <div className="rc-act-stepoff">
                 <Button size="lg" block onClick={actions.onStepOff} disabled={!!busy}>
-                  {busy === "step-off" ? "Stepping off…" : "Step off"}
+                  {busy === "step-off" ? "Stepping off…" : "Step off"}{" "}
                   <small>
-                    Full <GemaMark size={11} /> {fmtGemas(g(view.entry))} back{view.myBacker && <> to <PlayerName account={view.myBacker} /></>}
+                    Your <GemaMark size={11} /> {fmtGemas(g(view.entry))} back
                   </small>
                 </Button>
               </div>
             </>
           ) : (
             <>
-              {offer && <BackedBy offer={offer} entry={view.entry} />}
               <div className="rc-act-main">
-                <Button variant="money" size="lg" block onClick={actions.onBoard} disabled={!!busy || !actions.onBoard || !!offer?.blocked || !!actions.boardDisabled}>
+                <Button variant="money" size="lg" block onClick={actions.onBoard} disabled={!!busy || !actions.onBoard || !!actions.boardDisabled}>
                   {busy === "board" ? "Boarding…" : (
                     <>
                       Board · <GemaMark size={16} /> {fmtGemas(g(view.entry))}
@@ -264,9 +247,7 @@ function RailcarBody({
                   )}
                 </Button>
               </div>
-              {(!actions.onBoard || offer) && (
-                <p className="rc-caption">{!actions.onBoard ? "Sign in to board" : (offer?.blocked ?? "Until it leaves you can step off: the full entry goes back to your Backer")}</p>
-              )}
+              <p className="rc-caption">{!actions.onBoard ? "Sign in to board" : "Until it leaves you can step off and get your entry back"}</p>
               <div className="rc-act-side">
                 <Button size="lg" block href={practiceHref("railcar")} icon={<Dumbbell aria-hidden="true" />}>
                   Practice free
@@ -285,38 +266,6 @@ function RailcarBody({
   );
 }
 
-/** Entries drawn on the pile; more show as "+N". */
-const PILE_SHOWN = 8;
-
-/**
- * The Prize on the car and the pile of dropped entries. The Prize was fixed when the car left (every entry less the fees)
- * and its number never moves: a Jump drops that Player's entry onto the pile beside it, it never adds to the Prize (Q40
- * review #13). The newest entry drops in; reduced motion shows it in place.
- */
-export function PrizePile({ prize, pile }: { prize: bigint; pile: number }) {
-  const shown = Math.min(pile, PILE_SHOWN);
-  return (
-    <div className="cut cut-card rc-prize" role="group" aria-label={`Prize ${fmtGemas(g(prize))} Gemas, fixed when the car left. ${pile} on the pile.`}>
-      <p className="rc-prize-main">
-        <span className="rc-prize-label">Prize</span>
-        <GemaAmount value={g(prize)} size="lg" />
-        <small>Fixed when the car left</small>
-      </p>
-      <p className="rc-pile" aria-hidden="true">
-        <span className="rc-pile-gems">
-          {Array.from({ length: shown }, (_, i) => (
-            <span key={i} className={`rc-pile-gem${i === shown - 1 ? " drop" : ""}`} style={{ zIndex: i }}>
-              <GemaMark size={14} />
-            </span>
-          ))}
-          {pile > shown && <span className="rc-pile-more">+{pile - shown}</span>}
-        </span>
-        <small>{pile} on the pile</small>
-      </p>
-    </div>
-  );
-}
-
 /** A Spectator's way into the next car: board it (signed in) or sign in first. */
 function NextRide({ watch, actions, busy }: { watch: RailcarWatch; actions: RailcarActions; busy?: string | null }) {
   return (
@@ -329,25 +278,6 @@ function NextRide({ watch, actions, busy }: { watch: RailcarWatch; actions: Rail
         {!watch.signedIn && <> · Sign in to board</>}
       </p>
     </>
-  );
-}
-
-/** Before boarding with an Offer: whose Gemas board and how a ride splits. */
-function BackedBy({ offer, entry }: { offer: RailcarOffer; entry: bigint }) {
-  return (
-    <div className="cut cut-card rc-backed" role="note" aria-label="Backing">
-      <span className="cut rc-av sm">
-        <PlayerAvatar account={offer.backer} size={32} />
-      </span>
-      <p className="rc-backed-body">
-        <b>
-          <PlayerName account={offer.backer} /> funds your entry
-        </b>
-        <span>
-          Their <GemaMark size={11} /> {fmtGemas(g(entry))} board for you. Place and you keep {offer.sharePct}% of the winnings; you never owe anything.
-        </span>
-      </p>
-    </div>
   );
 }
 
@@ -445,7 +375,7 @@ function Riders({ riders, label }: { riders: Rider[]; label: string | null }) {
 
 // ---- Result (re1 Podium) -------------------------------------------------------------------------------------------
 
-function RailcarResult({ view, actions, watch, practice, waiting }: { view: Extract<RailcarView, { phase: "result" }>; actions: RailcarActions; watch: RailcarWatch | null; practice: boolean; waiting: ReactNode }) {
+function RailcarResult({ view, actions, watch, practice }: { view: Extract<RailcarView, { phase: "result" }>; actions: RailcarActions; watch: RailcarWatch | null; practice: boolean }) {
   const places = view.rows.filter((r) => r.kind === "place");
   const rest = view.rows.filter((r) => r.kind !== "place");
   const mine = view.mine;
@@ -463,31 +393,19 @@ function RailcarResult({ view, actions, watch, practice, waiting }: { view: Extr
         <h1 className="rc-res-title">{mine?.headline ?? "Ride over"}</h1>
         {mine && practice && (
           <p className="rc-res-would">
-            A <GemaMark size={12} /> {fmtGemas(g(view.entry))} entry would have paid
+            A real <GemaMark size={12} /> {fmtGemas(g(view.entry))} entry would have earned
           </p>
         )}
-        {mine && (
-          <p className={`rc-res-gets${mine.gets === 0n ? " lost" : ""}`}>
-            {!practice && "You get "}
-            <GemaAmount value={g(mine.gets)} size="xl" />
-            {mine.won > 0n && (
-              <span className="cut cut-chip rc-res-won">
-                <GemaAmount value={g(mine.won)} size="sm" sign />
-              </span>
-            )}
-          </p>
-        )}
-        {mine && !practice && waiting}
-        {mine?.backer && (
-          <p className="rc-res-backer">
-            <PlayerName account={mine.backer.account} /> gets <GemaAmount value={g(mine.backer.gets)} size="sm" />
-            <span className="rc-res-backer-note">{mine.backer.gets === 0n ? "Your Backer bears the loss" : "Your Backer's entry comes back first"}</span>
+        {mine && view.outcome !== "refund" && (
+          <p className={`rc-res-gets${mine.txp === 0n ? " lost" : ""}`}>
+            {!practice && "You earn "}
+            <b className="mono rc-res-txp">{mine.txp.toString()} TXP</b>
           </p>
         )}
       </header>
       <Track wallMs={view.wallMs} jumps={view.jumps} outcome={view.outcome} />
       <p className="rc-res-facts">
-        {view.rows.length} Players · Entry <GemaAmount value={g(view.entry)} size="sm" /> <span aria-hidden="true">|</span> Pot <GemaAmount value={g(view.pot)} size="sm" />
+        {view.seated} Players · Entry <GemaAmount value={g(view.entry)} size="sm" /> {view.outcome === "refund" ? "returned" : "burned"}
       </p>
       {places.length > 0 && (
         <ol className="rc-podium">
@@ -507,8 +425,7 @@ function RailcarResult({ view, actions, watch, practice, waiting }: { view: Extr
               ) : (
                 <span />
               )}
-              <GemaAmount value={g(r.gets)} size="lg" />
-              {r.backing && <BackedSplit b={r.backing} me={r.me} />}
+              <b className="mono rc-plate-txp">{r.txp.toString()} TXP</b>
             </li>
           ))}
         </ol>
@@ -517,12 +434,6 @@ function RailcarResult({ view, actions, watch, practice, waiting }: { view: Extr
         {rest.map((r) => (
           <ResultLine key={r.account} r={r} />
         ))}
-        {view.outcome === "placed" && (
-          <li className="cut cut-card rc-row fees">
-            <span>Fees</span>
-            <GemaAmount value={g(view.fees)} size="md" />
-          </li>
-        )}
       </ul>
       <div className={`rc-res-acts${practice ? " practice" : ""}`}>
         {watch && !mine ? (
@@ -559,18 +470,7 @@ function ResultLine({ r }: { r: ResultRow }) {
       <span className="rc-row-who">
         <Who r={r} /> <span className="rc-row-word">{ROW_WORD[r.kind]}</span>
       </span>
-      <GemaAmount value={g(r.gets)} size="md" />
-      {r.backing && <BackedSplit b={r.backing} me={r.me} />}
     </li>
-  );
-}
-
-/** A Backed seat's line under its amount: the Backer's part and the Player's. */
-function BackedSplit({ b, me }: { b: NonNullable<ResultRow["backing"]>; me: boolean }) {
-  return (
-    <span className="rc-split">
-      <PlayerName account={b.backer} /> <GemaAmount value={g(b.backerGets)} size="sm" /> <span aria-hidden="true">·</span> {me ? "you" : "Player"} <GemaAmount value={g(b.playerGets)} size="sm" />
-    </span>
   );
 }
 

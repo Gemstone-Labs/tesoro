@@ -1,4 +1,5 @@
 use super::*;
+use crate::engine;
 use anchor_lang::prelude::Pubkey;
 use proptest::prelude::*;
 
@@ -47,30 +48,17 @@ fn the_worked_example_reports_three_places_and_no_refund_for_ana() {
     let v = vault(30_000);
     let mut t = riding(5);
     for (who, secs) in [(ANA, 8.0), (CY, 27.0), (BEN, 28.0), (DEE, 29.0)] {
-        assert!(!advance(&mut t, &v, at(secs)));
+        assert!(!advance(&mut t, &v, at(secs)).unwrap());
         assert_eq!(jump(&mut t, who, at(secs)), Ok(false));
     }
-    assert!(advance(&mut t, &v, at(30.0)), "the Bomb at 30 s");
+    assert!(advance(&mut t, &v, at(30.0)).unwrap(), "the Bomb at 30 s");
     conclude(&mut t, &v, impact_ms(&v), 77);
     assert_eq!(
         result(&t),
         Some(ManySeatResult::Placed {
-            places: vec![
-                SeatPlace {
-                    seat: 3,
-                    share_bps: 6_000
-                },
-                SeatPlace {
-                    seat: 1,
-                    share_bps: 2_500
-                },
-                SeatPlace {
-                    seat: 2,
-                    share_bps: 1_500
-                },
-            ],
-            refunds: vec![],
-        })
+            seats: vec![3, 1, 2]
+        }),
+        "Dee last off, then Ben, then Cy"
     );
     assert_eq!(t.seats[ANA].refund(), 0, "an early Jump loses the entry");
     assert_eq!(
@@ -80,38 +68,22 @@ fn the_worked_example_reports_three_places_and_no_refund_for_ana() {
 }
 
 #[test]
-fn two_and_one_jumpers_split_seventy_thirty_and_all() {
+fn two_and_one_jumpers_are_placed_last_off_first() {
     let v = vault(60_000);
     let mut t = riding(5);
     jump(&mut t, CY, at(30.0)).unwrap();
     jump(&mut t, BEN, at(31.0)).unwrap();
     conclude(&mut t, &v, 60_000, 0);
-    let Some(ManySeatResult::Placed { places, refunds }) = result(&t) else {
-        panic!("placed");
-    };
     assert_eq!(
-        places
-            .iter()
-            .map(|p| (p.seat, p.share_bps))
-            .collect::<Vec<_>>(),
-        vec![(1, 7_000), (2, 3_000)]
+        result(&t),
+        Some(ManySeatResult::Placed { seats: vec![1, 2] })
     );
-    assert!(refunds.is_empty());
 
     let mut t = riding(5);
     jump(&mut t, DEE, at(12.0)).unwrap();
-    assert!(advance(&mut t, &v, at(60.0)));
+    assert!(advance(&mut t, &v, at(60.0)).unwrap());
     conclude(&mut t, &v, 60_000, 0);
-    let Some(ManySeatResult::Placed { places, .. }) = result(&t) else {
-        panic!("placed");
-    };
-    assert_eq!(
-        places
-            .iter()
-            .map(|p| (p.seat, p.share_bps))
-            .collect::<Vec<_>>(),
-        vec![(3, 10_000)]
-    );
+    assert_eq!(result(&t), Some(ManySeatResult::Placed { seats: vec![3] }));
 }
 
 #[test]
@@ -127,8 +99,8 @@ fn nobody_off_is_a_full_refund() {
 fn the_wall_is_hit_from_the_impact_slot_and_not_a_slot_before() {
     let v = vault(40_000);
     let mut t = riding(5);
-    assert!(!advance(&mut t, &v, at(40.0) - 1));
-    assert!(advance(&mut t, &v, at(40.0)));
+    assert!(!advance(&mut t, &v, at(40.0) - 1).unwrap());
+    assert!(advance(&mut t, &v, at(40.0)).unwrap());
 }
 
 #[test]
@@ -136,17 +108,17 @@ fn signals_show_each_screw_and_each_later_tell_only_once_passed() {
     let v = vault(60_000);
     let mut t = riding(5);
     let seen = |t: &Table| (t.screws, t.tell);
-    advance(&mut t, &v, at(3.99));
+    advance(&mut t, &v, at(3.99)).unwrap();
     assert_eq!(seen(&t), (0, 0));
-    advance(&mut t, &v, at(4.0));
+    advance(&mut t, &v, at(4.0)).unwrap();
     assert_eq!(seen(&t), (1, 0));
-    advance(&mut t, &v, at(29.99));
+    advance(&mut t, &v, at(29.99)).unwrap();
     assert_eq!(seen(&t), (2, 0));
-    advance(&mut t, &v, at(30.0));
+    advance(&mut t, &v, at(30.0)).unwrap();
     assert_eq!(seen(&t), (3, 0));
-    advance(&mut t, &v, at(50.0));
+    advance(&mut t, &v, at(50.0)).unwrap();
     assert_eq!(seen(&t), (3, TELL_BOLT));
-    advance(&mut t, &v, at(55.0));
+    advance(&mut t, &v, at(55.0)).unwrap();
     assert_eq!(seen(&t), (3, TELL_BOLT | TELL_SPARKS));
 }
 
@@ -165,8 +137,8 @@ fn the_real_screws_change_the_table_exactly_as_a_false_screw_does() {
     b.false_len = 3;
     let (mut ta, mut tb) = (riding(5), riding(5));
     for secs in [3.0, 4.0, 8.99, 9.0, 29.99, 30.0, 31.0] {
-        advance(&mut ta, &a, at(secs));
-        advance(&mut tb, &b, at(secs));
+        advance(&mut ta, &a, at(secs)).unwrap();
+        advance(&mut tb, &b, at(secs)).unwrap();
         assert_eq!(public_tells(&ta), public_tells(&tb), "at {secs} s");
     }
     assert_eq!(public_tells(&ta), (3, 0));
@@ -185,7 +157,7 @@ fn a_tell_the_ride_does_not_show_never_reaches_the_table() {
         }
         let mut t = riding(5);
         for secs in [0.0, 30.0, 50.0, 55.0, 59.99] {
-            assert!(!advance(&mut t, &v, at(secs)));
+            assert!(!advance(&mut t, &v, at(secs)).unwrap());
         }
         let want = if bolt { TELL_BOLT } else { 0 } | if sparks { TELL_SPARKS } else { 0 };
         assert_eq!(
@@ -194,7 +166,7 @@ fn a_tell_the_ride_does_not_show_never_reaches_the_table() {
             "bolt {bolt}, sparks {sparks}"
         );
         // the wall comes where it always was
-        assert!(advance(&mut t, &v, at(60.0)));
+        assert!(advance(&mut t, &v, at(60.0)).unwrap());
     }
 }
 
@@ -203,7 +175,7 @@ fn sparks_with_no_bolt_before_them_show_as_sparks() {
     let mut v = vault(60_000);
     v.bolt_at_ms = crate::engine::NEVER_MS;
     let mut t = riding(5);
-    advance(&mut t, &v, at(55.0));
+    advance(&mut t, &v, at(55.0)).unwrap();
     assert_eq!(t.tell, TELL_SPARKS);
 }
 
@@ -235,10 +207,13 @@ fn a_jump_before_the_last_three_refunds_nothing_wherever_it_lands() {
     conclude(&mut t, &v, 102_000, 0);
     let refunds: Vec<u64> = t.seats[..6].iter().map(|s| s.refund()).collect();
     assert_eq!(refunds, vec![0; 6]);
-    let Some(ManySeatResult::Placed { refunds, .. }) = result(&t) else {
-        panic!("placed");
-    };
-    assert!(refunds.is_empty(), "core is sent no refund");
+    assert_eq!(
+        result(&t),
+        Some(ManySeatResult::Placed {
+            seats: vec![5, 4, 3]
+        }),
+        "only the last three off are placed"
+    );
 }
 
 // =========================================================================================
@@ -269,7 +244,7 @@ fn braking(n: u8) -> (Box<Table>, Vec<BrakeSeat>) {
 
 fn press(t: &Table, v: &mut Vault, seats: &mut [BrakeSeat], i: usize, secs: f64) {
     let ms = t.ride_ms(at(secs));
-    tick(t, v, &mut seats[i], i as u8, ms, 1);
+    tick(t, v, &mut seats[i], i as u8, ms, 1).unwrap();
 }
 
 #[test]
@@ -280,13 +255,16 @@ fn the_spec_brake_example_moves_the_wall_from_52_to_54_5_s() {
     press(&t, &mut v, &mut seats, ANA, 48.0);
     assert_eq!(impact_ms(&v), 54_500);
     assert_eq!((seats[ANA].used, seats[ANA].press_ms), (1, 48_000));
-    assert!(!advance(&mut t, &v, at(50.0)));
+    assert!(!advance(&mut t, &v, at(50.0)).unwrap());
     jump(&mut t, BEN, at(50.0)).unwrap();
-    assert!(!advance(&mut t, &v, at(52.0)), "the wall has moved");
-    assert!(!advance(&mut t, &v, at(53.0)));
+    assert!(
+        !advance(&mut t, &v, at(52.0)).unwrap(),
+        "the wall has moved"
+    );
+    assert!(!advance(&mut t, &v, at(53.0)).unwrap());
     jump(&mut t, ANA, at(53.0)).unwrap();
-    assert!(!advance(&mut t, &v, at(54.49)));
-    assert!(advance(&mut t, &v, at(54.5)));
+    assert!(!advance(&mut t, &v, at(54.49)).unwrap());
+    assert!(advance(&mut t, &v, at(54.5)).unwrap());
     conclude(&mut t, &v, impact_ms(&v), 9);
     assert_eq!(t.over_ms(), 54_500);
     assert_eq!((t.seats[BEN].order, t.seats[ANA].order), (1, 2));
@@ -344,7 +322,7 @@ fn a_brake_off_the_car_or_before_every_seat_is_bound_does_nothing() {
     // a tick without the Brake leaves everything as it was
     t.brakes_bound = 5;
     let ms = t.ride_ms(at(41.0));
-    tick(&t, &mut v, &mut seats[CY], CY as u8, ms, 0);
+    tick(&t, &mut v, &mut seats[CY], CY as u8, ms, 0).unwrap();
     assert_eq!(
         (v.press_count, seats[CY].used, impact_ms(&v)),
         (0, 0, 52_000)
@@ -371,8 +349,8 @@ fn the_ride_ends_by_ten_minutes_whatever_the_vault_says() {
     v.crash_ms = 700_000;
     let mut t = riding(5);
     assert_eq!(impact_ms(&v), 600_000);
-    assert!(!advance(&mut t, &v, at(599.99)));
-    assert!(advance(&mut t, &v, at(600.0)));
+    assert!(!advance(&mut t, &v, at(599.99)).unwrap());
+    assert!(advance(&mut t, &v, at(600.0)).unwrap());
 }
 
 #[test]
@@ -380,7 +358,7 @@ fn a_press_at_the_first_ms_does_not_wrap_the_position() {
     let mut v = vault(20_000);
     let (mut t, mut seats) = braking(5);
     press(&t, &mut v, &mut seats, ANA, 0.0);
-    assert!(!advance(&mut t, &v, at(0.01)));
+    assert!(!advance(&mut t, &v, at(0.01)).unwrap());
     assert_eq!(half_position(&v, 10), 10);
     assert_eq!(impact_ms(&v), 22_500);
 }
@@ -437,7 +415,7 @@ proptest! {
         let mut v = vault(crash);
         let (t, mut seats) = braking(100);
         for (k, p) in presses.iter().enumerate() {
-            tick(&t, &mut v, &mut seats[k], k as u8, *p, 1);
+            tick(&t, &mut v, &mut seats[k], k as u8, *p, 1).unwrap();
         }
         prop_assert_eq!(v.pressed(), &presses[..]);
         prop_assert_eq!(impact_ms(&v), engine::impact_ms(&presses, crash));

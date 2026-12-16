@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { admissionFits, admit, DEFAULT_LIMITS, exitFits, recordCycle, recordFailure, type Limits } from "./policy";
+import { checkOnboarding, onboardUserOf, takeOnboarding, admissionFits, admit, DEFAULT_LIMITS, exitFits, recordCycle, recordFailure, type Limits } from "./policy";
 import { key } from "./fixtures";
 import { MATCH_SUNK, type Plan } from "./rules";
 import { MemoryUsageStore } from "./store";
 
-const plan = (over: Partial<Plan> = {}): Plan => ({ kind: "core", names: ["open_match"], class: "admission", spend: { refundable: 10n, sunk: 100n }, cu: 1, obligations: [], pair: null, signers: [], playerSigns: false, funders: [], onboarding: false, invite: false, noGemas: false, ...over });
+const plan = (over: Partial<Plan> = {}): Plan => ({ kind: "core", names: ["open_match"], class: "admission", spend: { refundable: 10n, sunk: 100n }, cu: 1, obligations: [], pair: null, signers: [], seatSigners: [], playerSigns: false, entries: [], opens: [], onboarding: false, invite: false, noGemas: false, ...over });
 const limits = (over: Partial<Limits> = {}): Limits => ({ ...DEFAULT_LIMITS, ...over });
 const DAY = 24 * 3600 * 1000;
 const refusal = (p: Promise<unknown>, code: string) => expect(p).rejects.toMatchObject({ code });
@@ -98,4 +98,15 @@ describe("the exit hold ledger", () => {
     expect(await s.release("m1")).toBe(0n);
     expect(await s.held()).toBe(200n);
   });
+});
+
+it("a returning identity gets exactly one v2 Account without changing its old counter", async () => {
+  const store = new MemoryUsageStore();
+  const old = "onboard-user:ana";
+  await takeOnboarding(store, limits(), old, 0);
+  const current = onboardUserOf("ana", "wallet");
+  await checkOnboarding(store, limits(), current, DAY);
+  await takeOnboarding(store, limits(), current, DAY);
+  await refusal(takeOnboarding(store, limits(), onboardUserOf("ana", "another"), DAY), "account-limit");
+  expect(await store.used(old, 36500 * DAY, DAY)).toBe(1);
 });

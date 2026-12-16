@@ -21,9 +21,12 @@
  * Privacy: `readOwnBoard` works only for the Player's own Board; every other read of a hidden account returns `null`
  * (indistinguishable from "does not exist"), never an RPC error. The Vault is not readable by anyone.
  */
+import * as coreV2 from "../../lib/chain/core/pdas";
+import { closingAccounts, sendLegacyFinalize, type FinalizeInstructions } from "../../lib/chain/core/closing";
+import { decodeMatch, type CoreMatch } from "../../lib/chain/core/state";
 import { openTeeConnection } from "../../lib/chain/tee-auth";
-import { TESORO_CORE, settledPda } from "../../lib/chain/basket";
-import { u64 } from "../../lib/chain/native";
+import { CORE_ID as TESORO_CORE, receiptPda as settledPda } from "../../lib/chain/core/pdas";
+import { u64 } from "../../lib/chain/bytes";
 import * as anchor from "@coral-xyz/anchor";
 import { ComputeBudgetProgram, Connection, Keypair, PublicKey, Transaction, TransactionInstruction } from "@solana/web3.js";
 import { DELEGATION_PROGRAM_ID, MAGIC_PROGRAM_ID, PERMISSION_PROGRAM_ID, permissionPdaFromAccount } from "@magicblock-labs/ephemeral-rollups-sdk";
@@ -34,7 +37,7 @@ import { type PlayerSigner, keypairSigner } from "../holdem/chain";
 import type { BlockPuzzle } from "../../lib/chain/idl/block_puzzle.types";
 import * as engine from "./engine";
 import { watchAccount } from "./table-feed";
-import { beginInstructions } from "../../lib/chain/table-clean";
+import { beginSettled, receiptMetas } from "../../lib/chain/table-clean";
 
 export { keypairSigner, type PlayerSigner };
 
@@ -120,7 +123,6 @@ export const REASON = {
 } as const;
 
 const pda = (seeds: Buffer[]) => PublicKey.findProgramAddressSync(seeds, BLOCK_BURST_PROGRAM_ID)[0];
-const tesoroPda = (seeds: Buffer[]) => PublicKey.findProgramAddressSync(seeds, TESORO_CORE_PROGRAM_ID)[0];
 const u16le = (n: number) => {
   const b = Buffer.alloc(2);
   b.writeUInt16LE(n);
@@ -128,8 +130,8 @@ const u16le = (n: number) => {
 };
 const u64le = (n: number | bigint) => u64(n);
 
-export const tesoroAccountPda = (authority: PublicKey) => tesoroPda([Buffer.from("account"), authority.toBuffer()]);
-export const tesoroConfigPda = () => tesoroPda([Buffer.from("config")]);
+export const tesoroAccountPda = (authority: PublicKey) => coreV2.accountPda(authority);
+export const tesoroConfigPda = () => coreV2.configPda();
 export { settledPda };
 export const eventAuthorityPda = (program: PublicKey = TESORO_CORE_PROGRAM_ID) => PublicKey.findProgramAddressSync([Buffer.from("__event_authority")], program)[0];
 
@@ -609,14 +611,10 @@ export class BlockBurstChain {
     return a;
   }
 
-  async readTesoroMatch(match: PublicKey): Promise<any | null> {
+  /** The tesoro_core Match, or null when it is gone. */
+  async readTesoroMatch(match: PublicKey): Promise<CoreMatch | null> {
     const info = await this.base.getAccountInfo(match);
-    return info ? this.tesoro.coder.accounts.decode("matchState", info.data) : null;
-  }
-
-  /** A tesoro_core Match that can still be settled (Active); false once settled, refunded or gone. */
-  private isLive(tesoroMatch: any | null): boolean {
-    return !!tesoroMatch && "active" in tesoroMatch.inner.stage;
+    return info ? decodeMatch(info.data) : null;
   }
 
   /** The table in the rollup, through a Player's (or the keeper's) token; the table itself is public. */
@@ -694,14 +692,21 @@ export class BlockBurstChain {
     return this.sendBase("assign_match", [ComputeBudgetProgram.setComputeUnitLimit({ units: 300_000 }), ix], [operator]);
   }
 
-  /** The finalize instruction with `caller` paying the receipt's rent (the relayer, or the Player's wallet); null when the Match is already settled. */
-  async finalizeIx(caller: PublicKey, a: Assignment): Promise<TransactionInstruction | null> {
-    if (!this.isLive(await this.readTesoroMatch(a.tesoroMatch))) return null;
-    return this.program.methods
+  /**
+   * The finalize transaction's instructions with `caller` paying the receipt's rent (the relayer, or the Player's wallet): any
+   * `open_tournament` a public settle needs first, then `finalize` carrying the accounts tesoro_core settles with. Null when the
+   * Match is already settled.
+   */
+  async finalizeIx(caller: PublicKey, a: Assignment): Promise<FinalizeInstructions | null> {
+    const closing = await closingAccounts(this.base, a.tesoroMatch, caller);
+    if (!closing || closing.match.stage !== "active") return null;
+    const ix = await this.program.methods
       .finalize()
       .accountsPartial({
         caller,
         assignment: a.address,
+        // The Assignment closes in the same step; its rent goes back to the operator that paid it.
+        payer: a.payer,
         table: tablePda(a.generation, a.index),
         tesoroMatch: a.tesoroMatch,
         config: tesoroConfigPda(),
@@ -713,7 +718,9 @@ export class BlockBurstChain {
         eventAuthority: eventAuthorityPda(BLOCK_BURST_PROGRAM_ID),
         program: BLOCK_BURST_PROGRAM_ID,
       } as any)
+      .remainingAccounts(closing.remaining)
       .instruction();
+    return [...closing.prefix, ix];
   }
 
   /**
@@ -722,13 +729,12 @@ export class BlockBurstChain {
    * already settled. Fails with `NoResult` / `MatchNotOver` until the commit has landed.
    */
   async finalize(payer: PlayerSigner, a: Assignment): Promise<string> {
-    const ix = await this.finalizeIx(payer.publicKey, a);
-    if (!ix) return "";
-    return this.sendBase("finalize", [ComputeBudgetProgram.setComputeUnitLimit({ units: 400_000 }), ix], [payer]);
+    return sendLegacyFinalize(payer, () => this.finalizeIx(payer.publicKey, a), this.sendBase.bind(this));
   }
 
   /** The refund_untabled instruction with `caller` paying the receipt's rent (the relayer, or the Player's wallet). */
   async refundUntabledIx(caller: PublicKey, tesoroMatch: PublicKey): Promise<TransactionInstruction> {
+    const closing = await closingAccounts(this.base, tesoroMatch, caller, undefined, { refund: true });
     return await this.program.methods
       .refundUntabled()
       .accountsPartial({
@@ -743,6 +749,7 @@ export class BlockBurstChain {
         eventAuthority: eventAuthorityPda(BLOCK_BURST_PROGRAM_ID),
         program: BLOCK_BURST_PROGRAM_ID,
       } as any)
+      .remainingAccounts(closing?.remaining ?? [])
       .instruction();
   }
 
@@ -814,8 +821,9 @@ export class BlockBurstChain {
     const ix = await this.program.methods
       .beginMatch()
       .accountsPartial({ assignment: a.address, tesoroMatch: a.tesoroMatch, ending: this.closeAccounts(payer.publicKey, a) } as any)
+      .remainingAccounts(table ? receiptMetas(beginSettled(table)) : [])
       .instruction();
-    return this.sendTee("begin_match", beginInstructions(ix, table), payer);
+    return this.sendTee("begin_match", [ix], payer);
   }
 
   /** Rollup, permissionless. Hands each Board to its Player (the seat becomes readable by that Player only). */

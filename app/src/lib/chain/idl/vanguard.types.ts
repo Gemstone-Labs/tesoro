@@ -61,6 +61,13 @@ export type Vanguard = {
               {
                 "kind": "const",
                 "value": [
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
                   109,
                   97,
                   116,
@@ -125,6 +132,13 @@ export type Vanguard = {
               {
                 "kind": "const",
                 "value": [
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
                   97,
                   99,
                   99,
@@ -183,6 +197,13 @@ export type Vanguard = {
           "name": "accountB",
           "pda": {
             "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
               {
                 "kind": "const",
                 "value": [
@@ -354,6 +375,13 @@ export type Vanguard = {
           "name": "tesoroMatch",
           "pda": {
             "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
               {
                 "kind": "const",
                 "value": [
@@ -1116,8 +1144,9 @@ export type Vanguard = {
     {
       "name": "closeAssignment",
       "docs": [
-        "Base, permissionless. Closes an Assignment once tesoro_core has frozen its Match (the receipt exists) or the",
-        "Match account is gone; the rent goes back to whoever paid it."
+        "Base, permissionless. The backstop for an Assignment `finalize` did not close (tesoro_core",
+        "refunded its Match directly): closes it once the receipt exists or the Match account is",
+        "gone; the rent goes back to whoever paid it."
       ],
       "discriminator": [
         180,
@@ -2550,7 +2579,9 @@ export type Vanguard = {
       "docs": [
         "Base, permissionless. Settles the tesoro_core Match from the result in the committed table's ring, by CPI",
         "signed by this Game's `authority` PDA. Without a result it refunds only when the table has demonstrably moved",
-        "past the Assignment's epoch without the Match. Only starts the settlement in tesoro_core; its chunks follow."
+        "past the Assignment's epoch without the Match. Remaining accounts go to tesoro_core as they are: both Players'",
+        "Accounts and, for a public win, the Tournaments, the winner's TXP record and its shard.",
+        "Closes the Assignment in the same step: its rent goes back to its `payer`."
       ],
       "discriminator": [
         171,
@@ -2573,6 +2604,10 @@ export type Vanguard = {
         },
         {
           "name": "assignment",
+          "docs": [
+            "Closed here, once the Match is settled or refunded: its rent goes back to `payer`."
+          ],
+          "writable": true,
           "pda": {
             "seeds": [
               {
@@ -2605,6 +2640,13 @@ export type Vanguard = {
           "writable": true,
           "pda": {
             "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
               {
                 "kind": "const",
                 "value": [
@@ -2672,6 +2714,13 @@ export type Vanguard = {
               {
                 "kind": "const",
                 "value": [
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
                   99,
                   111,
                   110,
@@ -2724,6 +2773,13 @@ export type Vanguard = {
           "name": "gameRecord",
           "pda": {
             "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
               {
                 "kind": "const",
                 "value": [
@@ -2843,6 +2899,13 @@ export type Vanguard = {
           "writable": true,
           "pda": {
             "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
               {
                 "kind": "const",
                 "value": [
@@ -2972,6 +3035,10 @@ export type Vanguard = {
         {
           "name": "tesoroProgram",
           "address": "AR9c426k5531GhYNSvQAz3YhpBvCc5x22YaKCesTAckh"
+        },
+        {
+          "name": "payer",
+          "writable": true
         }
       ],
       "args": []
@@ -3594,6 +3661,13 @@ export type Vanguard = {
               {
                 "kind": "const",
                 "value": [
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
                   109,
                   97,
                   116,
@@ -3655,6 +3729,13 @@ export type Vanguard = {
           "name": "gameRecord",
           "pda": {
             "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
               {
                 "kind": "const",
                 "value": [
@@ -3774,6 +3855,13 @@ export type Vanguard = {
           "writable": true,
           "pda": {
             "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
               {
                 "kind": "const",
                 "value": [
@@ -6356,6 +6444,24 @@ export type Vanguard = {
       }
     },
     {
+      "name": "backupVrf",
+      "docs": [
+        "The draw's backup randomness provider. What each value means (program, layouts, windows) is",
+        "fixed under [`RULES_VERSION`]: a different meaning is a new value."
+      ],
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "none"
+          },
+          {
+            "name": "orao"
+          }
+        ]
+      }
+    },
+    {
       "name": "battle",
       "docs": [
         "The public Battle. Readable by both Players and by spectators; holds no hidden rank. Zero-copy: at 1.3 KB it",
@@ -6813,84 +6919,77 @@ export type Vanguard = {
             "type": "pubkey"
           },
           {
-            "name": "oracleAuthority",
-            "docs": [
-              "Trusted for now to supply the issuance price and `YieldAccrued`/`PositionLocked` facts.",
-              "This is the seam for the LayerZero receiver (messages) and Pyth (price)."
-            ],
-            "type": "pubkey"
-          },
-          {
-            "name": "platformBps",
+            "name": "rulesVersion",
             "type": "u16"
           },
           {
-            "name": "platformRecipient",
+            "name": "usdcMint",
             "docs": [
-              "`TesoroAccount` that receives the Platform Fee."
+              "The pinned money accounts. Each instruction checks the accounts it is given against these."
             ],
             "type": "pubkey"
           },
           {
-            "name": "legacyGames",
+            "name": "usdoMint",
+            "type": "pubkey"
+          },
+          {
+            "name": "reserve",
             "docs": [
-              "Unused since the per-Game records; its bytes stay so older accounts keep their layout."
+              "USDC held against every USDO: `[\"v2\", \"reserve\"]`, owned by the authority PDA."
             ],
+            "type": "pubkey"
+          },
+          {
+            "name": "rollover",
+            "docs": [
+              "USDO carried to the next draw: `[\"v2\", \"rollover\"]`, owned by the authority PDA."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "feeAccount",
+            "docs": [
+              "Tesoro's USDC account for the Purchase and Cash-out Fees (not owned by the program)."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "authorityBump",
+            "type": "u8"
+          },
+          {
+            "name": "settings",
             "type": {
-              "vec": {
-                "defined": {
-                  "name": "legacyGameEntry"
-                }
+              "defined": {
+                "name": "settings"
               }
             }
           },
           {
-            "name": "leaderboardBps",
+            "name": "kycAuthority",
             "docs": [
-              "Leaderboard Fee in basis points of the Pot. Appended after `games`: an account created",
-              "before it reads the fields as zero (the unused tail of the account is zeroed) and is",
-              "extended by `init_leaderboard`."
-            ],
-            "type": "u16"
-          },
-          {
-            "name": "poolAccount",
-            "docs": [
-              "The Leaderboard Pool: `TesoroAccount` owned by the `[\"leaderboard\"]` address. Zero until",
-              "`init_leaderboard`; the fee is off while it is."
+              "Co-signs big-prize claims after the ID check (ticket 03)."
             ],
             "type": "pubkey"
           },
           {
-            "name": "leaderboardSince",
+            "name": "latestTournament",
             "docs": [
-              "Unix time `init_leaderboard` first ran: Matches opened before it were not charged the fee, so",
-              "readers show the fee only for Matches opened at or after it. Zero until then."
+              "The highest Tournament number opened (zero: none yet)."
             ],
-            "type": "i64"
+            "type": "u64"
           },
           {
-            "name": "entrySizes",
+            "name": "backupVrf",
             "docs": [
-              "Entry sizes in Gemas, zero-padded. All zero until `set_entry_sizes`: the default ladder",
-              "(100 / 500 / 1,000) applies, so an older Config needs no call. Appended after the Leaderboard",
-              "fields: an account created before reads them as zero from its zeroed tail."
+              "The draw's backup randomness for Tournaments opened from now on (ticket 08)."
             ],
             "type": {
-              "array": [
-                "u64",
-                4
-              ]
+              "defined": {
+                "name": "backupVrf"
+              }
             }
-          },
-          {
-            "name": "oracleLocked",
-            "docs": [
-              "Set by the admin on mainnet (`set_oracle_lock`): the oracle key can no longer register",
-              "Positions, report their yield or name an Advance's price (test-mode paths), so a stolen",
-              "oracle key cannot mint Gemas. Appended last: an older Config reads it as false."
-            ],
-            "type": "bool"
           }
         ]
       }
@@ -6918,8 +7017,9 @@ export type Vanguard = {
     {
       "name": "gameRecord",
       "docs": [
-        "One Game. Registered once by whoever controls its program (see `registry`); changed only by",
-        "that same control, after `GAME_CHANGE_DELAY_SECS`. Listing is written by the admin."
+        "One Game. Registered once by whoever controls its program (see `registry`); its settle",
+        "authority is changed only by that same control, after `GAME_CHANGE_DELAY_SECS`. Listing is",
+        "written by the admin: only a Listed Game, at the build the admin approved, offers public Matches."
       ],
       "type": {
         "kind": "struct",
@@ -6930,26 +7030,12 @@ export type Vanguard = {
           },
           {
             "name": "game",
-            "docs": [
-              "The Game program's id."
-            ],
             "type": "pubkey"
           },
           {
             "name": "settleAuthority",
             "docs": [
-              "Only this key may settle the Game's Matches (a PDA of the Game program, or a server key)."
-            ],
-            "type": "pubkey"
-          },
-          {
-            "name": "studioBps",
-            "type": "u16"
-          },
-          {
-            "name": "studioRecipient",
-            "docs": [
-              "`TesoroAccount` that receives the Studio Fee."
+              "Only this key may settle the Game's Matches (a PDA of the Game program)."
             ],
             "type": "pubkey"
           },
@@ -6962,21 +7048,10 @@ export type Vanguard = {
           },
           {
             "name": "pendingBy",
-            "docs": [
-              "The control key that proposed it. Applying needs the same key to be in control still."
-            ],
             "type": "pubkey"
           },
           {
             "name": "pendingSettleAuthority",
-            "type": "pubkey"
-          },
-          {
-            "name": "pendingStudioBps",
-            "type": "u16"
-          },
-          {
-            "name": "pendingStudioRecipient",
             "type": "pubkey"
           },
           {
@@ -6989,16 +7064,14 @@ export type Vanguard = {
           {
             "name": "approvedSlot",
             "docs": [
-              "The deploy slot the admin approved. A program upgraded since has a different slot and",
-              "counts as unlisted until the admin approves again."
+              "The deploy slot the admin approved."
             ],
             "type": "u64"
           },
           {
             "name": "approvedHash",
             "docs": [
-              "SHA-256 of the approved build's executable bytes without trailing zeros (`registry::code_hash`).",
-              "A moved slot keeps the listing only through `refresh_listing`, which proves the bytes are these."
+              "SHA-256 of the approved build's executable bytes without trailing zeros."
             ],
             "type": {
               "array": [
@@ -7010,9 +7083,7 @@ export type Vanguard = {
           {
             "name": "listingEpoch",
             "docs": [
-              "Counts the builds the admin approved: bumped by `list_game` only when it sets a different",
-              "hash, never by `refresh_listing`. A Match remembers the epoch it opened under, so a moved",
-              "deploy slot with the same epoch is the same build."
+              "Counts the builds the admin approved (bumped only when the hash changes)."
             ],
             "type": "u32"
           }
@@ -7020,34 +7091,9 @@ export type Vanguard = {
       }
     },
     {
-      "name": "legacyGameEntry",
-      "type": {
-        "kind": "struct",
-        "fields": [
-          {
-            "name": "game",
-            "type": "pubkey"
-          },
-          {
-            "name": "authority",
-            "type": "pubkey"
-          },
-          {
-            "name": "studioBps",
-            "type": "u16"
-          },
-          {
-            "name": "studioRecipient",
-            "type": "pubkey"
-          }
-        ]
-      }
-    },
-    {
       "name": "matchId",
       "docs": [
-        "A Match id: the opener's Account and its counter value. Never reused: the counter only grows",
-        "and Accounts can't be closed and re-created."
+        "A Match id: the opener's Account and its counter value."
       ],
       "type": {
         "kind": "struct",
@@ -7071,25 +7117,24 @@ export type Vanguard = {
     {
       "name": "matchMeta",
       "docs": [
-        "What a Match carries explicitly now that the id is only a counter."
+        "Terms beyond the entry fixed at open."
       ],
       "type": {
         "kind": "struct",
         "fields": [
           {
-            "name": "challenge",
+            "name": "private",
+            "docs": [
+              "A private Match (a Challenge): the winner takes both entries, no TXP."
+            ],
             "type": "bool"
           },
           {
             "name": "asset",
-            "type": "u8"
-          },
-          {
-            "name": "listed",
             "docs": [
-              "The Game's listed status when the Match opened (an unlisted Game earns no Points)."
+              "A Game parameter (Hold'em speed, Trading Duel asset)."
             ],
-            "type": "bool"
+            "type": "u8"
           }
         ]
       }
@@ -7141,15 +7186,10 @@ export type Vanguard = {
             "type": "u64"
           },
           {
-            "name": "terms",
-            "type": {
-              "defined": {
-                "name": "terms"
-              }
-            }
-          },
-          {
             "name": "entry",
+            "docs": [
+              "The entry of each side, in Gema base units."
+            ],
             "type": "u64"
           },
           {
@@ -7159,15 +7199,15 @@ export type Vanguard = {
           {
             "name": "deadline",
             "docs": [
-              "After this time anyone may refund the Match as abandoned (extendable, never past the",
-              "absolute deadline)."
+              "The Game settles before this; anyone refunds from it on (extendable, never past",
+              "`deadline_abs`)."
             ],
             "type": "i64"
           },
           {
             "name": "deadlineAbs",
             "docs": [
-              "Settlement must start before this; fixed at open."
+              "Fixed at open: no extension moves past it."
             ],
             "type": "i64"
           },
@@ -7190,16 +7230,18 @@ export type Vanguard = {
             }
           },
           {
-            "name": "potLines",
+            "name": "pairedAt",
             "docs": [
-              "Lines each side's Pot held when it was put in (the Pot never gains lines)."
+              "When the joiner joined (zero while Open)."
             ],
-            "type": {
-              "array": [
-                "u32",
-                2
-              ]
-            }
+            "type": "i64"
+          },
+          {
+            "name": "tournament",
+            "docs": [
+              "The Tournament current when the Match was paired (zero while Open, or none opened yet)."
+            ],
+            "type": "u64"
           },
           {
             "name": "stage",
@@ -7210,11 +7252,11 @@ export type Vanguard = {
             }
           },
           {
-            "name": "run",
+            "name": "kind",
             "type": {
               "option": {
                 "defined": {
-                  "name": "run"
+                  "name": "runKind"
                 }
               }
             }
@@ -7225,7 +7267,8 @@ export type Vanguard = {
     {
       "name": "matchState",
       "docs": [
-        "A Match. The Pots (the Tickets' lines) live in the two Ticket accounts named in `pots`."
+        "A head-to-head Match: `[\"v2\", \"match\", opener Account, n]`. Gemas entered sit here (as the",
+        "record's entries) until the Match closes."
       ],
       "type": {
         "kind": "struct",
@@ -7235,19 +7278,16 @@ export type Vanguard = {
             "type": "u8"
           },
           {
+            "name": "rulesVersion",
+            "type": "u16"
+          },
+          {
             "name": "inner",
             "type": {
               "defined": {
                 "name": "matchRecord"
               }
             }
-          },
-          {
-            "name": "listed",
-            "docs": [
-              "The Game was listed when the Match opened: only then does a win earn Points."
-            ],
-            "type": "bool"
           },
           {
             "name": "listingEpoch",
@@ -7262,36 +7302,6 @@ export type Vanguard = {
               "Who paid the rent of this account; it goes back there when the Match is closed."
             ],
             "type": "pubkey"
-          },
-          {
-            "name": "pots",
-            "docs": [
-              "The Ticket account that is each side's Pot (the default key until the side joined)."
-            ],
-            "type": {
-              "array": [
-                "pubkey",
-                2
-              ]
-            }
-          },
-          {
-            "name": "room",
-            "docs": [
-              "Slots held in Accounts' stores for the lines this Match will credit (`room_reserved` of",
-              "each spill counts them). Every credit that takes a new slot pays the holder's share down;",
-              "`close_match` hands back what is left."
-            ],
-            "type": {
-              "array": [
-                {
-                  "defined": {
-                    "name": "roomHold"
-                  }
-                },
-                5
-              ]
-            }
           }
         ]
       }
@@ -7299,9 +7309,9 @@ export type Vanguard = {
     {
       "name": "party",
       "docs": [
-        "One entrant. `funder == player` unless the entry is Backed; then `share_bps` is the Player's",
-        "share of the surplus from the accepted Offer. `signer` is the seat key that co-signed the entry",
-        "(the Player's wallet when it named none): it may play this side and cancel it while it is open."
+        "One entrant: the Player's Account and the seat key that plays the side (the wallet when it",
+        "named none). `limit_from` is the start of the Entry Limit period the entry counted in (zero:",
+        "not counted), so a refund can give it back."
       ],
       "type": {
         "kind": "struct",
@@ -7316,19 +7326,6 @@ export type Vanguard = {
             }
           },
           {
-            "name": "funder",
-            "type": {
-              "array": [
-                "u8",
-                32
-              ]
-            }
-          },
-          {
-            "name": "shareBps",
-            "type": "u16"
-          },
-          {
             "name": "signer",
             "type": {
               "array": [
@@ -7336,75 +7333,45 @@ export type Vanguard = {
                 32
               ]
             }
+          },
+          {
+            "name": "limitFrom",
+            "type": "i64"
           }
         ]
       }
     },
     {
-      "name": "phase",
+      "name": "prizeRulesData",
       "docs": [
-        "A phase of a run. A Win is `Cuts(loser) -> Back(winner) -> Surplus`, a No-show is",
-        "`Cuts(0) -> Cuts(1) -> Back(0) -> Back(1)`, a refund is `Back(0) [-> Back(1)]`."
-      ],
-      "type": {
-        "kind": "enum",
-        "variants": [
-          {
-            "name": "cuts",
-            "fields": [
-              "u8"
-            ]
-          },
-          {
-            "name": "back",
-            "fields": [
-              "u8"
-            ]
-          },
-          {
-            "name": "surplus",
-            "fields": [
-              {
-                "name": "from",
-                "type": "u8"
-              },
-              {
-                "name": "to",
-                "type": "u8"
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "name": "receipt",
-      "docs": [
-        "The settlement receipt written when the Match enters Settling or Refunding: the outcome is",
-        "frozen in core from then on. Tables read its existence as proof their result slot is spent."
+        "The prize rules as stored on chain (the shared crate's `PrizeRules`, with Borsh)."
       ],
       "type": {
         "kind": "struct",
         "fields": [
           {
-            "name": "id",
-            "type": {
-              "defined": {
-                "name": "matchId"
-              }
-            }
+            "name": "grandBps",
+            "type": "u16"
           },
           {
-            "name": "kind",
-            "type": {
-              "defined": {
-                "name": "runKind"
-              }
-            }
+            "name": "bigCount",
+            "type": "u8"
           },
           {
-            "name": "at",
-            "type": "i64"
+            "name": "bigBps",
+            "type": "u16"
+          },
+          {
+            "name": "smallBps",
+            "type": "u16"
+          },
+          {
+            "name": "smallPrize",
+            "type": "u64"
+          },
+          {
+            "name": "maxSmall",
+            "type": "u32"
           }
         ]
       }
@@ -7463,130 +7430,10 @@ export type Vanguard = {
       }
     },
     {
-      "name": "roomHold",
-      "docs": [
-        "Slots of one Account's stores held for a Match."
-      ],
-      "type": {
-        "kind": "struct",
-        "fields": [
-          {
-            "name": "account",
-            "type": {
-              "array": [
-                "u8",
-                32
-              ]
-            }
-          },
-          {
-            "name": "left",
-            "type": "u32"
-          }
-        ]
-      }
-    },
-    {
-      "name": "run",
-      "docs": [
-        "The frozen plan and its cursor. Fixed size: it does not grow with the Pot, so the Match record",
-        "stays one small account whatever the number of lines. Which line a fee is cut from is not",
-        "listed up front: the cut walks the loser's Pot lines in order from the cursor, which only moves",
-        "forward, so a replayed or interleaved chunk continues exactly where the last one stopped."
-      ],
-      "type": {
-        "kind": "struct",
-        "fields": [
-          {
-            "name": "kind",
-            "type": {
-              "defined": {
-                "name": "runKind"
-              }
-            }
-          },
-          {
-            "name": "receipt",
-            "type": {
-              "defined": {
-                "name": "receipt"
-              }
-            }
-          },
-          {
-            "name": "fees",
-            "docs": [
-              "Platform, Studio, Leaderboard totals in Gemas (a No-show: Platform only, both sides)."
-            ],
-            "type": {
-              "array": [
-                "u64",
-                3
-              ]
-            }
-          },
-          {
-            "name": "phases",
-            "type": {
-              "array": [
-                {
-                  "defined": {
-                    "name": "phase"
-                  }
-                },
-                4
-              ]
-            }
-          },
-          {
-            "name": "nPhases",
-            "type": "u8"
-          },
-          {
-            "name": "phaseI",
-            "type": "u8"
-          },
-          {
-            "name": "lineI",
-            "type": "u32"
-          },
-          {
-            "name": "cutLeft",
-            "docs": [
-              "Fee Gemas still to cut from each side's lines, per class."
-            ],
-            "type": {
-              "array": [
-                {
-                  "array": [
-                    "u64",
-                    3
-                  ]
-                },
-                2
-              ]
-            }
-          },
-          {
-            "name": "playerLeft",
-            "docs": [
-              "Gemas of the surplus still owed to the Player (Backed winner), frozen at the start."
-            ],
-            "type": "u64"
-          },
-          {
-            "name": "chunks",
-            "type": "u32"
-          },
-          {
-            "name": "steps",
-            "type": "u32"
-          }
-        ]
-      }
-    },
-    {
       "name": "runKind",
+      "docs": [
+        "How a Match ended."
+      ],
       "type": {
         "kind": "enum",
         "variants": [
@@ -7616,6 +7463,59 @@ export type Vanguard = {
           },
           {
             "name": "byGame"
+          },
+          {
+            "name": "placed"
+          }
+        ]
+      }
+    },
+    {
+      "name": "settings",
+      "docs": [
+        "The admin settings with program bounds. A Tournament snapshots them when it opens."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "purchaseFeeBps",
+            "type": "u16"
+          },
+          {
+            "name": "cashoutFeeBps",
+            "type": "u16"
+          },
+          {
+            "name": "prizeRules",
+            "type": {
+              "defined": {
+                "name": "prizeRulesData"
+              }
+            }
+          },
+          {
+            "name": "maxPayoutPerTxp",
+            "docs": [
+              "The Payout cap: USDO base units per TXP."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "tournamentSecs",
+            "type": "i64"
+          },
+          {
+            "name": "sealGraceSecs",
+            "type": "i64"
+          },
+          {
+            "name": "reviewSecs",
+            "type": "i64"
+          },
+          {
+            "name": "claimSecs",
+            "type": "i64"
           }
         ]
       }
@@ -7682,12 +7582,6 @@ export type Vanguard = {
           },
           {
             "name": "active"
-          },
-          {
-            "name": "settling"
-          },
-          {
-            "name": "refunding"
           },
           {
             "name": "closed"
@@ -7877,50 +7771,11 @@ export type Vanguard = {
       }
     },
     {
-      "name": "terms",
-      "docs": [
-        "Fee terms snapshotted when the Match opened. The Leaderboard Fee is read when settling starts."
-      ],
-      "type": {
-        "kind": "struct",
-        "fields": [
-          {
-            "name": "platformBps",
-            "type": "u16"
-          },
-          {
-            "name": "studioBps",
-            "type": "u16"
-          },
-          {
-            "name": "studioOwner",
-            "docs": [
-              "`None`: Tesoro's own Studio Fee, a Source counter. `Some(account)`: an outside studio,",
-              "paid as a fee line in its basket."
-            ],
-            "type": {
-              "option": {
-                "array": [
-                  "u8",
-                  32
-                ]
-              }
-            }
-          },
-          {
-            "name": "studioPriority",
-            "docs": [
-              "The Game was listed when the Match opened: its Studio Fee is a senior fee class, repaid",
-              "right after the Platform Fee. Otherwise it is paid as ordinary won Gemas into the",
-              "recipient's basket (`studio_owner` must then be set)."
-            ],
-            "type": "bool"
-          }
-        ]
-      }
-    },
-    {
       "name": "tesoroAccount",
+      "docs": [
+        "A Player. `[\"v2\", \"account\", wallet]`. Gemas are a balance here, in base units (no mint and no",
+        "transfer instruction). They move only by purchase, entry, refund and private win."
+      ],
       "type": {
         "kind": "struct",
         "fields": [
@@ -7931,21 +7786,24 @@ export type Vanguard = {
           {
             "name": "authority",
             "docs": [
-              "Solana wallet that controls the Account."
+              "The wallet the Account belongs to; prizes go to its USDO account."
             ],
             "type": "pubkey"
           },
           {
-            "name": "evmAddress",
+            "name": "gemas",
+            "type": "u64"
+          },
+          {
+            "name": "nextMatch",
             "docs": [
-              "The EVM family address of the Account (zero until set)."
+              "The id of the Account's next Match: only goes up, so a Match id is never reused."
             ],
-            "type": {
-              "array": [
-                "u8",
-                20
-              ]
-            }
+            "type": "u64"
+          },
+          {
+            "name": "openMatches",
+            "type": "u32"
           }
         ]
       }

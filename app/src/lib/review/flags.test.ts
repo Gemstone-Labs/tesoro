@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Win } from "../chain/season";
+import type { Win } from "./flags";
 import { MIN_BATCHES, pairFlags, reviewFlags, runPace, timingFlags, winRateFlags, type RunBatches } from "./flags";
 
 const cadence = (n: number, gapOf: (i: number) => number, moves = 1) => {
@@ -41,14 +41,14 @@ describe("timingFlags", () => {
   });
 });
 
-const win = (matchId: string, player: string, loser: string, ts = 1): Win => ({ player, loser, matchId, points: 10, ts });
+const win = (matchId: string, player: string, loser: string, ts = 1): Win => ({ player, loser, matchId, ts });
 
 describe("pairFlags", () => {
   it("flags a pair that keeps meeting, once, on the side that won more", () => {
     const wins = [...Array.from({ length: 7 }, (_, i) => win(`a${i}`, "B", "A")), win("x", "A", "B")];
     const f = pairFlags(2, wins);
     expect(f).toHaveLength(1);
-    expect(f[0]).toMatchObject({ account: "B", other: "A", season: 2 });
+    expect(f[0]).toMatchObject({ account: "B", other: "A", tournament: 2 });
     expect(f[0].summary).toContain("Lopsided");
     expect(f[0].matchIds).toHaveLength(8);
   });
@@ -58,7 +58,7 @@ describe("pairFlags", () => {
     expect(pairFlags(1, even.slice(0, 7))).toEqual([]);
   });
   it("skips wins without a known loser", () => {
-    expect(pairFlags(1, Array.from({ length: 10 }, (_, i) => ({ player: "A", matchId: `${i}`, points: 1, ts: 1 })))).toEqual([]);
+    expect(pairFlags(1, Array.from({ length: 10 }, (_, i) => ({ player: "A", matchId: `${i}`, ts: 1 })))).toEqual([]);
   });
 });
 
@@ -77,12 +77,12 @@ describe("winRateFlags", () => {
 });
 
 describe("reviewFlags", () => {
-  it("lists the newest Season first", () => {
+  it("lists the newest Tournament first", () => {
     const wins = Array.from({ length: 8 }, (_, i) => win(`m${i}`, "B", "A"));
     const out = reviewFlags([
-      { season: 1, wins, runs: [] },
-      { season: 2, wins, runs: [] },
+      { tournament: 1, wins, runs: [] },
+      { tournament: 2, wins, runs: [] },
     ]);
-    expect(out.map((f) => f.season)).toEqual([2, 1]);
+    expect(out.map((f) => f.tournament)).toEqual([2, 1]);
   });
 });

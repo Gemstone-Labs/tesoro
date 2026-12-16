@@ -38,7 +38,8 @@ import {
 import { MAGICBLOCK } from "../../lib/cluster-settings";
 import { COLUMNS, type Track } from "./grid";
 import { gameAccounts } from "../../lib/chain/game-record";
-import { beginInstructions } from "../../lib/chain/table-clean";
+import { closingAccounts, sendLegacyFinalize, type FinalizeInstructions } from "../../lib/chain/core/closing";
+import { beginSettled, receiptMetas } from "../../lib/chain/table-clean";
 
 export { keypairSigner, type PlayerSigner } from "../holdem/chain";
 
@@ -170,7 +171,7 @@ export interface Duel {
   lastTick: number;
   /** What the line did in each column so far. */
   track: Track;
-  /** Per seat, the band picked for each column (signed, i16); `NO_PICK` until the column locks. */
+  /** Per seat, the band picked for each column (signed, i16); `NO_PICK` until the column closes. */
   revealed: [number[], number[]];
   /** Points of the columns that are finished (all of them once over). */
   scores: [number, number];
@@ -527,19 +528,26 @@ export class TradingDuelChain {
         authority: authorityPda(),
         assignment: assignmentPda(match),
         tesoroProgram: TESORO_CORE_PROGRAM_ID,
-      } as any)
+      })
       .instruction();
     return this.sendBase("assign_match", [ComputeBudgetProgram.setComputeUnitLimit({ units: 300_000 }), ix], [operator]);
   }
 
-  /** The finalize instruction with `caller` paying the receipt's rent (the relayer, or the Player's wallet); null when the Match is already settled. */
-  async finalizeIx(caller: PublicKey, a: Assignment): Promise<TransactionInstruction | null> {
-    if (!this.isLive(await this.readTesoroMatch(a.tesoroMatch))) return null;
-    return this.program.methods
+  /**
+   * The finalize transaction's instructions with `caller` paying the receipt's rent (the relayer, or the Player's wallet): any
+   * `open_tournament` a public settle needs first, then `finalize` carrying the accounts tesoro_core settles or refunds with.
+   * Null when the Match is already settled.
+   */
+  async finalizeIx(caller: PublicKey, a: Assignment): Promise<FinalizeInstructions | null> {
+    const closing = await closingAccounts(this.base, a.tesoroMatch, caller);
+    if (!closing || closing.match.stage !== "active") return null;
+    const ix = await this.program.methods
       .finalize()
       .accountsPartial({
         caller,
         assignment: a.address,
+        // The Assignment closes in the same step; its rent goes back to the operator that paid it.
+        payer: a.payer,
         table: tablePda(a.generation, a.index),
         tesoroMatch: a.tesoroMatch,
         config: tesoroConfigPda(),
@@ -548,8 +556,10 @@ export class TradingDuelChain {
         receipt: settledPda(a.tesoroMatch),
         eventAuthority: eventAuthorityPda(),
         tesoroProgram: TESORO_CORE_PROGRAM_ID,
-      } as any)
+      })
+      .remainingAccounts(closing.remaining)
       .instruction();
+    return [...closing.prefix, ix];
   }
 
   /**
@@ -558,13 +568,12 @@ export class TradingDuelChain {
    * when it is already settled. Fails with `NoResult` / `MatchNotOver` until the commit has landed.
    */
   async finalize(payer: PlayerSigner, a: Assignment): Promise<string> {
-    const ix = await this.finalizeIx(payer.publicKey, a);
-    if (!ix) return "";
-    return this.sendBase("finalize", [ComputeBudgetProgram.setComputeUnitLimit({ units: 400_000 }), ix], [payer]);
+    return sendLegacyFinalize(payer, () => this.finalizeIx(payer.publicKey, a), this.sendBase.bind(this));
   }
 
   /** The refund_untabled instruction with `caller` paying the receipt's rent (the relayer, or the Player's wallet). */
   async refundUntabledIx(caller: PublicKey, tesoroMatch: PublicKey): Promise<TransactionInstruction> {
+    const closing = await closingAccounts(this.base, tesoroMatch, caller, undefined, { refund: true });
     return await this.program.methods
       .refundUntabled()
       .accountsPartial({
@@ -576,7 +585,8 @@ export class TradingDuelChain {
         receipt: settledPda(tesoroMatch),
         eventAuthority: eventAuthorityPda(),
         tesoroProgram: TESORO_CORE_PROGRAM_ID,
-      } as any)
+      })
+      .remainingAccounts(closing?.remaining ?? [])
       .instruction();
   }
 
@@ -615,9 +625,6 @@ export class TradingDuelChain {
     return this.sendBase("close_assignment", [ix], [payer]);
   }
 
-  private isLive(tesoroMatch: any | null): boolean {
-    return !!tesoroMatch && "active" in tesoroMatch.inner.stage;
-  }
 
   // -- rollup: starting ----------------------------------------------------------------------
 
@@ -626,9 +633,9 @@ export class TradingDuelChain {
     const ix = await this.program.methods
       .beginMatch()
       .accountsPartial({ assignment: a.address, tesoroMatch: a.tesoroMatch, ending: this.concludingAccounts(payer.publicKey, a) } as any)
+      .remainingAccounts(table.tesoroMatch && table.ring ? receiptMetas(beginSettled({ tesoroMatch: table.tesoroMatch, ring: table.ring })) : [])
       .instruction();
-    const held = table.tesoroMatch && table.ring ? { tesoroMatch: table.tesoroMatch, ring: table.ring } : undefined;
-    return this.sendTee("begin_match", beginInstructions(booksWritable(ix, a, table.seatsOpen), held), payer);
+    return this.sendTee("begin_match", [booksWritable(ix, a, table.seatsOpen)], payer);
   }
 
   private seatAccounts(caller: PublicKey, a: TableRef) {
@@ -676,7 +683,7 @@ export class TradingDuelChain {
 
   // -- rollup: playing -----------------------------------------------------------------------
 
-  /** Rollup. Picks `band` (signed, 0 starts at the anchor) for `column`, or clears the pick with `NO_PICK`. Only until the column locks. */
+  /** Rollup. Picks `band` (signed, 0 starts at the anchor) for `column`, or clears the pick with `NO_PICK`. Only until the column closes. */
   async setPick(player: PlayerSigner, a: TableRef, seat: 0 | 1, column: number, band: number): Promise<string> {
     const table = tablePda(a.generation, a.index);
     const ix = await this.program.methods

@@ -10,8 +10,6 @@ const input: SetupInput = {
   admin: deployer,
   operator: key(),
   validator: new PublicKey("MTEWGuqxUpYZGFJQcp8tLN7x5v9BSeoFHYWQQ3n3xzo"),
-  studioAccount: key(),
-  studioBps: 300,
   tables: 2,
   sponsorLamports: 100_000_000n,
   fuelLamports: 50_000_000n,
@@ -21,9 +19,7 @@ const input: SetupInput = {
 };
 const hash = Buffer.alloc(32, 7);
 const nothing: SetupFacts = {
-  coreConfig: { admin: deployer, entries: [100n, 500n, 1_000n] },
-  tesoroStudio: input.studioAccount,
-  studioAccountExists: true,
+  coreConfig: { admin: deployer },
   program: { slot: 519_983_000n, authority: deployer, hash },
   game: null,
   approvedValidators: null,
@@ -37,7 +33,7 @@ const nothing: SetupFacts = {
 };
 const everything: SetupFacts = {
   ...nothing,
-  game: { settleAuthority: authorityPda(), studioBps: 300, studioRecipient: input.studioAccount, listedUntil: input.now + 86_400, approvedSlot: 519_983_000n, approvedHash: hash },
+  game: { settleAuthority: authorityPda(), listedUntil: input.now + 86_400, approvedSlot: 519_983_000n, approvedHash: hash },
   approvedValidators: [input.validator],
   config: { operator: input.operator, tables: 2, nextCar: 0n },
   sponsor: "delegated",
@@ -85,8 +81,8 @@ describe("Railcar's setup plan", () => {
     expect(setupCheck(railcarSetupPlan(input, everything))).toEqual({ ok: true, left: [] });
   });
 
-  it("the release check fails when the Game is registered with other terms (a settle authority, fee or recipient the request does not match): propose_game_change, not a re-run", () => {
-    const other = { ...everything, game: { ...everything.game!, studioRecipient: key() } };
+  it("the release check fails when the Game is registered with another settle authority: propose_game_change, not a re-run", () => {
+    const other = { ...everything, game: { ...everything.game!, settleAuthority: key() } };
     const steps = railcarSetupPlan(input, other);
     expect(steps.find((s) => s.id === "register-game")).toMatchObject({ status: "blocked", note: expect.stringContaining("propose_game_change") });
     expect(setupCheck(steps)).toEqual({ ok: false, left: ["register-game"] });
@@ -107,8 +103,8 @@ describe("Railcar's setup plan", () => {
   it("names what stops the setup before any step", () => {
     const other = key();
     expect(
-      setupProblems({ ...input, tables: 1 }, { ...nothing, coreConfig: { admin: other, entries: [500n, 1_000n] }, program: { ...nothing.program!, authority: other }, studioAccountExists: false }),
-    ).toHaveLength(5);
+      setupProblems({ ...input, tables: 1 }, { ...nothing, coreConfig: { admin: other }, program: { ...nothing.program!, authority: other } }),
+    ).toHaveLength(3);
   });
 
   it("costs what the rent of each account and the funding add up to", () => {

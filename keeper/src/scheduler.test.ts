@@ -8,7 +8,6 @@ import { sponsorMinLamports } from "./balance-check.ts";
 import { PHASE } from "../../app/src/games/trading-duel/chain.ts";
 import { tableStep, type TableFacts } from "./tables.ts";
 import {
-  assignmentClosable,
   dueForRefund,
   gameSettings,
   isAvailable,
@@ -145,11 +144,6 @@ describe("stuck tables", () => {
     assert.match(stuckReason(view(0, { ring: [{ ...free, state: 2, at: NOW - 13 * 3600 }] }), NOW, s)!, /unsettled for 13 h/);
     assert.equal(stuckReason(view(0, { ring: [{ ...free, state: 2, at: NOW - 3600 }] }), NOW, s), null);
   });
-  it("knows what an Assignment may be closed on", () => {
-    assert.ok(assignmentClosable(true, true));
-    assert.ok(assignmentClosable(false, false));
-    assert.ok(!assignmentClosable(true, false));
-  });
   it("leaves an Idle table with an empty ring alone", () => {
     assert.ok(quiet(view(0)));
     assert.ok(!quiet(view(0, { dirty: true })));
@@ -178,7 +172,6 @@ class Fake {
   operator = Keypair.generate().publicKey;
   maxTables = 8;
   assignments = new Map<string, { generation: number; index: number; epoch: number; startDeadline: number } | null | undefined>();
-  assignmentAccounts: PublicKey[] = [];
 
   addr = (g: number, i: number) => key(100 + i);
   sponsorAddr = key(90);
@@ -228,7 +221,6 @@ class Fake {
         return me.log(`refund_untabled ${m.toBase58().slice(0, 4)}`);
       },
       skip: async (_c, m) => me.log(`skip ${m.toBase58().slice(0, 4)}`),
-      assignmentMatches: async () => me.assignmentAccounts,
       closeAssignment: async (_c, m) => me.log(`close_assignment ${m.toBase58().slice(0, 4)}`),
     };
   }
@@ -267,7 +259,7 @@ function ctxOf(f: Fake, over: { dryRun?: boolean; now?: number; accounts?: Map<s
 
 const SET: GameSettings = { cap: 4, spare: 1, min: 1, fuel: 0, fuelAmount: 50_000_000n, sponsorFloor: 150_000_000, sponsorInit: 0n, fuelInit: 0n };
 const STILL: GameSettings = { ...SET, spare: 0, min: 0 };
-const SCHED = { ...schedulerSettings({}), cleanupSecs: 1e9 };
+const SCHED = schedulerSettings({});
 const gateOk = async () => true;
 const keys = () => raisedConditions().map((c) => c.key);
 const withTable = (f: Fake, i: number, v: Partial<TableView>, facts?: Partial<TableFacts>) => f.tables.set(i, { base: "delegated", view: view(i, v), facts });
@@ -650,22 +642,6 @@ describe("Sponsor fuel", () => {
     f.sponsorBalance = 90_000_000;
     await go(f);
     assert.ok(!keys().includes("tables:fake:sponsor"));
-  });
-});
-
-describe("Assignment cleanup", () => {
-  beforeEach(() => raisedConditions().forEach((c) => clearRaised(c.key)));
-  it("closes the Assignment of a Match tesoro_core froze or deleted, and no other", async () => {
-    const f = new Fake();
-    f.assignmentAccounts = [key(21), key(22), key(23)];
-    const accounts = new Map<string, unknown>();
-    const { settledPda } = await import("../../app/src/lib/chain/basket.ts");
-    accounts.set(key(21).toBase58(), { owner: key(1) }); // Match exists, no receipt: keep
-    accounts.set(key(22).toBase58(), { owner: key(1) }); // Match exists, receipt: close
-    accounts.set(settledPda(key(22)).toBase58(), { owner: key(1) });
-    // Match 23 is gone: close
-    await runGame(ctxOf(f, { accounts }), f.adapter(), { ...SET, min: 0, spare: 0 }, [], newGameState(), { gate: gateOk, settings: { ...SCHED, cleanupSecs: 0 } });
-    assert.deepEqual(f.calls.filter((c) => c.startsWith("close")).sort(), [`close_assignment ${key(22).toBase58().slice(0, 4)}`, `close_assignment ${key(23).toBase58().slice(0, 4)}`].sort());
   });
 });
 

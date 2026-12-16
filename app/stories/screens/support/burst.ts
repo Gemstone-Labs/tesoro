@@ -5,6 +5,7 @@ import { runRemainingMs, type SlotClock } from "@/games/block-puzzle/live-clock"
 import type { ChainMatch } from "@/lib/chain/read";
 
 import { ASSIGNED, blankTable, fixtureAssignment as assignment } from "@/games/block-puzzle/live-fixtures";
+import { winOf } from "@/lib/tournament/win";
 const SECS = SLOTS_PER_SEC;
 
 /** The rollup's clock, frozen at `slot` (-1 in `at` makes the mock start it at mount; a story that plays lets it run). */
@@ -66,7 +67,8 @@ function run(table: Table, clock: SlotClock): MatchRun {
   let at = -1;
   return {
     seed: 0x5eed1234abcdn,
-    entry: 1000,
+    entry: 5,
+    win: winOf(5, false),
     remainingMs: () => {
       if (at < 0) at = performance.now();
       return runRemainingMs(table, { ...clock, at }, performance.now());

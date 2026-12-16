@@ -28,11 +28,6 @@ export interface Settings {
   once: boolean;
   /** Max lamports the keeper payer may spend (fees + rent) in any rolling hour. */
   hourlyCapLamports: number;
-  /** Max LayerZero fee of one Solana-side send, and the max the keeper pays for them in any rolling hour. */
-  maxLzFeeLamports: number;
-  lzHourlyCapLamports: number;
-  hoodiRpc: string;
-  hyperEvmRpc: string;
   /** Simulated: report what would be done, send nothing. */
   dryRun: boolean;
   /** `--new-dev-key`: the main keeper may create its key file when it is missing. No other path ever creates a key. */
@@ -62,10 +57,6 @@ export function settings(argv = process.argv.slice(2), env = process.env): Setti
     intervalMs: num(value("interval") ?? env.KEEPER_INTERVAL_SECS, 60) * 1000,
     once: flag("once"),
     hourlyCapLamports: Math.round(num(value("max-sol-per-hour") ?? env.KEEPER_MAX_SOL_PER_HOUR, 0.5) * LAMPORTS_PER_SOL),
-    maxLzFeeLamports: Math.round(num(value("max-lz-fee-sol") ?? env.KEEPER_MAX_LZ_FEE_SOL, 0.005) * LAMPORTS_PER_SOL),
-    lzHourlyCapLamports: Math.round(num(value("max-lz-sol-per-hour") ?? env.KEEPER_MAX_LZ_SOL_PER_HOUR, 0.05) * LAMPORTS_PER_SOL),
-    hoodiRpc: rpcOr(value("hoodi-rpc") ?? env.KEEPER_HOODI_RPC, "KEEPER_HOODI_RPC", "https://ethereum-hoodi-rpc.publicnode.com"),
-    hyperEvmRpc: rpcOr(value("hyperevm-rpc") ?? env.KEEPER_HYPEREVM_RPC, "KEEPER_HYPEREVM_RPC", "https://rpc.hyperliquid-testnet.xyz/evm"),
     dryRun: flag("dry-run"),
     newDevKey: flag("new-dev-key"),
   };

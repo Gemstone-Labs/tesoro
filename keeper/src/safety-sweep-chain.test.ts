@@ -1,20 +1,36 @@
+import { CORE_ID, matchPda } from "../../app/src/lib/chain/core/pdas.ts";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
+import anchor from "@coral-xyz/anchor";
 import { PublicKey } from "@solana/web3.js";
+import { loadIdl } from "./runtime.ts";
 import { Raced } from "./act.ts";
 import { dbMatches, markGone, readHeadsByAddress, untabledOrRaced, waitingOf } from "./safety-sweep-chain.ts";
-import { SLICE_LEN } from "./safety-sweep.ts";
+import { FULL_SCAN_SECS, SLICE_LEN, headOf, memorySweepStore, safetySweep, type SweepDeps } from "./safety-sweep.ts";
 
-const fixture = Buffer.from((JSON.parse(readFileSync(new URL("../fixtures/core-layouts.json", import.meta.url), "utf8")) as Record<string, string>).match, "hex");
+const coder = new anchor.BorshAccountsCoder(loadIdl("tesoro_core"));
+const { BN } = anchor;
 const key = (n: number) => new PublicKey(Buffer.alloc(32, n));
+const bytes = (k: PublicKey) => Array.from(k.toBytes());
+const party = (n: number) => ({ player: bytes(key(n)), signer: bytes(key(n + 1)), limit_from: new BN(0) });
+const fixture = Buffer.from(
+  await coder.encode("MatchState", {
+    bump: 254,
+    rules_version: 2,
+    inner: { id: { opener: bytes(key(3)), n: new BN(9) }, meta: { private: false, asset: 1 }, game: bytes(key(7)), settle_authority: bytes(key(8)), deploy_slot: new BN(5), entry: new BN(5_000_000), opened_at: new BN(1_700_000_100), deadline: new BN(1_700_086_500), deadline_abs: new BN(1_700_172_900), a: party(20), b: null, paired_at: new BN(0), tournament: new BN(0), stage: { Open: {} }, kind: null },
+    listing_epoch: 1,
+    payer: key(40),
+  }),
+);
 
 describe("reading Match heads by address", () => {
-  it("batches 100 addresses a call, slices the data, and calls a missing or non-Match account gone", async () => {
+  it("batches 100 addresses a call, slices the data, and reports only explicit nulls as gone", async () => {
     const addresses = Array.from({ length: 205 }, (_, i) => new PublicKey(Buffer.concat([Buffer.alloc(31), Buffer.from([i + 1])])));
-    const calls: { n: number; config: any }[] = [];
+    addresses[0] = matchPda(key(3), 9n);
+    const calls: { n: number; config: { dataSlice: unknown } }[] = [];
     const rpc = {
-      call: async (method: string, params: any[]) => {
+      call: async (method: string, args: unknown[]) => {
+        const params = args as [string[], { dataSlice: unknown }];
         assert.equal(method, "getMultipleAccounts");
         calls.push({ n: params[0].length, config: params[1] });
         return { value: params[0].map((k: string) => (k === addresses[0].toBase58() ? { data: [fixture.subarray(0, SLICE_LEN).toString("base64"), "base64"] } : k === addresses[1].toBase58() ? { data: [Buffer.alloc(SLICE_LEN, 1).toString("base64"), "base64"] } : null)) };
@@ -24,24 +40,42 @@ describe("reading Match heads by address", () => {
     assert.deepEqual(calls.map((c) => c.n), [100, 100, 5]);
     assert.deepEqual(calls[0].config.dataSlice, { offset: 0, length: SLICE_LEN });
     assert.deepEqual(heads.map((h) => h.address.toBase58()), [addresses[0].toBase58()]);
-    assert.equal(gone.length, 204);
-  });
-});
-
-describe("reading a car's head by address", () => {
-  // The worked example's car as Railcar's LiteSVM left it before its first chunk (Settling).
-  const car = Buffer.from((JSON.parse(readFileSync(new URL("../../app/src/lib/chain/many-seat-ahead.worked-example.fixtures.json", import.meta.url), "utf8")) as { cases: { match: string }[] }).cases[0].match, "hex");
-
-  it("keeps a car the sweep tracks instead of telling the database it is gone", async () => {
-    const rpc = { call: async (_m: string, params: any[]) => ({ value: params[0].map(() => ({ data: [car.subarray(0, SLICE_LEN).toString("base64"), "base64"] })) }) };
-    const { heads, gone } = await readHeadsByAddress(rpc, [key(9)]);
-    assert.equal(gone.length, 0);
-    assert.deepEqual([heads[0].stage, heads[0].car?.seated, heads[0].car?.minSeats], ["settling", 5, 5]);
-    assert.ok(heads[0].car!.departedAt > 0 && heads[0].car!.refundAfter === heads[0].car!.departedAt + 86_400);
+    assert.deepEqual(gone, addresses.slice(2));
   });
 });
 
 describe("the database side", () => {
+  for (const mode of ["db", "full"] as const) {
+    it(`${mode} sweep ignores a present legacy Match and reports only the absent account`, async () => {
+      const n = Buffer.alloc(8);
+      n.writeBigUInt64LE(9n);
+      const [legacy] = PublicKey.findProgramAddressSync([Buffer.from("match"), key(3).toBuffer(), n], CORE_ID);
+      const current = matchPda(key(3), 9n);
+      const missing = matchPda(key(3), 10n);
+      const gone: PublicKey[] = [];
+      const rpc = {
+        call: async (_method: string, [keys]: unknown[]) => ({
+          value: (keys as string[]).map(k => k === missing.toBase58() ? null : { data: [fixture.toString("base64"), "base64"] }),
+        }),
+      };
+      const unexpected = async (): Promise<never> => assert.fail("the only eligible Match is still open");
+      const deps: SweepDeps = {
+        dbMatches: async () => [legacy, current, missing],
+        readHeads: addresses => readHeadsByAddress(rpc, addresses),
+        scan: async () => [legacy, current].flatMap(address => headOf(address, fixture) ?? []),
+        markGone: async addresses => { gone.push(...addresses); },
+        committed: unexpected, progress: unexpected, finalize: unexpected, finish: unexpected, refund: unexpected,
+      };
+      const now = 1_700_000_200;
+      const store = memorySweepStore({ seen: {}, fullScanAt: now - (mode === "full" ? FULL_SCAN_SECS : 60) });
+      const report = await safetySweep(deps, store, { now });
+      assert.equal(report.mode, mode);
+      assert.deepEqual(report.scanned, { open: 1 });
+      assert.deepEqual(report.candidates, []);
+      assert.deepEqual(gone, [missing]);
+    });
+  }
+
   it("lists candidates and reports gone accounts through the two functions of migration 0024", async () => {
     const seen: [string, unknown][] = [];
     const db = async (fn: string, args: Record<string, unknown>) => {

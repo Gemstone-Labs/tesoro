@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { getVanguard } from "@/lib/chain/client";
 import type { ChainMatch } from "@/lib/chain/read";
+import type { Assignment } from "./chain";
 import { useEndState } from "@/lib/end-state";
 import { STATUS, battleFromEndState, type Battle } from "./decode";
 import { VanguardBoard } from "./VanguardBoard";
@@ -25,6 +26,8 @@ export function VanguardSpectate({ m }: { m: ChainMatch }) {
   const finished = m.status === "settled" || m.status === "refunded";
   // The table's committed Battle holds the board only until the next Match on that table commits; then the history has it.
   const end = useEndState(m.address.toBase58(), finished && chainDone && !battle, "vanguard");
+  // `finalize` closes the Assignment: a Match watched while it ran is read through the one seen then.
+  const seen = useRef<Assignment | null>(null);
 
   useEffect(() => {
     let live = true;
@@ -33,7 +36,8 @@ export function VanguardSpectate({ m }: { m: ChainMatch }) {
     const read = async () => {
       try {
         const vg = getVanguard();
-        const a = await vg.readAssignment(m.address);
+        const a = (finished && seen.current) || (await vg.readAssignment(m.address));
+        if (a) seen.current = a;
         let b: Battle | null = null;
         if (a) {
           b = finished ? await vg.readBattleOnBase(a) : await readPublicBattle(conn, a, m.address);

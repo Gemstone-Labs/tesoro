@@ -2,7 +2,7 @@
 
 ## Required account-size preflight
 
-Before a Solana program upgrade, build the candidate with `pnpm build:programs`. The build now compiles host probes of the program's actual `SPACE`, `INIT_SPACE`, and dynamic size formulas, checks discriminator coverage, and binds the resulting manifests to the Rust inputs, IDLs and built ELF hashes. Build the bridge separately and collect its manifest with `python3 scripts/predeploy-size-check.py collect --program tesoro_bridge`.
+Before a Solana program upgrade, build the candidate with `pnpm build:programs`. The build now compiles host probes of the program's actual `SPACE`, `INIT_SPACE`, and dynamic size formulas, checks discriminator coverage, and binds the resulting manifests to the Rust inputs, IDLs and built ELF hashes. Check all six programs together, including Railcar.
 
 Run against the intended testnet, retaining the JSON and terminal report:
 
@@ -13,18 +13,121 @@ python3 scripts/predeploy-size-check.py check \
 
 Devnet state is disposable (founder, 2026-10-25): legacy or broken test accounts are skipped or retired, never migrated or proven compatible. Every program-owned account is classified, and the report has two parts:
 
-* **current: N ok.** `CURRENT_STATE` types in `scripts/predeploy-size-check.py` are the accounts a program finds by deriving the address itself (Config, EconomyConfig, native custody, Treasury, StakeConfig, PriceFeed, Pool, TableConfig, the per-table accounts, bridge PeerConfig/VaultRoute/Store...). A wrong size or version on one of these is misread by live code, so it **fails the run** (this is what the 178 B custody against 327 B would be). Config may be shorter: its admin instructions `realloc` it.
-* **legacy, skipped.** Per-user, per-match and per-round records (`LEGACY_OK`: Source, Holding, Position, Match, Season, Account, Board, Hole, Army...) with an old size or version, and unknown discriminators, are counted by type and do not fail the run. They are retired with the admin-only retire instructions (below), never migrated.
+* **Current state.** The checker verifies the accounts each program derives and reuses. Resolve any size mismatch before the upgrade.
+* **Legacy state.** The report lists skipped disposable records and unknown discriminators by type.
 
 A type that is in neither set, a missing or stale build seal, a failed RPC or incomplete schema coverage refuses the check: classify every new account type in the script. This command sends no transactions.
 
 The metadata-only inventory (`collect --metadata-only`, followed by `check --inventory-only`) is useful before a rebuild and **always exits nonzero**. It cannot approve an upgrade. Delegated rollup accounts are not scanned (disposable on devnet); a same-size field reinterpretation still needs review.
 
-Regression commands: `cargo test -p tesoro_core --lib predeploy_layouts -- --nocapture` writes/reads both the historical 178-byte and current 327-byte custody fixtures in LiteSVM; `python3 scripts/test-predeploy-size-check.py` exercises mismatch, unknown discriminator, dynamic capacity and version refusals. Preserve the LiteSVM fixture rows and use them in the Python test as described by its skip message.
+Run `python3 scripts/test-predeploy-size-check.py` to exercise the manifest and inventory checks.
 
 ## Railcar upgrade routine
 
 A Railcar upgrade is not done until `pnpm --filter @tesoro/keeper exec tsx scripts/railcar-setup.ts --check` passes (exit 0, every setup step done). tesoro_core lists a Game by the deploy slot and hash of the build it approved, so every upgrade leaves `list-game` to do until the admin re-lists the new build (`railcar-setup.ts --send`, the founder's word on devnet); the upgrades of 2026-11-11 and 2026-11-24 skipped it and Railcar earned no Points, sponsored nothing and took no Backing for 13 days (ticket 38). The check sends nothing; a nonzero exit names the steps left.
+
+## Paid entry 05 · Devnet rehearsal prepared 2026-12-12
+
+**No deployment or live draw yet.** Use a dedicated six-decimal test USDC mint with the deployer as mint authority. Issue test USDC only to the five bots until the rehearsal ends. The earlier unsigned setup used a different mint and sent zero transactions.
+
+### What the rehearsal should pay
+
+Ana and Ben each buy 180 Gemas. Cy, Dee and Eli each buy 10. At the proposed 15% Purchase Fee the five wallets pay 390 devnet USDC, the fee account receives 58.5 and the Pool receives 331.5 USDO. The Reserve and USDO supply both increase by 331.5.
+
+Ana and Ben play three decisive public Matches at 10 Gemas and one private Challenge at 5 in each of the four table Games. The twelve public wins earn 12,000 TXP. Private wins pay 10 Gemas and earn no TXP. A five-rider Railcar with three finishers adds 151, 62 and 37 TXP. With 12,250 TXP, the 0.019 cap freezes 232.75 USDO. The plan sets aside one automatic 100 USDO prize, a 58.1875 grand prize and ten 5.81875 big prizes. Results depend on actual finishes and any other Players.
+
+In the five-bot LiteSVM test the grand winner passes test KYC and claims. With only five wallets, at least six of the eleven big draws repeat a winner. Those prizes go straight to Rollover. The remaining unique winners leave their claims to expire. After cashing out the small and grand prizes, 173.3125 remains in Rollover, Reserve and supply. The test uses fixture TXP and a simulated MagicBlock callback. It does not prove live gameplay or delivery by either randomness provider.
+
+### Before the orchestrator starts
+
+- Confirm the coordinated release window. Production and the VPS keeper share devnet. Keep admissions paused through the cutover. Use a build that includes tickets 12 and 13 (integration fc58e730). Build with the deployment keys in the release environment and run the account-size preflight above. Test builds made with `--throwaway-keys` are for LiteSVM only.
+- Confirm the settings with the founders. The rehearsal uses 15% purchase and 5% cash-out, 25% grand, ten at 2.5% each, 50% in whole 100 USDO prizes up to 4,096, and 19,000 millionths per TXP. The clock is one hour, 60 seconds of grace, ten minutes of review and two hours to claim. These are test values. The sponsor caps are 3 SOL for Accounts and 1 SOL for Profiles.
+- Coordinate Core, the four table Games, Railcar, keeper and app. Apply history migrations 0029 through 0032 in order. Configure the test KYC signer and provider, history and the Tournament timer. Prepare five fresh bot wallets with SOL for rent and fees. Fund them separately from the rollback reserve. Keep bot and KYC keys separate from the admin.
+- Sponsor lookup table (tickets 12 and 19), after the program deploys: `node app/scripts/sponsor-lookup-table.mjs extend <payer-file> HcQqickLYCgnPkkmWZgHFjq5sThNeow19WnLZDwKF3KZ CHbSyR6HQ3XYyqNBFBqANmBGsRcB9kVjGWiX92WQK2ms` (the payer is the table's authority, the deployer `7zr1j185…`; it reads Railcar's Table count from its config and sends the missing addresses in batches of 25). Then `node app/scripts/sponsor-lookup-table.mjs check HcQqickLYCgnPkkmWZgHFjq5sThNeow19WnLZDwKF3KZ` must exit 0: it reads each Game's operator and Railcar's Tables at one slot and lists anything the table lacks. Keep the table first in `TESORO_SPONSOR_LOOKUP_TABLES`, set `KEEPER_LOOKUP_TABLES` to it in the VPS keeper env (the Railcar sweep sizes and sends a full car's finalize with it), restart the keeper, and restart the sponsor or wait five minutes before enabling settlement. If a Game's operator or Railcar's Table count changes later, run `check` again. Check registered Games, listings, Tables, permissions, operator funds and price feeds.
+
+Read-only preflight (ticket 19) at devnet slot 532730249 on 13 December 2026: production and staging list `HcQqickLYCgnPkkmWZgHFjq5sThNeow19WnLZDwKF3KZ` then `AdEzQnnAPAnMAtoPWNYpCVEC8raiCGZwwTbZgEhLYPoG`; both active, authority `7zr1j185…`. All four Games' operator is `CHbSyR6H…`, Railcar has 2 Tables. `check` needs 35 addresses and the first table lacks 25: the 19 of 29 found on 12 December plus Railcar's authority, event authority, Game record, ProgramData and both Tables. The VPS keeper env names no lookup table. No extension sent.
+
+### Commands and evidence
+
+From `keeper/`, run the following checks before any send. The first command reads devnet and uses disposable public keys by default. The second sizes all 16 pairs offline.
+
+```sh
+pnpm exec tsx src/paid-devnet-cli.ts --dry-run
+pnpm exec tsx src/paid-bots-cli.ts --dry-run
+pnpm exec tsx ../app/scripts/paid-play.mjs --dry-run
+PW=/path/to/playwright-core node --test ../app/scripts/paid-play-check.mjs
+pnpm exec tsx src/tournament-run-cli.ts --dry-run
+```
+
+Use an isolated local development server with the matching build, test cluster, `NEXT_PUBLIC_DEV_WALLET=1`, all Games enabled, the test ID provider, and working history and sponsor services. Only use five disposable devnet wallets. The driver loads each wallet into its own ephemeral browser context at the trusted loopback origin. Set `APP` to that origin, `PW` to the installed playwright-core directory and optionally `CHROMIUM` to the executable. The browser check above runs only against local control fixtures. To drive the real Railcar screen, start Storybook from `app/` and, from `keeper/` like the commands above, run `BASE=<storybook origin> PW=... node --test ../app/scripts/railcar-rehearsal-check.mjs`: five pages share one car, board, wait for Step off and Jump last to first, each Jump after the one before lands.
+
+For the approved window only, capture stdout and confirmed signatures. Set `ADMIN_FILE` to the deployer keypair path, `TEST_KYC_ADDRESS` to the separate test signer, `RELAYER` to the sponsor relayer address and `BOT_DIR` to a private directory containing `bot-0.json` through `bot-4.json`. Keep the directory and its hidden receipts across retries. The mint commands send immediately. Create the mint once and save the printed address as `USDC_MINT`.
+
+```sh
+pnpm exec tsx src/paid-devnet-cli.ts --create-test-usdc --keypair "$ADMIN_FILE"
+```
+
+Before setup, issue 180 test USDC each to bots 0 and 1 and 10 each to bots 2 through 4. Check each wallet balance and signature before retrying any issuance. Repeating it adds more tokens.
+
+```sh
+for i in 0 1 2 3 4; do
+  wallet=$(solana address -k "$BOT_DIR/bot-$i.json") || break
+  amount=10
+  if [ "$i" -lt 2 ]; then amount=180; fi
+  pnpm exec tsx src/paid-devnet-cli.ts --mint-test-usdc "$USDC_MINT" --keypair "$ADMIN_FILE" --to "$wallet" --amount "$amount" || break
+done
+pnpm exec tsx src/paid-devnet-cli.ts --dry-run --usdc-mint "$USDC_MINT" --kyc "$TEST_KYC_ADDRESS"
+```
+
+Setup creates the fee account, Config, USDO mint, Reserve and Rollover, selects ORAO backup and opens Tournament 1 and its Pool atomically. The hour starts immediately. Set `SPONSOR_FUND_SOL` to the separately budgeted SOL for rent repayments. Caps limit spending. The PDA needs funding above its own rent minimum. Verify each command before proceeding.
+
+```sh
+pnpm exec tsx src/paid-devnet-cli.ts --send --keypair "$ADMIN_FILE" --kyc "$TEST_KYC_ADDRESS" --usdc-mint "$USDC_MINT"
+pnpm exec tsx src/sponsor-init-cli.ts --dry-run --accounts-cap-sol 3 --profiles-cap-sol 1 --relayer "$RELAYER" --fund "$SPONSOR_FUND_SOL"
+pnpm exec tsx src/sponsor-init-cli.ts --send --keypair "$ADMIN_FILE" --accounts-cap-sol 3 --profiles-cap-sol 1 --relayer "$RELAYER" --fund "$SPONSOR_FUND_SOL"
+```
+
+Record the Tournament number once at the start of each run. Initial setup opens 1. For a later run use its actual open number. Keep that value through the claim and cash-out even after the keeper opens the next Tournament. Bots 0 and 1 need capacity for 16 Matches in that direction. After a full run only four of 20 remain until the 24-hour window ends. Use fresh funded wallets for a second run inside that window. Keep the original wallets for outstanding claims.
+
+```sh
+TOURNAMENT=1
+pnpm exec tsx src/paid-bots-cli.ts --send --tournament "$TOURNAMENT" --keys "$BOT_DIR" --buy "$BOT_INDEX"
+pnpm exec tsx src/paid-bots-cli.ts --send --tournament "$TOURNAMENT" --keys "$BOT_DIR" --pair "$ROUND_INDEX"
+pnpm exec tsx ../app/scripts/paid-play.mjs --send --tournament "$TOURNAMENT" --app "$APP" --keys "$BOT_DIR" --play "$ROUND_INDEX"
+pnpm exec tsx ../app/scripts/paid-play.mjs --send --tournament "$TOURNAMENT" --app "$APP" --keys "$BOT_DIR" --ride
+# After the keeper seals, draws, resolves the big prizes and pays small prizes
+pnpm exec tsx ../app/scripts/paid-play.mjs --send --tournament "$TOURNAMENT" --app "$APP" --keys "$BOT_DIR" --claim-grand
+# After the claim deadline and the keeper's rollover
+pnpm exec tsx src/paid-bots-cli.ts --send --tournament "$TOURNAMENT" --keys "$BOT_DIR" --cash-out "$WINNER_INDEX"
+pnpm exec tsx src/paid-devnet-cli.ts --check-reserve --usdc-mint "$USDC_MINT"
+```
+
+Run the buy command for each BOT_INDEX from 0 through 4. After an interruption, reuse the same directory and Tournament. If boarding cannot be confirmed, inspect the recorded Railcar Match and its settlement receipt before any further purchase.
+
+The pair command opens and joins a Match for bots 0 and 1 in one transaction, with wallets as seat signers. It prints the Match key. Alternate pair and play for indices 0–15. Wait for each Match to close and check the entries and TXP against history before proceeding. A closed Match may be a draw or refund. Run the ride once after the table Games. The driver attempts three Jumps, but Impact can come first. Verify the actual TXP and prize plan before sealing. A five-bot rehearsal needs at least 10,527 TXP for the proposed 50% small-prize share to pay 100 USDO at this cap. If the run falls short, record the shortfall and repeat the rehearsal. Use the claim command only for the drawn grand winner. The browser driver prints observed base-layer signatures. Confirm all missing signatures against the keeper, provider and rollup logs.
+
+Save every purchase, pair, gameplay, ride, settlement, seal, draw request, provider answer, payout, claim, rollover and cash-out signature with its slot. Check the recomputed winners, the test-provider claim and the final Reserve and supply from a single bank. Record actual balances here. For ticket 07, capture a separate eligible backup window when MagicBlock has not answered for an hour. Verify a real 137-byte fulfilled ORAO account, `draw_from_orao`, and that `BackupAlreadyAsked` waits. A successful primary draw cannot also prove fallback. Keep the worktrees and build evidence until the live checks are complete.
+
+## Seat keys 14: the seat key alone spends a bound Entry Ticket (2026-11-27)
+
+The founder approved the window on 2026-11-27 (seat-keys ticket 14). Railcar and tesoro_core. A Ticket names its target Match (`target_tag`), and the seat key alone opens, joins, boards and opens a car with a complete Ticket bound to that Match; a Ticket with tag 0 still needs the wallet. No account size changes.
+
+| Step | Value |
+|---|---|
+| Build | `sk/14-on-int-27-11-2026` 52ca8d5d (int 2aaa0c8b + ticket 14; full VPS check, `--throwaway-keys` build); `railcar.so` 927,424 B, sha256 7f448664…; `tesoro_core.so` 3,519,024 B, sha256 61ce05d9… |
+| App first | main 6b0037ec: `open_ticket` sends a zero `target_tag` (production deploy and CI green before any upgrade) |
+| Precheck | `next_car` 20, boarding Match `GQthziyY…` gone, both Tables over with next cars 20 and 21 not opened; setup check passed |
+| Deployer | 17.2318 SOL, plus 1.5 SOL borrowed from `bridge-demo-owner` (`CyxB2TNx…`); the core buffer costs 17.88 SOL; 18.7098 SOL after both upgrades |
+| Keeper | stopped before the Railcar upgrade, about three minutes |
+| Railcar upgrade | slot 526991022, `64qo5HET…DyLceyZkR`; no extend; dump == build; rollback `~/.cache/tesoro-tmp/deploy-sk14-2026-11-27/rollback-railcar-before-sk14.so` (sha256 d7fddffd…) |
+| Listing | `railcar-setup.ts --check` failed with list-game left, then `list_game` `3DgfT2Aj…yG2tPA`; `--check` passed (14 of 14) |
+| Core upgrade | slot 526991346, `2mhmMNEa…PyX1at9V`; no extend; dump == build; rollback `rollback-tesoro_core-before-sk14.so` in the same folder (sha256 4c7965c2…, the 2026-11-08 program) |
+| Keeper | VPS checkout d6f58651 to main 6b0037ec, 600 tests, restarted, healthz ok, no instruction error in the first six passes; `railcar-history-sidecar` active |
+| Staging | origin/staging 1976b174 (tree == 52ca8d5d), alias tesoro-staging.vercel.app; `/play/railcar`, `/matches`, `/backing`, `/play` 200 |
+
+Not verified at the time of writing: the five devnet checks on the ticket (an entry of more than 16 lines costs one wallet signature; a Railcar opener and a rider with a Ticket; the refusals and the tag-0 fallback). They need a wallet. The loan is repaid after they pass, because a core rollback needs the same buffer.
+
+Rollback: core first from its rollback file, then Railcar from its own, `list_game` again, restart the keeper, put staging back on a tree equal to 2aaa0c8b. A Ticket opened with a tag under the new core is safe under the old one.
 
 ## Railcar upgrade: Table reuse after receipt cleanup (2026-11-24, second)
 

@@ -1,5 +1,7 @@
 # On mainnet a Source is a real staking token, chosen by setting, and its yield is its Staking Rate
 
+> To be superseded by ADR 0017 (paid entry, proposed 2026-12-10).
+
 Proposed (founder, Oct 15, 2026); revised Oct 16, 2026 to sit on ADR 0010 (yield is computed, never cranked). Mainnet launches SOL, ETH and HYPE Positions on real staking tokens. ADR 0005's simulated yield (linear, 4,380x speed-up) stays for test mode only. The staking partners are not settled: jitoSOL for now (maybe Sanctum), wstETH on Ethereum mainnet (probably Lido), kHYPE on HyperEVM (Kinetiq for now). So the programs must not hard-code any of them.
 
 ADR 0010 is the yield model on every network: `Accrued Yield = Principal x (growth since open - 1)` minus the Yield Fee, computed inside the instruction that needs it, with one shared custody and a Treasury claim from pool totals. This ADR only says what *growth since open* is on mainnet and what a mainnet Player puts in and gets out.

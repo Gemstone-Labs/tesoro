@@ -252,7 +252,8 @@ export function useVanguardMatch(id: string | null, signer: ChainSigner | null, 
       if (!finalRead.current) {
         finalRead.current = true;
         // The board of a Match whose table was reused is gone from base: the screen then shows the core result alone.
-        const a = await vg.readAssignment(mk!);
+        // `finalize` closed the Assignment: the one this page saw while the Match ran names the table.
+        const a = assignRef.current ?? (await vg.readAssignment(mk!));
         const b = a ? await vg.readBattleOnBase(a) : null;
         if (b && b.tesoroMatch.equals(mk!)) setView((v) => ({ ...v, battle: b }));
       }
@@ -297,7 +298,7 @@ export function useVanguardMatch(id: string | null, signer: ChainSigner | null, 
     }
     if (!tableOf(a, t)) {
       // The table has been wiped for its next Match: the result lives in the committed ring.
-      setStage("closing", "Paying out the Pot");
+      setStage("closing", "Saving the result");
       return settle(a, seat, null);
     }
     const b = await vg.readBattle(p, a);

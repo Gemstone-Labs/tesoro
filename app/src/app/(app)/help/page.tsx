@@ -38,8 +38,8 @@ export default function HelpPage() {
 
         <nav aria-label="Help topics" className="help-topics">
           {TOPICS.map((t) => (
-            <a key={t.id} href={`#${t.id}`} className="help-chip">
-              <span className="cut chip">{t.title}</span>
+            <a key={t.id} href={`#${t.id}`} className="cut chip">
+              {t.title}
             </a>
           ))}
         </nav>
@@ -64,12 +64,12 @@ export default function HelpPage() {
         <BustCard bust="himExplain" size={110}>
           <b>Still stuck?</b>
           <p>
-            Refresh the page or sign in on another device: your Locks, Gemas and Matches are read from the chain, so nothing is lost. Your
+            Refresh the page or sign in on another device: your Gemas and Matches are read from the chain, so nothing is lost. Your
             Match history shows every settled and refunded Match.
           </p>
           <div className="help-still">
             <Button size="sm" href="/matches">Match history</Button>
-            <Button size="sm" href="/vault">Vault</Button>
+            <Button size="sm" href="/wallet">Wallet</Button>
             <Button size="sm" href="/docs">Docs</Button>
           </div>
         </BustCard>

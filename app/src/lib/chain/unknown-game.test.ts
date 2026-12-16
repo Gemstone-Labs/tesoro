@@ -1,6 +1,5 @@
 import { PublicKey } from "@solana/web3.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fetchBackingBoard } from "./backing";
 import { fetchAccountMatches } from "./read";
 import { fetchSettled } from "./recent";
 
@@ -55,8 +54,4 @@ describe("a Match of a program this app does not play", () => {
     expect(await fetchSettled({ limit: 5 })).toEqual([]);
   });
 
-  it("is left out of the Backing board", async () => {
-    const board = await fetchBackingBoard();
-    expect(board.requests).toEqual([]);
-  });
 });

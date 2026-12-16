@@ -304,64 +304,7 @@ fn ride_never_lasts_more_than_ten_minutes() {
     assert_eq!(impact_ms(&[0; 0], 120_000), 120_000);
 }
 
-// ---- no Early-jump refund (decisions Q40) ----
-
-#[test]
-fn a_jump_before_the_last_three_pays_nothing_wherever_it_lands() {
-    for pos in [
-        0,
-        1,
-        4_999,
-        5_000,
-        19_999,
-        20_000,
-        60_000,
-        100_000,
-        120_000,
-        u32::MAX,
-    ] {
-        assert_eq!(refund_pct(pos), 0, "at {pos}");
-        assert_eq!(refund(100, pos), 0, "at {pos}");
-        assert_eq!(refund(777, pos), 0, "at {pos}");
-    }
-    // Brakes change the position, never the refund.
-    assert_eq!(refund_at(100, &[], 41_000), 0);
-    assert_eq!(refund_at(100, &[30_000], 41_000), 0);
-    assert_eq!(refund_at(100, &[0], 0), 0);
-}
-
-// ---- payouts ----
-
-#[test]
-fn split_matches_the_worked_example() {
-    // 500 - 30 fees - 300 entries back = 170: Dee 103, Ben 42, Cy 25.
-    assert_eq!(split(170, 3), [103, 42, 25]);
-    assert_eq!(split(170, 3).iter().sum::<u64>(), 170);
-}
-
-#[test]
-fn two_off_split_70_30_and_one_off_takes_all() {
-    // Two off: 500 - 30 - 200 = 270.
-    assert_eq!(split(270, 2), [189, 81, 0]);
-    assert_eq!(split(1001, 2), [701, 300, 0]);
-    // One off: 500 - 30 - 100 = 370.
-    assert_eq!(split(370, 1), [370, 0, 0]);
-    assert_eq!(split(0, 3), [0, 0, 0]);
-    assert_eq!(split(100, 0), [0, 0, 0]);
-}
-
 proptest! {
-    #[test]
-    fn split_conserves_and_rounds_to_the_top(amount in 0u64..10_000_000_000, n in 1usize..4) {
-        let s = split(amount, n);
-        prop_assert_eq!(s.iter().sum::<u64>(), amount);
-        prop_assert!(s[0] >= s[1] && s[1] >= s[2] || n < 3 );
-        let bps = place_shares_bps(n);
-        for i in 1..n {
-            prop_assert_eq!(s[i], amount * bps[i] as u64 / 10_000);
-        }
-    }
-
     #[test]
     fn engine_never_panics(w in any::<[u8; 32]>(), t in 0u32..2_000_000, mut b in proptest::collection::vec(0u32..600_000, 0..100)) {
         b.sort_unstable();
@@ -474,59 +417,10 @@ fn build_vectors() -> String {
         ));
     }
 
-    let mut refunds = Vec::new();
-    for pos in [
-        0u32,
-        4_999,
-        5_000,
-        19_999,
-        20_000,
-        60_000,
-        100_000,
-        120_000,
-        u32::MAX,
-    ] {
-        for entry in [100u64, 500, 777] {
-            refunds.push(format!(
-                "{{\"position\":{pos},\"entry\":{entry},\"pct\":{},\"refund\":{}}}",
-                refund_pct(pos),
-                refund(entry, pos)
-            ));
-        }
-    }
-    let splits: Vec<String> = [
-        0u64,
-        1,
-        2,
-        3,
-        99,
-        100,
-        170,
-        270,
-        370,
-        521,
-        1001,
-        12_345,
-        9_999_999_999,
-    ]
-    .iter()
-    .flat_map(|a| {
-        (0..=3usize).map(move |n| {
-            let s = split(*a, n);
-            format!(
-                "{{\"amount\":\"{a}\",\"places\":{n},\"shares\":[\"{}\",\"{}\",\"{}\"]}}",
-                s[0], s[1], s[2]
-            )
-        })
-    })
-    .collect();
-
     format!(
-        "{{\"rides\":[{}],\"tracks\":[{}],\"refunds\":[{}],\"splits\":[{}]}}",
+        "{{\"rides\":[{}],\"tracks\":[{}]}}",
         rides.join(","),
-        tracks.join(","),
-        refunds.join(","),
-        splits.join(",")
+        tracks.join(",")
     )
 }
 

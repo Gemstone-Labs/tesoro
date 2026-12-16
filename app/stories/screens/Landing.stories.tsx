@@ -10,6 +10,7 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 /** The home page, dark. The toolbar Motion switch turns the scroll and hero motion down. */
-export const Dark: Story = {};
+// A full-page capture never scrolls to trigger the below-fold reveals.
+export const Dark: Story = { globals: { motion: "reduced" } };
 
 export const Light: Story = { parameters: { theme: "light" } };

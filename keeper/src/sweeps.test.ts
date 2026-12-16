@@ -1,3 +1,4 @@
+import { gameRecordOf, pairAddress, receiptAddress, CORE_ID } from "./kit.ts";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import anchor from "@coral-xyz/anchor";
@@ -9,7 +10,7 @@ import { programDataOf } from "./kit.ts";
 import { loadIdl } from "./runtime.ts";
 import { PAIR_WINDOW_SECS, RECEIPT_KEEP_SECS } from "./reclaim.ts";
 import { deploySlotOf, listingJob, listingOutcome, listingStep, sweepJob, type SweepDeps } from "./sweeps.ts";
-import type { Info } from "./supply.ts";
+import type { Info } from "./reader.ts";
 
 const core = new anchor.Program(loadIdl("tesoro_core"), new anchor.AnchorProvider(new Connection("http://127.0.0.1:1"), new anchor.Wallet(Keypair.generate()), {}));
 const k = () => Keypair.generate().publicKey;
@@ -47,13 +48,13 @@ describe("the sweep and listing jobs", () => {
       send: async (ixs) => (sent.push(ixs.map((i) => ixNameOf(core, i)).join("+")), "sig"),
       simulate: async () => simulateWith,
     };
-    const ctx = { core: chainOf(core, accounts), conn: { getBalance: async () => 1e9 }, payer, now: NOW, settings: { dryRun: false }, budget: new Budget(1e15), lz: new Budget(1e15) } as unknown as Ctx;
+    const ctx = { core: chainOf(core, accounts), conn: { getBalance: async () => 1e9 }, payer, now: NOW, settings: { dryRun: false }, budget: new Budget(1e15) } as unknown as Ctx;
     return { d, ctx, sent };
   }
 
   it("closes old receipts in groups and expired pair records found by a scan alone", async () => {
-    const receipt = async (at: number) => ({ pubkey: k(), data: await accountBytes(core, "SettlementReceipt", { matchKey: k(), payer: k(), receipt: { at: new anchor.BN(at) } }) });
-    const pair = async (windowStart: number) => ({ pubkey: k(), data: await accountBytes(core, "PairState", { payer: k(), windowStart: new anchor.BN(windowStart), opener: k(), joiner: k() }) });
+    const receipt = async (at: number, matchKey = k()) => ({ pubkey: receiptAddress(matchKey), data: await accountBytes(core, "SettlementReceipt", { matchKey, payer: k(), receipt: { at: new anchor.BN(at) } }) });
+    const pair = async (windowStart: number, opener = k(), joiner = k()) => ({ pubkey: pairAddress(opener, joiner), data: await accountBytes(core, "PairState", { payer: k(), windowStart: new anchor.BN(windowStart), opener, joiner }) });
     const w = run(new Map(), {
       SettlementReceipt: [await receipt(NOW - RECEIPT_KEEP_SECS - 1), await receipt(NOW - 10), await receipt(NOW - RECEIPT_KEEP_SECS - 5)],
       PairState: [await pair(NOW - PAIR_WINDOW_SECS - 1), await pair(NOW - 10), await pair(NOW - PAIR_WINDOW_SECS - 9)],
@@ -62,7 +63,7 @@ describe("the sweep and listing jobs", () => {
     assert.deepEqual(w.sent, ["closeReceipt+closeReceipt", "closePair+closePair"]);
   });
 
-  const gameRecord = async (game: PublicKey, over: object = {}) => ({ pubkey: k(), data: await accountBytes(core, "GameRecord", { game, listedUntil: new anchor.BN(NOW + 1000), approvedSlot: new anchor.BN(50), ...over }) });
+  const gameRecord = async (game: PublicKey, over: object = {}) => ({ pubkey: gameRecordOf(game), data: await accountBytes(core, "GameRecord", { game, listedUntil: new anchor.BN(NOW + 1000), approvedSlot: new anchor.BN(50), ...over }) });
   const programData = (game: PublicKey, slot: bigint) => {
     const b = Buffer.alloc(45);
     b.writeUInt32LE(3, 0);
@@ -72,7 +73,9 @@ describe("the sweep and listing jobs", () => {
 
   it("refreshes a listing whose program was only extended", async () => {
     const game = k();
-    const w = run(programData(game, 60n), { GameRecord: [await gameRecord(game)] });
+    const record = await gameRecord(game);
+    const [legacy] = PublicKey.findProgramAddressSync([Buffer.from("game"), game.toBuffer()], CORE_ID);
+    const w = run(programData(game, 60n), { GameRecord: [record, { ...record, pubkey: legacy }] });
     await listingJob(w.ctx, w.d);
     assert.deepEqual(w.sent, ["refreshListing"]);
   });

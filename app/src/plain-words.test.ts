@@ -8,6 +8,8 @@ import { describe, expect, it } from "vitest";
  * This test reads every source file and fails when text a Player can see uses an old word.
  */
 const OLD_WORDS: [RegExp, string][] = [
+  [/\b(?:Advances?|Locks?|Seasons?|Tickets?|Redeem|Instant Redeem|Backings?|Leaderboard)\b|never wager your deposit/i, "buy Gemas, play for TXP or Gemas, cash out USDO"],
+  [/\b(?:HyperEVM|LayerZero|staking|yield)\b/i, "Solana and USDC"],
   [/\badd-me links?\b/i, "Friend link / Friend links"],
   [/\bOpen (a|an|your) Position\b/, "Get Gemas"],
   [/\bPositions?\b/, "Lock / Locks"],
@@ -18,15 +20,18 @@ const OLD_WORDS: [RegExp, string][] = [
   [/\bsimSOL\b/, "test SOL"],
 ];
 
-/** Text that keeps an old word on purpose, as `path: substring of the text`. Say why. */
+/** Text that keeps an old word on purpose, as `path: exact text`. Say why. */
 const ALLOW: { file: string; text: string; why: string }[] = [
+  { file: "lib/chain/demo-client.ts", text: "/api/demo-advance", why: "demo route path" },
+  { file: "games/trading-duel/GridScreen.tsx", text: "tg-strip-lock", why: "CSS class" },
+  ...["components/friends/FriendLinkCard.tsx", "lib/chain/invite-client.ts", "server/friends/routes.ts", "server/invite/redeem.ts"].map(file => ({ file, text: "redeem", why: "signed invite action" })),
+  { file: "lib/chain/invite-client.ts", text: "/api/invite/redeem", why: "invite route path" },
   { file: "components/match/MatchSpectate.tsx", text: "Positions", why: "Trading Duel trade positions, not a Lock" },
 ];
 
 const ROOT = join(__dirname);
 const SKIP_DIRS = ["lib/chain/idl"];
-/** Developer docs name on-chain accounts in code font: "a Lock (the `Position` account)". */
-const CODE_DOCS = "app/(docs)/docs/developers/";
+
 
 function files(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
@@ -42,6 +47,7 @@ function isCode(node: ts.Node): boolean {
     if (ts.isImportDeclaration(n) || ts.isExportDeclaration(n) || ts.isTypeNode(n) || ts.isLiteralTypeNode(n)) return true;
     if (ts.isPropertyAssignment(n) && n.name === node) return true;
     if (ts.isElementAccessExpression(n) && n.argumentExpression === node) return true;
+    if (ts.isBinaryExpression(n) && [ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken].includes(n.operatorToken.kind)) return true;
     if (ts.isCallExpression(n)) {
       const callee = n.expression.getText();
       if (/^(console\.\w+|log\.\w+|logger\.\w+|require|s|Buffer\.from|new TextEncoder\(\)\.encode)$/.test(callee)) return true;
@@ -74,60 +80,86 @@ describe("plain money words", () => {
     const hits: string[] = [];
     for (const path of files(ROOT)) {
       const rel = relative(ROOT, path);
-      if (rel.startsWith(CODE_DOCS)) continue;
+
       for (const { text, line } of playerText(path)) {
         for (const [re, use] of OLD_WORDS) {
           if (!re.test(text)) continue;
-          if (ALLOW.some((a) => a.file === rel && text.includes(a.text))) continue;
+          if (ALLOW.some((a) => a.file === rel && text === a.text)) continue;
           hits.push(`${rel}:${line}  "${text.trim().slice(0, 90)}"  → use ${use}`);
         }
       }
     }
     expect(
       hits,
-      "Player-facing text uses an old money word (see CONTEXT.md: Players read Lock, Locked amount, Left to pay back, Length, Earned, test SOL). " +
+      "Player-facing text uses an old money word (see CONTEXT.md: see Paid entry). " +
         "Reword it; if the string is code a Player never sees, add it to ALLOW in src/plain-words.test.ts with a reason.",
     ).toEqual([]);
   }, 60_000);
 });
 
 /**
- * The Simple view (Vault and deposit modal) speaks to people who have never used crypto (founders, 2026-10-21): money you
- * deposit and get back, never staking. The acknowledgment wording in lib/deposit/acknowledgment.ts must name staking, so it
- * sits outside these folders.
+ * The Wallet speaks to people who have never used crypto: dollars in, Gemas to play, dollars out. It never uses the retired
+ * yield-economy words (Lock, Advance, Redeem, Vault, Pro view, Season, Points) and never calls TXP "tickets" (CONTEXT.md, Paid entry).
  */
-// The balance card is shared by both views, so its words live in components/money and follow the Simple rules too.
-const SIMPLE_DIRS = ["app/(app)/vault", "components/deposit", "components/money"];
-const SIMPLE_WORDS: [RegExp, string][] = [
-  [/\bstak(e|es|ed|ing)\b/i, "deposit"],
-  [/\bAPY\b/i, "(nothing: the Simple view shows no rates)"],
-  [/\byield\b/i, "(nothing) or \"earn\""],
-  [/\block(s)?\b/i, "deposit"],
-  [/\badvances?\b/i, "(nothing) or \"Gemas\""],
-  [/\bdebt\b/i, "(nothing)"],
-  [/\blength\b/i, "\"about 12 months\""],
-  [/\bunlock estimate\b/i, "\"back around <month>\""],
-  [/\bsources?\b/i, "(nothing)"],
-  // "Buy Gemas" is the Vault's button and modal name (founder, 2026-10-22); every other buy/spend word stays out.
-  [/\b(buy(?!\s+gemas\b)|buying|bought|spend|spending|purchase|purchases|purchased)\b/i, "deposit"],
+const WALLET_PATHS = ["app/(app)/wallet/page.tsx", "components/wallet", "components/deposit", "lib/wallet"];
+const WALLET_WORDS: [RegExp, string][] = [
+  [/\b(?:ETH|Ethereum|HYPE|EVM)\b/i, "Solana and USDC"],
+  [/\bstak(e|es|ed|ing)\b/i, "(nothing: money is dollars)"],
+  [/\bAPY\b/i, "(nothing)"],
+  [/\byield\b/i, "(nothing)"],
+  [/\block(s|ed)?\b/i, "(nothing)"],
+  [/\badvances?\b/i, "(nothing)"],
+  [/\bredeem(s|ed)?\b/i, "Cash out"],
+  [/\bvault\b/i, "Wallet"],
+  [/\bpro view\b/i, "(nothing: there is one Wallet)"],
+  [/\bseasons?\b/i, "Tournament"],
+  [/\bpoints?\b/i, "TXP"],
+  [/\btickets?\b/i, "TXP"],
 ];
 
-describe("simple view words", () => {
-  it("the Vault and the deposit modal never say staking, Lock, Advance and friends", () => {
+describe("wallet words", () => {
+  it("the Wallet and the Buy Gemas and Cash out sheets use only the paid-entry words", () => {
     const hits: string[] = [];
-    for (const dir of SIMPLE_DIRS) {
-      for (const path of files(join(ROOT, dir))) {
-        for (const { text, line } of playerText(path)) {
-          for (const [re, use] of SIMPLE_WORDS) {
-            if (re.test(text)) hits.push(`${relative(ROOT, path)}:${line}  "${text.trim().slice(0, 90)}"  → use ${use}`);
+    for (const target of WALLET_PATHS) {
+      const path = join(ROOT, target);
+      for (const file of target.endsWith(".tsx") ? [path] : files(path)) {
+        for (const { text, line } of playerText(file)) {
+          for (const [re, use] of WALLET_WORDS) {
+            if (re.test(text)) hits.push(`${relative(ROOT, file)}:${line}  "${text.trim().slice(0, 90)}"  → use ${use}`);
           }
         }
       }
     }
-    expect(
-      hits,
-      "The Simple view (Vault, deposit modal) must not use crypto words: say deposit, Gemas, \"back after about 12 months\". " +
-        "If the string is code a Player never sees, move it out of these folders.",
-    ).toEqual([]);
+    expect(hits, "The Wallet uses a retired money word: say Gemas, USDO, TXP, Tournament, Pool, Purchase Fee, Cash out.").toEqual([]);
+  }, 60_000);
+});
+
+/**
+ * The Tournament page, the claim screen and the top-bar plate: never the random draw's source or other plumbing (DESIGN.md
+ * "Plain words, no plumbing"), never the retired Season words, and TXP is never "points" or "tickets" (CONTEXT.md).
+ */
+const TOURNAMENT_PATHS = ["app/(app)/tournament", "components/tournament", "components/shell/PoolChest.tsx", "lib/tournament/words.ts", "lib/tournament/notices.ts", "lib/tournament/check.ts"];
+const TOURNAMENT_WORDS: [RegExp, string][] = [
+  [/\bVRF\b|\bORAO\b|magic ?block|\boracle\b/i, "(nothing: \"the random number\", \"the answer recorded on chain\")"],
+  [/\bkeeper\b|\bprogram\b|\binstruction\b|\bdevnet\b/i, "(nothing)"],
+  [/\bseasons?\b|\bleaderboard\b/i, "Tournament"],
+  [/\bpoints\b/i, "TXP"],
+  [/\btickets?\b/i, "TXP"],
+];
+
+describe("tournament words", () => {
+  it("the Tournament page, the claim screen and the top-bar plate use plain words", () => {
+    const hits: string[] = [];
+    for (const target of TOURNAMENT_PATHS) {
+      const path = join(ROOT, target);
+      for (const file of /\.tsx?$/.test(target) ? [path] : files(path)) {
+        for (const { text, line } of playerText(file)) {
+          for (const [re, use] of TOURNAMENT_WORDS) {
+            if (re.test(text)) hits.push(`${relative(ROOT, file)}:${line}  "${text.trim().slice(0, 90)}"  → use ${use}`);
+          }
+        }
+      }
+    }
+    expect(hits, "Tournament copy names plumbing or a retired word: see DESIGN.md \"Plain words, no plumbing\" and CONTEXT.md TXP.").toEqual([]);
   }, 60_000);
 });

@@ -1,23 +1,25 @@
 import { describe, expect, it, vi } from "vitest";
-import fixture from "../history/fixtures/helius-raw-devnet.json";
 import { testDb } from "../history/test-db";
-import { rpcWebhookStore, type RawTx } from "../history/webhook";
+import { rpcWebhookStore } from "../history/webhook";
 import { pruneOpenMatches, rpcTrackTxStore, trackPending } from "./pass";
 import { rpcOpenMatchStore } from "./store";
 import { matchStateOf } from "./track";
+import { key, matchClosed, rawTx } from "./test-tx";
+import { BLOCK_PUZZLE_PROGRAM_ID } from "../../games/block-puzzle/chain";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
-const [START_V0] = fixture as unknown as RawTx[];
 const A = { account: "6qPLGMP5pY9KXQ8PVr8V8cjiWNdy3tzfKnf85e5wQmoZ", authority: "authorityOfA" };
 const B = { account: "3CypGMXD3iWa4DX9RTnuGH967GBSeL46NaM3CFU9NhJU", authority: "authorityOfB" };
+const ENTRY = 5_000_000;
+const START_V0 = rawTx("fin3", [{ program: key(9), accounts: [], data: Buffer.alloc(8), inner: [matchClosed({ opener: A.account, n: 3, game: BLOCK_PUZZLE_PROGRAM_ID.toBase58(), kind: 0, winner: 0, entry: ENTRY, a: A.account, b: B.account })] }], { slot: 5, blockTime: 1_793_243_774 });
 
 async function setup() {
   const { rpc, sql } = await testDb();
   const webhook = rpcWebhookStore(rpc);
   const txs = rpcTrackTxStore(rpc);
   const matches = rpcOpenMatchStore(rpc);
-  await matches.open({ matchState: matchStateOf(A.account, 3n), matchKey: `${A.account}-3`, game: "block-puzzle", entry: 500, opener: A });
+  await matches.open({ matchState: matchStateOf(A.account, 3n), matchKey: `${A.account}-3`, game: "block-puzzle", entry: ENTRY, opener: A });
   await matches.join(matchStateOf(A.account, 3n), B, 1_793_243_774 + 3600);
   const run = () => trackPending({ txs, matches, warn: () => {} });
   const deliver = (finalized = true) => webhook.put({ signature: START_V0.transaction.signatures[0], slot: START_V0.slot, blockTime: START_V0.blockTime ?? null, body: START_V0, finalized });

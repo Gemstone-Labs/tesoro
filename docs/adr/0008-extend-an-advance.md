@@ -1,5 +1,7 @@
 # A Player can Extend an open Advance instead of waiting for it to be repaid
 
+> To be superseded by ADR 0017 (paid entry, proposed 2026-12-10).
+
 Decided (founder, Oct 13, 2026). A Player who loses the Gemas of their first Advance could not play again until the Advance was repaid, up to 12 months. A Position holds one open Advance and takes another only at Debt 0, so they were benched. **Extend** lets the Player commit more of the Position's future yield on the same Advance.
 
 ## How it is built

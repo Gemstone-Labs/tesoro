@@ -2,23 +2,26 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { PublicKey } from "@solana/web3.js";
 import { log } from "./act.ts";
-import { carFieldAt } from "../../app/src/lib/chain/many-seat.ts";
+import { matchPda, matchPdaFromHead } from "../../app/src/lib/chain/core/pdas.ts";
+import { carFieldAt, carLen } from "../../app/src/lib/chain/many-seat.ts";
 import { discriminatorOf } from "./lists.ts";
 
 /**
  * The safety sweep: finishes what a Player who left would have finished. One run reads the Matches, sends the steps that
- * are due and exits; a timer starts it every 5 minutes. Four cases:
+ * are due and exits; a timer starts it every 5 minutes. A Match is Open, Active or Closed (a settle or a refund closes it
+ * in one instruction; only `close_match` is left). Four cases:
  *  - `finalize`: an Active Match whose result base's committed table already holds, 10 minutes after the sweep first saw it
- *    committed: `finalize`, then the chunks, then `close_match`;
- *  - `finish`: a Settling, Refunding or Closed Match, 10 minutes after the sweep first saw it: the chunks, then `close_match`;
- *  - `refund`: an Open Match a Backer funded that nobody joined, once its deadline has passed: `refund_match`;
- *  - `untabled`: a joined Match that got no table in its Game's table wait (5 minutes): the Game's `refund_untabled`, then the
- *    chunks (ticket 58). No grace: the Players' pages had the same five minutes.
+ *    committed: the Game's `finalize` (core's `settle_match`), then `close_match`;
+ *  - `finish`: a Closed Match, 10 minutes after the sweep first saw it: `close_match`;
+ *  - `refund`: an Open Match nobody joined, or an Active one with no result, once its deadline has passed: `refund_match`;
+ *  - `untabled`: a joined Match that got no table in its Game's table wait (5 minutes): the Game's `refund_untabled`, then
+ *    `close_match` (ticket 58). No grace: the Players' pages had the same five minutes.
  * A many-seat Match (a Railcar car) is a fifth case and a second way into `finish`:
  *  - `ride`: a car that left (or is due to leave) and whose ride nobody finished, `RIDE_TIMEOUT_SECS` after it left, or a
- *    car still Boarding (a seat whose Player is away steps off; once core's boarding has ended every seat steps off home): the one step a Player's page would have sent (the Game's adapter picks it: start the ride, the signal that applies its Impact,
- *    the Table's commit, `finalize`, or core's refund once 24 h have passed), one per sweep;
- *  - `finish`: a car core is settling or has paid: its chunks, then each seat's close and the car's.
+ *    car still Boarding (once core's boarding has ended it is refunded): the one step a Player's page would have sent (the
+ *    Game's adapter picks it: start the ride, the signal that applies its Impact, the Table's commit, `finalize`, or core's
+ *    refund once 24 h have passed), one per sweep;
+ *  - `finish`: a car core is refunding or has closed: each page's refund, then the closes of its marks, pages and itself.
  * Every send is idempotent, so a page that did the step first costs nothing. A Match the sweep tried once and finds in the
  * same state on the next sweep is stuck: it raises an alert and is not retried.
  */
@@ -38,9 +41,8 @@ export const GRACE_SECS = Number(process.env.KEEPER_SWEEP_GRACE_SECS ?? 10 * 60)
  * and a margin. A car that held its minimum this long ago and never left is late by as much.
  */
 export const RIDE_TIMEOUT_SECS = Number(process.env.KEEPER_SWEEP_RIDE_TIMEOUT_SECS ?? 15 * 60);
-
-export type Stage = "open" | "active" | "settling" | "refunding" | "closed";
-const STAGES: Stage[] = ["open", "active", "settling", "refunding", "closed"];
+export type Stage = "open" | "active" | "closed";
+const STAGES: Stage[] = ["open", "active", "closed"];
 
 /** The few facts of a Match the sweep picks candidates from. */
 export interface Head {
@@ -49,11 +51,9 @@ export interface Head {
   stage: Stage;
   /** A second side joined. */
   joined: boolean;
-  /** The opener's entry was funded by a Backer. */
-  backed: boolean;
   openedAt: number;
   deadline: number;
-  /** Set for a many-seat Match (a car); its stage is mapped onto the Match stages (Boarding open, Departed active, Paid closed). */
+  /** Set for a many-seat Match (a car); its stage is mapped onto the Match stages (Boarding open, Departed active, Refunding and Closed closed). */
   car?: CarFacts;
 }
 
@@ -69,23 +69,24 @@ export interface CarFacts {
 }
 
 /** Core's stage byte of a car (`ledger::many_seat`), mapped onto the Match stages. */
-const CAR_STAGES: Record<number, Stage> = { 0: "open", 1: "active", 2: "closed", 3: "settling", 4: "refunding", 5: "closed" };
+const CAR_STAGES: Record<number, Stage> = { 0: "open", 1: "active", 2: "closed", 3: "closed" };
 let carDiscriminator: Buffer | null = null;
 
 /** A car's head from a sliced scan row (its first `SLICE_LEN` bytes hold every field read here); null when the row is not a car. */
 export function carHeadAt(address: PublicKey, data: Buffer): Head | null {
   carDiscriminator ??= discriminatorOf("ManySeatMatch");
-  if (data.length < carFieldAt("run") || !data.subarray(0, 8).equals(carDiscriminator)) return null;
+  if (data.length < carLen() || !data.subarray(0, 8).equals(carDiscriminator)) return null;
+  const opener = carFieldAt("opener");
+  if (!matchPda(new PublicKey(data.subarray(opener, opener + KEY_LEN)), data.readBigUInt64LE(carFieldAt("n"))).equals(address)) return null;
   const stage = CAR_STAGES[data[carFieldAt("stage")]];
   if (!stage) return null;
   const at = (field: string) => Number(data.readBigInt64LE(carFieldAt(field)));
   const game = carFieldAt("game");
   return {
     address,
-    game: new PublicKey(data.subarray(game, game + 32)),
+    game: new PublicKey(data.subarray(game, game + KEY_LEN)),
     stage,
     joined: true,
-    backed: false,
     openedAt: at("opened_at"),
     deadline: at("deadline_abs"),
     car: { seated: data[carFieldAt("seated")], minSeats: data[carFieldAt("min_seats")], firstMinAt: at("first_min_at"), departedAt: at("departed_at"), refundAfter: at("refund_after") },
@@ -96,34 +97,36 @@ export function carHeadAt(address: PublicKey, data: Buffer): Head | null {
 export const anyHeadOf = (address: PublicKey, data: Buffer): Head | null => headOf(address, data) ?? carHeadAt(address, data);
 
 /**
- * Bytes of a Match account the sweep reads: through the `stage` byte of the longest layout. The byte's offset moves with the two
- * optional fields before it (the outside Studio and the second side), so it cannot be a `memcmp`; the slice keeps each row small.
+ * Bytes of a Match account the sweep reads: through the `stage` byte of the longest layout. The byte's offset moves with the
+ * second side (an `Option<Party>`), so it cannot be a `memcmp`; the slice keeps each row small.
  */
-export const SLICE_LEN = 404;
+export const SLICE_LEN = 320;
 
 const KEY_LEN = 32;
-/** A side: Player, funder, share (u16) and the seat key. */
-const PARTY_LEN = 3 * KEY_LEN + 2;
-const TERMS_AT = 8 + 1 + 40 + 3 + KEY_LEN + KEY_LEN + 8;
+/** A side: Player, seat key and Entry Limit start (i64). */
+const PARTY_LEN = 2 * KEY_LEN + 8;
+/** `MatchState`: discriminator, bump, rules version (u16), then the record: id (opener, n), meta (private, asset), game, settle authority, deploy slot, entry, opened_at, deadline, deadline_abs, then side A. */
+const GAME_AT = 8 + 1 + 2 + KEY_LEN + 8 + 2;
+const OPENED_AT = GAME_AT + 2 * KEY_LEN + 8 + 8;
+const DEADLINE_AT = OPENED_AT + 8;
+/** Side B's `Option` tag; side A ends here. */
+const B_AT = DEADLINE_AT + 8 + 8 + PARTY_LEN;
 
 let discriminator: Buffer | null = null;
 
 /** Reads a Match's head from the first `SLICE_LEN` bytes of its account; null when the row is not a Match. */
 export function headOf(address: PublicKey, data: Buffer): Head | null {
   discriminator ??= discriminatorOf("MatchState");
-  if (data.length < SLICE_LEN || !data.subarray(0, 8).equals(discriminator)) return null;
-  const game = new PublicKey(data.subarray(8 + 1 + 40 + 3, 8 + 1 + 40 + 3 + KEY_LEN));
-  const studioSome = data[TERMS_AT + 4] === 1;
-  const entryAt = TERMS_AT + 4 + 1 + (studioSome ? KEY_LEN : 0) + 1;
-  const openedAt = Number(data.readBigInt64LE(entryAt + 8));
-  const deadline = Number(data.readBigInt64LE(entryAt + 16));
-  const partyAt = entryAt + 32;
-  const backed = !data.subarray(partyAt, partyAt + KEY_LEN).equals(data.subarray(partyAt + KEY_LEN, partyAt + 2 * KEY_LEN));
-  const bAt = partyAt + PARTY_LEN;
-  const joined = data[bAt] === 1;
-  const stageAt = bAt + 1 + (joined ? PARTY_LEN : 0) + 8;
-  const stage = STAGES[data[stageAt]];
-  return stage ? { address, game, stage, joined, backed, openedAt, deadline } : null;
+  if (data.length <= B_AT || !data.subarray(0, 8).equals(discriminator)) return null;
+  if (!matchPdaFromHead(data)?.equals(address)) return null;
+  const game = new PublicKey(data.subarray(GAME_AT, GAME_AT + KEY_LEN));
+  const openedAt = Number(data.readBigInt64LE(OPENED_AT));
+  const deadline = Number(data.readBigInt64LE(DEADLINE_AT));
+  const joined = data[B_AT] === 1;
+  // paired_at (i64) and the Tournament (u64) sit between side B and the stage.
+  const stageAt = B_AT + 1 + (joined ? PARTY_LEN : 0) + 16;
+  const stage = stageAt < data.length ? STAGES[data[stageAt]] : undefined;
+  return stage ? { address, game, stage, joined, openedAt, deadline } : null;
 }
 
 // ---- state kept between runs -------------------------------------------------------------------------------------
@@ -204,7 +207,7 @@ export interface SweepDeps {
   dbMatches?(): Promise<PublicKey[]>;
   /**
    * The cars a Game is boarding now (Railcar's Config names one): read every run, so a car opened since the last hourly scan
-   * is still looked at (a seat whose Player went away steps off before it leaves).
+   * is still looked at (a car whose boarding ended is refunded).
    */
   boardingCars?(): Promise<PublicKey[]>;
   /** Reads these Match accounts by address; `gone` lists the ones that no longer exist. */
@@ -216,7 +219,7 @@ export interface SweepDeps {
   /** Where the Match is now: a key that changes when a step lands; null once it is closed away. */
   progress(address: PublicKey): Promise<string | null>;
   finalize(head: Head): Promise<void>;
-  /** The chunks, then `close_match`, as far as they go. Throws when a step fails with the Match unmoved. */
+  /** `close_match` of a Closed Match; for a car, its refund pages and closes. Throws when a step fails with the Match unmoved. */
   finish(address: PublicKey): Promise<void>;
   refund(head: Head): Promise<void>;
   /**
@@ -274,9 +277,8 @@ const label = (a: PublicKey) => a.toBase58();
 function caseOf(h: Head, now: number): Case | null {
   if (h.car) {
     const c = h.car;
-    // A Boarding car is looked at every run: a seat whose Player started a Break or Self-Exclusion since boarding steps off
-    // (the ride step waits, not a try, when nobody is away and nothing else is due), past core's boarding end every seat steps
-    // off and the car closes, and a car that held its minimum and never left is sent on its way.
+    // A Boarding car is looked at every run (the ride step waits, not a try, when nothing is due): past core's boarding end it
+    // is refunded, and a car that held its minimum and never left is sent on its way.
     if (h.stage === "open") return "ride";
     if (h.stage === "active") return now - c.departedAt >= RIDE_TIMEOUT_SECS ? "ride" : null;
     return "finish";
@@ -322,7 +324,15 @@ async function findHeads(deps: SweepDeps, state: SweepState, now: number, dryRun
   if (!dryRun) next.fullScanAt = now;
   if (!dbAddresses) return { heads, dbIds: null };
   const live = new Set(heads.map((h) => label(h.address)));
-  await tellGone(dbAddresses.filter((a) => !live.has(label(a))));
+  // The full scan returns only eligible v2 Matches. Confirm absence before retiring a database candidate.
+  const unlisted = dbAddresses.filter((a) => !live.has(label(a)));
+  if (!dryRun && unlisted.length) {
+    const confirmed = await deps.readHeads!(unlisted).catch((e) => {
+      log("sweep", "-", `could not confirm missing Match accounts: ${String(e.message ?? e).slice(0, 160)}`);
+      return null;
+    });
+    if (confirmed) await tellGone(confirmed.gone);
+  }
   return { heads, dbIds: new Set(dbAddresses.map(label)) };
 }
 
@@ -337,7 +347,12 @@ export async function safetySweep(deps: SweepDeps, store: SweepStore, opts: { no
   for (const head of heads) {
     report.scanned[head.stage] = (report.scanned[head.stage] ?? 0) + 1;
     let kind = caseOf(head, now);
-    if (!kind) continue;
+    if (!kind) {
+      // A departed car is not looked at for its first minutes, but it stays tracked: the next run between hourly scans reads it
+      // by address, and the hourly scan is no longer the only way to find it.
+      if (head.car && head.stage === "active") next.seen[label(head.address)] = state.seen[label(head.address)] ?? { since: now };
+      continue;
+    }
     const id = label(head.address);
     // The webhook's open_match table lists head-to-head Matches only: a car the full scan finds is no miss.
     if (dbIds && !head.car && !dbIds.has(id)) report.dbMisses.push(id);
@@ -435,8 +450,10 @@ export async function safetySweep(deps: SweepDeps, store: SweepStore, opts: { no
       if (kind === "ride") {
         if (!deps.ride) continue;
         await deps.ride(head);
-      } else if (kind === "refund") await deps.refund(head);
-      else if (kind === "untabled") {
+      } else if (kind === "refund") {
+        await deps.refund(head);
+        await deps.finish(head.address);
+      } else if (kind === "untabled") {
         if (!deps.refundUntabled) throw new Error("no refund_untabled sender");
         await deps.refundUntabled(head);
         await deps.finish(head.address);

@@ -2,8 +2,9 @@ import { BN, BorshAccountsCoder, type Idl } from "@coral-xyz/anchor";
 import { Keypair, PublicKey } from "@solana/web3.js";
 import { describe, expect, it } from "vitest";
 import railcarIdl from "@/lib/chain/idl/railcar.json";
-import { settledPda } from "../../lib/chain/basket";
-import type { Info, Reader } from "../../lib/chain/settle-plan";
+import { matchPda, receiptPda as settledPda } from "../../lib/chain/core/pdas";
+import { carFieldAt, carLen } from "../../lib/chain/many-seat";
+import type { Info, Reader } from "../../lib/chain/tx-fit";
 import { carPda, configPda, tablePda } from "./chain";
 import { findCarRide, finishCar, reconcileTables, type SweepEnv, type SweepSend } from "./sweep";
 
@@ -32,11 +33,10 @@ const reader = (accounts: Map<string, Info>): Reader => ({ many: async (keys) =>
 const env = (base: Reader, rollup: Reader, match: PublicKey, sent: string[], landed: (what: string) => void = () => {}): SweepEnv => ({
   base,
   rollup,
-  core: {} as SweepEnv["core"],
   caller: key(),
   match,
   now: 1_800_000_000,
-  fits: () => true,
+  fitsTx: () => true,
   send: async (s: SweepSend) => {
     sent.push(s.what.split(" ")[0]);
     landed(s.what);
@@ -79,21 +79,29 @@ describe("the sweep finds a car whose Table has moved on", () => {
 
 describe("the sweep reconciles the Cars and each Table's next car on its own", () => {
   const CORE = new PublicKey("AR9c426k5531GhYNSvQAz3YhpBvCc5x22YaKCesTAckh");
+  /** A car of this core: its Match at `["v2", "match", opener, n]`, the record naming both. */
+  function coreCar(): { address: PublicKey; info: Info } {
+    const opener = key();
+    const d = Buffer.alloc(carLen());
+    opener.toBuffer().copy(d, carFieldAt("opener"));
+    d.writeBigUInt64LE(1n, carFieldAt("n"));
+    return { address: matchPda(opener, 1n), info: owned(d, CORE) };
+  }
   async function chain() {
     const base = new Map<string, Info>();
     const rollup = new Map<string, Info>();
     const refunded = key();
-    const boarding = key();
+    const { address: boarding, info: boardingCar } = coreCar();
     base.set(configPda().toBase58(), await config(6n, boarding));
     // Table 0 waits for car 2, refunded and closed by a page that never sent skip_car; its Car is still open
     base.set(carPda(2n).toBase58(), await car(2n, refunded));
     rollup.set(tablePda(0).toBase58(), table(0, { phase: "over", carNo: 0n, nextCar: 2n, tesoroMatch: key() }));
     // Table 1 waits for car 5, still boarding; car 4 (Table 0's car after car 2) left and waits for its Table
     base.set(carPda(5n).toBase58(), await car(5n, boarding));
-    base.set(boarding.toBase58(), owned(Buffer.alloc(840), CORE));
-    const waiting = key();
+    base.set(boarding.toBase58(), boardingCar);
+    const { address: waiting, info: waitingCar } = coreCar();
     base.set(carPda(4n).toBase58(), await car(4n, waiting));
-    base.set(waiting.toBase58(), owned(Buffer.alloc(840), CORE));
+    base.set(waiting.toBase58(), waitingCar);
     rollup.set(tablePda(1).toBase58(), table(1, { phase: "idle", carNo: 3n, nextCar: 5n }));
     return { base, rollup, refunded, boarding };
   }
@@ -196,6 +204,15 @@ describe("the sweep reconciles the Cars and each Table's next car on its own", (
     sent.length = 0;
     expect(await reconcileTables({ ...e, base: flaky })).toEqual({ closed: [], skipped: [2n], failed: [] });
     expect(sent).toEqual(["skip_car"]);
+  });
+
+  it("closes and passes over a car whose Match the core before paid entry left behind", async () => {
+    const { base, rollup, refunded } = await chain();
+    // car 2's Match is still core's account, at an address that is not a v2 one, in the old core's length
+    base.set(refunded.toBase58(), owned(Buffer.alloc(1_100), CORE));
+    const sent: string[] = [];
+    expect(await reconcileTables(landing(base, rollup, sent))).toEqual({ closed: [2n], skipped: [2n], failed: [] });
+    expect(sent).toEqual(["close_car", "skip_car"]);
   });
 
   it("asks a reader that can list the open Cars (the keeper's program scan) instead of reading every car number", async () => {

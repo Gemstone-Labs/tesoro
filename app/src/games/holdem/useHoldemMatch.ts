@@ -217,9 +217,11 @@ export function useHoldemMatch(id: string | null, signer: ChainSigner | null, on
       setStage("settled");
       if (!finalRead.current) {
         finalRead.current = true;
-        const a = await hd.readAssignment(mk!);
+        // `finalize` closed the Assignment: the one this page saw while the Match ran names the table, which shows this Match
+        // only until the table runs its next one.
+        const a = assignRef.current ?? (await hd.readAssignment(mk!));
         const t = a ? await hd.readTableOnBase(a) : null;
-        if (t) setView((v) => ({ ...v, table: t }));
+        if (a && t && tableOf(a, t)) setView((v) => ({ ...v, table: t }));
       }
       if (!settledSeen.current) {
         settledSeen.current = true;
@@ -260,7 +262,7 @@ export function useHoldemMatch(id: string | null, signer: ChainSigner | null, on
     }
     if (!tableOf(a, t)) {
       // The table has been wiped for its next Match: the result lives in the committed ring.
-      setStage("closing", "Paying out the Pot");
+      setStage("closing", "Saving the result");
       return settle(a, seat, null);
     }
     applyTable(t);

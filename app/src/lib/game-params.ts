@@ -25,11 +25,6 @@ export function gameQuery(game: GameId, asset?: number | null): string {
   return `game=${game}&`;
 }
 
-/** The query of an accepted Backing's Queue or Challenge link: game and asset, entry, and the Offer funding it. */
-export function backingQuery(game: GameId, asset: number | null | undefined, entry: number, offer: string): string {
-  return `${gameQuery(game, asset)}entry=${entry}&backing=${offer}`;
-}
-
 /** The free practice page of a Game (Trading Duel carries the chosen asset). */
 export function practiceHref(game: HistoryGame, asset?: number | null): string {
   if (game === "block-puzzle") return "/play/practice";

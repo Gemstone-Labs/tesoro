@@ -10,15 +10,16 @@ import { ToastHost } from "@/components/ui/Toast";
 import { GuideBanner, GuideOverlay, GuideProvider } from "@/components/guide/Guide";
 import { SidebarBody, isHere, useNavItems } from "./Sidebar";
 import { DepositHost } from "@/components/deposit/DepositSheet";
+import { PrizeNotices } from "@/components/tournament/PrizeNotices";
 import { SiteFooter } from "./SiteFooter";
 import { TopBar } from "./TopBar";
 import { useAccount } from "@/lib/account";
 import { useFriends } from "@/lib/friends/FriendsProvider";
 import { useShellPress } from "./useShellPress";
 
-/** Screens that exist for one action (play, queue, challenge, a Match, an opening Position): no link directory under them. */
+/** Screens that exist for one action (play, queue, challenge, a Match): no link directory under them. */
 function bareScreen(path: string | null) {
-  return !!path && (/^\/play\/(practice|queue|challenge|match)(\/|$)/.test(path) || path === "/wallet/opening");
+  return !!path && (/^\/play\/(practice|queue|challenge|match)(\/|$)/.test(path));
 }
 
 /**
@@ -79,6 +80,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         </div>
 
         <ToastHost />
+        <PrizeNotices />
 
         <nav className="bottom-nav" aria-label="Main">
           {nav.map(({ href, label, Icon }) => {

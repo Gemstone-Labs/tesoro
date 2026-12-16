@@ -6,15 +6,16 @@ import { useEffect, useId, useRef, useState } from "react";
 import { CountUp } from "@/components/ui";
 import { useAccount } from "@/lib/account";
 import { art } from "@/lib/art";
-import { accountKeyOf } from "@/lib/chain/account-key";
-import { ordinal, pts, seasonStanding } from "@/lib/chain/leaderboard-view";
-import { useLeaderboard } from "@/lib/chain/useLeaderboard";
-import { usePool } from "@/lib/chain/usePool";
-import { compact, fmtGemas } from "@/lib/format";
-import "./season-plate.css";
+import { USDO } from "@/lib/tournament/rules";
+import { useTournament } from "@/lib/tournament/useTournament";
+import { usd } from "@/lib/tournament/words";
+import "./tournament-plate.css";
 
 const POP_MS = 1600;
-const PRIZE = "Season prize: the top 10 Players share it every Monday";
+const PRIZE = "Win public Matches to earn TXP: the more you have, the better your chances in the draw at the end of the Tournament";
+const dollars = (n: number) => `$${n.toLocaleString("en-US")}`;
+const compact = (n: number) => (n < 10_000 ? dollars(n) : `$${SHORT.format(n)}`);
+const SHORT = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
 const SHARD = "-2.5,-4 2.5,-4 4,-2.5 4,2.5 2.5,4 -2.5,4 -4,2.5 -4,-2.5";
 
 // Drawn front-on like the Gema mark: an outer cut, a lighter table inset, cut lines joining their corners.
@@ -101,17 +102,16 @@ export function Chest({ size = 34, pop = 0 }: { size?: number; pop?: number }) {
 }
 
 /**
- * Top bar: the Season plate. The Leaderboard Pool (gold, live, bounces whenever it grows) and, signed in,
- * the Player's own rank and Season points beside it in steel. One link to the Leaderboard.
+ * Top bar: the Tournament plate. This Tournament's prizes (gold, live, bounces whenever they grow) and, signed in, the
+ * Player's TXP beside them in steel. One link to the Tournament page.
  */
 export function PoolChest() {
-  const pool = usePool();
-  const { auth, snapshot } = useAccount();
-  const me = auth.status === "signed-in" ? (snapshot?.accountKey.toBase58() ?? (auth.addresses.solana ? accountKeyOf(auth.addresses.solana) : null)) : null;
-  const { data, forMe, error } = useLeaderboard(me);
-  const standing = me && forMe && data && data.feeBps > 0 ? seasonStanding(data, me) : null;
-  // Signed in (or not known yet) and your standing not read for you yet: its place waits as a placeholder.
-  const youPending = !standing && !error && data?.feeBps !== 0 && (auth.status === "loading" || (auth.status === "signed-in" && !forMe));
+  const { auth, wallet } = useAccount();
+  const { data, error } = useTournament();
+  const c = data?.current ?? null;
+  const prizes = c ? Number(BigInt(c.promised) / USDO) : null;
+  const myTxp = c && wallet?.tournament && Number(wallet.tournament.n) === c.n ? Number(wallet.txp) : null;
+  const youPending = myTxp === null && !error && (auth.status === "loading" || (auth.status === "signed-in" && !wallet));
   const [pop, setPop] = useState(0);
   const last = useRef<number | null>(null);
 
@@ -119,47 +119,40 @@ export function PoolChest() {
 
   useEffect(() => {
     const before = last.current;
-    last.current = pool ?? null;
-    if (pool == null || before == null || pool <= before) return;
+    last.current = prizes;
+    if (prizes == null || before == null || prizes <= before) return;
     const start = setTimeout(() => setPop((n) => n + 1), 0);
     clearTimeout(settle.current);
     settle.current = setTimeout(() => setPop(0), POP_MS);
     return () => clearTimeout(start);
-  }, [pool]);
+  }, [prizes]);
   useEffect(() => () => clearTimeout(settle.current), []);
 
-  if (pool === undefined) return <PlateSkeleton you={youPending} />;
-  if (pool === null) return null;
-  const you = standing
-    ? standing.rank === null
-      ? " You have no Season points yet."
-      : ` You're ${ordinal(standing.rank)} with ${pts(standing.points)}.`
-    : "";
+  if (!data) return error ? null : <PlateSkeleton you={youPending} />;
+  if (!c || prizes === null) return null;
+  const you = myTxp !== null ? ` You have ${myTxp.toLocaleString("en-US")} TXP.` : "";
   return (
     <Link
-      href="/leaderboard"
+      href="/tournament"
       className={`cut cut-card pchest${pop ? " pop" : ""}`}
-      aria-label={`Leaderboard Pool: ${fmtGemas(pool)} Gemas. ${PRIZE}.${you} Open Leaderboard`}
+      aria-label={`Prizes this Tournament: ${usd(c.promised)}. ${PRIZE}.${you} Open the Tournament`}
       title={PRIZE}
     >
       <Image key={`pool-${pop}`} className={`pc-chest-image${pop ? " pop" : ""}`} src={art.poolChestCut} alt="" width={40} height={40} sizes="(max-width: 639px) 28px, (min-width: 1024px) 40px, 34px" />
       <div className="pc-pool">
         <b className="pc-full">
-          <CountUp value={pool} duration={1200} />
+          <CountUp value={prizes} duration={1200} format={dollars} />
         </b>
         <b className="pc-short">
-          <CountUp value={pool} duration={1200} format={compact} />
+          <CountUp value={prizes} duration={1200} format={compact} />
         </b>
-        <span>Pool{data && ` · Season ${data.season.number}`}</span>
+        <span>Prizes · Tournament {c.n}</span>
       </div>
       {youPending && <YouSkeleton />}
-      {standing && standing.points > 0 && (
-        <div className={`pc-you${standing.rank === null ? " none" : ""}`}>
-          <div className={`pc-rank${standing.rank !== null && standing.rank >= 10 ? " wide" : ""}`}>
-            {standing.rank === null ? "–" : <><small>#</small>{standing.rank}</>}
-          </div>
+      {myTxp !== null && myTxp > 0 && (
+        <div className="pc-you">
           <div className="pc-you-txt">
-            <strong><CountUp value={standing.points} /> <small>pts</small></strong>
+            <strong><CountUp value={myTxp} /> <small>TXP</small></strong>
           </div>
         </div>
       )}

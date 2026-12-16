@@ -1,5 +1,7 @@
 # The Invite gate is a co-signing key, and the Points cap is enforced off chain within a 48-hour payout window
 
+> Its Points cap is to be superseded by ADR 0017 (paid entry, proposed 2026-12-10); the Invite gate and the void-rolls-forward idea stand.
+
 Proposed (founder, Oct 15, 2026). At mainnet launch only waitlist members may play (one Invite each), and Leaderboard Points must resist two Accounts farming each other. Games are on-chain programs, so any rule kept in the website alone is skipped by a bot calling the programs directly.
 
 ## Decisions

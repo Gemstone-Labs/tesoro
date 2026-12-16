@@ -29,9 +29,9 @@ export interface RideChain {
   transaction(signature: string): Promise<RawTx | null>;
 }
 
-/** A record only a many-seat Match has: its run start, its ride, or a chunk with seat lines. */
-const marksManySeat = (r: MatchRecord) => r.type === "seats-start" || r.type === "ride" || (r.type === "chunk" && r.seatLines !== undefined);
-const MANY_SEAT_TYPES = new Set<MatchRecord["type"]>(["seats-start", "ride", "chunk", "settled", "won"]);
+/** A record only a many-seat Match has: its settle (with the places) or its ride. */
+const marksManySeat = (r: MatchRecord) => r.type === "seats-start" || r.type === "ride";
+const MANY_SEAT_TYPES = new Set<MatchRecord["type"]>(["seats-start", "ride", "settled"]);
 
 /** The records of the many-seat Matches in one transaction; every head-to-head record is dropped. */
 export function manySeatRecords(records: MatchRecord[]): MatchRecord[] {
@@ -88,7 +88,7 @@ export async function railcarHistoryPass(deps: PassDeps): Promise<PassResult> {
     }
     if (pieces.length) {
       for (const k of new Set(pieces.map(matchKeyOf))) matches.add(k);
-      const what = pieces.map((p) => (p.type === "chunk" ? `chunk:${p.chunkNo}` : p.type)).join(" ");
+      const what = pieces.map((p) => p.type).join(" ");
       if (deps.dryRun) say(`would ingest ${[...new Set(pieces.map(matchKeyOf))].join(",")} ${what} from ${signature}`);
       else {
         const n = await ingestMatchRecords(deps.rpc!, pieces, { signature, slot: tx.slot, blockTime: tx.blockTime ?? undefined, finalized: true, gameOf: (p) => gameOfProgram(new PublicKey(p)) });

@@ -1,4 +1,6 @@
+import { BN, BorshAccountsCoder, type Idl } from "@coral-xyz/anchor";
 import { Keypair } from "@solana/web3.js";
+import coreIdl from "./idl/tesoro_core.json";
 import { describe, expect, it } from "vitest";
 import { GAME_LISTING_SLICE, PROGRAM_DATA_SLICE, assertGameListed, listingFrom } from "./game-listing";
 import { gameRecordPda, programDataPda } from "./game-record";
@@ -58,8 +60,24 @@ describe("assertGameListed", () => {
         { key: programDataPda(game).toBase58(), ...PROGRAM_DATA_SLICE },
       ]),
     );
-    expect(GAME_LISTING_SLICE).toEqual({ offset: 213, length: 16 });
     expect(PROGRAM_DATA_SLICE).toEqual({ offset: 4, length: 8 });
+  });
+  it("slices `listed_until` and `approved_slot` out of a GameRecord as the program lays it out", async () => {
+    const record = await new BorshAccountsCoder(coreIdl as unknown as Idl).encode("GameRecord", {
+      bump: 1,
+      game,
+      settle_authority: Keypair.generate().publicKey,
+      pending_at: new BN(0),
+      pending_by: Keypair.generate().publicKey,
+      pending_settle_authority: Keypair.generate().publicKey,
+      listed_until: new BN(NOW + 60),
+      approved_slot: new BN(77),
+      approved_hash: Array(32).fill(0),
+      listing_epoch: 1,
+    });
+    const slice = record.subarray(GAME_LISTING_SLICE.offset, GAME_LISTING_SLICE.offset + GAME_LISTING_SLICE.length);
+    expect(listingFrom(slice, slotSlice(77n), NOW)).toBe("listed");
+    expect(listingFrom(slice, slotSlice(77n), NOW + 60)).toBe("unlisted");
   });
   it("says in plain words that the Game is not listed, before any Match opens", async () => {
     await expect(assertGameListed(conn(recordSlice(NOW - 5, 5n), slotSlice(5n)), game, NOW)).rejects.toThrow("This Game isn't listed right now.");

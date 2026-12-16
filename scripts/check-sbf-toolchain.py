@@ -23,7 +23,7 @@ COMMITS = {
     "newlib": "f0f8003daa3f71a1a3e2f067f8d5bb46e2756514",
 }
 BINARIES = ("rust/bin/rustc", "rust/bin/cargo", "llvm/bin/clang", "llvm/bin/llvm-objcopy")
-INSTALL = "install them once with `cargo build-sbf --tools-version v1.54 --manifest-path programs/sim_lst/Cargo.toml`"
+INSTALL = "install them once with `cargo build-sbf --tools-version v1.54 --manifest-path programs/block_puzzle/Cargo.toml`"
 
 
 def tools_dir() -> Path:

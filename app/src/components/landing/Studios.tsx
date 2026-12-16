@@ -1,6 +1,4 @@
-import type { CSSProperties } from "react";
 import { Plus } from "lucide-react";
-import { GemaMark } from "@/components/ui/gema";
 import { art } from "@/lib/art";
 import { isHiddenGame } from "@/lib/games";
 import { OUTBOUND } from "@/lib/landing/config";
@@ -14,47 +12,6 @@ const CATALOGUE = ([
   { src: art.vanguardTile, name: "Vanguard", live: true },
   { src: art.comingSoon["word-duel"], name: "Word Duel" },
 ] as { src: string; name: string; live?: boolean }[]).filter((g) => g.name !== "Vanguard" || !isHiddenGame("vanguard"));
-
-/** The Pot at settlement as a ring: illustrative proportions only. */
-function PotRing() {
-  // arc lengths in a pathLength of 100: winner, Studio Fee, Platform Fee, Leaderboard Fee, with small gaps
-  const arcs = [
-    { cls: "win", len: 76, off: 0 },
-    { cls: "studio", len: 9, off: 77.5 },
-    { cls: "platform", len: 6.5, off: 88 },
-    { cls: "pool", len: 3.5, off: 96 },
-  ];
-  return (
-    <div className="lp-pot">
-      <div className="lp-pot-ring" aria-hidden>
-        <svg viewBox="0 0 120 120">
-          <circle cx="60" cy="60" r="48" className="track" pathLength={100} />
-          {arcs.map((a) => (
-            <circle key={a.cls} cx="60" cy="60" r="48" className={a.cls} pathLength={100} strokeDasharray={`${a.len} ${100 - a.len}`} strokeDashoffset={-a.off} style={{ "--len": a.len } as CSSProperties} />
-          ))}
-        </svg>
-        <span className="lp-pot-center">
-          <GemaMark size={30} />
-          <b>Pot</b>
-        </span>
-      </div>
-      <ul className="lp-pot-legend">
-        <li>
-          <i className="win" /> Winner
-        </li>
-        <li>
-          <i className="studio" /> <b>Your Studio Fee</b>
-        </li>
-        <li>
-          <i className="platform" /> Platform Fee
-        </li>
-        <li>
-          <i className="pool" /> Leaderboard prize pool
-        </li>
-      </ul>
-    </div>
-  );
-}
 
 export function Studios() {
   return (
@@ -70,7 +27,7 @@ export function Studios() {
         </header>
         <div className="lp-bento">
           <article className="lp-tile lp-tile-list cut cut-frame" data-reveal>
-            <h3 className="lp-h3">List your game for free.</h3>
+            <h3 className="lp-h3">Apply to list your game for free.</h3>
             <ul className="lp-catalogue" aria-label={`Games on ${BRAND.name}`}>
               {CATALOGUE.map((g) => (
                 <li key={g.name} className={`cut cut-card${g.live ? "" : " soon"}`}>
@@ -91,8 +48,8 @@ export function Studios() {
             </ul>
           </article>
           <article className="lp-tile lp-tile-fee cut cut-frame" data-reveal>
-            <h3 className="lp-h3">Set your own Studio Fee on every Pot.</h3>
-            <PotRing />
+            <h3 className="lp-h3">Let players choose how to compete.</h3>
+            <p className="lp-body">Public wins earn TXP for the Tournament draw. Private Challenges pay both entries to the winner.</p>
           </article>
           <article className="lp-tile lp-tile-players cut cut-frame" data-reveal>
             <h3 className="lp-h3">Players arrive with Gemas already in hand.</h3>

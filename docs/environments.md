@@ -91,6 +91,22 @@ Each is the keypair file's JSON array (Solana) or a 0x hex key (EVM). Locally th
 
 Never reuse a test key on mainnet. The single-purpose mainnet keys are ticket 36.
 
+### ID check for big prizes (paid entry)
+
+The server runs the ID check and co-signs big-prize claims (`app/src/server/kyc/`, migration `0032_kyc.sql`). Didit is the provider (founders, 2026-12-13). Point a Didit webhook destination at `<site>/api/kyc/webhook` with the event `status.updated`. Unset `KYC_PROVIDER` turns every ID-check route off.
+
+| Var | Visibility | Test host | Mainnet www | Notes |
+|---|---|---|---|---|
+| `KYC_PROVIDER` | secret | O (`didit`, or `test` for the test double) | R `didit` | `test` is refused on mainnet |
+| `DIDIT_ENVIRONMENT` | secret | R with Didit (`sandbox`) | R `live` | the Didit application the key belongs to; `sandbox` is refused on mainnet, and callbacks from the other application are refused |
+| `DIDIT_API_KEY` | secret | R with Didit | R | the application's API key (creates sessions, reads decisions) |
+| `DIDIT_WORKFLOW_ID` | secret | R with Didit | R | a KYC workflow with ID verification: the person reference comes from the document |
+| `DIDIT_WEBHOOK_SECRET` | secret | R with Didit | R | the webhook destination's `secret_shared_key` |
+| `KYC_WEBHOOK_SECRET` | secret | R with `test` | - | the test double's callback secret |
+| `KYC_NULLIFIER_SECRET` | secret | R | R (its own) | 64 hex characters; keys nullifiers. Changing it is safe |
+| `KYC_PERSON_SECRET` | secret | R with Didit | R (its own) | 64 hex characters; keys person references. Never change it: a person verified before and after would count as two |
+| `TESORO_KYC_SECRET_KEY` | secret | R | R (its own) | Config `kyc_authority`; holds no SOL (`TESORO_KYC_KEYPAIR` names a file instead) |
+
 ### Keeper
 
 The keeper loads `app/.env.local` for any variable its own env leaves unset (local only). On the VPS each unit has its own env file (mode 600).

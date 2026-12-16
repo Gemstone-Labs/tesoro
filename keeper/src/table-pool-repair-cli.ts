@@ -39,7 +39,7 @@ async function run(s: ReturnType<typeof settings>, heartbeat: ReturnType<typeof 
   if (!publish && !s.dryRun) throw new Error("SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are not set: there is no pool to repair.");
   const conn = newConnection(s.rpc, s.gpaRpc);
   const payer = await loadPayer(conn, s, (m) => log("wallet", "-", m), new Connection(s.gpaRpc, { fetch: solanaFetch }));
-  const ctx: Ctx = { ...buildRuntime(s, conn, payer), budget: new Budget(s.hourlyCapLamports), lz: new Budget(s.lzHourlyCapLamports) };
+  const ctx: Ctx = { ...buildRuntime(s, conn, payer), budget: new Budget(s.hourlyCapLamports) };
   ctx.now = await clusterNow(conn);
   const matches = await scanMatches(ctx);
   let failed = 0;

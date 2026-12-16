@@ -13,8 +13,8 @@ import { ComputeBudgetProgram, Connection, Keypair, PublicKey, Transaction, send
 import nacl from "tweetnacl";
 import { carPda, configPda, decodeCarAccount, decodeConfig, decodeTable, tablePda } from "../../app/src/games/railcar/chain.ts";
 import { reconcileTables, type SweepSend } from "../../app/src/games/railcar/sweep.ts";
-import { settledPda } from "../../app/src/lib/chain/basket.ts";
-import { connReader } from "../../app/src/lib/chain/settle-plan.ts";
+import { receiptPda as settledPda } from "../../app/src/lib/chain/core/pdas.ts";
+import { connReader } from "../../app/src/lib/chain/tx-fit.ts";
 import { assertCluster, clusterOf, exitOnUnknownFlag, loadKeypair, parseArgs } from "../src/cli-args.ts";
 
 const USAGE = "usage: railcar-tables.ts [--send --keypair <file>] [--rpc <url>] [--tee-rpc <url>]";

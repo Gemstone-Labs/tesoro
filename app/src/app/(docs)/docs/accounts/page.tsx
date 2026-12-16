@@ -1,65 +1,22 @@
+import { UserRound, Wallet } from "lucide-react";
+import { Pipeline } from "@/components/docs/visual";
 import type { Metadata } from "next";
-import Link from "next/link";
-import { Callout, DocPage, H2 } from "@/components/docs/prose";
-import { AvatarStrip, Shot } from "@/components/docs/visual";
-import { BRAND } from "@/lib/brand";
+import { DocPage, H2 } from "@/components/docs/prose";
 
 export const metadata: Metadata = { title: "Accounts and sign-in", alternates: { canonical: "/docs/accounts" } };
 
 export default function Page() {
   return (
-    <DocPage href="/docs/accounts" hero={<Shot name="account" url={`${BRAND.domain}/account/…`} alt="A Player's public Account page with their record, Gemas won and lost, and Match history" priority caption="A Player's public Account page: what they played, nothing more. Figures here are sample data." />}>
-      <H2 id="account">One Account</H2>
-      <p>
-        Your <b>Account</b> is your single identity on {BRAND.name}. Your Locks, Gemas, Match history and Backings all belong to the Account, not to a
-        particular wallet. It holds one address for each chain family: one for Solana and one for Ethereum-style chains (Ethereum and HyperEVM).
-      </p>
-
-      <H2 id="sign-in">Signing in</H2>
-      <p>You can sign in with:</p>
-      <ul>
-        <li>
-          <b>Email.</b> {BRAND.name} creates a wallet for you, so you can play without installing anything.
-        </li>
-        <li>
-          <b>A wallet you already have.</b> A Solana wallet such as Phantom, or an Ethereum-style wallet such as MetaMask.
-        </li>
-      </ul>
-      <p>
-        You do not need to sign in to read these docs, the <Link href="/help">Help page</Link>, the landing page, or anyone&apos;s public Account page.
-      </p>
-
-      <H2 id="profile">Your profile</H2>
-      <p>Other Players see your profile on Match pages, Backing Requests, Friends and the Leaderboard. You can:</p>
-      <ul>
-        <li>set a <b>display name</b> and pick a <b>gemstone animal picture</b>, or</li>
-        <li>show the <b>.sol, .eth or .hl name</b> of a wallet you attach, with a check mark, and use the name&apos;s avatar as your picture.</li>
-      </ul>
-      <p>
-        {BRAND.name}&apos;s pictures are animals cut like gemstones. There are no photos of people, so you are never asked to upload one.
-      </p>
-
-      <AvatarStrip />
-
-      <H2 id="public-page">Your public Account page</H2>
-      <p>
-        Every Account has a page at <code>/account/&lt;key&gt;</code> that anyone can open, signed in or not. It shows only what the Player played:
-        how many Matches they won out of how many, the Gemas they won and lost, their Backings, and their Match history. It shows no balances, no
-        Locks and nothing they did as a Backer. A Player can also use it to send a Challenge link.
-      </p>
-
-      <H2 id="linking">Linking an Ethereum address</H2>
-      <p>
-        To lock ETH or HYPE, your Account needs to know which Ethereum address is yours. You sign a short message with that
-        address, and the signature is checked on chain, so nobody can claim an address that is not theirs and receive its Lock or payouts. The
-        app walks you through this the first time. See <Link href="/docs/chains">Chains</Link>.
-      </p>
-
-      <Callout kind="note" title="Keep your wallet safe">
-        <p>
-          Whoever controls your sign-in controls your Account. {BRAND.name} cannot recover a lost wallet or reverse a transaction.
-        </p>
-      </Callout>
+    <DocPage href="/docs/accounts" hero={<Pipeline label="Sign in then Check your address" items={[
+      { icon: UserRound, title: "Sign in", body: "Use the same method each time.", tone: "sapphire" },
+      { icon: Wallet, title: "Check your address", body: "Open Wallet before sending funds.", tone: "violet" },
+    ]} />}>
+      <H2 id="sign-in">Sign in</H2>
+      <p>Use the same sign-in method each time. Your Account has a Solana wallet. Open Wallet to check your address before sending funds. Only use test funds in test mode.</p>
+      <H2 id="public-page">Your public profile</H2>
+      <p>Other Players can see your name, picture and Match history. Edit your profile to choose a name and avatar or link a wallet to show your .sol name.</p>
+      <H2 id="limits">Control your play</H2>
+      <p>Set an Entry Limit to cap what you spend on Matches in seven days. A Break or Self-Exclusion stops purchases and play. You can still cash out USDO.</p>
     </DocPage>
   );
 }

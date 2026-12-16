@@ -1,3 +1,6 @@
+// Anchor 0.31 #[program] expands AccountInfo::realloc (deprecated in solana-account-info 2.3+).
+#![allow(deprecated)]
+
 //! Block Burst Live: a real-time 1v1 Block Burst Match as a Tesoro Game, on persistent tables.
 //! (The code id stays `block_puzzle`; the player-facing name is Block Burst.)
 //!
@@ -56,7 +59,8 @@ use tesoro_core::{
     ledger::lifecycle::Stage,
     state::{
         Config as CoreConfig, GameRecord, MatchState, TesoroAccount, ACCOUNT_SEED,
-        CONFIG_SEED as CORE_CONFIG_SEED, GAME_SEED, MATCH_SEED as CORE_MATCH_SEED,
+        CONFIG_SEED as CORE_CONFIG_SEED, GAME_SEED, MATCH_SEED as CORE_MATCH_SEED, RECEIPT_SEED,
+        V2,
     },
 };
 
@@ -283,8 +287,8 @@ fn acting_seat(table: &Table, signer: &Pubkey) -> Result<usize> {
         seat_record(
             seat,
             SeatKeys {
-                player: table.players[seat],
-                signer: table.signers[seat],
+                player: *table.players.get(seat).unwrap_or(&Pubkey::default()),
+                signer: *table.signers.get(seat).unwrap_or(&Pubkey::default()),
             },
             table.tesoro_match,
             table.epoch,
@@ -314,7 +318,7 @@ fn require_board(table: &Table, board: &Board, signer: &Pubkey) -> Result<usize>
     let seat = require_acting_seat(&table_seats(table), &record, signer)
         .map_err(|_| error!(BlockPuzzleError::NotAPlayer))?;
     require!(
-        board.signer == table.signers[seat],
+        table.signers.get(seat) == Some(&board.signer),
         BlockPuzzleError::NotAPlayer
     );
     Ok(seat)
@@ -363,7 +367,7 @@ fn run_moves(
     // or a beat that lands after a later one): those are skipped, up to the whole batch.
     // Anything else must start exactly at the Board's count.
     let skip = if beat && expected_count < board.moves {
-        usize::from(board.moves - expected_count).min(moves.len())
+        usize::from(board.moves.saturating_sub(expected_count)).min(moves.len())
     } else {
         0
     };
@@ -371,19 +375,22 @@ fn run_moves(
         board.moves == expected_count || (beat && expected_count < board.moves),
         BlockPuzzleError::WrongCount
     );
-    let moves = &moves[skip..];
+    let moves = moves.get(skip..).unwrap_or(&[]);
     // A finished run still answers the hidden beat with an empty batch: the rhythm never stops.
     require!(!board.over || moves.is_empty(), BlockPuzzleError::RunOver);
     // Pace: moves landed so far, over the elapsed slots, plus the burst.
     let total = u64::from(board.moves)
         .checked_add(moves.len() as u64)
         .ok_or(BlockPuzzleError::Overflow)?;
-    let elapsed = slot - table.start_slot;
+    let elapsed = slot.saturating_sub(table.start_slot);
     let allowed = MOVES_PER_SEC
         .checked_mul(elapsed)
         .and_then(|v| v.checked_add(MOVE_BURST * SLOTS_PER_SEC))
         .ok_or(BlockPuzzleError::Overflow)?;
-    require!(total * SLOTS_PER_SEC <= allowed, BlockPuzzleError::TooFast);
+    require!(
+        total.saturating_mul(SLOTS_PER_SEC) <= allowed,
+        BlockPuzzleError::TooFast
+    );
     // Outage rule: a long gap with too few slots in it marks the seat.
     let gap_slots = slot.saturating_sub(board.last_slot);
     let gap_secs = clock.unix_timestamp.saturating_sub(board.last_ts);
@@ -466,7 +473,8 @@ fn wipe_seat_trio<'info>(
     for (seat, (board, permission)) in boards.into_iter().zip(permissions).enumerate() {
         board.wipe();
         board.exit(&ID)?;
-        let seat_arr = [seat as u8];
+        let seat_u8 = u8::try_from(seat).map_err(|_| BlockPuzzleError::NotAPlayer)?;
+        let seat_arr = [seat_u8];
         let bump_arr = [board.bump];
         let seat_seeds: &[&[u8]] = &[BOARD_SEED, table_key.as_ref(), &seat_arr, &bump_arr];
         swap_seat_members_keyed(
@@ -743,7 +751,6 @@ pub mod block_puzzle {
                 program_data: ctx.accounts.program_data.to_account_info(),
                 match_state: ctx.accounts.tesoro_match.to_account_info(),
                 receipt: ctx.accounts.receipt.to_account_info(),
-                opener_protections: None,
                 system_program: ctx.accounts.system_program.to_account_info(),
                 event_authority: ctx.accounts.core_event_authority.to_account_info(),
                 program: ctx.accounts.tesoro_program.to_account_info(),
@@ -762,8 +769,9 @@ pub mod block_puzzle {
         Ok(())
     }
 
-    /// Base, permissionless. Closes an Assignment once tesoro_core has frozen its Match (the
-    /// receipt exists) or the Match account is gone; the rent goes back to whoever paid it.
+    /// Base, permissionless. The backstop for an Assignment `finalize` did not close (tesoro_core
+    /// refunded its Match directly): closes it once the receipt exists or the Match account is
+    /// gone; the rent goes back to whoever paid it.
     pub fn close_assignment(ctx: Context<CloseAssignment>) -> Result<()> {
         let key = ctx.accounts.assignment.tesoro_match;
         require!(
@@ -775,9 +783,12 @@ pub mod block_puzzle {
     }
 
     /// Base, permissionless. Settles the tesoro_core Match from the result in the committed
-    /// table's ring, by CPI signed by this Game's `authority` PDA. Without a result it refunds
-    /// only when the table has demonstrably moved past the Assignment's epoch without the Match.
-    /// Only starts the settlement in tesoro_core; its chunks follow.
+    /// table's ring (a win, a played draw or a no-show), by CPI signed by this Game's `authority`
+    /// PDA. A void run or a missing Seed is refunded; without a result it refunds only when the
+    /// table has demonstrably moved past the Assignment's epoch without the Match. Remaining accounts go to tesoro_core as they are:
+    /// both Players' Accounts and, for a public win, the Tournaments, the winner's TXP record and
+    /// its shard.
+    /// Closes the Assignment in the same step: its rent goes back to its `payer`.
     pub fn finalize<'info>(ctx: Context<'_, '_, 'info, 'info, Finalize<'info>>) -> Result<()> {
         let now = Clock::get()?.unix_timestamp;
         let assignment = &ctx.accounts.assignment;
@@ -790,9 +801,10 @@ pub mod block_puzzle {
             table.generation == assignment.generation && table.index == assignment.index,
             BlockPuzzleError::BadTable
         );
-        let (outcome, log) = match table.ring.find(&assignment.tesoro_match, assignment.epoch) {
+        let (ran, outcome, log) = match table.ring.find(&assignment.tesoro_match, assignment.epoch)
+        {
             Some((i, slot)) if slot.state == SLOT_DONE => {
-                (slot.outcome, table.logs.get(i as usize).cloned())
+                (true, slot.outcome, table.logs.get(i as usize).cloned())
             }
             Some(_) => return err!(BlockPuzzleError::MatchNotOver),
             None => {
@@ -803,15 +815,18 @@ pub mod block_puzzle {
                     now > assignment.start_deadline,
                     BlockPuzzleError::NotTimedOut
                 );
-                (OUTCOME_DRAW, None)
+                (false, OUTCOME_DRAW, None)
             }
         };
         let log = log.unwrap_or_else(|| blank_log(REASON_NONE));
+        // A void run or a Seed that never came is a Match that was never played: refunded, so the
+        // entries go back to the Entry Limit. A played draw settles as a Draw.
+        let played = ran && !(outcome == OUTCOME_DRAW && log.reason != REASON_DRAW);
 
         let bump = [ctx.bumps.authority];
         let signer_seeds: &[&[&[u8]]] = &[&[AUTHORITY_SEED, &bump]];
         let remaining = ctx.remaining_accounts.to_vec();
-        if outcome == OUTCOME_DRAW {
+        if !played {
             let cpi = CpiContext::new_with_signer(
                 ctx.accounts.tesoro_program.to_account_info(),
                 tesoro_core::cpi::accounts::RefundMatch {
@@ -822,7 +837,6 @@ pub mod block_puzzle {
                     program_data: ctx.accounts.program_data.to_account_info(),
                     match_state: ctx.accounts.tesoro_match.to_account_info(),
                     receipt: ctx.accounts.receipt.to_account_info(),
-                    opener_protections: None,
                     system_program: ctx.accounts.system_program.to_account_info(),
                     event_authority: ctx.accounts.core_event_authority.to_account_info(),
                     program: ctx.accounts.tesoro_program.to_account_info(),
@@ -836,6 +850,7 @@ pub mod block_puzzle {
                 OUTCOME_WIN0 => MatchResult::Opener,
                 OUTCOME_WIN1 => MatchResult::Joiner,
                 OUTCOME_NO_SHOW => MatchResult::NoShow,
+                OUTCOME_DRAW => MatchResult::Draw,
                 _ => return err!(BlockPuzzleError::NoResult),
             };
             let cpi = CpiContext::new_with_signer(
@@ -902,10 +917,13 @@ pub mod block_puzzle {
                     ctx.bumps.board_1,
                 )
             };
-            let seat_arr = [seat as u8];
+            let seat_u8 = u8::try_from(seat).map_err(|_| BlockPuzzleError::NotAPlayer)?;
+            let seat_arr = [seat_u8];
             let bump_arr = [board_bump];
             let seat_seeds: &[&[u8]] = &[BOARD_SEED, table_key.as_ref(), &seat_arr, &bump_arr];
             let board_info = board.to_account_info();
+            let board_space =
+                u32::try_from(8 + Board::INIT_SPACE).map_err(|_| BlockPuzzleError::Overflow)?;
             create_hidden_seat(
                 &SeatAccounts {
                     table: &table_info,
@@ -917,16 +935,18 @@ pub mod block_puzzle {
                 },
                 table_seeds,
                 seat_seeds,
-                (8 + Board::INIT_SPACE) as u32,
+                board_space,
                 None,
             )?;
             let mut data = board_info.try_borrow_mut_data()?;
-            Board::blank(board_bump, table_key, seat as u8).try_serialize(&mut &mut data[..])?;
+            Board::blank(board_bump, table_key, seat_u8).try_serialize(&mut &mut data[..])?;
         }
         let vault_bump = ctx.bumps.seed_vault;
         let vb = [vault_bump];
         let vault_seeds: &[&[u8]] = &[VAULT_SEED, table_key.as_ref(), &vb];
         let seed_vault_info = ctx.accounts.seed_vault.to_account_info();
+        let vault_space =
+            u32::try_from(8 + Vault::INIT_SPACE).map_err(|_| BlockPuzzleError::Overflow)?;
         create_hidden_seat(
             &SeatAccounts {
                 table: &table_info,
@@ -938,7 +958,7 @@ pub mod block_puzzle {
             },
             table_seeds,
             vault_seeds,
-            (8 + Vault::INIT_SPACE) as u32,
+            vault_space,
             None,
         )?;
         let mut data = seed_vault_info.try_borrow_mut_data()?;
@@ -963,10 +983,16 @@ pub mod block_puzzle {
                 && ctx.accounts.seed_vault.is_blank(),
             BlockPuzzleError::SeatNotBlank
         );
-        let seat_keys = [0, 1].map(|i| SeatKeys {
-            player: table.players[i],
-            signer: table.signers[i],
-        });
+        let seat_keys = [
+            SeatKeys {
+                player: table.players[0],
+                signer: table.signers[0],
+            },
+            SeatKeys {
+                player: table.players[1],
+                signer: table.signers[1],
+            },
+        ];
         let (key, epoch) = (table.tesoro_match, table.epoch);
         let (gen, idx) = (table.generation.to_le_bytes(), table.index.to_le_bytes());
         let table_bump = [table.bump];
@@ -990,7 +1016,8 @@ pub mod block_puzzle {
             } else {
                 (&ctx.accounts.board_1, &ctx.accounts.board_1_permission)
             };
-            let seat_arr = [seat as u8];
+            let seat_u8 = u8::try_from(seat).map_err(|_| BlockPuzzleError::NotAPlayer)?;
+            let seat_arr = [seat_u8];
             let bump_arr = [board.bump];
             let seat_seeds: &[&[u8]] = &[BOARD_SEED, table_key.as_ref(), &seat_arr, &bump_arr];
             swap_seat_members_keyed(
@@ -1064,7 +1091,8 @@ pub mod block_puzzle {
             } else {
                 (&ctx.accounts.board_1, &ctx.accounts.board_1_permission)
             };
-            let seat_arr = [seat as u8];
+            let seat_u8 = u8::try_from(seat).map_err(|_| BlockPuzzleError::NotAPlayer)?;
+            let seat_arr = [seat_u8];
             let bump_arr = [board.bump];
             let seat_seeds: &[&[u8]] = &[BOARD_SEED, table_key.as_ref(), &seat_arr, &bump_arr];
             close_private_seat(
@@ -1222,8 +1250,12 @@ pub mod block_puzzle {
             BlockPuzzleError::CheckInClosed
         );
         let seat = acting_seat(table, &ctx.accounts.player.key())?;
-        require!(!table.checked_in[seat], BlockPuzzleError::AlreadyCheckedIn);
-        table.checked_in[seat] = true;
+        let checked = table
+            .checked_in
+            .get_mut(seat)
+            .ok_or(BlockPuzzleError::NotAPlayer)?;
+        require!(!*checked, BlockPuzzleError::AlreadyCheckedIn);
+        *checked = true;
         if table.checked_in == [true; 2] {
             table.phase = TABLE_SEEDING;
             table.seeding_slot = slot;
@@ -1397,8 +1429,12 @@ pub mod block_puzzle {
             },
             &clock,
         )?;
-        table.shown_score[seat] = board.score;
-        table.shown_moves[seat] = board.moves;
+        if let Some(s) = table.shown_score.get_mut(seat) {
+            *s = board.score;
+        }
+        if let Some(m) = table.shown_moves.get_mut(seat) {
+            *m = board.moves;
+        }
         Ok(())
     }
 
@@ -1435,7 +1471,7 @@ pub mod block_puzzle {
             &binding,
             Batch {
                 expected_count,
-                moves: &moves[..count],
+                moves: moves.get(..count).ok_or(BlockPuzzleError::BadBatch)?,
                 beat: true,
             },
             &clock,
@@ -1515,10 +1551,20 @@ pub mod block_puzzle {
                 log.start_slot = table.start_slot;
                 log.scores = scores;
                 log.counts = counts;
-                log.moves[..engine::MAX_MOVES as usize].copy_from_slice(&b0.log);
-                log.moves[engine::MAX_MOVES as usize..].copy_from_slice(&b1.log);
-                log.offsets[..2 * engine::MAX_MOVES as usize].copy_from_slice(&b0.offsets);
-                log.offsets[2 * engine::MAX_MOVES as usize..].copy_from_slice(&b1.offsets);
+                let max_moves = usize::from(engine::MAX_MOVES);
+                let max_offsets = max_moves.saturating_mul(2);
+                if let Some(dst) = log.moves.get_mut(..max_moves) {
+                    dst.copy_from_slice(&b0.log);
+                }
+                if let Some(dst) = log.moves.get_mut(max_moves..) {
+                    dst.copy_from_slice(&b1.log);
+                }
+                if let Some(dst) = log.offsets.get_mut(..max_offsets) {
+                    dst.copy_from_slice(&b0.offsets);
+                }
+                if let Some(dst) = log.offsets.get_mut(max_offsets..) {
+                    dst.copy_from_slice(&b1.offsets);
+                }
                 conclude(table, now, outcome, reason, log)
             }
             _ => err!(BlockPuzzleError::WrongPhase),
@@ -1817,19 +1863,19 @@ pub struct AssignMatch<'info> {
     pub config: Account<'info, TableConfig>,
     #[account(
         mut,
-        seeds = [CORE_MATCH_SEED, tesoro_match.inner.id.opener.as_ref(), &tesoro_match.inner.id.n.to_le_bytes()],
+        seeds = [V2, CORE_MATCH_SEED, tesoro_match.inner.id.opener.as_ref(), &tesoro_match.inner.id.n.to_le_bytes()],
         bump = tesoro_match.bump,
         seeds::program = tesoro_core::ID
     )]
     pub tesoro_match: Box<Account<'info, MatchState>>,
     #[account(
-        seeds = [ACCOUNT_SEED, account_a.authority.as_ref()],
+        seeds = [V2, ACCOUNT_SEED, account_a.authority.as_ref()],
         bump = account_a.bump,
         seeds::program = tesoro_core::ID
     )]
     pub account_a: Account<'info, TesoroAccount>,
     #[account(
-        seeds = [ACCOUNT_SEED, account_b.authority.as_ref()],
+        seeds = [V2, ACCOUNT_SEED, account_b.authority.as_ref()],
         bump = account_b.bump,
         seeds::program = tesoro_core::ID
     )]
@@ -1869,7 +1915,11 @@ pub struct Finalize<'info> {
     /// Pays the settlement receipt's rent in tesoro_core.
     #[account(mut)]
     pub caller: Signer<'info>,
-    #[account(seeds = [ASSIGN_SEED, assignment.tesoro_match.as_ref()], bump = assignment.bump)]
+    /// Closed here, once the Match is settled or refunded: its rent goes back to `payer`.
+    #[account(
+        mut, close = payer,
+        seeds = [ASSIGN_SEED, assignment.tesoro_match.as_ref()], bump = assignment.bump
+    )]
     pub assignment: Account<'info, Assignment>,
     /// CHECK: the table, read by hand: its address, owner (the delegation program or this
     /// program) and contents are checked in `finalize`.
@@ -1877,15 +1927,15 @@ pub struct Finalize<'info> {
     #[account(
         mut,
         address = assignment.tesoro_match,
-        seeds = [CORE_MATCH_SEED, tesoro_match.inner.id.opener.as_ref(), &tesoro_match.inner.id.n.to_le_bytes()],
+        seeds = [V2, CORE_MATCH_SEED, tesoro_match.inner.id.opener.as_ref(), &tesoro_match.inner.id.n.to_le_bytes()],
         bump = tesoro_match.bump,
         seeds::program = tesoro_core::ID
     )]
     pub tesoro_match: Box<Account<'info, MatchState>>,
-    #[account(seeds = [CORE_CONFIG_SEED], bump = config.bump, seeds::program = tesoro_core::ID)]
+    #[account(seeds = [V2, CORE_CONFIG_SEED], bump = config.bump, seeds::program = tesoro_core::ID)]
     pub config: Box<Account<'info, CoreConfig>>,
     #[account(
-        seeds = [GAME_SEED, crate::ID.as_ref()],
+        seeds = [V2, GAME_SEED, crate::ID.as_ref()],
         bump = game_record.bump,
         seeds::program = tesoro_core::ID
     )]
@@ -1898,10 +1948,10 @@ pub struct Finalize<'info> {
     pub game_program: UncheckedAccount<'info>,
     /// CHECK: this program's ProgramData, checked by tesoro_core.
     pub program_data: UncheckedAccount<'info>,
-    /// CHECK: the settlement receipt, created by tesoro_core at `["settled", match]`.
+    /// CHECK: the settlement receipt, created by tesoro_core at `["v2", "settled", match]`.
     #[account(
         mut,
-        seeds = [b"settled", tesoro_match.key().as_ref()],
+        seeds = [V2, RECEIPT_SEED, tesoro_match.key().as_ref()],
         bump,
         seeds::program = tesoro_core::ID
     )]
@@ -1911,6 +1961,9 @@ pub struct Finalize<'info> {
     #[account(seeds = [b"__event_authority"], bump, seeds::program = tesoro_core::ID)]
     pub core_event_authority: UncheckedAccount<'info>,
     pub tesoro_program: Program<'info, tesoro_core::program::TesoroCore>,
+    /// CHECK: receives the Assignment's rent; must be the key that paid for it.
+    #[account(mut, address = assignment.payer)]
+    pub payer: UncheckedAccount<'info>,
 }
 
 #[derive(Accounts)]
@@ -2067,13 +2120,13 @@ pub struct RefundUntabled<'info> {
     pub assignment: UncheckedAccount<'info>,
     #[account(
         mut,
-        seeds = [CORE_MATCH_SEED, tesoro_match.inner.id.opener.as_ref(), &tesoro_match.inner.id.n.to_le_bytes()],
+        seeds = [V2, CORE_MATCH_SEED, tesoro_match.inner.id.opener.as_ref(), &tesoro_match.inner.id.n.to_le_bytes()],
         bump = tesoro_match.bump,
         seeds::program = tesoro_core::ID
     )]
     pub tesoro_match: Box<Account<'info, MatchState>>,
     #[account(
-        seeds = [GAME_SEED, crate::ID.as_ref()],
+        seeds = [V2, GAME_SEED, crate::ID.as_ref()],
         bump = game_record.bump,
         seeds::program = tesoro_core::ID
     )]
@@ -2086,10 +2139,10 @@ pub struct RefundUntabled<'info> {
     pub game_program: UncheckedAccount<'info>,
     /// CHECK: this program's ProgramData, checked by tesoro_core.
     pub program_data: UncheckedAccount<'info>,
-    /// CHECK: the settlement receipt, created by tesoro_core at `["settled", match]`.
+    /// CHECK: the settlement receipt, created by tesoro_core at `["v2", "settled", match]`.
     #[account(
         mut,
-        seeds = [b"settled", tesoro_match.key().as_ref()],
+        seeds = [V2, RECEIPT_SEED, tesoro_match.key().as_ref()],
         bump,
         seeds::program = tesoro_core::ID
     )]
@@ -2123,7 +2176,7 @@ pub struct BeginMatch<'info> {
     pub assignment: Account<'info, Assignment>,
     #[account(
         address = assignment.tesoro_match,
-        seeds = [CORE_MATCH_SEED, tesoro_match.inner.id.opener.as_ref(), &tesoro_match.inner.id.n.to_le_bytes()],
+        seeds = [V2, CORE_MATCH_SEED, tesoro_match.inner.id.opener.as_ref(), &tesoro_match.inner.id.n.to_le_bytes()],
         bump = tesoro_match.bump,
         seeds::program = tesoro_core::ID
     )]

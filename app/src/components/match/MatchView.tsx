@@ -10,7 +10,8 @@ import { stripOf } from "@/games/block-puzzle/opponent";
 import { useBurstMatch } from "@/games/block-puzzle/useBurstMatch";
 import { useAccount } from "@/lib/account";
 import { useMatchSigner } from "@/lib/seat/useMatchSigner";
-import { backerDelta, matchDelta, matchFee, seatResult } from "@/lib/chain/ledger";
+import { matchDelta, seatResult, settledOutcome } from "@/lib/chain/ledger";
+import { winOf } from "@/lib/tournament/win";
 import { resultOf } from "@/lib/chain/read";
 import { parseMatchKey } from "@/lib/chain/match-id";
 import { refundMatch } from "@/lib/chain/match-flow";
@@ -18,7 +19,6 @@ import { CANCELLING_NOTE, UNBEGUN_NOTE, delayedOf, unbegunLine } from "@/lib/cha
 import { useQueuePresence } from "@/lib/chain/usePresence";
 import { useNowSecs } from "@/lib/chain/useNowSecs";
 import { plainError } from "@/lib/errors";
-import { BackingSplit } from "./BackingSplit";
 import { BurstOpponentStrip } from "./BurstOpponentStrip";
 import { MatchResult } from "./MatchResult";
 import { MatchSpectate } from "./MatchSpectate";
@@ -86,16 +86,14 @@ export function MatchView({ matchId }: { matchId: string }) {
     );
   }
 
-  const asBacker = !!m && m.seat === null && m.backerSeat !== null;
-  const playerBacked = !!m && m.seat !== null && m.backing !== null;
-  const mineIdx = (m?.seat ?? m?.backerSeat ?? 0) as 0 | 1;
+  const mineIdx = (m?.seat ?? 0) as 0 | 1;
   const result = view.result ?? m?.session ?? null;
 
   if (stage === "settled" && m) {
     const draw = result?.result === "draw";
     const known = result ? (draw ? "draw" : seatResult({ session: result }, mineIdx)) : null;
-    const delta = asBacker && m.backing ? backerDelta({ ...m, backerSeat: m.backing.seat, shareBps: m.backing.shareBps }) : matchDelta(m);
-    const outcome = resultOf(m) === "refunded" ? "refunded" : (known ?? (delta > 0 ? "won" : delta < 0 ? "lost" : "draw"));
+    const delta = matchDelta(m);
+    const outcome = resultOf(m) === "refunded" ? "refunded" : (known ?? settledOutcome(m, false) ?? "draw");
     const why = resultLine(view.reason, outcome);
     return (
       <MatchResult
@@ -104,15 +102,13 @@ export function MatchView({ matchId }: { matchId: string }) {
         delta={delta}
         entry={m.entry}
         asset={m.asset}
-        role={asBacker ? "backer" : "player"}
-        backed={!!m.backing}
         cancelled={refundSig.length > 0}
         momentKey={m.id.toString()}
         matchId={m.id.toString()}
         playAgainHref={`/play/queue?entry=${m.entry}`}
         opponent={m.opponent}
-        points={m.settled?.points}
-        split={m.backing ? <BackingSplit m={m} /> : undefined}
+        isPrivate={m.challenge}
+        txp={m.settled?.txp}
       >
         {why && <p className="note">{why}</p>}
         {view.error && <p className="status err" role="alert">{view.error}</p>}
@@ -141,8 +137,7 @@ export function MatchView({ matchId }: { matchId: string }) {
   let kind: StageKind;
   let words: { kicker?: string; title?: string; line?: string } | undefined;
   let step: string | undefined;
-  if (stage === "backer") kind = "backer-watch";
-  else if (stage === "cancelling" || (stage === "waiting" && (busy === "refund" || refundSig.length > 0))) {
+  if (stage === "cancelling" || (stage === "waiting" && (busy === "refund" || refundSig.length > 0))) {
     // Nobody joined and the refund is on its way (or being sent): never the table or opponent screens.
     kind = "setup";
     step = CANCELLING_NOTE;
@@ -181,13 +176,12 @@ export function MatchView({ matchId }: { matchId: string }) {
       matchId={matchId}
       kind={kind}
       entry={m.entry}
-      pot={m.entry * 2 - matchFee(m)}
-      me={asBacker ? (m.backing?.player ?? null) : me}
+      win={winOf(m.entry, m.challenge)}
+      me={me}
       opponent={m.opponent}
       step={step}
       deadline={kind === "waiting" ? m.deadline || undefined : undefined}
       challengeLink={m.challenge && kind === "waiting" ? link : null}
-      backedShareBps={playerBacked && m.backing ? m.backing.shareBps : null}
       opponentAbsent={kind === "closing" && !!table && table.reason === REASON.absent && !table.checkedIn[1 - (seat ?? 0)]}
       commit={view.commit}
       delayed={delayedOf(m, nowSecs)}
@@ -197,7 +191,7 @@ export function MatchView({ matchId }: { matchId: string }) {
         <>
           {kind === "waiting" && (
             <StageAction disabled={busy !== null || refundSig.length > 0} onClick={() => void refund()}>
-              {busy === "refund" || refundSig.length > 0 ? "Refunding…" : playerBacked ? "Cancel (Gemas return to your Backer)" : "Cancel and refund"}
+              {busy === "refund" || refundSig.length > 0 ? "Refunding…" : "Cancel and refund"}
             </StageAction>
           )}
           {view.refundable && kind !== "waiting" && (

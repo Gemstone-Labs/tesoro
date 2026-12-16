@@ -56,7 +56,7 @@ export default function Page() {
         rows={[
           ["Block Burst", "The Seed, then each Player's Board (moves), and the opponent's score for the last 10 seconds", "The Seed is written by the VRF callback into a vault seat with no members and copied into a Player's own Board by begin, in the transaction that starts that Player's clock. Each Board's only member is its Player. From 80 s into the 90 s run, moves go through play_hidden, which writes no public score and is sent on a fixed beat (one transaction every 0.6 s whether or not the Player moved), so the opponent cannot tell when a move was made.", "At the end of the Match: the Seed, both move logs and their timing, in the table's result ring."],
           ["Hold'em", "Each Player's hole cards", "Hole accounts are seats readable only by their Player. There is no stored deck: cards are drawn from a seed that folds the VRF output with both Players' fresh secrets, which sit in seats and are never an instruction argument.", "Board cards as dealt; hole cards only at a showdown. The seats are wiped before the table is committed."],
-          ["Trading Duel", "Each Player's Book: picks for columns that have not locked", "Each Book is a seat readable only by its Player. When a column locks, both picks for it are copied into the public table.", "As columns lock: both picks. After the Match: both full Books."],
+          ["Trading Duel", "Each Player's Book: picks for columns that have not locked", "Each Book is a seat readable only by its Player. When a column closes, both picks for it are copied into the public table.", "As columns close: both picks. After the Match: both full Books."],
           ...(vg ? [["Vanguard", "Both armies and each Player's secret", "Each army is a seat readable only by its Player; the setup uses both Players' secrets and the VRF output.", "The board as it is played, and every piece left standing at the end."]] : []),
         ]}
       />
@@ -79,7 +79,7 @@ export default function Page() {
       <p>
         The line is sampled from MagicBlock&apos;s real-time pricing oracle (Pyth Lazer pushed into rollup accounts every 50 to 200 ms). The program reads the Pyth
         <code>PriceUpdateV2</code> bytes itself, refuses any price older than 2 seconds, and records each sample into the current column&apos;s low and high.
-        Anyone may call <code>tick</code> to add samples, but a sample is always a real price. The bands are fixed from the start price (band 0 begins there, and any band, above or below, can be picked), and a column locks 10 seconds
+        Anyone may call <code>tick</code> to add samples, but a sample is always a real price. The bands are fixed from the start price (band 0 begins there, and any band, above or below, can be picked), and a column closes 10 seconds
         before its window, so a faster feed cannot help a pick. The Match ends without an end price: <code>end_match</code> carries the last recorded price through
         any column the line did not reach, so the result is the same whoever ends it and when.
       </p>

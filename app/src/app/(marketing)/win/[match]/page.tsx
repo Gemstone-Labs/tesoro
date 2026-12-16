@@ -22,7 +22,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const win = id === null ? null : await loadWin(id);
   if (!win) return {};
   const title = win.ride ? `${win.name} was last off a Railcar ride on ${BRAND.name}` : `${win.name} won a ${historyGameName(win.game)} Match on ${BRAND.name}`;
-  const description = `Play casual games now with yield you haven't earned yet. Try ${BRAND.name} in test mode.`;
+  const description = `Play for TXP and a chance to win USDO. Try ${BRAND.name} in test mode.`;
   const alt = winShareText(win);
   const images = [{ url: cardUrl(win.id), width: CARD.width, height: CARD.height, alt }];
   return {
@@ -45,10 +45,10 @@ export default async function WinPage({ params }: Props) {
   const game = historyGameName(win.game);
   return (
     <main className="win-page">
-      <h1>{win.gemas > 0 ? `${win.name} won ${fmtGemas(win.gemas)} Gemas playing ${game}` : `${win.name} won a ${game} ${win.ride ? "ride" : "Match"}`}</h1>
+      <h1>{win.gemas > 0 ? `${win.name} won ${fmtGemas(win.gemas)} Gemas playing ${game}` : win.txp > 0 ? `${win.name} won ${fmtGemas(win.txp)} TXP playing ${game}` : `${win.name} won a ${game} ${win.ride ? "ride" : "Match"}`}</h1>
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img className="win-card" src={cardUrl(win.id)} width={CARD.width} height={CARD.height} alt={winShareText(win)} />
-      <p className="win-explain">Gemas are {BRAND.name}&apos;s in-game currency, advanced from staking yield. Practice is free, no account needed.</p>
+      <p className="win-explain">Enter with Gemas. Public wins earn TXP for the prize draw. Practice is free, no account needed.</p>
       <div className="win-actions">
         <Button variant="money" size="lg" href={appHref(`/play/${win.game}`)}>Play {game}</Button>
         {(win.game !== "railcar" || RAILCAR_SHOWN) && <Button size="lg" href={appHref(practiceHref(win.game))}>Practice free</Button>}

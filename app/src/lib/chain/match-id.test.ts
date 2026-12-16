@@ -1,6 +1,6 @@
 import { Keypair } from "@solana/web3.js";
 import { describe, expect, it } from "vitest";
-import { matchPda } from "./basket";
+import { matchPda } from "./core/pdas";
 import { ASSET_PARAMS, assetIndexFromParam, matchAddressOf, matchKeyOf, parseMatchKey } from "./match-id";
 import { sessionOf } from "./game-accounts";
 import { gameFromParam, gameQuery } from "../game-params";

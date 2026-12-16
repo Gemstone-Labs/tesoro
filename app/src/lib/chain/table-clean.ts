@@ -1,5 +1,5 @@
-import { ComputeBudgetProgram, PublicKey, TransactionInstruction } from "@solana/web3.js";
-import { settledPda } from "./basket";
+import { PublicKey } from "@solana/web3.js";
+import { receiptPda as settledPda } from "./core/pdas";
 
 /** `begin_match` cleans the table it starts (keeper diet 09): the receipts it needs are passed as remaining accounts. */
 
@@ -15,9 +15,6 @@ interface RingSlot {
 }
 
 const SLOT_FREE = 0;
-
-/** No free slot: `begin_match` has to scan the ring's receipts to free one. */
-const isRingFull = (ring: readonly RingSlot[]): boolean => ring.length > 0 && ring.every((s) => s.state !== SLOT_FREE);
 
 /**
  * The most receipts one `begin_match` names: the table's own Match and the Match of each of the eight ring slots. The
@@ -39,10 +36,10 @@ export function atNextEpoch(assignment: TableEpoch, table: TableEpoch): boolean 
  * Match tesoro_core froze) and, when the ring has no free slot, the receipt of each slot's Match (it frees the ones
  * that are a minute old). A receipt that does not exist yet is simply not used.
  */
-export function beginSettled(table: { tesoroMatch: PublicKey; ring: readonly RingSlot[] }, ringFull = isRingFull(table.ring)): PublicKey[] {
+export function beginSettled(table: { tesoroMatch: PublicKey; ring: readonly RingSlot[] }): PublicKey[] {
   const matches = new Map<string, PublicKey>();
   if (!table.tesoroMatch.equals(PublicKey.default)) matches.set(table.tesoroMatch.toBase58(), table.tesoroMatch);
-  if (ringFull) {
+  if (table.ring.length > 0 && table.ring.every((s) => s.state !== SLOT_FREE)) {
     for (const s of table.ring) matches.set(s.tesoroMatch.toBase58(), s.tesoroMatch);
   }
   return [...matches.values()].slice(0, MAX_BEGIN_RECEIPTS).map(settledPda);
@@ -55,21 +52,5 @@ export function beginSettled(table: { tesoroMatch: PublicKey; ring: readonly Rin
  */
 export const startNote = (tableFinished: boolean): string => (tableFinished ? "Clearing the table, then starting your Match" : "Starting the Match");
 
-/** The transaction maximum. */
-const BEGIN_SCAN_UNITS = 1_400_000;
-
-/**
- * What a page sends to start a Match, for every table Game: the `begin_match` instruction with the table's receipts as
- * its remaining accounts. With a full ring the program derives receipt addresses again for each slot it checks, which
- * can pass the default 200,000 compute units, so those starts ask for the maximum.
- */
-export function beginInstructions(begin: TransactionInstruction, table?: { tesoroMatch: PublicKey; ring: readonly RingSlot[] }): TransactionInstruction[] {
-  const ringFull = !!table && isRingFull(table.ring);
-  const receipts = table ? beginSettled(table, ringFull) : [];
-  const withReceipts = new TransactionInstruction({
-    programId: begin.programId,
-    data: begin.data,
-    keys: [...begin.keys, ...receipts.map((pubkey) => ({ pubkey, isSigner: false, isWritable: false }))],
-  });
-  return ringFull ? [ComputeBudgetProgram.setComputeUnitLimit({ units: BEGIN_SCAN_UNITS }), withReceipts] : [withReceipts];
-}
+/** The remaining accounts of a `begin_match` call. */
+export const receiptMetas = (receipts: readonly PublicKey[]) => receipts.map((pubkey) => ({ pubkey, isSigner: false, isWritable: false }));

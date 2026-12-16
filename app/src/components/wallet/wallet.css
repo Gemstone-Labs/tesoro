@@ -1,0 +1,44 @@
+/* The Wallet: Gemas, USDO, this Tournament's TXP, and the Buy Gemas and Cash out sheets. */
+.pw-page { display: grid; gap: var(--section-gap); max-width: 880px; }
+.pw-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.pw-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; width: 100%; max-width: 460px; }
+.pw-actions .btn { justify-content: center; }
+.pw-hero { --edge: var(--edge-1); position: relative; display: grid; gap: 18px; padding: 22px 24px; background: var(--surface); }
+.pw-balance { display: flex; align-items: center; gap: 14px; }
+.pw-balance b { font-family: var(--f-display); font-weight: 800; font-size: clamp(44px, 9vw, 72px); line-height: 1; color: var(--fg); }
+.pw-balance span { font-size: var(--fs-16); font-weight: 700; color: var(--fg-2); align-self: flex-end; padding-bottom: 8px; }
+.pw-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
+.pw-tile { --c: var(--cut-card); background: var(--shell); padding: 14px 16px 16px; display: grid; gap: 4px; align-content: start; min-width: 0; }
+.pw-tile h2 { margin: 0; font-size: var(--fs-12); font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; color: var(--fg-2); }
+.pw-tile b { font-family: var(--f-display); font-weight: 800; font-size: 34px; line-height: 1.05; color: var(--fg); }
+.pw-tile p { margin: 0; font-size: var(--fs-13); color: var(--fg-2); }
+.pw-tile.em b { color: var(--em-hi); }
+.pw-reason { margin: 0; font-size: var(--fs-13); color: var(--fg-2); }
+
+.pw-sheet { display: grid; gap: 14px; }
+.pw-panel { --c: var(--cut-card); background: var(--shell); padding: 14px 16px 16px; display: grid; gap: 10px; }
+.pw-panel-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.pw-fig { display: flex; align-items: center; gap: 10px; min-width: 0; border-bottom: 1px solid var(--line-2); padding-bottom: 6px; cursor: text; }
+.pw-fig:focus-within { border-bottom-color: var(--fg); }
+.pw-fig input { all: unset; box-sizing: border-box; flex: 1 1 auto; width: 0; min-width: 0; font-family: var(--f-display); font-size: 46px; font-weight: 800; color: var(--em-hi); caret-color: var(--em-hi); }
+.pw-fig > span { font-size: var(--fs-14); font-weight: 700; color: var(--fg-2); }
+.pw-quick, .pw-coin { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 6px; }
+.pw-quick button, .pw-coin button { all: unset; box-sizing: border-box; --c: 6px; cursor: pointer; text-align: center; padding: 8px 0; font-size: var(--fs-13); font-weight: 800; background: var(--surface); color: var(--fg-2); }
+.pw-quick button:hover, .pw-coin button:hover { color: var(--fg); }
+.pw-quick button[aria-pressed="true"], .pw-coin button[aria-checked="true"] { color: var(--fg); background: var(--surface-2); --edge: var(--edge-2); }
+.pw-quick button:focus-visible::after, .pw-coin button:focus-visible::after { --r: 2px; }
+.pw-coin button small { display: block; font-size: var(--fs-11); font-weight: 600; color: var(--fg-2); }
+.pw-lines { margin: 0; display: grid; gap: 6px; }
+.pw-lines > div { display: flex; justify-content: space-between; gap: 12px; font-size: var(--fs-14); color: var(--fg-2); }
+.pw-lines dt, .pw-lines dd { margin: 0; }
+.pw-lines dd { font-weight: 700; color: var(--fg); font-variant-numeric: tabular-nums; }
+.pw-lines .get dd { color: var(--em-hi); font-size: var(--fs-16); }
+.pw-problem { margin: 0; font-size: var(--fs-14); color: var(--warn); }
+.pw-done { display: grid; justify-items: center; text-align: center; gap: 10px; padding-top: 6px; }
+.pw-done b { font-family: var(--f-display); font-size: 40px; font-weight: 800; color: var(--em-hi); line-height: 1; }
+.pw-done p { margin: 0; }
+.pw-fine { margin: 0; font-size: var(--fs-12); color: var(--fg-2); }
+@media (max-width: 639px) {
+  .pw-hero { padding: 18px 16px; }
+  .pw-fig input { font-size: 38px; }
+}

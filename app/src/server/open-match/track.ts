@@ -1,20 +1,14 @@
 import { PublicKey } from "@solana/web3.js";
 import { gameOfProgram } from "../../lib/chain/games";
-import coreIdl from "../../lib/chain/idl/tesoro_core.json";
+import { matchPda } from "../../lib/chain/core/pdas";
 import { recordsOfRawTx, type RawTx } from "../history/webhook";
 import { matchKeyOf } from "../history/match-key";
 import { CORE_WINDOW_SECS } from "../../lib/chain/match-status";
 import { coreInstructionsOf, type CoreInstruction } from "./core-ix";
 import type { MatchPlayer, OpenMatchStore } from "./store";
 
-const CORE = new PublicKey((coreIdl as { address: string }).address);
-
-/** tesoro_core's `["match", opener Account, counter as u64 LE]`. */
-export function matchStateOf(opener: string, n: bigint): string {
-  const counter = Buffer.alloc(8);
-  counter.writeBigUInt64LE(n);
-  return PublicKey.findProgramAddressSync([Buffer.from("match"), new PublicKey(opener).toBuffer(), counter], CORE)[0].toBase58();
-}
+/** tesoro_core's `["v2", "match", opener Account, counter as u64 LE]`. */
+export const matchStateOf = (opener: string, n: bigint): string => matchPda(new PublicKey(opener), n).toBase58();
 
 /** Keeps the open-Match table in step with the Match instructions of a transaction. */
 async function trackMatch(ix: CoreInstruction, tx: RawTx, matches: OpenMatchStore): Promise<void> {

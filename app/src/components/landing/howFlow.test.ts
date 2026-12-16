@@ -30,7 +30,7 @@ describe("howFlow", () => {
       for (let i = 0; i <= 1000; i++) if (howFlow(i / 1000).nodes[s] > 0) return i;
       return Infinity;
     };
-    expect(first("advance")).toBeLessThan(first("play"));
+    expect(first("entry")).toBeLessThan(first("play"));
     expect(first("play")).toBeLessThan(first("settle"));
     expect(first("settle")).toBeLessThan(first("win"));
     expect(first("win")).toBeLessThan(first("foot"));

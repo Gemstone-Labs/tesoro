@@ -9,7 +9,7 @@ import { GameMenu } from "./GameMenu";
 import { RunningTotalChart } from "./RunningTotalChart";
 
 /**
- * Gemas won and lost, after Fees: the net, won against lost as one split bar, and the running total.
+ * Gemas won and spent: the net, won against lost as one split bar, and the running total.
  * With more than one game played, a game menu (each game with its net) narrows all three to that game.
  */
 export function GemasPanel({ rows }: { rows: PlayedRow[] }) {
@@ -34,7 +34,7 @@ export function GemasPanel({ rows }: { rows: PlayedRow[] }) {
           <GemaMark size={34} />
           <CountUp value={r.net} format={signed} duration={500} />
         </b>
-        <p>{n === 0 ? `No Match${of} with a winner yet` : `Net after Fees, over ${n} ${n === 1 ? "Match" : "Matches"}${of}`}</p>
+        <p>{n === 0 ? `No Match${of} with a winner yet` : `Net over ${n} ${n === 1 ? "Match" : "Matches"}${of}`}</p>
       </div>
 
       <div className="pa-split">

@@ -1,44 +1,76 @@
+import { matchPda, CORE_ID } from "../../app/src/lib/chain/core/pdas.ts";
+import { carFieldAt, carLen } from "../../app/src/lib/chain/many-seat.ts";
+import { carHeadAt } from "./safety-sweep.ts";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import anchor from "@coral-xyz/anchor";
-import { Connection, Keypair, PublicKey } from "@solana/web3.js";
+import { PublicKey } from "@solana/web3.js";
 import { loadIdl } from "./runtime.ts";
-import { decodeCar } from "../../app/src/lib/chain/many-seat.ts";
-import { Deferred, GRACE_SECS, carHeadAt, headOf, memorySweepStore, RIDE_TIMEOUT_SECS, TRIES_BEFORE_ALERT, safetySweep, SLICE_LEN, type Head, type SweepDeps } from "./safety-sweep.ts";
+import { Deferred, GRACE_SECS, headOf, memorySweepStore, safetySweep, SLICE_LEN, type Head, type SweepDeps } from "./safety-sweep.ts";
 
-const coder = new anchor.Program(loadIdl("tesoro_core"), new anchor.AnchorProvider(new Connection("http://127.0.0.1:1"), new anchor.Wallet(Keypair.generate()), {})).coder.accounts;
-const fixture = Buffer.from((JSON.parse(readFileSync(new URL("../fixtures/core-layouts.json", import.meta.url), "utf8")) as Record<string, string>).match, "hex");
+const { BN } = anchor;
+const coder = new anchor.BorshAccountsCoder(loadIdl("tesoro_core"));
 const key = (n: number) => new PublicKey(Buffer.alloc(32, n));
+const bytes = (k: PublicKey) => Array.from(k.toBytes());
 
 describe("reading a Match head from a sliced scan row", () => {
-  const decoded = coder.decode("matchState", fixture);
-  const stageOf = (s: object) => Object.keys(s)[0].toLowerCase();
+  const party = (n: number) => ({ player: bytes(key(n)), signer: bytes(key(n + 1)), limit_from: new BN(0) });
+  /** A MatchState as tesoro_core writes it (the IDL's own encoder), so a layout change fails here. */
+  const matchBytes = (o: { joined: boolean; stage: "Open" | "Active" | "Closed" }) =>
+    coder.encode("MatchState", {
+      bump: 254,
+      rules_version: 2,
+      inner: {
+        id: { opener: bytes(key(3)), n: new BN(9) },
+        meta: { private: false, asset: 1 },
+        game: bytes(key(7)),
+        settle_authority: bytes(key(8)),
+        deploy_slot: new BN(5),
+        entry: new BN(5_000_000),
+        opened_at: new BN(1_700_000_100),
+        deadline: new BN(1_700_086_500),
+        deadline_abs: new BN(1_700_172_900),
+        a: party(20),
+        b: o.joined ? party(30) : null,
+        paired_at: new BN(o.joined ? 1_700_000_200 : 0),
+        tournament: new BN(o.joined ? 4 : 0),
+        stage: { [o.stage]: {} },
+        kind: null,
+      },
+      listing_epoch: 1,
+      payer: key(40),
+    });
 
-  /** The fixture's Match with fields replaced (shallow copies keep the BN values the coder encodes). */
-  const variant = (inner: Record<string, unknown>, terms: Record<string, unknown> = {}) => ({ ...decoded, inner: { ...decoded.inner, ...inner, terms: { ...decoded.inner.terms, ...terms } } });
-
-  it("agrees with the program's own bytes, for every combination of the two optional fields", async () => {
+  it("agrees with the program's own bytes, for an unjoined and a joined Match in every stage", async () => {
     for (const joined of [false, true]) {
-      for (const outside of [false, true]) {
-        const m = variant({ b: joined ? decoded.inner.b ?? { ...decoded.inner.a } : null }, { studioOwner: outside ? Array.from(key(7).toBytes()) : null });
-        const data = Buffer.concat([Buffer.from(await coder.encode("matchState", m)), Buffer.alloc(40)]);
-        const h = headOf(key(1), data.subarray(0, SLICE_LEN));
-        assert.ok(h);
-        assert.equal(h.stage, stageOf(m.inner.stage));
+      for (const stage of ["Open", "Active", "Closed"] as const) {
+        const data = Buffer.concat([Buffer.from(await matchBytes({ joined, stage })), Buffer.alloc(SLICE_LEN)]);
+        const h = headOf(matchPda(key(3), 9n), data.subarray(0, SLICE_LEN));
+        assert.ok(h, `${joined} ${stage}`);
+        assert.equal(h.stage, stage.toLowerCase());
         assert.equal(h.joined, joined);
-        assert.equal(h.deadline, Number(m.inner.deadline.toString()));
-        assert.equal(h.openedAt, Number(m.inner.openedAt.toString()));
-        assert.equal(h.game.toBase58(), new PublicKey(Uint8Array.from(m.inner.game)).toBase58());
-        assert.equal(h.backed, Buffer.compare(Buffer.from(m.inner.a.player), Buffer.from(m.inner.a.funder)) !== 0);
+        assert.equal(h.deadline, 1_700_086_500);
+        assert.equal(h.openedAt, 1_700_000_100);
+        assert.equal(h.game.toBase58(), key(7).toBase58());
       }
     }
   });
 
-  it("reads a Backer-funded Open Match", async () => {
-    const m = variant({ b: null, stage: { open: {} }, run: null, a: { ...decoded.inner.a, funder: Array.from(key(9).toBytes()), player: Array.from(key(3).toBytes()) } });
-    const h = headOf(key(1), Buffer.from(await coder.encode("matchState", m)).subarray(0, SLICE_LEN));
-    assert.deepEqual([h?.stage, h?.joined, h?.backed], ["open", false, true]);
+  it("skips legacy Match and car addresses with current bytes", async () => {
+    const n = Buffer.alloc(8);
+    n.writeBigUInt64LE(9n);
+    const old = PublicKey.findProgramAddressSync([Buffer.from("match"), key(3).toBuffer(), n], CORE_ID)[0];
+    const current = matchPda(key(3), 9n);
+    const match = await matchBytes({ joined: true, stage: "Closed" });
+    const car = Buffer.alloc(carLen());
+    Buffer.from(coder.accountDiscriminator("ManySeatMatch")).copy(car);
+    key(3).toBuffer().copy(car, carFieldAt("opener"));
+    n.copy(car, carFieldAt("n"));
+    assert.deepEqual([old, current].map(k => [!!headOf(k, match), !!carHeadAt(k, car)]), [[false, false], [true, true]]);
+  });
+
+  it("fits the longest Match (a joined one) in the slice, with the stage byte inside it", async () => {
+    assert.ok((await matchBytes({ joined: true, stage: "Closed" })).length >= SLICE_LEN - 20);
   });
 
   it("ignores rows that are not Match accounts", () => {
@@ -46,31 +78,15 @@ describe("reading a Match head from a sliced scan row", () => {
   });
 });
 
-describe("reading a car's head from a sliced scan row", () => {
-  // The worked example's car as Railcar's LiteSVM left it before its first chunk.
-  const car = Buffer.from((JSON.parse(readFileSync(new URL("../../app/src/lib/chain/many-seat-ahead.worked-example.fixtures.json", import.meta.url), "utf8")) as { cases: { match: string }[] }).cases[0].match, "hex");
-  it("reads what the app's car decoder reads", () => {
-    const full = decodeCar(key(1), car);
-    const h = carHeadAt(key(1), car.subarray(0, SLICE_LEN));
-    assert.ok(h?.car);
-    assert.deepEqual([h.stage, h.game.toBase58(), h.openedAt, h.deadline], ["settling", full.game.toBase58(), full.openedAt, full.deadlineAbs]);
-    assert.deepEqual(h.car, { seated: full.seated, minSeats: full.minSeats, firstMinAt: full.firstMinAt, departedAt: full.departedAt, refundAfter: full.refundAfter });
-  });
-  it("is not a Match head, and a Match row is not a car", () => {
-    assert.equal(headOf(key(1), car.subarray(0, SLICE_LEN)), null);
-    assert.equal(carHeadAt(key(1), fixture.subarray(0, SLICE_LEN)), null);
-  });
-});
-
 // ---- the sweep ----------------------------------------------------------------------------------------------------
 
 const T0 = 1_800_000_000;
-const head = (n: number, over: Partial<Head> = {}): Head => ({ address: key(n), game: key(200), stage: "active", joined: true, backed: false, openedAt: T0 - 3600, deadline: T0 + 86_400, ...over });
+const head = (n: number, over: Partial<Head> = {}): Head => ({ address: key(n), game: key(200), stage: "active", joined: true, openedAt: T0 - 3600, deadline: T0 + 86_400, ...over });
 
 /** A fake chain: `progress[address]` is the Match's state key (null once closed away); sends are recorded. */
 function fake(heads: Head[], opts: { committed?: Set<string>; failing?: Set<string>; stuck?: Set<string>; waiting?: Map<string, "untabled" | "unbegun"> } = {}) {
   const sent: string[] = [];
-  const progress = new Map<string, string | null>(heads.map((h) => [h.address.toBase58(), `${h.stage}:0:0`]));
+  const progress = new Map<string, string | null>(heads.map((h) => [h.address.toBase58(), h.stage]));
   const name = (a: PublicKey) => a.toBase58().slice(0, 4);
   const deps: SweepDeps = {
     scan: async () => heads.filter((h) => progress.get(h.address.toBase58()) !== null),
@@ -79,7 +95,7 @@ function fake(heads: Head[], opts: { committed?: Set<string>; failing?: Set<stri
     finalize: async (h) => {
       sent.push(`finalize ${name(h.address)}`);
       if (opts.failing?.has(h.address.toBase58())) throw new Error("boom");
-      progress.set(h.address.toBase58(), "settling:0:0");
+      progress.set(h.address.toBase58(), "closed");
     },
     finish: async (a) => {
       sent.push(`finish ${name(a)}`);
@@ -88,36 +104,17 @@ function fake(heads: Head[], opts: { committed?: Set<string>; failing?: Set<stri
     },
     refund: async (h) => {
       sent.push(`refund ${name(h.address)}`);
-      progress.set(h.address.toBase58(), "refunding:0:0");
+      progress.set(h.address.toBase58(), "closed");
     },
     waiting: async (h) => opts.waiting?.get(h.address.toBase58()) ?? null,
     refundUntabled: async (h) => {
       sent.push(`refundUntabled ${name(h.address)}`);
-      progress.set(h.address.toBase58(), "refunding:0:0");
+      progress.set(h.address.toBase58(), "closed");
     },
   };
   return { deps, sent, progress };
 }
 const run = (deps: SweepDeps, store: ReturnType<typeof memorySweepStore>, now: number, dryRun = false) => safetySweep(deps, store, { now, dryRun });
-
-describe("the Railcar Tables' own pass", () => {
-  it("runs once a sweep after the Matches, not on a dry run, and its failure stops nothing else", async () => {
-    const { deps } = fake([]);
-    const calls: number[] = [];
-    deps.tables = async () => {
-      calls.push(1);
-      throw new Error("rollup down");
-    };
-    const store = memorySweepStore();
-    await run(deps, store, T0, true);
-    assert.deepEqual(calls, []);
-    const r = await run(deps, store, T0);
-    assert.deepEqual(calls, [1]);
-    assert.deepEqual(r.alerts, []);
-    await run(deps, store, T0 + 300);
-    assert.deepEqual(calls, [1, 1]);
-  });
-});
 
 describe("the safety sweep: a Match whose result is committed", () => {
   it("waits out the grace after first seeing the commit, then finalizes and finishes it", async () => {
@@ -147,9 +144,33 @@ describe("the safety sweep: a Match whose result is committed", () => {
   });
 });
 
-describe("the safety sweep: a Settling Match not fully paid", () => {
-  it("runs its chunks and closes it once it has been Settling for the grace", async () => {
-    const h = head(1, { stage: "settling" });
+describe("the safety sweep: a departed car", () => {
+  const car = (n: number, departedAt: number) => head(n, { car: { seated: 5, minSeats: 2, firstMinAt: departedAt - 600, departedAt, refundAfter: T0 + 86_400 } });
+
+  it("stays tracked while its ride is younger than the timeout, so a run between hourly scans still finds it", async () => {
+    const young = car(1, T0 - 60);
+    const { deps, sent } = fake([young]);
+    const store = memorySweepStore();
+    await run(deps, store, T0);
+    assert.deepEqual(sent, []);
+    assert.deepEqual(Object.keys(store.load().seen), [young.address.toBase58()]);
+  });
+
+  it("is dropped once it is closed away", async () => {
+    const young = car(1, T0 - 60);
+    const { deps } = fake([young]);
+    const store = memorySweepStore();
+    await run(deps, store, T0);
+    const closed = { ...young, stage: "closed" as const };
+    const { deps: after } = fake([closed]);
+    await run({ ...after, scan: async () => [] }, store, T0 + 30);
+    assert.deepEqual(store.load().seen, {});
+  });
+});
+
+describe("the safety sweep: a Closed Match nobody closed", () => {
+  it("closes it once it has been Closed for the grace", async () => {
+    const h = head(1, { stage: "closed" });
     const { deps, sent } = fake([h]);
     const store = memorySweepStore();
     await run(deps, store, T0);
@@ -159,7 +180,7 @@ describe("the safety sweep: a Settling Match not fully paid", () => {
   });
 
   it("skips a Match another actor finished between the scan and the send", async () => {
-    const h = head(1, { stage: "settling" });
+    const h = head(1, { stage: "closed" });
     const { deps, sent, progress } = fake([h]);
     const store = memorySweepStore();
     await run(deps, store, T0);
@@ -171,23 +192,23 @@ describe("the safety sweep: a Settling Match not fully paid", () => {
   });
 });
 
-describe("the safety sweep: a Backer-funded Match nobody joined", () => {
-  it("refunds it as soon as its deadline has passed, with no grace", async () => {
-    const h = head(1, { stage: "open", joined: false, backed: true, deadline: T0 - 1 });
+describe("the safety sweep: an Open Match nobody joined", () => {
+  it("refunds it as soon as its deadline has passed, with no grace, then closes it", async () => {
+    const h = head(1, { stage: "open", joined: false, deadline: T0 - 1 });
     const { deps, sent } = fake([h]);
     await run(deps, memorySweepStore(), T0);
-    assert.deepEqual(sent, [`refund ${h.address.toBase58().slice(0, 4)}`]);
+    assert.deepEqual(sent, [`refund ${h.address.toBase58().slice(0, 4)}`, `finish ${h.address.toBase58().slice(0, 4)}`]);
   });
 
   it("refunds an Open Match nobody backed too, as the old loop did", async () => {
-    const plain = head(2, { stage: "open", joined: false, backed: false, deadline: T0 - 1 });
+    const plain = head(2, { stage: "open", joined: false, deadline: T0 - 1 });
     const { deps, sent } = fake([plain]);
     await run(deps, memorySweepStore(), T0);
-    assert.deepEqual(sent, [`refund ${plain.address.toBase58().slice(0, 4)}`]);
+    assert.deepEqual(sent, [`refund ${plain.address.toBase58().slice(0, 4)}`, `finish ${plain.address.toBase58().slice(0, 4)}`]);
   });
 
   it("leaves alone an Open Match before its deadline", async () => {
-    const early = head(1, { stage: "open", joined: false, backed: true, deadline: T0 + 5 });
+    const early = head(1, { stage: "open", joined: false, deadline: T0 + 5 });
     const { deps, sent } = fake([early]);
     const r = await run(deps, memorySweepStore(), T0);
     assert.deepEqual(sent, []);
@@ -197,7 +218,7 @@ describe("the safety sweep: a Backer-funded Match nobody joined", () => {
 
 describe("the safety sweep: a Match that does not move", () => {
   it("alerts after two sends that left it at the same place, and retries it only hourly", async () => {
-    const h = head(1, { stage: "settling" });
+    const h = head(1, { stage: "closed" });
     const { deps, sent } = fake([h], { stuck: new Set([h.address.toBase58()]) });
     const store = memorySweepStore();
     await run(deps, store, T0);
@@ -216,7 +237,7 @@ describe("the safety sweep: a Match that does not move", () => {
   });
 
   it("retries an alerted Match after an hour, and clears the alert once it moves", async () => {
-    const h = head(1, { stage: "settling" });
+    const h = head(1, { stage: "closed" });
     const { deps, sent, progress } = fake([h], { stuck: new Set([h.address.toBase58()]) });
     const store = memorySweepStore();
     await run(deps, store, T0);
@@ -231,22 +252,22 @@ describe("the safety sweep: a Match that does not move", () => {
     assert.deepEqual(after.alerts, []);
   });
 
-  it("does not alert on a Match that moved since the last try (a long Pot needs several sweeps)", async () => {
-    const h = head(1, { stage: "settling" });
+  it("does not alert on a Match that moved since the last try ", async () => {
+    const h = head(1, { stage: "closed" });
     const { deps, sent, progress } = fake([h], { stuck: new Set([h.address.toBase58()]) });
     const store = memorySweepStore();
     await run(deps, store, T0);
     await run(deps, store, T0 + GRACE_SECS);
-    progress.set(h.address.toBase58(), "settling:2:5"); // our chunks landed
+    progress.set(h.address.toBase58(), "closed:a"); // a step landed
     await run(deps, store, T0 + GRACE_SECS + 300);
-    progress.set(h.address.toBase58(), "settling:4:5");
+    progress.set(h.address.toBase58(), "closed:b");
     const next = await run(deps, store, T0 + GRACE_SECS + 600);
     assert.equal(sent.length, 3, "tried again each time");
     assert.deepEqual(next.alerts, []);
   });
 
   it("does not call a Match stuck after one transient failure: it is retried on the next sweep", async () => {
-    const h = head(1, { stage: "settling" });
+    const h = head(1, { stage: "closed" });
     const { deps, sent } = fake([h], { failing: new Set([h.address.toBase58()]) });
     const store = memorySweepStore();
     await run(deps, store, T0);
@@ -258,7 +279,7 @@ describe("the safety sweep: a Match that does not move", () => {
   });
 
   it("alerts when the send keeps failing for half an hour", async () => {
-    const h = head(1, { stage: "settling" });
+    const h = head(1, { stage: "closed" });
     const { deps, sent } = fake([h], { failing: new Set([h.address.toBase58()]) });
     const store = memorySweepStore();
     await run(deps, store, T0);
@@ -271,7 +292,7 @@ describe("the safety sweep: a Match that does not move", () => {
 
 describe("the safety sweep: a send the spend cap held back", () => {
   it("is not a try: the next sweep sends it instead of calling it stuck", async () => {
-    const h = head(1, { stage: "settling" });
+    const h = head(1, { stage: "closed" });
     const { deps, sent } = fake([h]);
     let capped = true;
     const finish = deps.finish;
@@ -292,15 +313,15 @@ describe("the safety sweep: a send the spend cap held back", () => {
 
 describe("the safety sweep: --dry-run", () => {
   it("lists candidates and what it would do, sends nothing and saves nothing", async () => {
-    const stale = head(1, { stage: "settling" });
-    const refund = head(2, { stage: "open", joined: false, backed: true, deadline: T0 - 1 });
+    const stale = head(1, { stage: "closed" });
+    const refund = head(2, { stage: "open", joined: false, deadline: T0 - 1 });
     const { deps, sent } = fake([stale, refund]);
     const store = memorySweepStore({ seen: { [stale.address.toBase58()]: { since: T0 } } });
     const before = JSON.stringify(store.load());
     const r = await run(deps, store, T0 + GRACE_SECS, true);
     assert.deepEqual(sent, []);
     assert.deepEqual(r.candidates.map((c) => [c.case, c.action]), [["finish", "send"], ["refund", "send"]]);
-    assert.deepEqual(r.scanned, { settling: 1, open: 1 });
+    assert.deepEqual(r.scanned, { closed: 1, open: 1 });
     assert.equal(JSON.stringify(store.load()), before);
   });
 });
@@ -336,32 +357,9 @@ function withDb(heads: Head[], db: Head[], opts: { committed?: Set<string>; dbFa
 }
 
 describe("the safety sweep: candidates from the database", () => {
-  it("every 5-minute run also reads Railcar's boarding car, even one opened since the last hourly scan (its away seats step off)", async () => {
-    const known = head(1, { stage: "settling" });
-    const boarding: Head = { ...head(2, { stage: "open", openedAt: T0 - 120, deadline: T0 + 7 * 86_400 }), car: { seated: 3, minSeats: 5, firstMinAt: 0, departedAt: 0, refundAfter: 0 } };
-    const { deps, calls } = withDb([known, boarding], [known]);
-    deps.boardingCars = async () => [boarding.address];
-    const r = await run(deps, memorySweepStore({ seen: {}, fullScanAt: T0 - 60 }), T0);
-    assert.equal(r.mode, "db");
-    assert.equal(calls.scans, 0);
-    assert.deepEqual(calls.reads, [[known.address.toBase58(), boarding.address.toBase58()]]);
-    assert.ok(r.candidates.some((c) => c.address.equals(boarding.address) && c.case === "ride"));
-  });
-
-  it("a boarding car that cannot be read never stops the run", async () => {
-    const known = head(1, { stage: "settling" });
-    const { deps, calls } = withDb([known], [known]);
-    deps.boardingCars = async () => {
-      throw new Error("rpc down");
-    };
-    const r = await run(deps, memorySweepStore({ seen: {}, fullScanAt: T0 - 60 }), T0);
-    assert.deepEqual(calls.reads, [[known.address.toBase58()]]);
-    assert.equal(r.mode, "db");
-  });
-
   it("a 5-minute run reads only the database's Matches by address and scans nothing", async () => {
-    const known = head(1, { stage: "settling" });
-    const unknown = head(2, { stage: "settling" });
+    const known = head(1, { stage: "closed" });
+    const unknown = head(2, { stage: "closed" });
     const { deps, calls, sent } = withDb([known, unknown], [known]);
     const r = await run(deps, memorySweepStore({ seen: {}, fullScanAt: T0 - 60 }), T0);
     assert.equal(r.mode, "db");
@@ -382,8 +380,8 @@ describe("the safety sweep: candidates from the database", () => {
   });
 
   it("the hourly run scans the chain, finishes what it finds, and alerts on a Match the database missed", async () => {
-    const known = head(1, { stage: "settling" });
-    const missed = head(2, { stage: "settling" });
+    const known = head(1, { stage: "closed" });
+    const missed = head(2, { stage: "closed" });
     const { deps, calls } = withDb([known, missed], [known]);
     const store = memorySweepStore({ seen: {}, fullScanAt: T0 - 3600 });
     const r = await run(deps, store, T0);
@@ -394,6 +392,20 @@ describe("the safety sweep: candidates from the database", () => {
     assert.equal(store.load().fullScanAt, T0);
   });
 
+  it("the hourly sweep keeps working without marking anyone gone when confirmation fails", async () => {
+    const current = head(1, { stage: "closed" });
+    const unlisted = head(2);
+    const { deps, calls } = withDb([current], [current, unlisted]);
+    deps.readHeads = async addresses => {
+      calls.reads.push(addresses.map(a => a.toBase58()));
+      throw new Error("RPC unavailable");
+    };
+    const report = await run(deps, memorySweepStore(), T0);
+    assert.deepEqual(calls.reads, [[unlisted.address.toBase58()]]);
+    assert.deepEqual(calls.gone, []);
+    assert.deepEqual(report.candidates.map(c => c.address), [current.address]);
+  });
+
   it("a Match with nothing to do is not a miss", async () => {
     const quiet = head(1, { openedAt: T0 - 30 });
     const { deps } = withDb([quiet], []);
@@ -402,7 +414,7 @@ describe("the safety sweep: candidates from the database", () => {
   });
 
   it("a Match the webhook never delivered is finished within 1 h 15 min of 5-minute runs", async () => {
-    const missed = head(1, { stage: "settling" });
+    const missed = head(1, { stage: "closed" });
     const { deps, sent, progress } = withDb([missed], []);
     const store = memorySweepStore();
     let sentAt: number | null = null;
@@ -418,7 +430,7 @@ describe("the safety sweep: candidates from the database", () => {
   });
 
   it("falls back to the full scan when the database cannot be read", async () => {
-    const h = head(1, { stage: "settling" });
+    const h = head(1, { stage: "closed" });
     const { deps, calls } = withDb([h], [], { dbFails: true });
     const r = await run(deps, memorySweepStore({ seen: {}, fullScanAt: T0 - 60 }), T0);
     assert.equal(r.mode, "fallback");
@@ -428,7 +440,7 @@ describe("the safety sweep: candidates from the database", () => {
   });
 
   it("runs the full scan every time when deps have no database", async () => {
-    const { deps } = fake([head(1, { stage: "settling" })]);
+    const { deps } = fake([head(1, { stage: "closed" })]);
     const r = await run(deps, memorySweepStore({ seen: {}, fullScanAt: T0 - 60 }), T0);
     assert.equal(r.mode, "full");
   });
@@ -504,7 +516,7 @@ describe("the safety sweep: an Active Match past its deadline with no result", (
     const { deps, sent } = withDb([z], [z]);
     const store = memorySweepStore({ seen: {}, fullScanAt: T0, quiet: { [z.address.toBase58()]: { key: `active:${z.deadline}`, asked: 3, next: T0 + 3600 } } });
     const r = await run(deps, store, T0);
-    assert.deepEqual(sent, [`refund ${short(z)}`]);
+    assert.deepEqual(sent, [`refund ${short(z)}`, `finish ${short(z)}`]);
     assert.equal(r.candidates[0].case, "refund");
   });
 
@@ -541,7 +553,7 @@ describe("the safety sweep: an Active Match past its deadline with no result", (
 
   it("is not refunded when the Table cannot be read, and the rest of the run goes on", async () => {
     const bad = late(1);
-    const other = head(2, { stage: "settling" });
+    const other = head(2, { stage: "closed" });
     const base = fake([bad, other]);
     const deps: SweepDeps = { ...base.deps, committed: async () => { throw new Error("rpc down"); } };
     const store = memorySweepStore();
@@ -560,131 +572,6 @@ describe("the safety sweep: an Active Match past its deadline with no result", (
 });
 
 // ---- many-seat cars (Railcar) -------------------------------------------------------------------------------------
-
-describe("the safety sweep: a Railcar ride whose pages are all gone", () => {
-  const car = (n: number, over: Partial<Head> = {}, facts: Partial<NonNullable<Head["car"]>> = {}): Head => ({
-    ...head(n, { stage: "active", openedAt: T0 - 600, deadline: T0 + 7 * 86_400 }),
-    car: { seated: 5, minSeats: 5, firstMinAt: T0 - 30, departedAt: T0, refundAfter: T0 + 86_400, ...facts },
-    ...over,
-  });
-
-  /**
-   * A car on a fake chain. Its ride: the draw is in at T0 and its Impact at T0 + 120 s. A ride step before the Impact defers;
-   * after it, the first step is the signal that ends the ride, the second `finalize` (core then settles); `finish` closes it.
-   */
-  function rideChain(h: Head) {
-    const id = h.address.toBase58();
-    const sent: string[] = [];
-    let state: "riding" | "over" | "settling" | "gone" = "riding";
-    let now = 0;
-    const deps: SweepDeps = {
-      scan: async () => (state === "gone" ? [] : [state === "settling" ? { ...h, stage: "settling" as const } : h]),
-      committed: async () => false,
-      progress: async () => (state === "gone" ? null : `car:${state}`),
-      finalize: async () => assert.fail("a car is never finalized as a Match"),
-      finish: async (a) => {
-        assert.equal(a.toBase58(), id);
-        sent.push("finish");
-        state = "gone";
-      },
-      refund: async () => assert.fail("the sweep refunds a car through its ride step"),
-      ride: async () => {
-        if (now < T0 + 120) throw new Deferred("the ride has not reached its Impact yet");
-        if (state === "riding") {
-          sent.push("signal");
-          state = "over";
-        } else {
-          sent.push("finalize");
-          state = "settling";
-        }
-      },
-    };
-    return { deps, sent, at: (t: number) => (now = t) };
-  }
-
-  it("leaves the ride to its pages until RIDE_TIMEOUT_SECS after departure, then finishes it", async () => {
-    const h = car(1);
-    const { deps, sent, at } = rideChain(h);
-    const store = memorySweepStore();
-    const tick = async (t: number) => {
-      at(t);
-      return run(deps, store, t);
-    };
-    const early = await tick(T0 + RIDE_TIMEOUT_SECS - 1);
-    assert.deepEqual([sent, early.candidates.length], [[], 0], "the ride is the pages' until its timeout");
-    // every five minutes: the signal that applies the Impact, then finalize, then core's chunks and closes
-    const r1 = await tick(T0 + RIDE_TIMEOUT_SECS);
-    assert.deepEqual([r1.candidates[0].case, r1.candidates[0].action], ["ride", "send"]);
-    await tick(T0 + RIDE_TIMEOUT_SECS + 300);
-    assert.deepEqual(sent, ["signal", "finalize"]);
-    await tick(T0 + RIDE_TIMEOUT_SECS + 600);
-    await tick(T0 + RIDE_TIMEOUT_SECS + 900);
-    assert.deepEqual(sent, ["signal", "finalize", "finish"]);
-    const last = await tick(T0 + RIDE_TIMEOUT_SECS + 1200);
-    assert.deepEqual([last.candidates.length, last.alerts], [0, []]);
-  });
-
-  it("does not count a ride step that found nothing due as a try, so a long ride raises no alert", async () => {
-    const h = car(2, {}, { departedAt: T0 - 2 * RIDE_TIMEOUT_SECS });
-    const { deps, sent, at } = rideChain(h);
-    const store = memorySweepStore();
-    for (let k = 0; k < 4; k++) {
-      // a candidate every run, but its Impact (T0 + 120 s here) stays ahead of each
-      at(T0 - 600 + k * 120);
-      const r = await run(deps, store, T0 - 600 + k * 120);
-      assert.deepEqual([r.candidates[0]?.case, r.candidates[0]?.action, r.alerts], ["ride", "send", []]);
-    }
-    assert.deepEqual(sent, []);
-  });
-
-  it("asks every Boarding car's ride step each run, short or full: it steps off a seat whose Player is away, departs a car that is due, or steps all off once boarding has ended", async () => {
-    const due = car(3, { stage: "open" }, { departedAt: 0, firstMinAt: T0 - 30 });
-    const short = car(4, { stage: "open" }, { departedAt: 0, seated: 4, firstMinAt: 0 });
-    const asked: string[] = [];
-    const { deps } = fake([due, short]);
-    deps.ride = async (h) => void asked.push(h.address.toBase58());
-    await run(deps, memorySweepStore(), T0);
-    assert.deepEqual(asked.sort(), [due.address.toBase58(), short.address.toBase58()].sort());
-  });
-
-  it("a Boarding car with nothing due waits every run without a try, so it never raises an alert (Ana's Self-Exclusion backstop is looked for each run)", async () => {
-    const waiting = car(8, { stage: "open", deadline: T0 + 7 * 86_400 }, { departedAt: 0, seated: 4, firstMinAt: 0 });
-    let asked = 0;
-    const { deps, sent } = fake([waiting]);
-    deps.ride = async () => {
-      asked++;
-      throw new Deferred("nothing a page would send yet");
-    };
-    const store = memorySweepStore();
-    for (let k = 0; k < TRIES_BEFORE_ALERT + 3; k++) {
-      const r = await run(deps, store, T0 + k * 300);
-      assert.deepEqual([r.candidates[0]?.case, r.alerts], ["ride", []]);
-    }
-    assert.equal(asked, TRIES_BEFORE_ALERT + 3);
-    assert.deepEqual(sent, []);
-  });
-
-  it("finishes a car core is settling or has paid after the usual grace, through the same finisher", async () => {
-    const settling = car(5, { stage: "settling" });
-    const paid = car(6, { stage: "closed" });
-    const { deps, sent } = fake([settling, paid]);
-    const store = memorySweepStore();
-    await run(deps, store, T0);
-    assert.deepEqual(sent, []);
-    await run(deps, store, T0 + GRACE_SECS);
-    assert.deepEqual(sent.sort(), [`finish ${settling.address.toBase58().slice(0, 4)}`, `finish ${paid.address.toBase58().slice(0, 4)}`].sort());
-  });
-
-  it("is no database miss when only the full scan finds it", async () => {
-    const h = car(7, { stage: "settling" });
-    const { deps } = fake([h]);
-    deps.dbMatches = async () => [];
-    deps.readHeads = async () => ({ heads: [], gone: [] });
-    deps.markGone = async () => {};
-    const r = await safetySweep(deps, memorySweepStore(), { now: T0, full: true });
-    assert.deepEqual(r.dbMisses, []);
-  });
-});
 
 describe("the safety sweep: a joined Match that never got a table (ticket 58)", () => {
   // Opened 20 minutes ago, joined 6 minutes ago: no Assignment, and its Game's table wait is over.

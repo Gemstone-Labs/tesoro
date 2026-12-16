@@ -27,7 +27,7 @@ describe("LiveWins", () => {
   });
 
   it("shows wins instead of placeholders when loaded, including during a refresh", () => {
-    query.matches = [{ id: "12", winner: "player", game: "holdem", payout: 20, entry: 10, at: Date.now(), scores: null }];
+    query.matches = [{ id: "12", winner: "player", game: "holdem", payout: 20, txp: 0, entry: 10, at: Date.now(), scores: null }];
     for (const loading of [false, true]) {
       query.loading = loading;
       const html = renderToStaticMarkup(<LiveWins />);
@@ -39,7 +39,18 @@ describe("LiveWins", () => {
 
   it("never prints null for a win without scores", () => {
     Object.assign(query, { loading: false });
-    query.matches = [{ id: "13", winner: "player", game: "block-puzzle", payout: 20, entry: 10, at: Date.now(), scores: [null, null] as unknown as [number, number] }];
+    query.matches = [{ id: "13", winner: "player", game: "block-puzzle", payout: 0, txp: 1000, entry: 10, at: Date.now(), scores: [null, null] as unknown as [number, number] }];
     expect(renderToStaticMarkup(<LiveWins />)).not.toContain("null");
+  });
+
+  it("says what each win took: TXP from a public Match, Gemas from a private one", () => {
+    Object.assign(query, { loading: false });
+    query.matches = [
+      { id: "14", winner: "player", game: "block-puzzle", payout: 0, txp: 500, entry: 5, at: Date.now(), scores: null },
+      { id: "15", winner: "player", game: "holdem", payout: 10, txp: 0, entry: 5, at: Date.now(), scores: null },
+    ];
+    const text = renderToStaticMarkup(<LiveWins />).replace(/<[^>]+>/g, " ");
+    expect(text).toContain("500 TXP");
+    expect(text).not.toContain("0 Gemas");
   });
 });

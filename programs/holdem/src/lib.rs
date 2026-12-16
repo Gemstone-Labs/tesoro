@@ -1,3 +1,6 @@
+// Anchor 0.31 #[program] expands AccountInfo::realloc (deprecated in solana-account-info 2.3+).
+#![allow(deprecated)]
+
 //! Heads-up No-Limit Hold'em as a Tesoro Game, on persistent tables.
 //!
 //! Matches run on **tables** that stay delegated to MagicBlock's TEE rollup across Matches (see
@@ -56,7 +59,8 @@ use tesoro_core::{
     ledger::lifecycle::Stage,
     state::{
         Config as CoreConfig, GameRecord, MatchState, TesoroAccount, ACCOUNT_SEED,
-        CONFIG_SEED as CORE_CONFIG_SEED, GAME_SEED, MATCH_SEED as CORE_MATCH_SEED,
+        CONFIG_SEED as CORE_CONFIG_SEED, GAME_SEED, MATCH_SEED as CORE_MATCH_SEED, RECEIPT_SEED,
+        V2,
     },
 };
 
@@ -265,8 +269,8 @@ fn table_acting_seat(table: &Table, signer: &Pubkey) -> Result<usize> {
     let records = [0, 1].map(|seat| SeatRecord {
         seat,
         keys: SeatKeys {
-            player: table.game.players[seat],
-            signer: table.game.signers[seat],
+            player: *table.game.players.get(seat).unwrap_or(&Pubkey::default()),
+            signer: *table.game.signers.get(seat).unwrap_or(&Pubkey::default()),
         },
         tesoro_match: table.tesoro_match,
         epoch: table.epoch,
@@ -278,7 +282,7 @@ fn table_acting_seat(table: &Table, signer: &Pubkey) -> Result<usize> {
 /// A seat's key as the table says it is: the Hole must carry the same one.
 fn require_signer_matches(table: &Table, hole: &Hole, seat: usize) -> Result<()> {
     require!(
-        hole.signer == table.game.signers[seat],
+        table.game.signers.get(seat) == Some(&hole.signer),
         HoldemError::NotAPlayer
     );
     Ok(())
@@ -297,7 +301,8 @@ fn acting_seat(table: &Table, holes: [&Hole; 2], signer: &Pubkey) -> Result<usiz
     let records = holes.map(seat_record);
     let seat = acting_seat_among(&table_seats(table), &records, signer)
         .map_err(|_| error!(HoldemError::NotAPlayer))?;
-    require_signer_matches(table, holes[seat], seat)?;
+    let hole = *holes.get(seat).ok_or(HoldemError::NotAPlayer)?;
+    require_signer_matches(table, hole, seat)?;
     Ok(seat)
 }
 
@@ -360,7 +365,8 @@ fn wipe_seat_pair<'info>(
     for (seat, (hole, permission)) in holes.into_iter().zip(permissions).enumerate() {
         hole.wipe();
         hole.exit(&ID)?;
-        let seat_arr = [seat as u8];
+        let seat_u8 = u8::try_from(seat).map_err(|_| HoldemError::NotAPlayer)?;
+        let seat_arr = [seat_u8];
         let bump_arr = [hole.bump];
         let seat_seeds: &[&[u8]] = &[HOLE_SEED, table_key.as_ref(), &seat_arr, &bump_arr];
         swap_seat_members_keyed(
@@ -624,7 +630,6 @@ pub mod holdem {
                 program_data: ctx.accounts.program_data.to_account_info(),
                 match_state: ctx.accounts.tesoro_match.to_account_info(),
                 receipt: ctx.accounts.receipt.to_account_info(),
-                opener_protections: None,
                 system_program: ctx.accounts.system_program.to_account_info(),
                 event_authority: ctx.accounts.event_authority.to_account_info(),
                 program: ctx.accounts.tesoro_program.to_account_info(),
@@ -636,8 +641,9 @@ pub mod holdem {
         Ok(())
     }
 
-    /// Base, permissionless. Closes an Assignment once tesoro_core has frozen its Match (the
-    /// receipt exists) or the Match account is gone; the rent goes back to whoever paid it.
+    /// Base, permissionless. The backstop for an Assignment `finalize` did not close (tesoro_core
+    /// refunded its Match directly): closes it once the receipt exists or the Match account is
+    /// gone; the rent goes back to whoever paid it.
     pub fn close_assignment(ctx: Context<CloseAssignment>) -> Result<()> {
         let key = ctx.accounts.assignment.tesoro_match;
         require!(
@@ -651,7 +657,9 @@ pub mod holdem {
     /// Base, permissionless. Settles the tesoro_core Match from the result in the committed
     /// table's ring, by CPI signed by this Game's `authority` PDA. Without a result it refunds
     /// only when the table has demonstrably moved past the Assignment's epoch without the Match.
-    /// Only starts the settlement in tesoro_core; its chunks follow.
+    /// Remaining accounts go to tesoro_core as they are: both Players' Accounts and, for a public
+    /// win, the Tournaments, the winner's TXP record and its shard.
+    /// Closes the Assignment in the same step: its rent goes back to its `payer`.
     pub fn finalize<'info>(ctx: Context<'_, '_, 'info, 'info, Finalize<'info>>) -> Result<()> {
         let now = Clock::get()?.unix_timestamp;
         let assignment = &ctx.accounts.assignment;
@@ -690,7 +698,6 @@ pub mod holdem {
                     program_data: ctx.accounts.program_data.to_account_info(),
                     match_state: ctx.accounts.tesoro_match.to_account_info(),
                     receipt: ctx.accounts.receipt.to_account_info(),
-                    opener_protections: None,
                     system_program: ctx.accounts.system_program.to_account_info(),
                     event_authority: ctx.accounts.event_authority.to_account_info(),
                     program: ctx.accounts.tesoro_program.to_account_info(),
@@ -760,10 +767,13 @@ pub mod holdem {
                     ctx.bumps.hole_1,
                 )
             };
-            let seat_arr = [seat as u8];
+            let seat_u8 = u8::try_from(seat).map_err(|_| HoldemError::NotAPlayer)?;
+            let seat_arr = [seat_u8];
             let bump_arr = [hole_bump];
             let seat_seeds: &[&[u8]] = &[HOLE_SEED, table_key.as_ref(), &seat_arr, &bump_arr];
             let hole_info = hole.to_account_info();
+            let hole_space =
+                u32::try_from(8 + Hole::INIT_SPACE).map_err(|_| HoldemError::Overflow)?;
             create_hidden_seat(
                 &SeatAccounts {
                     table: &table_info,
@@ -775,11 +785,11 @@ pub mod holdem {
                 },
                 table_seeds,
                 seat_seeds,
-                (8 + Hole::INIT_SPACE) as u32,
+                hole_space,
                 None,
             )?;
             let mut data = hole_info.try_borrow_mut_data()?;
-            Hole::blank(hole_bump, table_key, seat as u8).try_serialize(&mut &mut data[..])?;
+            Hole::blank(hole_bump, table_key, seat_u8).try_serialize(&mut &mut data[..])?;
         }
         ctx.accounts.table.seats_created = true;
         Ok(())
@@ -797,10 +807,16 @@ pub mod holdem {
             ctx.accounts.hole_0.is_blank() && ctx.accounts.hole_1.is_blank(),
             HoldemError::SeatNotBlank
         );
-        let seat_keys = [0, 1].map(|i| SeatKeys {
-            player: table.game.players[i],
-            signer: table.game.signers[i],
-        });
+        let seat_keys = [
+            SeatKeys {
+                player: table.game.players[0],
+                signer: table.game.signers[0],
+            },
+            SeatKeys {
+                player: table.game.players[1],
+                signer: table.game.signers[1],
+            },
+        ];
         let (key, epoch) = (table.tesoro_match, table.epoch);
         let (gen, idx) = (table.generation.to_le_bytes(), table.index.to_le_bytes());
         let table_bump = [table.bump];
@@ -824,7 +840,8 @@ pub mod holdem {
             } else {
                 (&ctx.accounts.hole_1, &ctx.accounts.hole_1_permission)
             };
-            let seat_arr = [seat as u8];
+            let seat_u8 = u8::try_from(seat).map_err(|_| HoldemError::NotAPlayer)?;
+            let seat_arr = [seat_u8];
             let bump_arr = [hole.bump];
             let seat_seeds: &[&[u8]] = &[HOLE_SEED, table_key.as_ref(), &seat_arr, &bump_arr];
             swap_seat_members_keyed(
@@ -891,7 +908,8 @@ pub mod holdem {
             } else {
                 (&ctx.accounts.hole_1, &ctx.accounts.hole_1_permission)
             };
-            let seat_arr = [seat as u8];
+            let seat_u8 = u8::try_from(seat).map_err(|_| HoldemError::NotAPlayer)?;
+            let seat_arr = [seat_u8];
             let bump_arr = [hole.bump];
             let seat_seeds: &[&[u8]] = &[HOLE_SEED, table_key.as_ref(), &seat_arr, &bump_arr];
             close_private_seat(
@@ -1022,7 +1040,11 @@ pub mod holdem {
         require!(table.seats_open, HoldemError::SeatsNotOpen);
         require!(now <= table.start_deadline, HoldemError::StartWindowPassed);
         let seat = table_acting_seat(table, &ctx.accounts.player.key())?;
-        table.checked_in[seat] = true;
+        let checked = table
+            .checked_in
+            .get_mut(seat)
+            .ok_or(HoldemError::NotAPlayer)?;
+        *checked = true;
         if table.checked_in == [true; 2] {
             table.phase = TABLE_LIVE;
             table.game.start(now)?;
@@ -1574,19 +1596,19 @@ pub struct AssignMatch<'info> {
     pub config: Account<'info, TableConfig>,
     #[account(
         mut,
-        seeds = [CORE_MATCH_SEED, tesoro_match.inner.id.opener.as_ref(), &tesoro_match.inner.id.n.to_le_bytes()],
+        seeds = [V2, CORE_MATCH_SEED, tesoro_match.inner.id.opener.as_ref(), &tesoro_match.inner.id.n.to_le_bytes()],
         bump = tesoro_match.bump,
         seeds::program = tesoro_core::ID
     )]
     pub tesoro_match: Box<Account<'info, MatchState>>,
     #[account(
-        seeds = [ACCOUNT_SEED, account_a.authority.as_ref()],
+        seeds = [V2, ACCOUNT_SEED, account_a.authority.as_ref()],
         bump = account_a.bump,
         seeds::program = tesoro_core::ID
     )]
     pub account_a: Account<'info, TesoroAccount>,
     #[account(
-        seeds = [ACCOUNT_SEED, account_b.authority.as_ref()],
+        seeds = [V2, ACCOUNT_SEED, account_b.authority.as_ref()],
         bump = account_b.bump,
         seeds::program = tesoro_core::ID
     )]
@@ -1625,7 +1647,11 @@ pub struct Finalize<'info> {
     /// Pays the settlement receipt's rent in tesoro_core.
     #[account(mut)]
     pub caller: Signer<'info>,
-    #[account(seeds = [ASSIGN_SEED, assignment.tesoro_match.as_ref()], bump = assignment.bump)]
+    /// Closed here, once the Match is settled or refunded: its rent goes back to `payer`.
+    #[account(
+        mut, close = payer,
+        seeds = [ASSIGN_SEED, assignment.tesoro_match.as_ref()], bump = assignment.bump
+    )]
     pub assignment: Account<'info, Assignment>,
     /// CHECK: the table, read by hand: its address, owner (the delegation program or this
     /// program) and contents are checked in `finalize`.
@@ -1633,15 +1659,15 @@ pub struct Finalize<'info> {
     #[account(
         mut,
         address = assignment.tesoro_match,
-        seeds = [CORE_MATCH_SEED, tesoro_match.inner.id.opener.as_ref(), &tesoro_match.inner.id.n.to_le_bytes()],
+        seeds = [V2, CORE_MATCH_SEED, tesoro_match.inner.id.opener.as_ref(), &tesoro_match.inner.id.n.to_le_bytes()],
         bump = tesoro_match.bump,
         seeds::program = tesoro_core::ID
     )]
     pub tesoro_match: Box<Account<'info, MatchState>>,
-    #[account(seeds = [CORE_CONFIG_SEED], bump = config.bump, seeds::program = tesoro_core::ID)]
+    #[account(seeds = [V2, CORE_CONFIG_SEED], bump = config.bump, seeds::program = tesoro_core::ID)]
     pub config: Box<Account<'info, CoreConfig>>,
     #[account(
-        seeds = [GAME_SEED, crate::ID.as_ref()],
+        seeds = [V2, GAME_SEED, crate::ID.as_ref()],
         bump = game_record.bump,
         seeds::program = tesoro_core::ID
     )]
@@ -1654,10 +1680,10 @@ pub struct Finalize<'info> {
     pub game_program: UncheckedAccount<'info>,
     /// CHECK: this program's ProgramData, checked by tesoro_core.
     pub program_data: UncheckedAccount<'info>,
-    /// CHECK: the settlement receipt, created by tesoro_core at `["settled", match]`.
+    /// CHECK: the settlement receipt, created by tesoro_core at `["v2", "settled", match]`.
     #[account(
         mut,
-        seeds = [b"settled", tesoro_match.key().as_ref()],
+        seeds = [V2, RECEIPT_SEED, tesoro_match.key().as_ref()],
         bump,
         seeds::program = tesoro_core::ID
     )]
@@ -1667,6 +1693,9 @@ pub struct Finalize<'info> {
     #[account(seeds = [b"__event_authority"], bump, seeds::program = tesoro_core::ID)]
     pub event_authority: UncheckedAccount<'info>,
     pub tesoro_program: Program<'info, tesoro_core::program::TesoroCore>,
+    /// CHECK: receives the Assignment's rent; must be the key that paid for it.
+    #[account(mut, address = assignment.payer)]
+    pub payer: UncheckedAccount<'info>,
 }
 
 #[derive(Accounts)]
@@ -1806,13 +1835,13 @@ pub struct RefundUntabled<'info> {
     pub assignment: UncheckedAccount<'info>,
     #[account(
         mut,
-        seeds = [CORE_MATCH_SEED, tesoro_match.inner.id.opener.as_ref(), &tesoro_match.inner.id.n.to_le_bytes()],
+        seeds = [V2, CORE_MATCH_SEED, tesoro_match.inner.id.opener.as_ref(), &tesoro_match.inner.id.n.to_le_bytes()],
         bump = tesoro_match.bump,
         seeds::program = tesoro_core::ID
     )]
     pub tesoro_match: Box<Account<'info, MatchState>>,
     #[account(
-        seeds = [GAME_SEED, crate::ID.as_ref()],
+        seeds = [V2, GAME_SEED, crate::ID.as_ref()],
         bump = game_record.bump,
         seeds::program = tesoro_core::ID
     )]
@@ -1825,10 +1854,10 @@ pub struct RefundUntabled<'info> {
     pub game_program: UncheckedAccount<'info>,
     /// CHECK: this program's ProgramData, checked by tesoro_core.
     pub program_data: UncheckedAccount<'info>,
-    /// CHECK: the settlement receipt, created by tesoro_core at `["settled", match]`.
+    /// CHECK: the settlement receipt, created by tesoro_core at `["v2", "settled", match]`.
     #[account(
         mut,
-        seeds = [b"settled", tesoro_match.key().as_ref()],
+        seeds = [V2, RECEIPT_SEED, tesoro_match.key().as_ref()],
         bump,
         seeds::program = tesoro_core::ID
     )]
@@ -1862,7 +1891,7 @@ pub struct BeginMatch<'info> {
     pub assignment: Account<'info, Assignment>,
     #[account(
         address = assignment.tesoro_match,
-        seeds = [CORE_MATCH_SEED, tesoro_match.inner.id.opener.as_ref(), &tesoro_match.inner.id.n.to_le_bytes()],
+        seeds = [V2, CORE_MATCH_SEED, tesoro_match.inner.id.opener.as_ref(), &tesoro_match.inner.id.n.to_le_bytes()],
         bump = tesoro_match.bump,
         seeds::program = tesoro_core::ID
     )]

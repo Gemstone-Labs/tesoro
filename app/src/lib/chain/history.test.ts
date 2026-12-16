@@ -1,62 +1,35 @@
 import { describe, expect, it } from "vitest";
 import { match } from "./fixture";
 import { PLAYED, accountHistory, amountText, backingText, historyPage, historyRow, resultFilter, resultParam, toggleResult } from "./history";
-import type { ChainMatch } from "./read";
 
-const ME = "Me111111111111111111111111111111111111111111";
-const BACKER = "BackerKey1111111111111111111111111111111111";
-const PLAYER = "PlayerKey1111111111111111111111111111111111";
-
-/** A settled Block Burst Match this Account played from seat 0, backed by BACKER at 40%. */
-function backedPlayed(won: boolean): ChainMatch {
-  const m = match("block-puzzle", 1000, won, 5, [120, 80]);
-  return { ...m, sides: [{ player: ME, funder: BACKER, shareBps: 4000 }, m.sides[1]], backing: { seat: 0, player: ME, funder: BACKER, shareBps: 4000 } };
-}
-
-describe("historyRow", () => {
-  it("shows a backed Player's loss as a loss of 0 Gemas with the Backer named", () => {
-    const r = historyRow(backedPlayed(false));
-    expect(r).toMatchObject({ result: "lost", delta: 0, role: "player", backing: { other: BACKER } });
-    expect(amountText(r!)).toBe("0 Gemas");
-    expect(backingText(r!)).toBe("Backer Back…1111 bore the loss");
-  });
-
-  it("an unbacked loss costs the entry", () => {
-    const r = historyRow(match("block-puzzle", 1000, false, 5, [120, 80]))!;
-    expect(r.result).toBe("lost");
-    expect(amountText(r)).toBe("−1,000 Gemas");
+describe("historyRow (paid entry)", () => {
+  it("a public loss costs the entry", () => {
+    const r = historyRow(match("block-puzzle", 5, false, 5, [120, 80]))!;
+    expect(r).toMatchObject({ result: "lost", delta: -5, txp: 0 });
+    expect(amountText(r)).toBe("−5 Gemas");
     expect(backingText(r)).toBeNull();
   });
 
-  it("a backed win is the Player's share of the surplus", () => {
-    const r = historyRow(backedPlayed(true))!;
-    // Pot 2,000, 5% Fees from the loser's 1,000: surplus 900, Player 40% = 360.
-    expect(r).toMatchObject({ result: "won", delta: 360 });
-    expect(backingText(r)).toBe("Backed by Back…1111");
+  it("a public win burns the entry too and shows the TXP it earned", () => {
+    const r = historyRow(match("block-puzzle", 5, true, 5, [120, 80]))!;
+    expect(r).toMatchObject({ result: "won", delta: -5, txp: 500 });
+    expect(amountText(r)).toBe("+500 TXP");
   });
 
-  it("a Match this Account funded is the Backer's split or loss", () => {
-    const base = match("block-puzzle", 1000, false, 5, [120, 80]);
-    const funded: ChainMatch = {
-      ...base,
-      seat: null,
-      backerSeat: 0,
-      sides: [{ player: PLAYER, funder: ME, shareBps: 4000 }, base.sides[1]],
-      backing: { seat: 0, player: PLAYER, funder: ME, shareBps: 4000 },
-    };
-    const r = historyRow(funded)!;
-    expect(r).toMatchObject({ role: "backer", result: "lost", delta: -1000, backing: { other: PLAYER } });
-    expect(backingText(r)).toBe("You backed Play…1111");
+  it("a private win takes the opponent's entry, and no TXP", () => {
+    const r = historyRow({ ...match("block-puzzle", 10, true, 5, [120, 80]), challenge: true })!;
+    expect(r).toMatchObject({ result: "won", delta: 10, txp: 0 });
+    expect(amountText(r)).toBe("+10 Gemas");
   });
 
   it("orients scores to this side and skips unfinished Matches", () => {
-    const m = match("block-puzzle", 1000, false, 5, [120, 80]);
+    const m = match("block-puzzle", 5, false, 5, [120, 80]);
     expect(historyRow({ ...m, seat: 1 })?.scores).toEqual([120, 80]);
     expect(historyRow({ ...m, status: "active" })).toBeNull();
   });
 
   it("draws and refunds move nothing", () => {
-    const m = match("block-puzzle", 1000, true, 5, [90, 90]);
+    const m = match("block-puzzle", 5, true, 5, [90, 90]);
     const draw = historyRow({ ...m, status: "refunded", session: { ...m.session!, result: "draw" } })!;
     expect(draw).toMatchObject({ result: "draw", delta: 0 });
     const refund = historyRow({ ...m, status: "refunded", session: null })!;

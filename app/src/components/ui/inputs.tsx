@@ -4,8 +4,8 @@ import { useEffect, useId, useRef } from "react";
 import type { ReactNode } from "react";
 import type { EntrySize, GameId } from "@/lib/mock/types";
 import { GAME_NAMES } from "@/lib/mock";
-import { fmtGemas } from "@/lib/format";
-import { GemaMark, GemaUsd } from "./gema";
+import { fmtEntryUsd, fmtGemas } from "@/lib/format";
+import { GemaMark } from "./gema";
 import { XIcon } from "./icons";
 
 export { ENTRY_SIZES } from "@/lib/cluster-settings";
@@ -156,12 +156,13 @@ export function EntryPicker({
       <span className="pick-thumb" aria-hidden="true" />
       {ENTRY_SIZES.map((size) => (
         <label key={size} className="entry">
-          <input type="radio" name={group} value={size} checked={value === size} disabled={off(size)} onChange={() => onChange(size)} />
+          <input type="radio" name={group} value={size} checked={value === size} disabled={off(size)} onChange={() => onChange(size)} aria-label={`${fmtEntryUsd(size)}, ${fmtGemas(size)} ${size === 1 ? "Gema" : "Gemas"}`} />
           <span className="cut">
-            <GemaMark size={15} />
             <span className="entry-fig">
-              {fmtGemas(size)}
-              <GemaUsd value={size} />
+              {fmtEntryUsd(size)}
+              <small className="gema-usd">
+                <GemaMark size={11} /> {fmtGemas(size)} {size === 1 ? "Gema" : "Gemas"}
+              </small>
             </span>
           </span>
         </label>

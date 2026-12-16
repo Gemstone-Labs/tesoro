@@ -185,9 +185,78 @@ export type Railcar = {
           "writable": true
         },
         {
+          "name": "coreConfig",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ],
+            "program": {
+              "kind": "const",
+              "value": [
+                139,
+                232,
+                217,
+                200,
+                195,
+                196,
+                42,
+                210,
+                40,
+                249,
+                196,
+                130,
+                26,
+                66,
+                171,
+                32,
+                36,
+                239,
+                175,
+                140,
+                108,
+                61,
+                148,
+                110,
+                71,
+                7,
+                159,
+                115,
+                202,
+                186,
+                136,
+                218
+              ]
+            }
+          }
+        },
+        {
           "name": "gameRecord",
           "pda": {
             "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
               {
                 "kind": "const",
                 "value": [
@@ -312,8 +381,9 @@ export type Railcar = {
     {
       "name": "closeCar",
       "docs": [
-        "Base, anyone. Closes a car core has frozen (its receipt exists) or closed (an empty car);",
-        "the rent goes back to whoever paid it."
+        "Base, anyone. Closes a car core has frozen (its receipt exists) or closed (an empty car),",
+        "or one whose Match belongs to the core before paid entry; the rent goes back to whoever",
+        "paid it."
       ],
       "discriminator": [
         215,
@@ -1327,9 +1397,11 @@ export type Railcar = {
       "name": "finalize",
       "docs": [
         "Base, anyone. Reads base's committed copy of the car's Table and sends core the result, by",
-        "CPI signed by Railcar's authority: the places (no seat is refunded since rules round 2), or a full refund. The",
-        "Table must name this car and Match, be over, and hold exactly the car's seated Players.",
-        "`remaining_accounts`: every seat page of the car. Closes the car (its job is done)."
+        "CPI signed by Railcar's authority: the last one to three off (core burns every entry aboard",
+        "and gives them their TXP), or a full refund. The Table must name this car and Match, be",
+        "over, and hold exactly the car's seated Players. `remaining_accounts`: every seat page of",
+        "the car and, for a placed ride, the Tournament(s), the placed Players' TXP records and",
+        "shards (core finds them by address). Closes the car (its job is done)."
       ],
       "discriminator": [
         171,
@@ -1393,6 +1465,13 @@ export type Railcar = {
               {
                 "kind": "const",
                 "value": [
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
                   99,
                   111,
                   110,
@@ -1445,6 +1524,13 @@ export type Railcar = {
           "name": "gameRecord",
           "pda": {
             "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
               {
                 "kind": "const",
                 "value": [
@@ -1562,7 +1648,7 @@ export type Railcar = {
         {
           "name": "receipt",
           "docs": [
-            "`[\"settled\", match]` (deriving it here too would repeat core's bump search)."
+            "`[\"v2\", \"settled\", match]` (deriving it here too would repeat core's bump search)."
           ],
           "writable": true
         },
@@ -1874,11 +1960,10 @@ export type Railcar = {
     {
       "name": "openCar",
       "docs": [
-        "Base, the opening Player. Opens the next car (core's many-seat open at `ENTRY_GEMAS`, 5",
-        "to 100 seats, signed by Railcar's authority) when no car can still take seats. The opener",
-        "boards with core's join like everyone else, in the same transaction. The opener's wallet",
-        "signs, or the seat key of the Entry Ticket the opener boards with, bound to this car (core",
-        "checks it: `opener_ticket`, `seat_signer`)."
+        "Base, the opening Player. Opens the next car (core's many-seat open at `ENTRY_GEMAS`, the",
+        "1-Gema entry, 5 to 100 seats, signed by Railcar's authority) when no car can still take",
+        "seats. The opener's wallet signs; the opener boards with core's join like everyone else, in",
+        "the same transaction."
       ],
       "discriminator": [
         174,
@@ -1899,8 +1984,9 @@ export type Railcar = {
         {
           "name": "opener",
           "docs": [
-            "The opener's wallet. It signs, unless `opener_ticket` and its `seat_signer` stand in for it."
-          ]
+            "The opener's wallet; its Account names the car."
+          ],
+          "signer": true
         },
         {
           "name": "config",
@@ -1959,6 +2045,13 @@ export type Railcar = {
               {
                 "kind": "const",
                 "value": [
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
                   99,
                   111,
                   110,
@@ -2008,65 +2101,16 @@ export type Railcar = {
           }
         },
         {
-          "name": "economy",
+          "name": "gameRecord",
           "pda": {
             "seeds": [
               {
                 "kind": "const",
                 "value": [
-                  101,
-                  99,
-                  111,
-                  110,
-                  111,
-                  109,
-                  121
+                  118,
+                  50
                 ]
-              }
-            ],
-            "program": {
-              "kind": "const",
-              "value": [
-                139,
-                232,
-                217,
-                200,
-                195,
-                196,
-                42,
-                210,
-                40,
-                249,
-                196,
-                130,
-                26,
-                66,
-                171,
-                32,
-                36,
-                239,
-                175,
-                140,
-                108,
-                61,
-                148,
-                110,
-                71,
-                7,
-                159,
-                115,
-                202,
-                186,
-                136,
-                218
-              ]
-            }
-          }
-        },
-        {
-          "name": "gameRecord",
-          "pda": {
-            "seeds": [
+              },
               {
                 "kind": "const",
                 "value": [
@@ -2162,8 +2206,16 @@ export type Railcar = {
         },
         {
           "name": "openerAccount",
+          "writable": true,
           "pda": {
             "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
               {
                 "kind": "const",
                 "value": [
@@ -2179,68 +2231,6 @@ export type Railcar = {
               {
                 "kind": "account",
                 "path": "opener"
-              }
-            ],
-            "program": {
-              "kind": "const",
-              "value": [
-                139,
-                232,
-                217,
-                200,
-                195,
-                196,
-                42,
-                210,
-                40,
-                249,
-                196,
-                130,
-                26,
-                66,
-                171,
-                32,
-                36,
-                239,
-                175,
-                140,
-                108,
-                61,
-                148,
-                110,
-                71,
-                7,
-                159,
-                115,
-                202,
-                186,
-                136,
-                218
-              ]
-            }
-          }
-        },
-        {
-          "name": "counters",
-          "writable": true,
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  99,
-                  111,
-                  117,
-                  110,
-                  116,
-                  101,
-                  114,
-                  115
-                ]
-              },
-              {
-                "kind": "account",
-                "path": "openerAccount"
               }
             ],
             "program": {
@@ -2310,21 +2300,6 @@ export type Railcar = {
         {
           "name": "systemProgram",
           "address": "11111111111111111111111111111111"
-        },
-        {
-          "name": "openerTicket",
-          "docs": [
-            "The Entry Ticket the opener boards this car with, when the wallet does not sign."
-          ],
-          "optional": true
-        },
-        {
-          "name": "seatSigner",
-          "docs": [
-            "The seat key `opener_ticket` names, when the wallet does not sign."
-          ],
-          "signer": true,
-          "optional": true
         }
       ],
       "args": [
@@ -2601,8 +2576,8 @@ export type Railcar = {
       "docs": [
         "Base, anyone, once per car, after the rollup committed the car's finished ride and before",
         "`finalize` (which waits for it). Publishes the ride for the round history: the draw, every",
-        "Brake, every seat with its Player, Backer, Offer share, Jump and refund, and the rules the",
-        "car left under (`RideRevealed`). Checks the committed Table as `finalize` does. `remaining_accounts`:",
+        "Brake, every seat with its Player and Jump, and the rules the car left under",
+        "(`RideRevealed`). Checks the committed Table as `finalize` does. `remaining_accounts`:",
         "every seat page of the car."
       ],
       "discriminator": [
@@ -2907,7 +2882,8 @@ export type Railcar = {
       "name": "skipCar",
       "docs": [
         "Rollup, anyone. Passes over the Table's next car when it will never ride: it was closed",
-        "(core froze or closed its Match), its Match is gone, or core has frozen it."
+        "(core froze or closed its Match), its Match is gone, core has frozen it, or its Match",
+        "belongs to the core before paid entry."
       ],
       "discriminator": [
         105,
@@ -2964,9 +2940,10 @@ export type Railcar = {
         "Rollup, anyone. Puts the Table's next car on it once that car has left: copies its seated",
         "Players from every seat page (remaining accounts) and asks for the draw. A Table whose",
         "last ride is over is reset first, once core has frozen that car (its receipt) or once this",
-        "car departed at or after that car's absolute deadline, from which core refuses to settle",
-        "it (`Table::deadline_abs`; a legacy Table without it waits `TABLE_REUSE_AFTER_SECS` from",
-        "the ride's end instead). A car past its own deadline never rides: core can only refund it."
+        "car departed at or after that car's settle cutoff (`refund_after`), from which core refuses",
+        "its result (`Table::deadline_abs`; a legacy Table without it waits",
+        "`TABLE_REUSE_AFTER_SECS` from the ride's end instead). A car within",
+        "`START_CUTOFF_MARGIN_SECS` of its own cutoff never rides: core can only refund it."
       ],
       "discriminator": [
         198,
@@ -3227,19 +3204,6 @@ export type Railcar = {
         250,
         204,
         130
-      ]
-    },
-    {
-      "name": "economyConfig",
-      "discriminator": [
-        217,
-        204,
-        127,
-        47,
-        151,
-        223,
-        164,
-        182
       ]
     },
     {
@@ -3579,10 +3543,28 @@ export type Railcar = {
     {
       "code": 6027,
       "name": "carPastDeadline",
-      "msg": "The car's absolute deadline has passed: core can only refund it"
+      "msg": "The car's settle cutoff has passed: core can only refund it"
     }
   ],
   "types": [
+    {
+      "name": "backupVrf",
+      "docs": [
+        "The draw's backup randomness provider. What each value means (program, layouts, windows) is",
+        "fixed under [`RULES_VERSION`]: a different meaning is a new value."
+      ],
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "none"
+          },
+          {
+            "name": "orao"
+          }
+        ]
+      }
+    },
     {
       "name": "brakeSeat",
       "docs": [
@@ -3756,152 +3738,77 @@ export type Railcar = {
             "type": "pubkey"
           },
           {
-            "name": "oracleAuthority",
-            "docs": [
-              "Trusted for now to supply the issuance price and `YieldAccrued`/`PositionLocked` facts.",
-              "This is the seam for the LayerZero receiver (messages) and Pyth (price)."
-            ],
-            "type": "pubkey"
-          },
-          {
-            "name": "platformBps",
+            "name": "rulesVersion",
             "type": "u16"
           },
           {
-            "name": "platformRecipient",
+            "name": "usdcMint",
             "docs": [
-              "`TesoroAccount` that receives the Platform Fee."
+              "The pinned money accounts. Each instruction checks the accounts it is given against these."
             ],
             "type": "pubkey"
           },
           {
-            "name": "legacyGames",
-            "docs": [
-              "Unused since the per-Game records; its bytes stay so older accounts keep their layout."
-            ],
-            "type": {
-              "vec": {
-                "defined": {
-                  "name": "legacyGameEntry"
-                }
-              }
-            }
+            "name": "usdoMint",
+            "type": "pubkey"
           },
           {
-            "name": "leaderboardBps",
+            "name": "reserve",
             "docs": [
-              "Leaderboard Fee in basis points of the Pot. Appended after `games`: an account created",
-              "before it reads the fields as zero (the unused tail of the account is zeroed) and is",
-              "extended by `init_leaderboard`."
-            ],
-            "type": "u16"
-          },
-          {
-            "name": "poolAccount",
-            "docs": [
-              "The Leaderboard Pool: `TesoroAccount` owned by the `[\"leaderboard\"]` address. Zero until",
-              "`init_leaderboard`; the fee is off while it is."
+              "USDC held against every USDO: `[\"v2\", \"reserve\"]`, owned by the authority PDA."
             ],
             "type": "pubkey"
           },
           {
-            "name": "leaderboardSince",
+            "name": "rollover",
             "docs": [
-              "Unix time `init_leaderboard` first ran: Matches opened before it were not charged the fee, so",
-              "readers show the fee only for Matches opened at or after it. Zero until then."
+              "USDO carried to the next draw: `[\"v2\", \"rollover\"]`, owned by the authority PDA."
             ],
-            "type": "i64"
+            "type": "pubkey"
           },
           {
-            "name": "entrySizes",
+            "name": "feeAccount",
             "docs": [
-              "Entry sizes in Gemas, zero-padded. All zero until `set_entry_sizes`: the default ladder",
-              "(100 / 500 / 1,000) applies, so an older Config needs no call. Appended after the Leaderboard",
-              "fields: an account created before reads them as zero from its zeroed tail."
+              "Tesoro's USDC account for the Purchase and Cash-out Fees (not owned by the program)."
             ],
-            "type": {
-              "array": [
-                "u64",
-                4
-              ]
-            }
+            "type": "pubkey"
           },
           {
-            "name": "oracleLocked",
-            "docs": [
-              "Set by the admin on mainnet (`set_oracle_lock`): the oracle key can no longer register",
-              "Positions, report their yield or name an Advance's price (test-mode paths), so a stolen",
-              "oracle key cannot mint Gemas. Appended last: an older Config reads it as false."
-            ],
-            "type": "bool"
-          }
-        ]
-      }
-    },
-    {
-      "name": "economyConfig",
-      "docs": [
-        "Who may do what in the economy upgrade, as explicit settings (never the oracle authority).",
-        "Seeds `[\"economy\"]`; created by the admin's `set_economy`."
-      ],
-      "type": {
-        "kind": "struct",
-        "fields": [
-          {
-            "name": "bump",
+            "name": "authorityBump",
             "type": "u8"
           },
           {
-            "name": "seasonKeeper",
-            "docs": [
-              "Runs Seasons (`fund_season_prize`, `record_season`, `pay_season_rank`) besides the admin."
-            ],
-            "type": "pubkey"
-          },
-          {
-            "name": "fillKeeper",
-            "docs": [
-              "May fill Instant Redeem orders while `keeper_fills` is on (the admin always may)."
-            ],
-            "type": "pubkey"
-          },
-          {
-            "name": "keeperFills",
-            "docs": [
-              "Off by default: only the admin fills."
-            ],
-            "type": "bool"
-          },
-          {
-            "name": "poolShare",
-            "docs": [
-              "The Pool's share of every realised Yield Fee, changeable from a Season announced ahead."
-            ],
+            "name": "settings",
             "type": {
               "defined": {
-                "name": "poolShare"
+                "name": "settings"
               }
             }
           },
           {
-            "name": "routes",
+            "name": "kycAuthority",
             "docs": [
-              "Custodies whose prize escrow `record_season` waits for (zero = unused slot)."
-            ],
-            "type": {
-              "array": [
-                "pubkey",
-                4
-              ]
-            }
-          },
-          {
-            "name": "tesoroStudio",
-            "docs": [
-              "The Account that receives the Studio Fee counters of Tesoro's own Games (`cash_in_fee`);",
-              "zero until the admin names it."
+              "Co-signs big-prize claims after the ID check (ticket 03)."
             ],
             "type": "pubkey"
+          },
+          {
+            "name": "latestTournament",
+            "docs": [
+              "The highest Tournament number opened (zero: none yet)."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "backupVrf",
+            "docs": [
+              "The draw's backup randomness for Tournaments opened from now on (ticket 08)."
+            ],
+            "type": {
+              "defined": {
+                "name": "backupVrf"
+              }
+            }
           }
         ]
       }
@@ -3928,8 +3835,9 @@ export type Railcar = {
     {
       "name": "gameRecord",
       "docs": [
-        "One Game. Registered once by whoever controls its program (see `registry`); changed only by",
-        "that same control, after `GAME_CHANGE_DELAY_SECS`. Listing is written by the admin."
+        "One Game. Registered once by whoever controls its program (see `registry`); its settle",
+        "authority is changed only by that same control, after `GAME_CHANGE_DELAY_SECS`. Listing is",
+        "written by the admin: only a Listed Game, at the build the admin approved, offers public Matches."
       ],
       "type": {
         "kind": "struct",
@@ -3940,26 +3848,12 @@ export type Railcar = {
           },
           {
             "name": "game",
-            "docs": [
-              "The Game program's id."
-            ],
             "type": "pubkey"
           },
           {
             "name": "settleAuthority",
             "docs": [
-              "Only this key may settle the Game's Matches (a PDA of the Game program, or a server key)."
-            ],
-            "type": "pubkey"
-          },
-          {
-            "name": "studioBps",
-            "type": "u16"
-          },
-          {
-            "name": "studioRecipient",
-            "docs": [
-              "`TesoroAccount` that receives the Studio Fee."
+              "Only this key may settle the Game's Matches (a PDA of the Game program)."
             ],
             "type": "pubkey"
           },
@@ -3972,21 +3866,10 @@ export type Railcar = {
           },
           {
             "name": "pendingBy",
-            "docs": [
-              "The control key that proposed it. Applying needs the same key to be in control still."
-            ],
             "type": "pubkey"
           },
           {
             "name": "pendingSettleAuthority",
-            "type": "pubkey"
-          },
-          {
-            "name": "pendingStudioBps",
-            "type": "u16"
-          },
-          {
-            "name": "pendingStudioRecipient",
             "type": "pubkey"
           },
           {
@@ -3999,16 +3882,14 @@ export type Railcar = {
           {
             "name": "approvedSlot",
             "docs": [
-              "The deploy slot the admin approved. A program upgraded since has a different slot and",
-              "counts as unlisted until the admin approves again."
+              "The deploy slot the admin approved."
             ],
             "type": "u64"
           },
           {
             "name": "approvedHash",
             "docs": [
-              "SHA-256 of the approved build's executable bytes without trailing zeros (`registry::code_hash`).",
-              "A moved slot keeps the listing only through `refresh_listing`, which proves the bytes are these."
+              "SHA-256 of the approved build's executable bytes without trailing zeros."
             ],
             "type": {
               "array": [
@@ -4020,9 +3901,7 @@ export type Railcar = {
           {
             "name": "listingEpoch",
             "docs": [
-              "Counts the builds the admin approved: bumped by `list_game` only when it sets a different",
-              "hash, never by `refresh_listing`. A Match remembers the epoch it opened under, so a moved",
-              "deploy slot with the same epoch is the same build."
+              "Counts the builds the admin approved (bumped only when the hash changes)."
             ],
             "type": "u32"
           }
@@ -4057,36 +3936,11 @@ export type Railcar = {
       }
     },
     {
-      "name": "legacyGameEntry",
-      "type": {
-        "kind": "struct",
-        "fields": [
-          {
-            "name": "game",
-            "type": "pubkey"
-          },
-          {
-            "name": "authority",
-            "type": "pubkey"
-          },
-          {
-            "name": "studioBps",
-            "type": "u16"
-          },
-          {
-            "name": "studioRecipient",
-            "type": "pubkey"
-          }
-        ]
-      }
-    },
-    {
       "name": "manySeatMatch",
       "docs": [
-        "A many-seat Match (ADR 0015) at the same address as a head-to-head one,",
-        "`[\"match\", opener Account, n]` with the opener's `next_match`, so its id, overflow records and",
-        "receipt work like a head-to-head Match's. Read in place (no Borsh, see `ManySeatRecord`). The",
-        "seats are in `SeatPage`s."
+        "A many-seat Match (a Railcar car) at `[\"v2\", \"match\", opener Account, n]`, the address shape of",
+        "a head-to-head Match; its seats are in `SeatPage`s. Read in place (zero-copy) by core and by",
+        "the Game."
       ],
       "serialization": "bytemuck",
       "repr": {
@@ -4098,6 +3952,18 @@ export type Railcar = {
           {
             "name": "bump",
             "type": "u8"
+          },
+          {
+            "name": "rulesVersion",
+            "docs": [
+              "`RULES_VERSION` (little endian)."
+            ],
+            "type": {
+              "array": [
+                "u8",
+                2
+              ]
+            }
           },
           {
             "name": "listingEpoch",
@@ -4112,9 +3978,17 @@ export type Railcar = {
             }
           },
           {
+            "name": "receiptBump",
+            "docs": [
+              "The canonical bump of the car's `SettlementReceipt`, found once at open so the result's",
+              "cost does not depend on it."
+            ],
+            "type": "u8"
+          },
+          {
             "name": "payer",
             "docs": [
-              "Who paid the rent of this account; it goes back there when the Match is closed."
+              "Who paid the rent of this account; it goes back there when the car is closed."
             ],
             "type": {
               "array": [
@@ -4137,12 +4011,8 @@ export type Railcar = {
     {
       "name": "manySeatRecord",
       "docs": [
-        "The many-seat Match record (`state::ManySeatMatch`), read and written in place.",
-        "",
-        "Byte arrays only (alignment 1, no padding), and no Borsh: a record that shared `MatchId`,",
-        "`MatchMeta` or `Terms` Borsh code with the head-to-head `MatchState` changed how the",
-        "head-to-head settle chunk was compiled (its 12-step worst case rose 24-30 CU), so the",
-        "many-seat path keeps its own layout and builds those values through accessors."
+        "The many-seat Match record (`state::ManySeatMatch`), read and written in place by core and",
+        "read in place by the Game. Byte arrays only (alignment 1, no padding)."
       ],
       "serialization": "bytemuck",
       "repr": {
@@ -4186,15 +4056,6 @@ export type Railcar = {
             "docs": [
               "The Game's settle authority when the car opened: only it departs and settles."
             ],
-            "type": {
-              "array": [
-                "u8",
-                32
-              ]
-            }
-          },
-          {
-            "name": "studioOwner",
             "type": {
               "array": [
                 "u8",
@@ -4269,41 +4130,31 @@ export type Railcar = {
             }
           },
           {
-            "name": "platformBps",
+            "name": "refundAfter",
+            "docs": [
+              "From departure: anyone may refund the car from this time on."
+            ],
             "type": {
               "array": [
                 "u8",
-                2
+                8
               ]
             }
           },
           {
-            "name": "studioBps",
+            "name": "tournament",
+            "docs": [
+              "The Tournament current at departure (0 before)."
+            ],
             "type": {
               "array": [
                 "u8",
-                2
+                8
               ]
             }
-          },
-          {
-            "name": "hasStudioOwner",
-            "type": "u8"
-          },
-          {
-            "name": "studioPriority",
-            "type": "u8"
-          },
-          {
-            "name": "challenge",
-            "type": "u8"
           },
           {
             "name": "asset",
-            "type": "u8"
-          },
-          {
-            "name": "listed",
             "type": "u8"
           },
           {
@@ -4322,6 +4173,13 @@ export type Railcar = {
             "type": "u8"
           },
           {
+            "name": "aboard",
+            "docs": [
+              "Seats aboard at departure: the TXP budget's base."
+            ],
+            "type": "u8"
+          },
+          {
             "name": "pages",
             "docs": [
               "Seat pages created so far (always in order, page `pages` is the next one)."
@@ -4333,10 +4191,16 @@ export type Railcar = {
             "type": "u8"
           },
           {
-            "name": "receiptBump",
+            "name": "kind",
             "docs": [
-              "Canonical bump of the car's receipt `[\"settled\", match]`, found once at open so settling",
-              "checks the address with one hash instead of a bump search."
+              "How the car ended (`RunKind` code), once its result or refund is in."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "owed",
+            "docs": [
+              "While Refunding: seats still to be paid back."
             ],
             "type": "u8"
           },
@@ -4345,125 +4209,44 @@ export type Railcar = {
             "type": {
               "array": [
                 "u8",
-                5
+                7
               ]
-            }
-          },
-          {
-            "name": "refundAfter",
-            "docs": [
-              "From departure: anyone may refund the car from this time on (`settle::start_refund`)."
-            ],
-            "type": {
-              "array": [
-                "u8",
-                8
-              ]
-            }
-          },
-          {
-            "name": "run",
-            "docs": [
-              "The run (ticket 03), fixed when settling starts. See `settle`."
-            ],
-            "type": {
-              "defined": {
-                "name": "seatRun"
-              }
             }
           }
         ]
       }
     },
     {
-      "name": "placeSlot",
+      "name": "prizeRulesData",
       "docs": [
-        "One place as the run keeps it: who is paid, and how much."
+        "The prize rules as stored on chain (the shared crate's `PrizeRules`, with Borsh)."
       ],
-      "serialization": "bytemuck",
-      "repr": {
-        "kind": "c"
-      },
       "type": {
         "kind": "struct",
         "fields": [
           {
-            "name": "seat",
+            "name": "grandBps",
+            "type": "u16"
+          },
+          {
+            "name": "bigCount",
             "type": "u8"
           },
           {
-            "name": "shareBps",
-            "type": {
-              "array": [
-                "u8",
-                2
-              ]
-            }
-          },
-          {
-            "name": "playerShareBps",
-            "docs": [
-              "The Player's Offer share of a Backed seat's winnings (0 unbacked)."
-            ],
-            "type": {
-              "array": [
-                "u8",
-                2
-              ]
-            }
-          },
-          {
-            "name": "won",
-            "type": {
-              "array": [
-                "u8",
-                8
-              ]
-            }
-          },
-          {
-            "name": "player",
-            "type": {
-              "array": [
-                "u8",
-                32
-              ]
-            }
-          },
-          {
-            "name": "funder",
-            "type": {
-              "array": [
-                "u8",
-                32
-              ]
-            }
-          }
-        ]
-      }
-    },
-    {
-      "name": "poolShare",
-      "docs": [
-        "The Pool's share of every realised Yield Fee, changeable only from a Season announced ahead."
-      ],
-      "type": {
-        "kind": "struct",
-        "fields": [
-          {
-            "name": "bps",
+            "name": "bigBps",
             "type": "u16"
           },
           {
-            "name": "nextFrom",
-            "docs": [
-              "First Season the pending change applies to; 0 = none pending."
-            ],
+            "name": "smallBps",
+            "type": "u16"
+          },
+          {
+            "name": "smallPrize",
+            "type": "u64"
+          },
+          {
+            "name": "maxSmall",
             "type": "u32"
-          },
-          {
-            "name": "nextBps",
-            "type": "u16"
           }
         ]
       }
@@ -4562,34 +4345,11 @@ export type Railcar = {
             "type": "u32"
           },
           {
-            "name": "refund",
-            "docs": [
-              "Gemas of the entry the result refunds (0 since rules round 2)."
-            ],
-            "type": "u64"
-          },
-          {
             "name": "player",
             "docs": [
               "The Player's core Account."
             ],
             "type": "pubkey"
-          },
-          {
-            "name": "backer",
-            "docs": [
-              "The Backer who funded a backed seat's entry; none when the Player funded it."
-            ],
-            "type": {
-              "option": "pubkey"
-            }
-          },
-          {
-            "name": "shareBps",
-            "docs": [
-              "A backed seat's Player share of the winnings (the Offer's), in bps."
-            ],
-            "type": "u16"
           }
         ]
       }
@@ -4842,158 +4602,51 @@ export type Railcar = {
       }
     },
     {
-      "name": "seatRun",
+      "name": "settings",
       "docs": [
-        "The frozen plan of a many-seat run and its cursor, read in place inside `ManySeatRecord`."
+        "The admin settings with program bounds. A Tournament snapshots them when it opens."
       ],
-      "serialization": "bytemuck",
-      "repr": {
-        "kind": "c"
-      },
       "type": {
         "kind": "struct",
         "fields": [
           {
-            "name": "kind",
-            "type": "u8"
+            "name": "purchaseFeeBps",
+            "type": "u16"
           },
           {
-            "name": "phase",
-            "type": "u8"
+            "name": "cashoutFeeBps",
+            "type": "u16"
           },
           {
-            "name": "nPlaces",
-            "type": "u8"
+            "name": "prizeRules",
+            "type": {
+              "defined": {
+                "name": "prizeRulesData"
+              }
+            }
           },
           {
-            "name": "placeI",
-            "type": "u8"
-          },
-          {
-            "name": "seatI",
-            "type": "u8"
-          },
-          {
-            "name": "inSeat",
+            "name": "maxPayoutPerTxp",
             "docs": [
-              "1 once the cursor entered `seat_i` (its `seat_left` is loaded)."
+              "The Payout cap: USDO base units per TXP."
             ],
-            "type": "u8"
+            "type": "u64"
           },
           {
-            "name": "visited",
-            "docs": [
-              "Seated seats the home phase has passed."
-            ],
-            "type": "u8"
+            "name": "tournamentSecs",
+            "type": "i64"
           },
           {
-            "name": "feesCapped",
-            "type": "u8"
+            "name": "sealGraceSecs",
+            "type": "i64"
           },
           {
-            "name": "lineI",
-            "docs": [
-              "Home phase: the next line to look at; forfeits phase: one past it (walked backward)."
-            ],
-            "type": {
-              "array": [
-                "u8",
-                4
-              ]
-            }
+            "name": "reviewSecs",
+            "type": "i64"
           },
           {
-            "name": "seatLeft",
-            "docs": [
-              "Gemas the current seat still moves in this phase."
-            ],
-            "type": {
-              "array": [
-                "u8",
-                8
-              ]
-            }
-          },
-          {
-            "name": "wonLeft",
-            "docs": [
-              "Gemas the current place still gets, and of them the Backed Player's share still owed."
-            ],
-            "type": {
-              "array": [
-                "u8",
-                8
-              ]
-            }
-          },
-          {
-            "name": "playerLeft",
-            "type": {
-              "array": [
-                "u8",
-                8
-              ]
-            }
-          },
-          {
-            "name": "fees",
-            "type": {
-              "array": [
-                {
-                  "array": [
-                    "u8",
-                    8
-                  ]
-                },
-                3
-              ]
-            }
-          },
-          {
-            "name": "cutLeft",
-            "type": {
-              "array": [
-                {
-                  "array": [
-                    "u8",
-                    8
-                  ]
-                },
-                3
-              ]
-            }
-          },
-          {
-            "name": "chunks",
-            "type": {
-              "array": [
-                "u8",
-                4
-              ]
-            }
-          },
-          {
-            "name": "steps",
-            "type": {
-              "array": [
-                "u8",
-                4
-              ]
-            }
-          },
-          {
-            "name": "places",
-            "type": {
-              "array": [
-                {
-                  "defined": {
-                    "name": "placeSlot"
-                  }
-                },
-                10
-              ]
-            }
+            "name": "claimSecs",
+            "type": "i64"
           }
         ]
       }
@@ -5308,9 +4961,10 @@ export type Railcar = {
           {
             "name": "deadlineAbs",
             "docs": [
-              "Core's absolute deadline of the car (base time, `ManySeatRecord::deadline_abs`), written",
-              "by `start_ride` and kept after the ride: the next car may replace a ride core can no",
-              "longer settle. 0 on Tables whose last ride started before the field existed."
+              "The car's settle cutoff (base time): core's `ManySeatRecord::refund_after` since paid entry,",
+              "its absolute deadline before. Written by `start_ride` and kept after the ride: the next car",
+              "may replace a ride core can no longer settle. 0 on Tables whose last ride started before",
+              "the field existed. The name is the old one so the account layout and its IDL stay put."
             ],
             "type": {
               "array": [
@@ -5367,6 +5021,10 @@ export type Railcar = {
     },
     {
       "name": "tesoroAccount",
+      "docs": [
+        "A Player. `[\"v2\", \"account\", wallet]`. Gemas are a balance here, in base units (no mint and no",
+        "transfer instruction). They move only by purchase, entry, refund and private win."
+      ],
       "type": {
         "kind": "struct",
         "fields": [
@@ -5377,21 +5035,24 @@ export type Railcar = {
           {
             "name": "authority",
             "docs": [
-              "Solana wallet that controls the Account."
+              "The wallet the Account belongs to; prizes go to its USDO account."
             ],
             "type": "pubkey"
           },
           {
-            "name": "evmAddress",
+            "name": "gemas",
+            "type": "u64"
+          },
+          {
+            "name": "nextMatch",
             "docs": [
-              "The EVM family address of the Account (zero until set)."
+              "The id of the Account's next Match: only goes up, so a Match id is never reused."
             ],
-            "type": {
-              "array": [
-                "u8",
-                20
-              ]
-            }
+            "type": "u64"
+          },
+          {
+            "name": "openMatches",
+            "type": "u32"
           }
         ]
       }

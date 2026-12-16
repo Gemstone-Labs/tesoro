@@ -1,0 +1,11 @@
+[Unit]
+Description=Tesoro Tournament run (open, seal, draw, prizes, rollover and closes of every Tournament)
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/tesoro/repo
+EnvironmentFile=%h/.config/tesoro-keeper.env
+ExecStart=/usr/bin/env pnpm --filter @tesoro/keeper exec tsx src/tournament-run-cli.ts
+# 850 small prizes are about 200 transactions; a run cut short resumes on the next timer.
+TimeoutStartSec=30min
+MemoryMax=1G

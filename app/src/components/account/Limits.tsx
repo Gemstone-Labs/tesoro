@@ -1,13 +1,10 @@
 "use client";
 
-import Link from "next/link";
+import "./limits.css";
 import { useState } from "react";
-import { ExtendLimitPanel } from "@/app/(app)/wallet/ExtendLimit";
 import { Button, Select } from "@/components/ui";
 import { fmtWhen } from "@/lib/format";
 import { entryLimitChange, entryLimitOptions, entryLimitSummary, entryPendingNote, type EntryLimitView } from "@/lib/chain/entry-limit";
-import type { ExtendLimitView } from "@/lib/chain/extend-limit";
-import type { StillBoarding } from "@/lib/chain/away-flow";
 import {
   breakEnd,
   breakLabel,
@@ -24,22 +21,16 @@ import "./account.css";
 export interface LimitsViewProps {
   /** Null while the Entry Limit loads. */
   entry: EntryLimitView | null;
-  /** Null while the Extend Limit loads. */
-  extend: ExtendLimitView | null;
   /** Null while the Break and Self-Exclusion load. */
   away: AwayView | null;
   /** The clock in unix seconds, for the end dates the confirm step shows. */
   now: number;
-  /** The action that is running ("entry", "extend", "break" or "self-exclusion"), if any. */
+  /** The action that is running ("entry", "break" or "self-exclusion"), if any. */
   busy: string | null;
   error: string | null;
-  /** A Break or Self-Exclusion just started but the Player could not be stepped off their boarding Railcar car. */
-  stillBoarding?: StillBoarding;
   onSetEntry: (gemas: number) => void;
-  onSetExtend: (months: number) => void;
   onStartBreak: (days: number) => void;
   onStartSelfExclusion: (months: number) => void;
-  onRetry: () => void;
 }
 
 const CHANGE_NOTE = {
@@ -49,30 +40,22 @@ const CHANGE_NOTE = {
   cancel: "This keeps your current limit and cancels the raise.",
 } as const;
 
-/** The Limits screen: the Entry Limit and the Extend Limit together, what is in force and what is waiting. */
-export function LimitsView({ entry, extend, away, now, busy, error, stillBoarding = null, onSetEntry, onSetExtend, onStartBreak, onStartSelfExclusion, onRetry }: LimitsViewProps) {
+/** The Limits screen: the Entry Limit, Break and Self-Exclusion together, what is in force and what is waiting. */
+export function LimitsView({ entry, away, now, busy, error, onSetEntry, onStartBreak, onStartSelfExclusion }: LimitsViewProps) {
   return (
     <div className="stack lim">
       <section className="stack" aria-labelledby="lim-entry-h">
         <h3 id="lim-entry-h" className="label">Entry Limit</h3>
-        <p className="note">The most Gemas you can enter into Matches in any 7 days, including Backings you fund. Matches a Backer funds for you do not count.</p>
+        <p className="note">The most Gemas you can enter into Matches in any 7 days.</p>
         {entry === null ? (
           <p className="meta" role="status">Loading…</p>
         ) : (
           <EntryLimitControl view={entry} busy={busy === "entry"} onSet={onSetEntry} />
         )}
       </section>
-      <section className="stack" aria-labelledby="lim-extend-h">
-        <h3 id="lim-extend-h" className="label">Extend Limit</h3>
-        {extend === null ? (
-          <p className="meta" role="status">Loading…</p>
-        ) : (
-          <ExtendLimitPanel view={extend} busy={busy === "extend"} error={null} onRetry={onRetry} onSet={onSetExtend} showCommitted={false} />
-        )}
-      </section>
       <section className="stack" aria-labelledby="lim-break-h">
         <h3 id="lim-break-h" className="label">Break</h3>
-        <p className="note">Step away for 1 to 42 days. No Matches, Requests, Offers or being backed. It cannot be ended early.</p>
+        <p className="note">Step away for 1 to 42 days. No Matches. It cannot be ended early.</p>
         {away === null ? (
           <p className="meta" role="status">Loading…</p>
         ) : (
@@ -89,7 +72,7 @@ export function LimitsView({ entry, extend, away, now, busy, error, stillBoardin
       </section>
       <section className="stack" aria-labelledby="lim-se-h">
         <h3 id="lim-se-h" className="label">Self-Exclusion</h3>
-        <p className="note">Stop for 6 months or more. A Break&apos;s limits plus no new Advances or Extends. It cannot be ended early. Redeem, Unlock and paying back keep working.</p>
+        <p className="note">Stop for 6 months or more. The same limits as a Break. It cannot be ended early. Cashing out keeps working.</p>
         {away === null ? (
           <p className="meta" role="status">Loading…</p>
         ) : (
@@ -105,11 +88,6 @@ export function LimitsView({ entry, extend, away, now, busy, error, stillBoardin
         )}
       </section>
       {away && awayNotice(away) && <p className="status" role="status">{awayNotice(away)}</p>}
-      {stillBoarding && (
-        <p className="status err" role="alert">
-          {stillBoarding === "yes" ? "You are still in a Railcar car" : "You may still be in a Railcar car"}: <Link href="/play/railcar">Step off</Link>
-        </p>
-      )}
       {error && <p className="status err" role="alert">{error}</p>}
     </div>
   );
@@ -120,12 +98,12 @@ function EntryLimitControl({ view, busy, onSet }: { view: EntryLimitView; busy: 
   const pick = picked ?? view.limit ?? 0;
   const change = entryLimitChange(view, pick);
   return (
-    <div className="ext-limit">
+    <div className="limit-settings">
       <p className="note"><b>{entryLimitSummary(view)}</b></p>
       {view.pending && <p className="note">{entryPendingNote(view.pending)}</p>}
       <div className="field">
         <label className="label" htmlFor="entry-limit-pick">Change your limit</label>
-        <div className="ext-limit-row">
+        <div className="limit-settings-row">
           <Select
             id="entry-limit-pick"
             value={pick}
@@ -134,7 +112,7 @@ function EntryLimitControl({ view, busy, onSet }: { view: EntryLimitView; busy: 
           />
           <Button size="sm" disabled={busy || change === "same"} onClick={() => { onSet(pick); setPicked(null); }}>{busy ? "Saving…" : "Set limit"}</Button>
         </div>
-        <p className="adv-fee">{CHANGE_NOTE[change]}</p>
+        <p className="limit-note">{CHANGE_NOTE[change]}</p>
       </div>
     </div>
   );
@@ -165,14 +143,14 @@ function AwayControl({
   const pick = picked !== null && options.includes(picked) ? picked : (options[0] ?? null);
   const name = kind === "break" ? "Break" : "Self-Exclusion";
   return (
-    <div className="ext-limit">
+    <div className="limit-settings">
       {inForce !== null && (
         <p className="note"><b>{kind === "break" ? "On a Break" : "Self-Excluded"} until {fmtEnd(inForce)}.</b> It cannot be ended early{options.length ? ", only made longer." : "."}</p>
       )}
       {options.length === 0 ? null : confirming && pick !== null ? (
         <div className="stack" role="group" aria-label={`Confirm ${name}`}>
           <p className="note">{confirmText(kind, end(pick))}</p>
-          <div className="ext-limit-row">
+          <div className="limit-settings-row">
             <Button size="sm" disabled={busy} onClick={() => { onStart(pick); setConfirming(false); setPicked(null); }}>{busy ? "Saving…" : `Start ${name} until ${fmtEnd(end(pick))}`}</Button>
             <Button size="sm" variant="neutral" disabled={busy} onClick={() => setConfirming(false)}>Back</Button>
           </div>
@@ -180,11 +158,11 @@ function AwayControl({
       ) : (
         <div className="field">
           <label className="label" htmlFor={id}>{inForce !== null ? "Make it longer" : `Start a ${name}`}</label>
-          <div className="ext-limit-row">
+          <div className="limit-settings-row">
             <Select id={id} value={pick ?? -1} options={options.map((n) => ({ value: n, label: label(n) }))} onChange={setPicked} />
             <Button size="sm" disabled={busy || pick === null} onClick={() => setConfirming(true)}>Continue</Button>
           </div>
-          {pick !== null && <p className="adv-fee">Ends {fmtEnd(end(pick))}.</p>}
+          {pick !== null && <p className="limit-note">Ends {fmtEnd(end(pick))}.</p>}
         </div>
       )}
     </div>

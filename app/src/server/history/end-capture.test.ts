@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { Program } from "@coral-xyz/anchor";
-import { PublicKey } from "@solana/web3.js";
+import { Keypair, PublicKey } from "@solana/web3.js";
 import { describe, expect, it, vi } from "vitest";
 import { GAME_IDS } from "../../lib/chain/games";
 import blockPuzzleIdl from "../../lib/chain/idl/block_puzzle.json";
@@ -8,7 +8,9 @@ import holdemIdl from "../../lib/chain/idl/holdem.json";
 import duelIdl from "../../lib/chain/idl/trading_duel.json";
 import vanguardIdl from "../../lib/chain/idl/vanguard.json";
 import layout from "../../games/vanguard/chain-layout.json";
+import { matchPda } from "../../lib/chain/core/pdas";
 import { captureEndStates, type BaseReader } from "./end-capture";
+import { closeEvents, withCoreEvents } from "./fixtures/core-delivery";
 import { endStateOf } from "./end-state";
 import { recordsOfRawTx, slim, type RawTx, type StoredTx } from "./webhook";
 import { testDb } from "./test-db";
@@ -20,15 +22,20 @@ const IDLS = { holdem: holdemIdl, "trading-duel": duelIdl, "block-puzzle": block
 const templates = JSON.parse(readFileSync(new URL("./fixtures/base-tables-devnet.json", import.meta.url), "utf8")) as Record<Game, { table: string; battle?: string; address: string }>;
 const delivery = JSON.parse(readFileSync(new URL("./fixtures/helius-delivery-real-2026-11-04.json", import.meta.url), "utf8")) as RawTx[];
 
-/** The real Hold'em finalize delivery (a win), moved onto `game`'s program and `table`. */
+/**
+ * The real Hold'em finalize delivery (a win), moved onto `game`'s program, `table` and a paid-entry Match: a $5 public win of the
+ * joiner, with the core's events of that close in place of the old core's.
+ */
 const FINALIZE_SLOT = 518491929;
-const MATCH = "5WZGmUSxZxQk3o6mqiyHy7QLHRf4WqXfdMLyLcgQVjBv";
+const [ana, ben] = [Keypair.generate().publicKey, Keypair.generate().publicKey];
+const MATCH = matchPda(ana, 4n).toBase58();
 function finalizeTx(game: Game, table: string): StoredTx {
-  const tx = structuredClone(delivery.find((t) => t.slot === FINALIZE_SLOT)!);
+  const tx = withCoreEvents(delivery.find((t) => t.slot === FINALIZE_SLOT)!, closeEvents({ opener: ana, n: 4n, game: GAME_IDS[game], kind: 0, winner: 1, a: ana, b: ben }));
   const keys = tx.transaction.message.accountKeys;
   const ix = tx.transaction.message.instructions![2];
   keys[ix.programIdIndex] = GAME_IDS[game].toBase58();
   keys[ix.accounts[2]] = table;
+  keys[ix.accounts[3]] = MATCH;
   return { signature: tx.transaction.signatures[0], slot: tx.slot, blockTime: tx.blockTime ?? null, body: slim(tx) };
 }
 
@@ -60,9 +67,9 @@ function baseOf(accounts: Record<string, Uint8Array | null>, reads: { address: s
 }
 
 describe("the real delivery", () => {
-  it("is a Hold'em win for the Match the finalize names", () => {
-    const records = recordsOfRawTx(delivery.find((t) => t.slot === FINALIZE_SLOT)!);
-    expect(records.filter((r) => r.type === "start").map((r) => (r as { kind: number }).kind)).toEqual([0]);
+  it("is a win for the Match the finalize names", () => {
+    const records = recordsOfRawTx(finalizeTx("holdem", templates.holdem.address).body);
+    expect(records.filter((r) => r.type === "start").map((r) => [(r as { kind: number }).kind, matchPda(new PublicKey(r.opener), r.n).toBase58()])).toEqual([[0, MATCH]]);
   });
 });
 

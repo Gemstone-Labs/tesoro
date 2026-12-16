@@ -2,17 +2,20 @@ import { Keypair } from "@solana/web3.js";
 import nacl from "tweetnacl";
 import { describe, expect, it } from "vitest";
 import { newNonce, signedMessage } from "../../lib/chain/signed-request";
-import { SEASON_EPOCH, SEASON_SECS } from "../../lib/chain/season";
 import { DemoHttpError, type AuthEnv } from "../request-auth";
-import { handleReview, parseAdmins, reviewSeasons, type ReviewDeps } from "./review";
+import { handleReview, parseAdmins, reviewTournaments, type ReviewWindow, type ReviewDeps } from "./review";
 
-const NOW = (SEASON_EPOCH + SEASON_SECS + 3600) * 1000; // 1 hour into Season 2
+const NOW = 1_800_000_000_000;
+const windows = [
+  { n: 2n, stage: "running" },
+  { n: 1n, stage: "sealed", sealedAt: NOW / 1000 - 30, rules: { reviewSecs: 60 } },
+] as ReviewWindow[];
 const dev: AuthEnv = { production: false, devWallet: true, verifyToken: async () => null };
 const admin = Keypair.generate();
 const other = Keypair.generate();
 
-const wins = Array.from({ length: 8 }, (_, i) => ({ player: "B", loser: "A", matchId: `${i}`, points: 1, ts: 1 }));
-const deps = (admins: string[]): ReviewDeps => ({ admins, load: async (s) => s.map((season) => ({ season, wins, runs: [] })) });
+const wins = Array.from({ length: 8 }, (_, i) => ({ player: "B", loser: "A", matchId: `${i}`, ts: 1 }));
+const deps = (admins: string[]): ReviewDeps => ({ admins, windows: async () => windows, load: async (s) => s.map((tournament) => ({ tournament, wins, runs: [] })) });
 
 function signed(kp: Keypair, step = "review") {
   const address = kp.publicKey.toBase58();
@@ -49,20 +52,19 @@ describe("review route auth", () => {
     await handleReview(d, body, null, dev, NOW);
     expect(await code(handleReview(d, body, null, dev, NOW))).toBe("replayed");
   });
-  it("answers the admin wallet with flags for this Season and the one in its payout window", async () => {
+  it("answers the admin wallet with flags for this Tournament and the one in its review window", async () => {
     const reply = await handleReview(d, signed(admin), null, dev, NOW);
-    expect(reply.seasons.map((s) => s.number)).toEqual([2, 1]);
-    expect(reply.flags.map((f) => f.season)).toEqual([2, 1]);
+    expect(reply.tournaments.map((s) => s.number)).toEqual([2, 1]);
+    expect(reply.flags.map((f) => f.tournament)).toEqual([2, 1]);
     expect(reply.flags[0]).toMatchObject({ kind: "pair", account: "B" });
   });
 });
 
-describe("reviewSeasons", () => {
-  it("drops the previous Season after its 48-hour window", () => {
-    const start2 = SEASON_EPOCH + SEASON_SECS;
-    expect(reviewSeasons(start2 + 47 * 3600).map((s) => s.number)).toEqual([2, 1]);
-    expect(reviewSeasons(start2 + 49 * 3600).map((s) => s.number)).toEqual([2]);
-    expect(reviewSeasons(SEASON_EPOCH - 1)).toEqual([]);
+describe("reviewTournaments", () => {
+  it("drops the previous Tournament at the end of its own review window", () => {
+    expect(reviewTournaments(NOW / 1000 + 29, windows).map((s) => s.number)).toEqual([2, 1]);
+    expect(reviewTournaments(NOW / 1000 + 30, windows).map((s) => s.number)).toEqual([2]);
+    expect(reviewTournaments(NOW / 1000, [])).toEqual([]);
   });
 });
 

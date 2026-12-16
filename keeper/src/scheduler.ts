@@ -6,7 +6,6 @@ import { resetMayProceed } from "./end-state.ts";
 import { matchLabel, matchRefOf } from "./kit.ts";
 import { shortKey } from "./env.ts";
 import { pk } from "./runtime.ts";
-import { settledPda } from "../../app/src/lib/chain/basket.ts";
 import { assetOfIndex } from "../../app/src/games/trading-duel/chain.ts";
 
 /**
@@ -132,8 +131,7 @@ export interface GameAdapter {
   setup(ctx: Ctx, step: SetupStep, ref: Ref, init: Init): Promise<string>;
   sponsorBalance(ctx: Ctx): Promise<number | null>;
   refill(ctx: Ctx, fuel: number, amount: bigint): Promise<string>;
-  /** Matches that have an Assignment account, for cleanup. */
-  assignmentMatches(ctx: Ctx): Promise<PublicKey[]>;
+  /** Base: closes an Assignment `finalize` left behind (the janitor's backstop). */
   closeAssignment(ctx: Ctx, match: PublicKey): Promise<string>;
 }
 
@@ -163,9 +161,6 @@ export interface SchedulerSettings {
   /** A table Over for this long, or a result unsettled this long, raises an alert. */
   stuckOverSecs: number;
   unsettledSecs: number;
-  /** Seconds between assignment cleanups. */
-  cleanupSecs: number;
-  cleanupPerPass: number;
   /** Whether the keeper assigns waiting Matches. Off once the sponsor server assigns each Match in the join's own transaction (ticket 07). */
   assign: boolean;
 }
@@ -206,8 +201,6 @@ export function schedulerSettings(env: NodeJS.ProcessEnv = process.env): Schedul
     tableWaitSecs: num(env.KEEPER_TABLE_WAIT_SECS, 300),
     stuckOverSecs: num(env.KEEPER_TABLES_STUCK_OVER_SECS, 1800),
     unsettledSecs: num(env.KEEPER_TABLES_UNSETTLED_SECS, 12 * 3600),
-    cleanupSecs: num(env.KEEPER_TABLES_CLEANUP_SECS, 300),
-    cleanupPerPass: Math.max(1, Math.floor(num(env.KEEPER_TABLES_CLEANUP_PER_PASS, 10))),
     assign: !["0", "off", "false"].includes((env.KEEPER_ASSIGN ?? "").trim().toLowerCase()),
   };
 }
@@ -395,18 +388,14 @@ export function stuckReason(v: TableView, nowS: number, s: Pick<SchedulerSetting
   return null;
 }
 
-/** Can an Assignment be closed: tesoro_core froze its Match (receipt) or the Match account is gone. */
-export const assignmentClosable = (matchExists: boolean, receiptExists: boolean) => receiptExists || !matchExists;
-
 // ---- per-process state ---------------------------------------------------------------------------------
 
 export interface GameState {
   lastRecommit: Map<string, number>;
   /** When the keeper first saw a Match with no table (Unix seconds). */
   firstSeen: Map<string, number>;
-  lastCleanup: number;
 }
-export const newGameState = (): GameState => ({ lastRecommit: new Map(), firstSeen: new Map(), lastCleanup: 0 });
+export const newGameState = (): GameState => ({ lastRecommit: new Map(), firstSeen: new Map() });
 const states = new Map<GameId, GameState>();
 export const stateOf = (id: GameId) => {
   let s = states.get(id);
@@ -651,28 +640,8 @@ export async function runGame(ctx: Ctx, a: GameAdapter, set: GameSettings, match
     } else condition(key("sponsor"), false, "", "");
   }
 
-  // 6. clean up Assignments of frozen Matches (rent back to the keeper) -------------------------------------------
-  if (doUpkeep && ctx.now - st.lastCleanup >= sched.cleanupSecs) {
-    st.lastCleanup = ctx.now;
-    actions += await cleanAssignments(ctx, a, here, sched.cleanupPerPass);
-  }
-
   const idle = rows.filter((r) => r.view?.coarse === "idle").length;
   log("tables", a.label, `${growth.existing}/${Math.min(set.cap, cfg.maxTables)} tables (${idle} idle, ${rows.filter((r) => r.view && r.view.coarse !== "idle").length} busy, ${growth.settingUp} setting up), ${waiting.length} waiting, ${actions} action(s)`);
   return actions;
 }
 
-async function cleanAssignments(ctx: Ctx, a: GameAdapter, here: (s: string) => string, limit: number): Promise<number> {
-  const all = await a.assignmentMatches(ctx).catch(() => []);
-  if (!all.length) return 0;
-  const receipts = await ctx.conn.getMultipleAccountsInfo(all.map((m) => settledPda(m))).catch(() => null);
-  const matches = await ctx.conn.getMultipleAccountsInfo(all).catch(() => null);
-  if (!receipts || !matches) return 0;
-  let n = 0;
-  for (let i = 0; i < all.length && n < limit; i++) {
-    if (!assignmentClosable(!!matches[i], !!receipts[i])) continue;
-    const r = await act(ctx, "tables", here("assign"), `close_assignment ${shortKey(all[i])}`, () => a.closeAssignment(ctx, all[i]));
-    n += +r.ok;
-  }
-  return n;
-}

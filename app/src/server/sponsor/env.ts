@@ -1,5 +1,4 @@
 import "server-only";
-import { bridgeSendGuard } from "../bridge-send";
 import { createHash } from "node:crypto";
 import { BorshAccountsCoder, type Idl } from "@coral-xyz/anchor";
 import { AddressLookupTableAccount, Connection, Keypair, PublicKey } from "@solana/web3.js";
@@ -12,6 +11,7 @@ import { senderFromEnv } from "../notify/sender";
 import { DemoHttpError } from "../request-auth";
 import { DEFAULT_LIMITS, type Limits } from "./policy";
 import { gameIsListed } from "./listed";
+import { sponsorPda } from "@/lib/chain/core/pdas";
 import { CORE_ID } from "./rules";
 import { Sponsor, type ChainReads } from "./service";
 import { inviteKeypair } from "../invite/key";
@@ -26,7 +26,6 @@ import { supabaseClaimTable, supabaseLeaseStore, supabasePoolTables } from "./ta
 
 const LAMPORTS = 1_000_000_000n;
 const coder = new BorshAccountsCoder(coreIdl as unknown as Idl);
-const sponsorPda = PublicKey.findProgramAddressSync([Buffer.from("sponsor")], CORE_ID)[0];
 
 function chainReads(conn: Connection): ChainReads {
   return {
@@ -35,12 +34,11 @@ function chainReads(conn: Connection): ChainReads {
     sendRawTransaction: (raw, opts) => conn.sendRawTransaction(raw, opts),
     balance: async (k) => BigInt(await conn.getBalance(k, "confirmed")),
     rent: async (bytes) => BigInt(await conn.getMinimumBalanceForRentExemption(bytes, "confirmed")),
-    epoch: async () => BigInt((await conn.getEpochInfo("confirmed")).epoch),
     account: async (k) => {
       const a = await conn.getAccountInfo(k, "confirmed");
       return a ? { owner: a.owner, data: a.data } : null;
     },
-    // One call, so the Account of an address and its Account's counters come from the same slot.
+    // One call, so the address of a Match and its opener Account come from the same slot.
     accountsTogether: async (keys) => (await conn.getMultipleAccountsInfo(keys, "finalized")).map((a) => (a ? { owner: a.owner, data: a.data } : null)),
     latestBlockhash: async () => (await conn.getLatestBlockhash("confirmed")).blockhash,
     simulate: async (tx, watch) => {
@@ -94,7 +92,7 @@ export function sponsor(): Sponsor {
     return got.filter((t): t is AddressLookupTableAccount => !!t);
   });
   const onChainPaused = ttl(15_000, async () => {
-    const a = await chain.account(sponsorPda);
+    const a = await chain.account(sponsorPda());
     if (!a) return true;
     const s = coder.decode("SponsorState", Buffer.from(a.data)) as { relayer: PublicKey; paused: boolean };
     return s.paused || !s.relayer.equals(relayer.publicKey);
@@ -123,8 +121,6 @@ export function sponsor(): Sponsor {
     // A sponsored new Account while the Invite gate is on is co-signed with the Invite key, for a wallet that redeemed an Invite.
     invite: inviteFromEnv(),
     assigner: assignerFromEnv(),
-    // The relayer pays LayerZero fees inside a Player's bridge transactions only after these checks (./bridge-sends.ts).
-    bridgeSends: bridgeSendGuard,
     alertOnboarding: async (used, max) => {
       const sender = senderFromEnv();
       const to = alertRecipients(process.env.ALERT_EMAILS);

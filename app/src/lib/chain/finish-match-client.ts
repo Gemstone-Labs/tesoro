@@ -1,86 +1,51 @@
-import { PublicKey, type AddressLookupTableAccount, type TransactionInstruction } from "@solana/web3.js";
+import { PublicKey } from "@solana/web3.js";
 import type { ChainSigner } from "@/games/block-puzzle/chain";
 import { seatKeys } from "@/lib/seat/seat-key";
 import { getChain } from "./client";
+import { closeMatchIx } from "./core/ix";
 import type { GetToken } from "./demo-client";
-import { finalizeAndFinish, finishMatch, type FinishDeps, type FinishResult, type Planned, type Progress } from "./finish-match";
-import {
-  CHUNK_STEPS,
-  CHUNK_UNITS,
-  closeIx,
-  connReader,
-  cutPageIxs,
-  fits,
-  loadMatch,
-  planSizedChunk,
-  runOf,
-  simulatedUnits,
-  sourcesAhead,
-  viewOf,
-  type MatchView,
-} from "./settle-plan";
+import { finalizeAndFinish, finishMatch, type FinishDeps, type FinishResult, type Progress } from "./finish-match";
 import { SponsorError, sponsorStatus, sponsoredSend } from "./sponsor-client";
 
-const progressOf = (v: MatchView): Progress => {
-  const run = runOf(v.inner.run);
-  return { stage: v.stage, phase: run?.phaseI ?? 0, line: run?.lineI ?? 0, steps: run?.steps ?? 0 };
-};
+/** A MatchState as the app's Anchor client decodes it, as far as finishing it needs. */
+interface Read {
+  inner: { stage: Partial<Record<"open" | "active" | "closed", object>> };
+  payer: PublicKey;
+}
+
+const stageOf = (m: Read): Progress["stage"] => (m.inner.stage.closed ? "closed" : m.inner.stage.active ? "active" : "open");
 
 /**
- * The steps that finish a Match, sent through the relayer so the Player's wallet pays nothing. Null when free
- * transactions are paused or empty: the keeper's safety sweep finishes the Match then, the Gemas are not at risk.
+ * The steps that finish a Match, sent through the relayer so the Player's wallet pays nothing. On the paid-entry core the
+ * Game's `finalize` settles the Match in one step; what is left is `close_match`, which returns the account's rent to its
+ * payer. Null when free transactions are paused: the keeper's janitor closes the account then, no Gemas wait on it.
  */
 async function sponsoredDeps(signer: ChainSigner, getToken: GetToken): Promise<FinishDeps | null> {
   if (!signer.signSerialized) return null;
   const status = await sponsorStatus();
   if (status.paused) return null;
-  const core = getChain().core as unknown as Parameters<typeof closeIx>[0];
-  const conn = getChain().base;
   const relayer = new PublicKey(status.relayer);
-  const read = connReader(conn);
-  const tables = (await Promise.all((status.tables ?? []).map((t) => conn.getAddressLookupTable(new PublicKey(t)).then((r) => r.value)))).filter((t): t is AddressLookupTableAccount => !!t);
-  const views = new Map<string, MatchView>();
+  const payers = new Map<string, PublicKey>();
 
   return {
     fetch: async (address) => {
-      const account = await getChain().core.account.matchState.fetchNullable(address);
-      if (!account) return null;
-      const view = viewOf(address, account);
-      views.set(address.toBase58(), view);
-      return progressOf(view);
+      const m = (await getChain().core.account.matchState.fetchNullable(address)) as Read | null;
+      if (!m) return null;
+      payers.set(address.toBase58(), m.payer);
+      return { stage: stageOf(m), phase: 0, line: 0 };
     },
-    plan: async (_progress, address): Promise<Planned> => {
-      const view = views.get(address.toBase58());
-      if (!view) return { kind: "stalled", reason: "unread" };
-      const loaded = await loadMatch(read, view);
-      if (view.stage === "closed") return { kind: "close", ix: await closeIx(core, read, relayer, loaded) };
-      const run = runOf(view.inner.run);
-      if (!loaded.stores[0] || !run) return { kind: "stalled", reason: "no-run" };
-      const pages = await cutPageIxs(read, relayer, sourcesAhead(run, loaded.stores, CHUNK_STEPS));
-      if (pages.length) return { kind: "pages", ixs: pages };
-      const opts = { units: CHUNK_UNITS, tables };
-      const plan = await planSizedChunk(
-        {
-          core,
-          read,
-          caller: relayer,
-          fitsOne: (ix) => fits(relayer, [ix], opts),
-          simulate: (ix: TransactionInstruction) => simulatedUnits(conn, relayer, [ix], opts),
-        },
-        loaded,
-      );
-      if (!plan) return { kind: "stalled", reason: "no-run" };
-      if (plan.missing.length) return { kind: "stalled", reason: "missing-book" };
-      return { kind: "chunk", ix: plan.ix };
+    plan: async (progress, address) => {
+      const payer = payers.get(address.toBase58());
+      if (progress.stage !== "closed" || !payer) return { kind: "stalled", reason: "unread" };
+      return { kind: "close", ix: closeMatchIx(relayer, address, payer) };
     },
     send: (step) => sponsoredSend(signer, getToken, [step.ix]),
-    createPages: (ixs) => sponsoredSend(signer, getToken, ixs),
   };
 }
 
 const NOT_SENT: FinishResult = { done: false, stalled: "sponsor-unavailable", signatures: [] };
 
-/** Runs a Game's `finalize`, then chunks and `close_match` until the Match is closed, sponsored. Idempotent: any Player's page can call it, in any order. */
+/** Runs a Game's `finalize`, then `close_match`, sponsored. Idempotent: any Player's page can call it, in any order. */
 export async function finalizeAndFinishFree(signer: ChainSigner, getToken: GetToken, address: PublicKey, finalize: () => Promise<string | null | undefined>): Promise<FinishResult> {
   const deps = await sponsoredDeps(signer, getToken).catch(selfPayToNull);
   if (!deps) {
@@ -90,7 +55,7 @@ export async function finalizeAndFinishFree(signer: ChainSigner, getToken: GetTo
   return closedFor(signer, await finalizeAndFinish(deps, address, finalize));
 }
 
-/** Chunks and `close_match` for a Match whose `finalize` already landed (the page found it Settling or Closed). */
+/** `close_match` for a Match whose `finalize` already landed (the page found it Closed). */
 export async function finishMatchFree(signer: ChainSigner, getToken: GetToken, address: PublicKey): Promise<FinishResult> {
   const deps = await sponsoredDeps(signer, getToken).catch(selfPayToNull);
   return deps ? closedFor(signer, await finishMatch(deps, address)) : NOT_SENT;

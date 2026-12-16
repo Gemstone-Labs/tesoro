@@ -1,3 +1,4 @@
+import { fmtGemas } from "../format";
 import type { GameId } from "../mock/types";
 import type { HistoryGame } from "./history";
 
@@ -10,12 +11,19 @@ export interface SettledMatch {
   entry: number;
   /** TesoroAccount key of the winning Player. */
   winner: string;
-  /** Gemas the winning side received: the Pot minus Fees. */
+  /** Gemas the winning side received: both entries in a private Match, 0 in a public one. */
   payout: number;
+  /** TXP the win earned: 100 per Gema entered in a public Match, 0 in a private one. */
+  txp: number;
   /** Block Burst only: [winner score, loser score]. */
   scores: [number, number] | null;
   /** Milliseconds since the epoch the Match opened. */
   at: number;
+}
+
+/** What the winner took, for the ticker: "500 TXP" from a public Match, "10 Gemas" (both entries) from a private one. */
+export function wonLine(m: Pick<SettledMatch, "payout" | "txp">): string {
+  return m.txp > 0 ? `${m.txp.toLocaleString("en-US")} TXP` : `${fmtGemas(m.payout)} Gemas`;
 }
 
 export interface SettledQuery {

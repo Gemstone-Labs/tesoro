@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useMemo } from "react";
-import { BookOpen, ChevronRight, CircleHelp, FileText, Gamepad2, HandCoins, LogOut, Shield, Swords, Trophy, Users, Wallet, type LucideIcon } from "lucide-react";
+import { BookOpen, ChevronRight, CircleHelp, FileText, Gamepad2, LogOut, Shield, Swords, Trophy, Users, Wallet, type LucideIcon } from "lucide-react";
 import { AvatarSkeleton, PlayerAvatar, PlayerName } from "@/components/account/Player";
 import { TesoroLogo } from "@/components/brand";
 import { useAccount } from "@/lib/account";
@@ -15,28 +15,26 @@ type NavItem = { href: string; label: string; Icon: LucideIcon };
 const PLAY: NavItem = { href: "/play", label: "Play", Icon: Gamepad2 };
 const MATCHES: NavItem = { href: "/matches", label: "Matches", Icon: Swords };
 const FRIENDS: NavItem = { href: "/friends", label: "Friends", Icon: Users };
-const BACKING: NavItem = { href: "/backing", label: "Backing", Icon: HandCoins };
-const BOARD: NavItem = { href: "/leaderboard", label: "Leaderboard", Icon: Trophy };
-const VAULT: NavItem = { href: "/vault", label: "Vault", Icon: Wallet };
+const BOARD: NavItem = { href: "/tournament", label: "Tournament", Icon: Trophy };
+const WALLET: NavItem = { href: "/wallet", label: "Wallet", Icon: Wallet };
 
-/** The phone bottom nav: Play in the centre. Backing has no tab: it is in the drawer and on the Vault. */
-export const NAV: NavItem[] = [MATCHES, FRIENDS, PLAY, BOARD, VAULT];
+/** The phone bottom nav: Play in the centre. */
+export const NAV: NavItem[] = [MATCHES, FRIENDS, PLAY, BOARD, WALLET];
 
 /** The sidebar, in labelled groups. */
 const GROUPS: { title: string; items: NavItem[] }[] = [
   { title: "Play", items: [PLAY, MATCHES, FRIENDS] },
-  { title: "Money", items: [VAULT, BACKING] },
-  { title: "Season", items: [BOARD] },
+  { title: "Money", items: [WALLET] },
+  { title: "Prizes", items: [BOARD] },
 ];
 
-/** The nav lists: one money item, the Vault, in both views. */
+/** The nav lists: one money item, the Wallet. */
 export function useNavItems(): { nav: NavItem[]; groups: typeof GROUPS } {
   return { nav: NAV, groups: GROUPS };
 }
 
 export function isHere(path: string, href: string): boolean {
-  // /wallet/opening is part of the Vault: the nav keeps the Vault lit there.
-  return path.startsWith(href) || (href === "/vault" && path.startsWith("/wallet"));
+  return path.startsWith(href);
 }
 
 export function Wordmark({ onNavigate }: { onNavigate?: () => void }) {
@@ -97,7 +95,6 @@ export function SidebarBody({ onNavigate, drawer = false }: { onNavigate?: () =>
       </div>
       {drawer ? (
         <nav aria-label="More" className="side-nav">
-          <SideLink item={BACKING} path={path} onNavigate={onNavigate} />
         </nav>
       ) : (
       <nav aria-label="Main" className="side-groups">

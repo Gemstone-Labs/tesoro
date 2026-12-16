@@ -10,20 +10,18 @@ import { useFriends } from "@/lib/friends/FriendsProvider";
 import { FriendsError } from "@/lib/friends/client";
 import { useQueue } from "@/components/lobby/useQueue";
 import { useAccount } from "@/lib/account";
-import { estimatedWin } from "@/lib/chain/ledger";
-import { entryError } from "@/lib/chain/entry-errors";
-import type { StagedEntry } from "@/lib/chain/ticket";
+import { PRIVATE_WIN_LINE, winLine } from "@/lib/tournament/win";
+import { challengeOffer, type ChallengeOffer } from "@/lib/chain/challenge-offer";
+import { fetchMatch } from "@/lib/chain/read";
+import { entryError, errorNameOf } from "@/lib/chain/entry-errors";
 import { chainShortfall, checkGemas } from "@/lib/chain/fresh-gemas";
-import { BackingError, createChallengeBacked, enterQueueBacked, joinChallengeBacked } from "@/lib/chain/backing";
 import { seatsAt } from "@/lib/chain/lobby-plays";
-import { ChallengeError, EntryError, QueueUnconfirmedError, createChallenge, enterQueue, joinChallenge, type Entered } from "@/lib/chain/match-flow";
+import { ChallengeError, QueueUnconfirmedError, createChallenge, enterQueue, joinChallenge, type Entered } from "@/lib/chain/match-flow";
 import { DemoError } from "@/lib/chain/demo-client";
 import { ageCall } from "@/lib/chain/age-client";
 import { ageGate, readAgeCache, writeAgeCache } from "@/lib/age-gate";
 import { AgeConfirm } from "./AgeConfirm";
-import { EntryPlan } from "./EntryPlan";
 import { rememberEntered } from "@/lib/chain/entered-hint";
-import { UnfinishedEntries } from "./UnfinishedEntries";
 import { fmtGemas } from "@/lib/format";
 import { practiceHref } from "@/lib/game-params";
 import { GAME_NAMES } from "@/lib/mock";
@@ -33,9 +31,9 @@ import "./enter.css";
 import { BRAND } from "@/lib/brand";
 
 export type EnterKind =
-  | { kind: "queue"; entry: number; game?: GameId; asset?: 0 | 1 | 2; backing?: string }
-  | { kind: "challenge-new"; entry: number; game?: GameId; asset?: 0 | 1 | 2; backing?: string; /** A Rematch: the opponent of the Match being replayed. */ opponent?: string }
-  | { kind: "challenge-join"; id: string; backing?: string };
+  | { kind: "queue"; entry: number; game?: GameId; asset?: 0 | 1 | 2 }
+  | { kind: "challenge-new"; entry: number; game?: GameId; asset?: 0 | 1 | 2; /** A Rematch: the opponent of the Match being replayed. */ opponent?: string }
+  | { kind: "challenge-join"; id: string };
 
 /** What the Queue says once a seat is open: every Game starts when someone joins. */
 const OPENED_LINE: Record<GameId, string> = {
@@ -46,15 +44,17 @@ const OPENED_LINE: Record<GameId, string> = {
 };
 
 function explain(e: unknown): { text: string; short?: boolean } {
-  if (e instanceof EntryError) return { text: "You need more free Gemas to join this Challenge. Get Gemas in your Vault (free test SOL works).", short: true };
-  if (e instanceof ChallengeError || e instanceof BackingError || e instanceof QueueUnconfirmedError) return { text: e.message };
+  // short: the Player is short of Gemas, so the screen offers Buy Gemas instead of Retry
+  if (errorNameOf(e) === "NotEnoughGemas") return { text: entryError(e), short: true };
+  if (e instanceof ChallengeError || e instanceof QueueUnconfirmedError) return { text: e.message };
   if (e instanceof DemoError) return { text: e.message };
   return { text: entryError(e) };
 }
 
 /**
- * Sign-in gate -> Queue / Challenge -> the Match. For the Queue and a Challenge link, opening this page
- * is the confirmation; a new Challenge waits for Open Challenge, so a Friend can be picked first.
+ * Sign-in gate -> Queue / Challenge -> the Match. For the Queue, opening this page is the confirmation (Play now
+ * was the tap). A new Challenge waits for Open Challenge, so a Friend can be picked first. A Challenge link shows
+ * the Challenge (its entry, who sent it) and waits for Accept Challenge: a link alone never spends Gemas.
  * It runs once per visit.
  */
 export function EnterMatch(props: EnterKind) {
@@ -65,12 +65,13 @@ export function EnterMatch(props: EnterKind) {
   const [status, setStatus] = useState("Getting your wallet ready…");
   const [failure, setFailure] = useState<{ text: string; short?: boolean } | null>(null);
   const [launched, setLaunched] = useState(false);
-  const [staged, setStaged] = useState<StagedEntry | null>(null);
   const [existing, setExisting] = useState<string | null>(null);
   const friends = useFriends();
   const [picked, setPicked] = useState<string | null>(props.kind === "challenge-new" ? (props.opponent ?? null) : null);
   const [picking, setPicking] = useState(false);
-  const [confirmed, setConfirmed] = useState(props.kind !== "challenge-new");
+  const [confirmed, setConfirmed] = useState(props.kind === "queue");
+  // A Challenge link: the Challenge as read for this Player, "failed" when the read failed.
+  const [offer, setOffer] = useState<ChallengeOffer | "failed" | null>(null);
   const pickedName = usePlayerLabel(picked);
   const pickedFriend = picked !== null && friends.relation(picked) === "friend";
   /**
@@ -101,10 +102,10 @@ export function EnterMatch(props: EnterKind) {
   const signer = auth.signer;
   const signedOut = auth.status === "signed-out";
   const key = props.kind === "challenge-join" ? props.id : String(props.entry);
-  // Own Gemas cover a new entry or Challenge; a Backing pays for itself and a joined Challenge is checked on chain.
-  // Only before the entry starts: it reserves the Gemas and would trip this check itself.
-  const gemasCheck = !launched && props.kind !== "challenge-join" && !props.backing && onChain && !loading ? checkGemas(gemas.available, props.entry, freshRead === "ok") : "enough";
-  // A shortfall is only believed after a fresh read: Gemas from a Position that just opened may not be in the cached list yet.
+  // Own Gemas cover a new entry or Challenge; a joined Challenge is checked on chain.
+  // Only before the entry starts: it takes the Gemas and would trip this check itself.
+  const gemasCheck = !launched && props.kind !== "challenge-join" && onChain && !loading ? checkGemas(gemas.available, props.entry, freshRead === "ok") : "enough";
+  // A shortfall is only believed after a fresh read: Gemas from a recent purchase may not be in the cached list yet.
   // When that read fails nothing is confirmed, so the entry goes ahead and the chain has the last word.
   const entryGemas = props.kind === "challenge-join" ? 0 : props.entry;
   // The chain refused for lack of Gemas while the balance shown covers the entry: the new Gemas are still landing.
@@ -123,6 +124,29 @@ export function EnterMatch(props: EnterKind) {
       stopped = true;
     };
   }, [rechecking, refresh]);
+
+  const me = snapshot?.accountKey ?? null;
+  const challengeId = props.kind === "challenge-join" ? props.id : null;
+  useEffect(() => {
+    if (challengeId === null || !snapshot) return;
+    let stopped = false;
+    void fetchMatch(challengeId, me).then(
+      (m) => {
+        if (stopped) return;
+        const o = challengeOffer(m);
+        setOffer(o);
+        // Already in this Match: nothing to accept, the join step just goes on to it.
+        if (o.kind === "yours") setConfirmed(true);
+      },
+      () => !stopped && setOffer("failed"),
+    );
+    return () => {
+      stopped = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [challengeId, me?.toBase58()]);
+  const offered = offer !== null && offer !== "failed" && offer.kind === "offer" ? offer : null;
+  const openerName = usePlayerLabel(offered?.opener ?? null);
 
   const authorityKey = signer?.publicKey.toBase58() ?? null;
   // Only read once a signer exists, which is after hydration.
@@ -167,38 +191,23 @@ export function EnterMatch(props: EnterKind) {
     void (async () => {
       try {
         setStatus("Checking your Account…");
-        // A long entry is prepared in steps: say how far along it is.
-        const onStaged = (t: StagedEntry) => setStaged(t);
         const entered = (r: Entered, opened: string) => {
           if (r.via === "existing") return setExisting(r.id);
           setStatus(r.via === "joined" ? "Opponent found." : opened);
           if (r.via === "opened") rememberEntered(r.id, { game, entry: entryGemas, challenge: false });
           router.replace(`/play/match/${r.id}`);
         };
-        if (props.kind === "queue" && props.backing) {
-          setStatus("Using your Backing…");
-          entered(await enterQueueBacked(signer, props.backing, game, props.entry, auth.getAccessToken, setStatus, asset), "Entered the Queue.");
-        } else if (props.kind === "challenge-new" && props.backing) {
-          setStatus("Using your Backing to open your Challenge…");
-          const r = await createChallengeBacked(signer, props.backing, game, props.entry, auth.getAccessToken, asset);
-          await tellFriend(r.id);
-          rememberEntered(r.id, { game, entry: props.entry, challenge: true });
-          router.replace(`/play/match/${r.id}`);
-        } else if (props.kind === "challenge-join" && props.backing) {
-          setStatus("Joining the Challenge with your Backing…");
-          await joinChallengeBacked(signer, props.backing, props.id, auth.getAccessToken);
-          router.replace(`/play/match/${props.id}`);
-        } else if (props.kind === "queue") {
-          const r = await enterQueue(signer, props.entry, auth.getAccessToken, props.game, setStatus, asset, undefined, undefined, onStaged);
+        if (props.kind === "queue") {
+          const r = await enterQueue(signer, props.entry, auth.getAccessToken, props.game, setStatus, asset);
           entered(r, OPENED_LINE[game]);
         } else if (props.kind === "challenge-new") {
-          const id = await createChallenge(signer, props.entry, auth.getAccessToken, props.game, asset, setStatus, undefined, onStaged);
+          const id = await createChallenge(signer, props.entry, auth.getAccessToken, props.game, asset, setStatus);
           await tellFriend(id);
           rememberEntered(id, { game, entry: props.entry, challenge: true });
           router.replace(`/play/match/${id}`);
         } else {
           setStatus("Joining the Challenge…");
-          await joinChallenge(signer, props.id, auth.getAccessToken, undefined, onStaged);
+          await joinChallenge(signer, props.id, auth.getAccessToken);
           router.replace(`/play/match/${props.id}`);
         }
       } catch (e) {
@@ -212,14 +221,14 @@ export function EnterMatch(props: EnterKind) {
 
   const assetName = game === "trading-duel" ? (["SOL", "ETH", "HYPE"][asset] ?? "SOL") : "";
   const title = props.kind === "queue" ? "Play now" : props.kind === "challenge-new" ? "New Challenge" : "Challenge";
-  const me = snapshot?.accountKey.toBase58() ?? null;
+  const meKey = me?.toBase58() ?? null;
   // Players waiting at this entry you can be paired with (the opponent seat cycles through them while the Queue runs).
   // A Player you back never is: tesoro_core refuses that join.
-  const here = props.kind === "queue" && seats ? seatsAt(seats[game].filter((w) => game !== "trading-duel" || w.asset === asset), props.entry, me ?? undefined) : { open: [], backed: 0 };
+  const here = props.kind === "queue" && seats ? seatsAt(seats[game].filter((w) => game !== "trading-duel" || w.asset === asset), props.entry, meKey ?? undefined) : { open: [], backed: 0 };
   const waiting = here.open;
   const found = status === "Opponent found.";
   const busy = !signedOut && existing === null && !needsGemas && !failure && gate !== "ask";
-  const seat = found ? "Opponent" : props.kind === "challenge-new" ? (picked ? pickedName : null) : props.kind === "challenge-join" ? "Opponent" : waiting.length ? `${waiting.length} waiting` : "Open seat";
+  const seat = found ? "Opponent" : props.kind === "challenge-new" ? (picked ? pickedName : null) : props.kind === "challenge-join" ? (offered ? openerName : "Opponent") : waiting.length ? `${waiting.length} waiting` : "Open seat";
   // Under Open Challenge, before the Match exists: what happens to the Friend picked.
   const waitLine = pickedFriend
     ? `${pickedName} sees it on their Friends page. You also get a link to send.`
@@ -232,13 +241,12 @@ export function EnterMatch(props: EnterKind) {
         <span className="enter-kicker">
           {GAME_NAMES[game]}
           {assetName ? ` · ${assetName}` : ""}
-          {props.backing ? " · funded by your Backer" : ""}
         </span>
         <h1 className="enter-title">{found ? "Opponent found" : title}</h1>
       </header>
       <div className="enter-arena">
         <figure className="enter-seat">
-          <span className="cut enter-av">{me ? <PlayerAvatar account={me} size={112} /> : <span className="enter-q">?</span>}</span>
+          <span className="cut enter-av">{meKey ? <PlayerAvatar account={meKey} size={112} /> : <span className="enter-q">?</span>}</span>
           <figcaption>You</figcaption>
         </figure>
         <div className="enter-pot">
@@ -246,7 +254,13 @@ export function EnterMatch(props: EnterKind) {
             <div className="cut cut-card enter-plaque">
               <span className="enter-label">Your entry</span>
               <GemaAmount value={props.entry} size="lg" usd />
-              <small>Winner takes {fmtGemas(estimatedWin(props.entry))} · after Fees</small>
+              <small>{winLine(props.entry, props.kind === "challenge-new")}</small>
+            </div>
+          ) : offered ? (
+            <div className="cut cut-card enter-plaque">
+              <span className="enter-label">Your entry</span>
+              <GemaAmount value={offered.entry} size="lg" usd />
+              <small>{PRIVATE_WIN_LINE}</small>
             </div>
           ) : (
             <span className="enter-vs">VS</span>
@@ -254,7 +268,13 @@ export function EnterMatch(props: EnterKind) {
         </div>
         <figure className={`enter-seat${busy && confirmed && !found ? " seeking" : ""}`}>
           <span className="cut enter-av">
-            {props.kind === "challenge-new" && picked ? <PlayerAvatar account={picked} size={112} /> : <SeekingFace keys={found ? [] : waiting} />}
+            {props.kind === "challenge-new" && picked ? (
+              <PlayerAvatar account={picked} size={112} />
+            ) : offered ? (
+              <PlayerAvatar account={offered.opener} size={112} />
+            ) : (
+              <SeekingFace keys={found ? [] : waiting} />
+            )}
           </span>
           {seat && <figcaption>{seat}</figcaption>}
           {props.kind === "challenge-new" && !confirmed && !signedOut && (
@@ -265,7 +285,6 @@ export function EnterMatch(props: EnterKind) {
         </figure>
       </div>
       <div className="enter-foot">
-        {signer && (!launched || failure) && <UnfinishedEntries />}
         {signedOut ? (
           <>
             <p className="meta">Sign in to play a Match.</p>
@@ -298,6 +317,35 @@ export function EnterMatch(props: EnterKind) {
               <Button href="/play">Back to games</Button>
             </div>
           </>
+        ) : !confirmed && props.kind === "challenge-join" ? (
+          offer === null ? (
+            <Busy>Reading the Challenge…</Busy>
+          ) : offer === "failed" ? (
+            <>
+              <p className="status err" role="alert">Could not read this Challenge. Check your connection and try again.</p>
+              <div className="hstack wrap">
+                <Button onClick={() => window.location.reload()}>Retry</Button>
+                <Button href="/play">Back to games</Button>
+              </div>
+            </>
+          ) : offer.kind === "gone" ? (
+            <>
+              <p className="status err" role="alert">{offer.text}</p>
+              <Button href="/play">Back to games</Button>
+            </>
+          ) : offered ? (
+            <>
+              <p className="meta">
+                {openerName} challenged you to {GAME_NAMES[game]}. You both put in {fmtGemas(offered.entry)} {offered.entry === 1 ? "Gema" : "Gemas"}.
+              </p>
+              <div className="hstack wrap">
+                <Button variant="money" onClick={() => setConfirmed(true)}>
+                  Accept Challenge
+                </Button>
+                <Button href="/play">Not now</Button>
+              </div>
+            </>
+          ) : null
         ) : !confirmed ? (
           <>
             <Button variant="money" block onClick={() => setConfirmed(true)}>
@@ -308,7 +356,6 @@ export function EnterMatch(props: EnterKind) {
         ) : (
           <>
             <Busy>{status}</Busy>
-            <EntryPlan staged={staged} />
           </>
         )}
         {onChain && snapshot && !snapshot.exists && <p className="note">First time: we create your {BRAND.name} Account as part of this step.</p>}

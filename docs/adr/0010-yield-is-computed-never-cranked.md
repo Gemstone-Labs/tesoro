@@ -4,6 +4,8 @@ status: accepted
 
 # Accrued Yield is computed when needed, never recorded by a crank
 
+> To be superseded by ADR 0017 (paid entry, proposed 2026-12-10).
+
 Decided (founder, Oct 15, 2026). A Position's yield only counted once someone sent a transaction to record it: `accrue_native_yield` per SOL Position (the keeper every ~2 min, or the player's Refresh yield), `reportYield` per ETH/HYPE Position (keeper, or the player's Report yield). Cost and keeper load grew with every Position (10,000 Players × 10 Positions is past what one keeper sends), and players saw buttons for a mechanism they should never meet. Now **no background work exists for yield**: every instruction that needs a Position's Debt or redeemable amount computes its **Accrued Yield** on the spot, and nothing is cranked per Position.
 
 ## The model

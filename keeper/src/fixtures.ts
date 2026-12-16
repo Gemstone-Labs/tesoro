@@ -1,50 +1,4 @@
 import { Keypair, PublicKey } from "@solana/web3.js";
-import { DISC, LINE_LEN, POT_AT, STORE_HEADER, TICKET_HEAD, type StoreLine } from "./kit.ts";
-
-/** Account bytes of a line store (tests): `bodyAt` is 8 for a basket or spill and `POT_AT` for a Pot. */
-export function storeBytes(lines: Partial<StoreLine>[], opts: { account?: PublicKey; capacity?: number; first?: number; roomReserved?: number; bodyAt?: number } = {}): Buffer {
-  const bodyAt = opts.bodyAt ?? DISC;
-  const first = opts.first ?? 0;
-  const capacity = opts.capacity ?? lines.length + first;
-  const buf = Buffer.alloc(bodyAt + STORE_HEADER + capacity * LINE_LEN);
-  const body = buf.subarray(bodyAt);
-  body[0] = 3;
-  body.writeUInt32LE(lines.length, 4);
-  (opts.account ?? PublicKey.default).toBuffer().copy(body, 8);
-  body.writeUInt32LE(opts.roomReserved ?? 0, 88);
-  body.writeUInt32LE(first, 92);
-  lines.forEach((l, i) => {
-    const at = STORE_HEADER + (first + i) * LINE_LEN;
-    body[at] = l.side ?? 0;
-    body[at + 1] = l.cls ?? 3;
-    body[at + 2] = l.tranche ?? 0;
-    body.writeBigInt64LE(l.dueAt ?? 0n, at + 3);
-    (l.source ?? PublicKey.default).toBuffer().copy(body, at + 11);
-    body.writeBigUInt64LE(l.amount ?? 0n, at + 43);
-    body.writeUInt32LE(l.ck ?? 0, at + 91);
-  });
-  return buf;
-}
-
-export const potBytes = (lines: Partial<StoreLine>[], opts: Parameters<typeof storeBytes>[1] = {}) => storeBytes(lines, { ...opts, bodyAt: POT_AT });
-
-/** A Ticket account head (tests): see programs/tesoro_core/src/pots.rs. */
-export function ticketBytes(h: { kind?: number; state?: number; account: PublicKey; game?: PublicKey; payer?: PublicKey; nonce?: bigint; target?: bigint; expiresAt?: number; spillRoom?: number; signer?: PublicKey }, lines: Partial<StoreLine>[] = []): Buffer {
-  const buf = potBytes(lines, { capacity: Math.max(lines.length, 1) });
-  const head = buf.subarray(DISC, DISC + TICKET_HEAD);
-  head[0] = 2;
-  head[2] = h.kind ?? 0;
-  head[3] = h.state ?? 0;
-  h.account.toBuffer().copy(head, 8);
-  (h.game ?? PublicKey.default).toBuffer().copy(head, 40);
-  (h.payer ?? PublicKey.default).toBuffer().copy(head, 72);
-  head.writeBigUInt64LE(h.nonce ?? 0n, 104);
-  head.writeBigUInt64LE(h.target ?? 0n, 112);
-  head.writeBigInt64LE(BigInt(h.expiresAt ?? 0), 120);
-  head.writeUInt32LE(h.spillRoom ?? 0, 132);
-  (h.signer ?? PublicKey.default).toBuffer().copy(head, 152);
-  return buf;
-}
 
 // ---- Decoded accounts from the IDL (tests) ------------------------------------------------------------------------
 
@@ -97,15 +51,6 @@ export async function accountBytes(core: anchor.Program<any>, name: string, over
   return await core.coder.accounts.encode(key, value);
 }
 
-/** A Source book account (tests): classes 0.. with the given closed-segment counts (4 + extensions) and fee counter amounts. */
-export function bookBytes(cks: number[], counters: [bigint, bigint, bigint] = [0n, 0n, 0n]): Buffer {
-  const classes = cks.length;
-  const buf = Buffer.alloc(8 + 40 + 3 * 144 + 82 + classes * 128);
-  buf[8 + 40 + 3 * 144 + 81] = classes - 4;
-  cks.forEach((ck, c) => buf.writeUInt32LE(ck, 8 + 40 + 3 * 144 + 82 + c * 128 + 120));
-  counters.forEach((amount, c) => buf.writeBigUInt64LE(amount, 8 + 40 + c * 144 + 43));
-  return buf;
-}
 
 /** The IDL name of the instruction `ix` calls (tests). */
 export function ixNameOf(core: anchor.Program<any>, ix: { data: Buffer | Uint8Array }): string {
@@ -127,10 +72,7 @@ export const CORE_PROGRAM = new PublicKey(coreRaw.address);
 /** The data of one event-CPI exactly as core emits it: tag, event discriminator, Borsh body (snake_case fields). */
 export function eventData(name: string, body: Record<string, unknown>): Buffer {
   const wire = (v: unknown): unknown => (typeof v === "bigint" ? new anchor.BN(v.toString()) : Array.isArray(v) ? v.map(wire) : v);
-  const legacy = name === "MatchChunkDone" && !Object.hasOwn(body, "lines");
-  const input = legacy ? { ...body, record_version: 1, first_step: 0, lines: [] } : body;
-  const encoded = rawCoder.types.encode(name, Object.fromEntries(Object.entries(input).map(([k, v]) => [k, wire(v)])));
-  const bytes = legacy ? encoded.subarray(0, 54) : encoded;
+  const bytes = rawCoder.types.encode(name, Object.fromEntries(Object.entries(body).map(([k, v]) => [k, wire(v)])));
   const disc = Buffer.from(coreRaw.events.find((e: any) => e.name === name).discriminator);
   return Buffer.concat([EVENT_TAG, disc, bytes]);
 }
@@ -193,57 +135,4 @@ export function chainOf(core: anchor.Program<any>, accounts: Map<string, Buffer>
     },
   );
   return { methods: core.methods, coder: core.coder, programId: core.programId, account } as any;
-}
-
-// ---- Bridge accounts (tests): field order of bridge/programs/tesoro_bridge/src/state ------------------------------------
-
-const w128 = (b: Buffer, at: number, v: bigint) => {
-  b.writeBigUInt64LE(v & ((1n << 64n) - 1n), at);
-  b.writeBigUInt64LE(v >> 64n, at + 8);
-};
-
-export function routeBytes(o: { eid: number; peer: Buffer; asset?: Buffer; escrowEnabled?: boolean; min?: bigint; lastBatchId?: bigint; lastPayoutId?: bigint; escrowShares?: bigint; escrowUnits?: bigint; issuedShares?: bigint; issuedUnits?: bigint; lastFundedSeason?: number }): Buffer {
-  const b = Buffer.alloc(202);
-  b.writeUInt32LE(o.eid, 8);
-  o.peer.copy(b, 12);
-  (o.asset ?? Buffer.alloc(32)).copy(b, 45);
-  b[77] = o.escrowEnabled ? 1 : 0;
-  b.writeBigUInt64LE(o.min ?? 0n, 78);
-  b.writeBigUInt64LE(o.lastBatchId ?? 0n, 86);
-  b.writeBigUInt64LE(o.lastPayoutId ?? 0n, 94);
-  w128(b, 102, o.escrowShares ?? 0n);
-  w128(b, 118, o.escrowUnits ?? 0n);
-  w128(b, 134, o.issuedShares ?? 0n);
-  w128(b, 150, o.issuedUnits ?? 0n);
-  b.writeUInt32LE(o.lastFundedSeason ?? 0, 166);
-  return b;
-}
-
-export function batchBytes(o: { eid: number; peer: Buffer; id: bigint; rentPayer?: PublicKey; kind?: number; state?: number; count?: number; total?: bigint; paid?: bigint; sends?: number }): Buffer {
-  const b = Buffer.alloc(656);
-  b.writeUInt32LE(o.eid, 8);
-  o.peer.copy(b, 12);
-  b.writeBigUInt64LE(o.id, 44);
-  (o.rentPayer ?? PublicKey.default).toBuffer().copy(b, 53);
-  b[85] = o.kind ?? 0;
-  b[86] = o.state ?? 0;
-  b[107] = o.count ?? 0;
-  w128(b, 620, o.total ?? 0n);
-  w128(b, 636, o.paid ?? 0n);
-  b.writeUInt32LE(o.sends ?? 0, 652);
-  return b;
-}
-
-export function payoutBytes(o: { eid: number; peer: Buffer; id: bigint; rentPayer?: PublicKey; state?: number; holder?: PublicKey; prizeSource?: PublicKey; gemas?: bigint; shares?: bigint }): Buffer {
-  const b = Buffer.alloc(230);
-  b.writeUInt32LE(o.eid, 8);
-  o.peer.copy(b, 12);
-  b.writeBigUInt64LE(o.id, 44);
-  (o.rentPayer ?? PublicKey.default).toBuffer().copy(b, 53);
-  b[85] = o.state ?? 0;
-  (o.holder ?? PublicKey.default).toBuffer().copy(b, 86);
-  (o.prizeSource ?? PublicKey.default).toBuffer().copy(b, 138);
-  b.writeBigUInt64LE(o.gemas ?? 0n, 202);
-  w128(b, 210, o.shares ?? 0n);
-  return b;
 }

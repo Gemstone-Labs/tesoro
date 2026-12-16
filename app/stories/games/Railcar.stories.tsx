@@ -1,10 +1,9 @@
 import type { Meta, StoryObj } from "@storybook/nextjs-vite";
-import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { isMuted, subscribeMuted } from "@/games/fx/sfx";
 import { brakeState, type BrakeFacts, type TellCue } from "@/games/railcar/brake";
 import { Button } from "@/components/ui";
-import { PrizePile, RailcarScreen, type RailcarBrake, type RailcarOffer, type RailcarWatch } from "@/games/railcar/RailcarScreen";
-import { RailcarWaiting } from "@/games/railcar/RailcarWaiting";
+import { RailcarScreen, type RailcarBrake, type RailcarWatch } from "@/games/railcar/RailcarScreen";
 import { RailcarStage } from "@/games/railcar/RailcarStage";
 import { RailcarShowcase } from "@/games/railcar/showcase";
 import { RideHistory } from "@/games/railcar/RideHistory";
@@ -15,9 +14,6 @@ import { RailcarPractice } from "@/games/railcar/practice/RailcarPractice";
 import { newPractice, practiceBrake, practiceJump, practiceView, type Practice } from "@/games/railcar/practice/session";
 import { tellsUpTo, type Tells } from "@/games/railcar/tell-state";
 import type { RailcarView } from "@/games/railcar/view";
-import { PublicKey } from "@solana/web3.js";
-import { matchPda } from "@/lib/chain/basket";
-import { demoSnapshot } from "@/lib/chain/fixture";
 
 const meta = {
   title: "Games/Railcar",
@@ -27,8 +23,8 @@ export default meta;
 
 const noop = () => undefined;
 const actions = { onBoard: noop, onStepOff: noop, onJump: noop, onPlayAgain: noop, onShare: noop, onAddFriend: noop, onSignIn: noop };
-const screen = (view: RailcarView, o: { busy?: string; error?: string; brake?: RailcarBrake; offer?: RailcarOffer; watch?: RailcarWatch; waiting?: ReactNode } = {}): StoryObj => ({
-  render: () => <RailcarScreen view={view} actions={actions} busy={o.busy ?? null} error={o.error ?? null} brake={o.brake ?? null} offer={o.offer ?? null} watch={o.watch ?? null} waiting={o.waiting ?? null} />,
+const screen = (view: RailcarView, o: { busy?: string; error?: string; brake?: RailcarBrake; watch?: RailcarWatch } = {}): StoryObj => ({
+  render: () => <RailcarScreen view={view} actions={actions} busy={o.busy ?? null} error={o.error ?? null} brake={o.brake ?? null} watch={o.watch ?? null} />,
 });
 const phone = { globals: { viewport: { value: "phone390", isRotated: false } } };
 const desk = { globals: { viewport: { value: "desktop1440", isRotated: false } } };
@@ -50,36 +46,16 @@ export const RideDelayed = { ...screen(fx.rideDelayed()), ...phone };
 export const RideDelayedWatching = { ...screen(fx.rideDelayed(null), { watch: { signedIn: true, nextSeated: 3 } }), ...phone };
 /** A day after it left: the refund is open. */
 export const RideDelayedRefundOpen = { ...screen(fx.rideDelayed(fx.PLAYERS[0], true)), ...phone };
-/** Mid-ride: 1:12, the first glow heard, 29 of 40 still aboard; the Prize 3,760 (40 x 100 less 6% fees) with 11 entries on the pile. */
+/** Mid-ride: 1:12, the first glow heard, 29 of 40 still aboard. */
 export const Riding = screen(fx.riding());
 export const Riding390: StoryObj = { ...Riding, ...phone };
-/** You jumped at 0:25: last off so far, and you keep watching. Nothing comes back unless fewer than three Jump after you. */
+/** You jumped at 0:25: last off so far, and you keep watching. You earn TXP only if fewer than three Jump after you. */
 export const RidingAfterYourJump = screen(fx.riding(fx.PLAYERS[0], { jumpedMe: true }));
 export const RidingAfterYourJump390: StoryObj = { ...RidingAfterYourJump, ...phone };
 const outOfPlaces = (v: RailcarView): RailcarView => (v.phase === "ride" && v.me && !v.me.aboard ? { ...v, me: { ...v.me, after: 3 } } : v);
 /** Three Jumped after you: out of the last three, 0. */
 export const RidingAfterYourJumpOutOfPlaces = { ...screen(outOfPlaces(fx.riding(fx.PLAYERS[0], { jumpedMe: true }))), ...phone };
 
-// ---- The Prize and the pile (rules round 2, decisions Q40) -----------------------------------------------------------
-
-/** At departure: the Prize is fixed (5 x 100 less 6% fees = 470) and nothing is on the pile yet. */
-export const PrizePileAtDeparture: StoryObj = { render: () => <PrizePile prize={470n} pile={0} />, ...phone };
-/** Two Jumped: their entries lie on the pile; the Prize still reads 470. */
-export const PrizePileTwoJumped: StoryObj = { render: () => <PrizePile prize={470n} pile={2} />, ...phone };
-/** A 100-seat car with 37 Jumped: 8 entries drawn, the rest as +29; the Prize 9,400 never moves. */
-export const PrizePileFullCar: StoryObj = { render: () => <PrizePile prize={9_400n} pile={37} />, ...phone };
-/** Live: a Jump every 1.2 s drops one entry onto the pile (the newest falls in); the Prize number stays 470 the whole time. Loops. */
-export const PrizePileDropping: StoryObj = {
-  render: function Dropping() {
-    const [n, setN] = useState(0);
-    useEffect(() => {
-      const id = setInterval(() => setN((x) => (x >= 5 ? 0 : x + 1)), 1_200);
-      return () => clearInterval(id);
-    }, []);
-    return <PrizePile prize={470n} pile={n} />;
-  },
-  ...phone,
-};
 const brake = (o: Partial<BrakeFacts>): RailcarBrake => ({ ...brakeState({ aboard: true, allBound: true, myBound: true, canSign: true, walletCopied: true, pressMs: null, pending: false, rideMs: 72_000, ...o })!, onBrake: noop });
 /** Your Brake, ready: one per ride, halves the car for 5 s, only you see it. */
 /** The base RPC refused reads (429): a plain line, never the raw reply. It goes away on the next read that works. */
@@ -100,7 +76,7 @@ export const RidingBrakeWaiting = screen(fx.riding(), { brake: brake({ allBound:
 export const RidingBrakeSignFirst = screen(fx.riding(), { brake: brake({ walletCopied: false }) });
 /** Ben's screen while Ana's Brake runs: exactly the Riding screen. */
 export const RidingAnothersBrake = screen(fx.riding(fx.BEN), { brake: brake({}) });
-/** You jumped after your Brake: your place so far, as after any Jump (a Brake never changes what an early Jump gets: nothing). */
+/** You jumped after your Brake: your place so far, as after any Jump (a Brake never changes what an early Jump earns: nothing). */
 export const RidingAfterYourBrakeAndJump = screen(fx.riding(fx.PLAYERS[0], { jumpedMe: true, myBrakeMs: 15_000 }));
 const withTells = (v: RailcarView, tells: Tells): RailcarView => (v.phase === "ride" ? { ...v, tells } : v);
 const withTell = (v: RailcarView, stage: number): RailcarView => withTells(v, tellsUpTo(stage));
@@ -150,7 +126,7 @@ export const Showcase: StoryObj = { render: () => <RailcarShowcase /> };
 /** A Player watching a car they are not in. */
 export const RidingWatching = screen(fx.riding(null));
 
-/** The worked example, as Dee (last off): 203 / 142 / 125 / 0 / 0, fees 30, the bomb at 0:30. */
+/** The worked example, as Dee (last off): 151 / 62 / 37 / 0 / 0 TXP, the bomb at 0:30. */
 export const ResultLastOff = screen(fx.workedResult());
 export const ResultLastOff390: StoryObj = { ...ResultLastOff, ...phone };
 /** The worked example as Ben (second-last off). */
@@ -160,41 +136,8 @@ export const ResultJumpedEarly = screen(fx.workedResult(fx.ANA));
 export const ResultJumpedEarly390: StoryObj = { ...ResultJumpedEarly, ...phone };
 /** The worked example as Eve (aboard at the blast). */
 export const ResultAboardAtImpact = screen(fx.workedResult(fx.EVE));
-/** The ride paid 350 Gemas into a full Account: one line under the amount says how many wait for room, with Claim. */
-const CAR = new PublicKey(new Uint8Array(32).fill(9));
-export const ResultWaitingForRoom: StoryObj = {
-  ...screen(fx.workedResult(), { waiting: <RailcarWaiting match={matchPda(CAR, 7)} /> }),
-  parameters: {
-    data: {
-      snapshot: (a: string) => ({
-        ...demoSnapshot(a),
-        waiting: [{ address: CAR, owner: CAR, payer: CAR, kind: 0, match: matchPda(CAR, 7), gemas: 350n, lines: 1, storeLines: [], sources: [CAR] }],
-      }),
-    },
-  },
-};
-/** Nobody jumped: every entry back, no fees. */
+/** Nobody jumped: every entry back, no TXP. */
 export const ResultNobodyJumped = screen(fx.nobodyJumped());
-
-// ---- Backing (ticket 13): Ben rides with Bob's Gemas, keeping 40% of any winnings --------------------------------------
-
-const BOB = fx.BOB.toBase58();
-const benBacked = { seat: 1, backer: fx.BOB, shareBps: 4_000 };
-
-/** `/play/railcar?backing=<offer>`: Bob's accepted Offer, before boarding. Their 100 board for you. */
-export const BoardingWithBacking = screen(fx.boardingCountdown(null), { offer: { backer: BOB, sharePct: 40 } });
-/** Bob already has a seat in this car: the Offer waits for the next one (core would refuse it here). */
-export const BoardingBackerInThisCar = screen(fx.boardingCountdown(null), { offer: { backer: BOB, sharePct: 40, blocked: "Your Backer is in this car: board the next one" } });
-/** Boarded with Bob's Gemas: a step-off sends the full 100 back to Bob. */
-export const BoardingBackedAboard = screen(fx.boardingCountdown(fx.BEN, benBacked));
-/** Ana jumped under Bob's Backing: her place so far; Bob gets his entry back only if she ends in the last three. */
-export const RidingBackedAfterJump = screen(fx.riding(fx.ANA, { jumpedMe: true, backed: { ...benBacked, seat: 0 } }));
-/** The worked example as Ben, backed: 142 back, Bob 126 (his 100 first), Ben 16 (40% of 42). */
-export const ResultBackedSecondLastOff = screen(fx.workedResult(fx.BEN, benBacked));
-/** Backed and aboard at Impact: Bob bears the 100, Eve owes nothing. */
-export const ResultBackedAboard = screen(fx.workedResult(fx.EVE, { ...benBacked, seat: 4 }));
-/** Someone else's backed place on the result: Ben's plate shows the split. */
-export const ResultWithABackedPlace = screen(fx.workedResult(fx.DEE, benBacked));
 
 /** Boarding turns into the Ride in place: the countdown runs out, the same car starts rolling right, Players leap off, then the Result. 4x speed. */
 export const LeavesInPlace: StoryObj = {
@@ -259,25 +202,11 @@ export const RideFromHistoryWithBrake = history(fx.storedWorkedRide({ brake: tru
 export const RideFromHistoryNoSparks = history(fx.storedWorkedRide({ shows: { sparks: false } }), null);
 export const RideFromHistoryWithBrake390: StoryObj = { ...RideFromHistoryWithBrake, ...phone };
 /** A car core refunded before anyone revealed its ride: nothing to replay, and the page says so. */
-export const RideRefundedUnrevealed: StoryObj = { render: () => <RideHistory page={{ id: "Opener1-7", entry: 100, ride: null, refunded: true }} me={null} actions={actions} /> };
+export const RideRefundedUnrevealed: StoryObj = { render: () => <RideHistory page={{ id: "Opener1-7", entry: 1, ride: null, refunded: true }} me={null} actions={actions} /> };
 export const RideRefundedUnrevealed390: StoryObj = { ...RideRefundedUnrevealed, ...phone };
 export const RideRefundedUnrevealed1440: StoryObj = { ...RideRefundedUnrevealed, ...desk };
-/** A record the replay does not give (Ana shown 40 back where round 2 gives nothing): the page lists the difference. */
+/** A record the replay does not give (Dee shown 160 TXP where the rules give 151): the page lists the difference. */
 export const RideFromHistoryDiffers = history(fx.storedWorkedRide({ tamper: true }), fx.ANA.toBase58());
-const backedHistory = fx.storedWorkedRide({ deeBackedBy: { funder: fx.BOB.toBase58(), shareBps: 4_000 } });
-/** Dee rode on Bob's Backing, 40% to Dee: core paid place 1 its 60% share; the split shown by the Offer (Bob 162 with his 100 first, Dee 41). */
-export const RideFromHistoryBacked: StoryObj = { ...history(backedHistory, fx.DEE.toBase58()), ...phone };
-/** Someone paid 10 Gemas to the wrong place (Dee 193, Ben 152: places and total right): the check names both amounts. */
-export const RideFromHistoryWrongAmount: StoryObj = {
-  ...history(
-    (() => {
-      const page = fx.storedWorkedRide();
-      return { ...page, ride: { ...page.ride, places: page.ride.places.map((x, i) => (i === 0 ? { ...x, won: x.won - 10 } : i === 1 ? { ...x, won: x.won + 10 } : x)) } };
-    })(),
-    null,
-  ),
-  ...phone,
-};
 
 // ---- Practice free (ticket 20): you and 9 simulated riders, the real engine, nothing staked ------------------------
 
@@ -325,3 +254,71 @@ export const RidingBrakeReadyLaptop: StoryObj = { ...RidingBrakeReady, ...laptop
 export const RidingBrakeReady390: StoryObj = { ...RidingBrakeReady, ...phone };
 export const RidingBrakeReady1440: StoryObj = { ...RidingBrakeReady, ...desk };
 export const PracticeRidingLaptop: StoryObj = { ...PracticeRiding, ...laptop };
+
+// ---- Rehearsal bots (paid-entry ticket 14) ------------------------------------------------------------------------
+
+/** One five-seat car shared by every open page of this story (same origin, one browser context). */
+type RehearsalCar = { boarded: number; departsAt: number | null; jumpsSent: number; jumped: number[]; log: string[] };
+const REHEARSAL_KEY = "railcar-rehearsal";
+const readCar = (): RehearsalCar => JSON.parse(localStorage.getItem(REHEARSAL_KEY) ?? "null") ?? { boarded: 0, departsAt: null, jumpsSent: 0, jumped: [], log: [] };
+/** Pages change the car one at a time, as the chain orders the boarding and the Jumps. */
+const changeCar = (f: (car: RehearsalCar) => void) =>
+  navigator.locks.request(REHEARSAL_KEY, () => {
+    const car = readCar();
+    f(car);
+    localStorage.setItem(REHEARSAL_KEY, JSON.stringify(car));
+    window.dispatchEvent(new Event("rehearsal"));
+  });
+
+/**
+ * The real Railcar screen for the rehearsal bots (`scripts/railcar-rehearsal-check.mjs`): open it in five pages, Board on
+ * each, and the car leaves 2 s after the fifth boards; every Player tap lands in the car's log. Each page is a new
+ * Player until it boards. The first Jump sent takes 1.5 s to land and the others 0.3 s, as on a busy network.
+ */
+export const FiveWalletRehearsal: StoryObj = {
+  render: function Rehearsal() {
+    const [, redraw] = useState(0);
+    const [busy, setBusy] = useState<string | null>(null);
+    useEffect(() => {
+      const again = () => redraw((x) => x + 1);
+      const id = setInterval(again, 250);
+      window.addEventListener("storage", again);
+      window.addEventListener("rehearsal", again);
+      return () => {
+        clearInterval(id);
+        window.removeEventListener("storage", again);
+        window.removeEventListener("rehearsal", again);
+      };
+    }, []);
+    const car = readCar();
+    const stored = sessionStorage.getItem(REHEARSAL_KEY);
+    const me = stored === null ? null : Number(stored);
+    const riding = car.departsAt !== null && Date.now() >= car.departsAt;
+    const view = fx.rehearsalCar(riding ? 5 : Math.min(car.boarded, 4), car.jumped, me);
+    const record = (what: string) => changeCar((c) => void c.log.push(`${me ?? "?"} ${what}`));
+    const send = (what: string, f: (c: RehearsalCar) => void) => {
+      setBusy(what);
+      setTimeout(() => void changeCar(f).finally(() => setBusy(null)), 300);
+    };
+    const onBoard = () =>
+      send("board", (c) => {
+        sessionStorage.setItem(REHEARSAL_KEY, String(c.boarded));
+        c.log.push(`${c.boarded} board`);
+        c.boarded += 1;
+        if (c.boarded === 5) c.departsAt = Date.now() + 2_000;
+      });
+    const onJump = () => {
+      setBusy("jump");
+      void changeCar((c) => {
+        const ms = c.jumpsSent++ === 0 ? 1_500 : 300;
+        setTimeout(() => void changeCar((landed) => {
+          landed.log.push(`${me} jump`);
+          if (me !== null && !landed.jumped.includes(me)) landed.jumped.push(me);
+        }).finally(() => setBusy(null)), ms);
+      });
+    };
+    const meAboard = view.phase === "ride" && view.me?.aboard === true;
+    const rideBrake = meAboard ? { ...brake({ rideMs: 10_000 }), onBrake: () => void record("brake") } : null;
+    return <RailcarScreen view={view} actions={{ ...actions, onBoard, onJump, onStepOff: () => void record("step off") }} busy={busy} error={null} brake={rideBrake} watch={null} />;
+  },
+};

@@ -5,18 +5,18 @@ const BEATS = [
   {
     line: (
       <>
-        1 Gema = <span className="lp-money">$0.01</span> at issuance.
+        1 Gema = <span className="lp-money">$1</span>.
       </>
     ),
-    support: "One play unit, shared by every chain.",
+    support: "Buy Gemas with USDC or USDO on Solana.",
   },
   {
-    line: "Every Gema is a claim on real staking yield.",
-    support: "Each Gema keeps its origin: the Advance it was issued from, and the coin it redeems for.",
+    line: "Enter with 1, 5 or 10 Gemas.",
+    support: "A public win at 5 Gemas earns 500 TXP for the Tournament draw.",
   },
   {
-    line: "The Advance is repaid from yield.",
-    support: "Your Lock’s yield pays back what it gave you. When nothing is left to pay back, the Lock unlocks.",
+    line: "Prizes arrive in USDO.",
+    support: "Use USDO to buy more Gemas or cash out to USDC. Check the fee in Wallet before signing.",
   },
 ];
 
@@ -46,7 +46,7 @@ export function Gemas() {
             <GemaMark size={14} /> Gemas
           </p>
           <h2 id="gemas-title" className="lp-h2" data-reveal>
-            <em className="lp-hl">Play now</em>, your yield <em className="lp-hl">pays later</em>
+            What a <em className="lp-hl">Gema</em> buys
           </h2>
         </header>
         <div className="lp-gemas-stage">

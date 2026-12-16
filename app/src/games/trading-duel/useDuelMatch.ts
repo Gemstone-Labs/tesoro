@@ -232,7 +232,8 @@ export function useDuelMatch(id: string | null, signer: ChainSigner | null, onSe
       setStage("settled");
       if (!finalRead.current) {
         finalRead.current = true;
-        const a = await td.readAssignment(mk!);
+        // `finalize` closed the Assignment: the one this page saw while the Match ran names the table.
+        const a = assignRef.current ?? (await td.readAssignment(mk!));
         const d = a ? await td.readDuelOnBase(a) : null;
         setView((v) => ({ ...v, duel: d ?? v.duel }));
       }
@@ -277,7 +278,7 @@ export function useDuelMatch(id: string | null, signer: ChainSigner | null, onSe
     }
     if (!d) {
       // The table has been wiped for its next Match: the result lives in the committed ring.
-      setStage("closing", "Paying out the Pot");
+      setStage("closing", "Saving the result");
       return settle(a, seat, null);
     }
     applyDuel(d);

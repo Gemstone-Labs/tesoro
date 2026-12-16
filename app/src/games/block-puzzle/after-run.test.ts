@@ -16,7 +16,7 @@ describe("afterRunLine: the busy line under Time's up (ticket 65)", () => {
     expect(afterRunLine({ phase: "closed", tableClosed: true, commit: { phase: "slow", won: false } })).toMatch(/You can leave this page/);
   });
   it("pays out the Pot once the result is saved", () => {
-    expect(afterRunLine({ phase: "closed", tableClosed: true, commit: null })).toBe("Paying out the Pot…");
+    expect(afterRunLine({ phase: "closed", tableClosed: true, commit: null })).toBe("Saving the result…");
   });
   it("never names the plumbing", () => {
     for (const phase of ["running", "frozen", "grace", "ended", "closed"] as const)

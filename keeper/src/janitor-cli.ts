@@ -10,11 +10,10 @@ import { realJanitorDeps } from "./janitor-chain.ts";
 import { buildRuntime, clusterNow, newConnection, solanaFetch } from "./runtime.ts";
 
 /**
- * The daily janitor, started by a systemd timer. Closes expired sponsored Tickets, old receipts, old pair counters and
- * spent Assignments, refreshes broken Listings, publishes the trailing APY and cleans up after Accounts on a Break or
- * Self-Excluded (see janitor.ts), then exits: 0 when every
+ * The daily janitor, started by a systemd timer. Closes old receipts, old pair counters and
+ * spent Assignments and refreshes broken Listings (see janitor.ts), then exits: 0 when every
  * part ran, 1 when one failed (the unit shows as failed, which is what the alert watches).
- * `--dry-run` prints what it would do and sends nothing. `--only tickets,receipts` runs just those parts.
+ * `--dry-run` prints what it would do and sends nothing. `--only receipts,pairs` runs just those parts.
  */
 const USAGE = `Usage: janitor-cli [--dry-run] [--only=${PARTS.join(",")}] [--rpc <url>] [--gpa-rpc <url>]\n  --dry-run  print what would be done, send nothing`;
 
@@ -38,7 +37,7 @@ async function run(argv: string[], s: ReturnType<typeof settings>, heartbeat: Re
   if (bad.length) throw new Error(`unknown part(s) ${bad.join(",")}: ${PARTS.join(", ")}`);
   const conn = newConnection(s.rpc, s.gpaRpc);
   const payer = await loadPayer(conn, s, (m) => log("wallet", "-", m), new Connection(s.gpaRpc, { fetch: solanaFetch }));
-  const ctx: Ctx = { ...buildRuntime(s, conn, payer), budget: new Budget(s.hourlyCapLamports), lz: new Budget(s.lzHourlyCapLamports) };
+  const ctx: Ctx = { ...buildRuntime(s, conn, payer), budget: new Budget(s.hourlyCapLamports) };
   ctx.now = await clusterNow(conn);
   ctx.budget.observe(await conn.getBalance(payer.publicKey));
   const report = await meter.inJob("janitor", () => janitor(ctx, realJanitorDeps(ctx), only.length ? (only as PartName[]) : PARTS));

@@ -1,24 +1,11 @@
 import type { Asset } from "./mock/types";
 
-export const GEMA_USD_AT_ISSUANCE = 0.01;
+/** 1 Gema = 1 USDO = 1 USDC: Gemas are bought with dollars at par (paid-entry spec). */
+export const GEMA_USD_AT_ISSUANCE = 1;
 
 export function fmtGemas(n: number): string {
   return Math.round(n).toLocaleString("en-US");
 }
-
-const SHORT = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
-/**
- * The Pool in a narrow space: full below 10,000, then 12.7K, 1.3M.
- * `wholeThousands` rounds down instead (12K, 126K, 1.2M), so it is at most four characters and never shows more than the Pool holds.
- */
-export const compact = (n: number, wholeThousands = false) => {
-  if (n < 10_000) return fmtGemas(n);
-  if (wholeThousands) {
-    if (n < 1_000_000) return `${Math.floor(n / 1000)}K`;
-    return `${Math.floor(n / 100_000) / 10}M`;
-  }
-  return SHORT.format(n);
-};
 
 /** "100, 500 or 1,000": entry sizes as prose. */
 export function fmtEntryList(sizes: readonly number[]): string {
@@ -44,17 +31,20 @@ export function gemasToUsd(gemas: number): number {
   return gemas * GEMA_USD_AT_ISSUANCE;
 }
 
-/** Approximate issuance value of a Gema amount: "≈ $19", "≈ $4.50". */
+/** The dollar value of a Gema amount (1 Gema = $1): "$19", "$4.50". */
 export function fmtGemasUsd(gemas: number): string {
   const usd = gemasToUsd(gemas);
   const whole = Math.abs(usd - Math.round(usd)) < 1e-9 || usd >= 100;
-  return `≈ ${usd.toLocaleString("en-US", {
+  return usd.toLocaleString("en-US", {
     style: "currency",
     currency: "USD",
     minimumFractionDigits: whole ? 0 : 2,
     maximumFractionDigits: whole ? 0 : 2,
-  })}`;
+  });
 }
+
+/** An entry size (whole Gemas) as the pickers name it: "$1", "$5", "$10". */
+export const fmtEntryUsd = (entry: number): string => fmtGemasUsd(entry);
 
 const ASSET_DECIMALS: Record<Asset, number> = { SOL: 3, ETH: 4, HYPE: 3 };
 

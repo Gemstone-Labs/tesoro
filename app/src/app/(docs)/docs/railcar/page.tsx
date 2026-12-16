@@ -1,3 +1,5 @@
+import { TrainFront, Timer, Trophy } from "lucide-react";
+import { Pipeline } from "@/components/docs/visual";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -28,16 +30,19 @@ export default function Page() {
   const tells = tellRows();
   const tellFacts = tellOdds();
   const w = workedExample();
-  const p = w.payouts;
+  const p = w.txp;
   const pastMinute = Math.round(odds.pastMinuteOneIn / 10) * 10;
   return (
-    <DocPage href="/docs/railcar">
+    <DocPage href="/docs/railcar" hero={<Pipeline label="Board then Jump then Earn TXP" items={[
+      { icon: TrainFront, title: "Board", body: "Spend Gemas to ride.", tone: "sapphire" },
+      { icon: Timer, title: "Jump", body: "Get off before Impact.", tone: "violet" },
+      { icon: Trophy, title: "Earn TXP", body: "Finish among the last three to Jump.", tone: "amber" },
+    ]} />}>
       <H2 id="ride">A ride</H2>
       <p>
-        Railcar is a Game for {MIN_PLAYERS} to {MAX_PLAYERS} Players. Everyone pays the same <b>entry of {g(ENTRY_GEMAS)} Gemas</b> and boards one car with a <b>Bomb</b> hidden
-        inside it. Nobody knows when it goes off. Each Player chooses when to <b>Jump</b>. The last three Players off before the Bomb goes off (<b>Impact</b>) get their entry back
-        and share the rest of the <b>Prize</b>. Everyone else gets nothing: a Player who Jumps earlier loses their entry, the same as a Player still aboard at Impact. What you
-        Lock is never at stake, only your entry.
+        Railcar is a Game for {MIN_PLAYERS} to {MAX_PLAYERS} Players. Everyone pays the same <b>entry of {g(ENTRY_GEMAS)} Gema</b> and boards one car with a <b>Bomb</b> hidden
+        inside it. Nobody knows when it goes off. Each Player chooses when to <b>Jump</b>. The last three Players off before the Bomb goes off (<b>Impact</b>) earn
+        <b>TXP</b>. Everyone else earns nothing: a Player who Jumps earlier loses their entry, the same as a Player still aboard at Impact.
       </p>
       <p>
         <Link href="/play/railcar">Play Railcar</Link> or try it first with <Link href="/play/practice?game=railcar">Practice free</Link>.
@@ -53,22 +58,22 @@ export default function Page() {
         <li>Starting a Break or Self-Exclusion while your car is still boarding steps you off it at once, with your full entry back.</li>
       </ul>
 
-      <H2 id="prize">The Prize</H2>
+      <H2 id="prize">The TXP</H2>
       <p>
-        The <b>Prize</b> is what the last three Players off share: every entry, less the fees. It is fixed when the car leaves and shown on the car for the whole ride. With{" "}
-        {MIN_PLAYERS} Players at {g(ENTRY_GEMAS)} the Pot is {g(w.pot)}, fees are {g(w.fees)} and the Prize is {g(w.prize)}.
+        Every entry is burned when the ride ends, and the car earns <b>50 TXP for each Gema aboard</b>. The last three Players off share it: 60% / 25% / 15% of the TXP, 70% / 30%
+        when only two Jumped, all of it when one did. Each share is rounded down and the leftover goes to the last Player off. With {w.aboard} Players at {g(ENTRY_GEMAS)} Gema the car
+        earns {w.txpBudget.toString()} TXP, and it is shown on the car for the whole ride.
       </p>
       <p>
-        Each Player who Jumps drops their entry onto the pile beside the Prize. The pile shows whose entries are already out of the car; it never adds to the Prize, which stays
-        the number you saw when the car left. If nobody Jumps there is no Prize: every entry goes back and no fees are taken.
+        Each Player who Jumps drops their entry onto the pile beside the TXP. The pile shows whose entries are already out of the car. If nobody Jumps there is nothing to share: every
+        entry goes back.
       </p>
 
       <H2 id="crash-point">The Crash point</H2>
       <p>
         The <b>Crash point</b> is where the Bomb goes off. It is drawn at random when the car leaves, and nobody can know it during the ride: not Players, not {BRAND.name}, not
         an outsider watching. The Bomb is never shown. The Crash point is published when the ride ends so anyone can check it: every finished ride&apos;s page (from your
-        Matches) shows the crash point, each Tell&apos;s lead, every Brake and the draw, and replays the ride with these rules against what was paid: every place and every amount,
-        after the fees taken when the ride settled. A Backed seat shows how its Gemas split by the Offer.
+        Matches) shows the crash point, each Tell&apos;s lead, every Brake and the draw, and replays the ride with these rules against what was paid: every place and the TXP each earned.
       </p>
       <p>The odds, measured at full speed, are published:</p>
       <ul>
@@ -120,56 +125,40 @@ export default function Page() {
 
       <H2 id="payout">Who is paid</H2>
       <p>
-        Fees are 6% of the Pot: a Platform Fee of 2%, a Studio Fee of 3% and a Leaderboard Fee of 1%, all out of the entries of Players who lost them. Each of the last three
-        Players off gets their entry back first, so a paid place never ends below its entry. What is left of the Prize is split by who left last:
+        No fee is taken from a Railcar ride. Only the last three Players off earn TXP, and nobody wins Gemas: the entries of everyone who rode are burned. What the TXP is split by who left last:
       </p>
-      <DataTable head={["Players who Jumped", "Split of what is left (last off first)"]} rows={payoutRows()} />
+      <DataTable head={["Players who Jumped", "Split of the TXP (last off first)"]} rows={payoutRows()} />
       <p>
-        If nobody Jumps, every entry is refunded and no fees are taken. Winnings are the losers&apos; own Gemas, so they{" "}
-        <Link href="/docs/gemas">Redeem like any other winnings</Link>. Only the last Player off earns Points; second and third place are paid without Points. For the limit of
-        3 counted wins against the same opponent, the win counts against the second-last Player off, or, when only one Player Jumped, against the earliest other Player to
-        board.
+        If nobody Jumps, every entry is refunded.
       </p>
 
       <H2 id="example">A worked example</H2>
       <p>
-        Ana, Ben, Cy, Dee and Eve each enter {g(w.entry)}. The Pot is {g(w.pot)}, fees are 6% of it ({g(w.fees)}), and the car leaves with a Prize of {g(w.prize)}. Ana Jumps
-        at 8 seconds: her {g(w.entry)} drops onto the pile and she gets nothing back.
-      </p>
-      <p>
-        Cy, then Ben, then Dee Jump between 27 and 29 seconds. Eve is still aboard at Impact. Dee, Ben and Cy each get {g(w.entry)} back, {g(w.entry * 3n)} in all. What is left
-        of the Prize is {g(w.rest)}, split 60% / 25% / 15%, and the Gema left over by rounding goes to the last off.
+        Ana, Ben, Cy, Dee and Eve each enter {g(w.entry)} Gema, so the car earns {w.txpBudget.toString()} TXP. Ana Jumps at 8 seconds: her entry drops onto the pile and she earns nothing.
+        Cy, then Ben, then Dee Jump between 27 and 29 seconds. Eve is still aboard at Impact.
       </p>
       <DataTable
-        head={["Player", "Result", "Gemas back"]}
+        head={["Player", "Result", "TXP"]}
         rows={[
-          ["Dee", "Last off", g(p.Dee)],
-          ["Ben", "Second-last off", g(p.Ben)],
-          ["Cy", "Third-last off", g(p.Cy)],
-          ["Ana", "Jumped early", g(p.Ana)],
-          ["Eve", "Aboard at the blast", g(p.Eve)],
+          ["Dee", "Last off", p.Dee.toString()],
+          ["Ben", "Second-last off", p.Ben.toString()],
+          ["Cy", "Third-last off", p.Cy.toString()],
+          ["Ana", "Jumped early", p.Ana.toString()],
+          ["Eve", "Aboard at the blast", p.Eve.toString()],
         ]}
       />
-      <p>
-        Fees {g(w.fees)}, and the total is {g(w.pot)}. Had Ana held on and been aboard at Impact too, every number would be the same.
-      </p>
+      <p>The TXP left over from rounding goes to the last off. Had Ana held on and been aboard at Impact too, every number would be the same.</p>
 
       <H2 id="outages">If the network stops</H2>
       <p>
-        If the network that runs the ride slows to under half its normal speed for {odds.brakeSeconds} seconds, the ride is void: every entry is refunded in full and no fees are taken.
+        If the network that runs the ride slows to under half its normal speed for {odds.brakeSeconds} seconds, the ride is void: every entry is refunded in full.
         If every Player&apos;s page is closed, the ride still ends and pays on its own.
-      </p>
-
-      <H2 id="backing">Backing</H2>
-      <p>
-        Railcar can be <Link href="/docs/backing">Backed</Link>. A Backer gets their entry back first on a paid place, then the rest is split by the Offer. If the Player Jumps
-        early or is still aboard at Impact, the Backer loses the entry and no more. A Backer funds at most one seat per car.
       </p>
 
       <H2 id="practice">Practice</H2>
       <p>
         Practice rides the same car with 9 simulated riders, on the same odds, Tells and Brake. It runs on your device: no sign-in, nothing staked, nothing sent. The car leaves
-        at once, and the Result shows what an entry of {g(ENTRY_GEMAS)} Gemas would have paid.
+        at once, and the Result shows the TXP it would have earned.
       </p>
     </DocPage>
   );

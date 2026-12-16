@@ -58,7 +58,6 @@ export const art = {
     himWin: b("him-win", 278, 319),
     himLose: b("him-lose", 256, 300),
     himWaiting: b("him-waiting", 240, 297),
-    herBacking: b("her-backing", 346, 334),
     herEmpty: b("her-empty", 284, 275),
     herWaitingCrosschain: b("her-waiting-crosschain", 294, 308),
     duoHero: b("duo-hero", 558, 322),
@@ -72,7 +71,6 @@ export const art = {
     himWelcome: g("him-welcome", 1066, "left"),
     himExplain: g("him-explain", 846, "right"),
     himLose: g("him-lose", 1271, "right"),
-    herBacking: g("her-backing", 961, "right"),
     herWaitingCrosschain: g("her-waiting-crosschain", 1093, "left"),
   },
   /** Player avatars: animal heads cut from gemstones, never people and never green (DESIGN.md). */

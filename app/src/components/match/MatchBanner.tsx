@@ -28,8 +28,8 @@ const RESULT = { won: { text: "Won", Icon: CheckIcon }, lost: { text: "Lost", Ic
 export function MatchBanner({ r, account, now, backing, me }: { r: HistoryRow; account: string; now: number; backing?: string | null; me?: string | null }) {
   const res = RESULT[r.result];
   const player = r.role === "backer" && r.backing ? r.backing.other : account;
-  const tone = r.delta > 0 ? "won" : r.delta < 0 ? "lost" : "even";
-  const figure = r.delta === 0 && r.result !== "lost" ? amountText(r) : `${r.delta > 0 ? "+" : r.delta < 0 ? "−" : ""}${fmtGemas(Math.abs(r.delta))} Gemas`;
+  const tone = r.txp || r.delta > 0 ? "won" : r.delta < 0 ? "lost" : "even";
+  const figure = amountText(r);
   const game = historyGameName(r.game);
   const line = bannerLine(r, backing);
   const own = r.role !== "funder";

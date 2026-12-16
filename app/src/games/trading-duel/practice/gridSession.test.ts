@@ -15,7 +15,7 @@ describe("grid practice session", () => {
     expect(s.picks[0].every((p) => p === NO_PICK)).toBe(true);
   });
 
-  it("accepts your pick until the column locks, then refuses", () => {
+  it("accepts your pick until the column closes, then refuses", () => {
     let s = newGridSession(T0, A, "SOL", seededRng(1));
     s = setPick(s, 0, 0, at(19))!;
     s = setPick(s, 0, 1, at(19.9))!;
