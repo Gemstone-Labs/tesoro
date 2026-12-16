@@ -26,6 +26,43 @@ Run `python3 scripts/test-predeploy-size-check.py` to exercise the manifest and 
 
 A Railcar upgrade is not done until `pnpm --filter @tesoro/keeper exec tsx scripts/railcar-setup.ts --check` passes (exit 0, every setup step done). tesoro_core lists a Game by the deploy slot and hash of the build it approved, so every upgrade leaves `list-game` to do until the admin re-lists the new build (`railcar-setup.ts --send`, the founder's word on devnet); the upgrades of 2026-11-11 and 2026-11-24 skipped it and Railcar earned no Points, sponsored nothing and took no Backing for 13 days (ticket 38). The check sends nothing; a nonzero exit names the steps left.
 
+## Paid entry 05 · Devnet cutover 2026-12-16
+
+The window ran B1 (freeze) at 15:31Z to the B12 gate at 16:32Z. C1 opened Tournament 1 at 16:31:51Z; that is the point of no return, so problems after it are fixed forward.
+
+| Program | Upgrade slot | Build |
+|---|---|---|
+| tesoro_core | 533750684 | SBPFv3 |
+| block_puzzle | 533751332 | SBPFv3 |
+| holdem | 533751436 | SBPFv3 |
+| trading_duel | 533751520 | SBPFv3 |
+| vanguard | 533751630 | SBPFv3 |
+| railcar | 533751716 | SBPFv3 |
+
+- Built with `--arch v3`: devnet (Agave 4.5, SIMD-0500) refuses to deploy SBPFv0. The send CLI must be Solana 4.0.3.
+- The canary read the served executable on base and on the rollup; both matched the manifest.
+- Sponsor lookup table `HcQqickL…` extended to 35 addresses.
+- Supabase migrations 0029, 0030, 0031 and 0032 applied to production, in order.
+- The keeper runs as timers (tournament run, safety sweep) at the release commit. The `tesoro-keeper` service stays stopped.
+- main was pushed as `7f832d0e`. That is the release plus a `.vercelignore` fix: `next build` typechecks `rules.test.ts`, which imports `crates/tournament_rules/tests/vectors.json`.
+- Config uses the test USDC mint. Sponsor caps are 3 SOL a day overall and 1 SOL per Account. The Games and Railcar are listed.
+- Tournament 1:
+  - Sealed with 3 records and drawn by MagicBlock VRF; 11 big prizes resolved. The keeper's draw was asked by hand, because of ticket 24.
+  - Grand prize claimed (tx `4TqdMy9W…`).
+  - Railcar car 22 settled (`Finalize+SettleManySeatMatch` tx `eSzSTtgHQ8P6…`, 667 B through the lookup table).
+- 1v1 under paid entry, Tournament 3 (bots paired through the sponsor):
+  - open `4EnsE98N…` 523 B
+  - join + AssignMatch `4eDGWSX7…` 772 B
+  - `Finalize+SettleMatch` `5BrYhqfq…` 649 B
+  - `CloseMatch` `5zqyWY2v…`
+- `paid-bots --pair` now needs `--app`. It used to send the open and the join from the wallets, so no table was ever assigned (ticket 07 moved assignment into the sponsor). Every Tournament 1 bot Match was refunded with `refund_untabled`.
+- Not proven yet: the ORAO backup draw (ticket 20), and the phone checks (tickets 10 and 22).
+- Follow-ups:
+  - Ticket 23: profile save is no longer sponsored.
+  - Ticket 24: the draw timer aliases with the 150 s MagicBlock windows.
+  - Ticket 25: a join whose table request fails has no backstop.
+  - The block_puzzle IDL is missing error 6047 `NotUntabled`.
+
 ## Paid entry 05 · Devnet rehearsal prepared 2026-12-12
 
 **No deployment or live draw yet.** Use a dedicated six-decimal test USDC mint with the deployer as mint authority. Issue test USDC only to the five bots until the rehearsal ends. The earlier unsigned setup used a different mint and sent zero transactions.
