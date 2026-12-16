@@ -41,10 +41,10 @@ const CONTROLS = [
   ["screens-match-flow--block-puzzle-queue-opens", ".sbf-btn:not(:disabled)"],
 ];
 
-async function phone() {
+async function phone({ width, height } = { width: 390, height: 844 }) {
   const { chromium } = createRequire(import.meta.url)(process.env.PW ?? "playwright-core");
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM });
-  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 1 });
+  const context = await browser.newContext({ viewport: { width, height }, hasTouch: true, isMobile: true, deviceScaleFactor: 1 });
   return { browser, page: await context.newPage() };
 }
 
@@ -100,32 +100,68 @@ for (const [id, selector] of CONTROLS) {
   });
 }
 
-test("Block Burst's 64 cells each have a 44 × 44 px tap area or larger", async () => {
-  const { browser, page } = await phone();
+/**
+ * Block Burst's board across phone sizes. Eight 44 px tap areas need a 358 px board (8 × 40 px cells, 7 × 4 px gaps, a
+ * 4 px frame and a 1 px border each side). Where the screen can't give that, the size is pinned here so it can't
+ * shrink unnoticed (ui-baseline checks rules at 390x844 only; paid-entry 18 lists these for the founder).
+ */
+const BOARD_SIZES = ["320x568", "360x640", "360x800", "390x844", "430x932", "568x320", "844x390", "639x900", "640x900"];
+const BOARD_EXEMPT = { "320x568": 39.25, "568x320": 21.75, "844x390": 35.75 };
+
+/** From 640 px to about 690 px wide the toolbar's stake (276 px) is wider than its column and spills off the right edge, and a phone then lays the whole page out wider. Not the board's doing; open, so only reported. */
+const TOOLBAR_SPILLS = new Set(["640x900"]);
+
+test("Block Burst at 640x900: the toolbar fits the screen", { todo: "the toolbar's stake spills past 640 px (paid-entry 18, 2026-12-15 Comment)" }, async () => {
+  const { browser, page } = await phone({ width: 640, height: 900 });
   try {
     await page.goto(story("games-block-burst--play-with-seed"), { waitUntil: "domcontentloaded", timeout: 180_000 });
-    const cells = page.locator(".bp-board.live .bp-cell");
-    await cells.first().waitFor({ state: "visible", timeout: 120_000 });
-    const targets = await cells.evaluateAll((elements) => elements.map((cell) => {
-      // The absolutely positioned pseudo-element extends halfway into each gap.
-      const area = getComputedStyle(cell, "::before");
-      return { width: parseFloat(area.width), height: parseFloat(area.height) };
-    }));
-    assert.equal(targets.length, 64);
-    for (const [index, { width, height }] of targets.entries()) {
-      assert.ok(width >= 44 && height >= 44, `cell ${index + 1} takes taps on ${width} × ${height} px`);
-    }
+    await page.locator(".bp-board.live .bp-cell").first().waitFor({ state: "visible", timeout: 120_000 });
+    assert.ok(await page.evaluate(() => document.querySelector(".bpx-bar").getBoundingClientRect().right <= 640));
   } finally {
     await browser.close();
   }
 });
 
-test("Block Burst's clear, ready and sweep layers sit on the board's cells", async () => {
-  const { browser, page } = await phone();
-  try {
-    await page.goto(story("games-block-burst--play-with-seed"), { waitUntil: "domcontentloaded", timeout: 180_000 });
-    await page.locator(".bp-board.live .bp-cell").first().waitFor({ state: "visible", timeout: 120_000 });
-    const off = await page.evaluate(() => {
+for (const size of BOARD_SIZES) {
+  const [width, height] = size.split("x").map(Number);
+  const portraitPhone = width < 640 && height >= 560;
+
+  test(`Block Burst at ${size}: every cell's tap area${BOARD_EXEMPT[size] ? ` stays ${BOARD_EXEMPT[size]} px (allowed)` : " is 44 px or more"}, and the board and tray fit`, async () => {
+    const { browser, page } = await phone({ width, height });
+    try {
+      await page.goto(story("games-block-burst--play-with-seed"), { waitUntil: "domcontentloaded", timeout: 180_000 });
+      const cells = page.locator(".bp-board.live .bp-cell");
+      await cells.first().waitFor({ state: "visible", timeout: 120_000 });
+      const targets = await cells.evaluateAll((elements) => elements.map((cell) => {
+        // The absolutely positioned pseudo-element extends halfway into each gap.
+        const area = getComputedStyle(cell, "::before");
+        return { width: parseFloat(area.width), height: parseFloat(area.height) };
+      }));
+      assert.equal(targets.length, 64);
+      const least = BOARD_EXEMPT[size] ?? 44;
+      for (const [index, t] of targets.entries()) {
+        assert.ok(t.width >= least && t.height >= least, `cell ${index + 1} takes taps on ${t.width} × ${t.height} px (needs ${least})`);
+      }
+      const fit = await page.evaluate(() => ({
+        sideways: document.documentElement.scrollWidth - innerWidth,
+        trayBottom: document.querySelector(".bp-tray").getBoundingClientRect().bottom,
+        boardLeft: document.querySelector(".bp-board").getBoundingClientRect().left,
+        boardRight: document.querySelector(".bp-board").getBoundingClientRect().right,
+      }));
+      if (!TOOLBAR_SPILLS.has(size)) assert.ok(fit.boardLeft >= 0 && fit.boardRight <= width, `the board runs off the screen: ${fit.boardLeft} to ${fit.boardRight}`);
+      if (width < 640) assert.ok(fit.sideways <= 0, `the page scrolls sideways by ${fit.sideways} px`);
+      if (portraitPhone) assert.ok(fit.trayBottom <= height, `the tray ends at ${fit.trayBottom} px, below the ${height} px screen`);
+    } finally {
+      await browser.close();
+    }
+  });
+
+  test(`Block Burst at ${size}: the clear, ready and sweep layers sit on the board's cells`, async () => {
+    const { browser, page } = await phone({ width, height });
+    try {
+      await page.goto(story("games-block-burst--play-with-seed"), { waitUntil: "domcontentloaded", timeout: 180_000 });
+      await page.locator(".bp-board.live .bp-cell").first().waitFor({ state: "visible", timeout: 120_000 });
+      const off = await page.evaluate(() => {
       const box = (el) => el.getBoundingClientRect();
       const cells = [...document.querySelectorAll(".bp-board .bp-cell")].map(box);
       const visual = document.querySelector(".bp-board-visual");
@@ -155,10 +191,11 @@ test("Block Burst's clear, ready and sweep layers sit on the board's cells", asy
       return misses;
     });
     assert.deepEqual(off, []);
-  } finally {
-    await browser.close();
-  }
-});
+    } finally {
+      await browser.close();
+    }
+  });
+}
 
 test("Block Burst's board moves focus between cells with the arrow keys", async () => {
   const { browser, page } = await phone();

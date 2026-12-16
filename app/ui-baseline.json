@@ -32,6 +32,13 @@
     ]
   },
   "clock": "2026-11-27T12:00:00Z",
+  "thresholds": [
+    {
+      "screen": "^games-block-burst--",
+      "threshold": 0.05,
+      "why": "The board's empty cells are dark wells on a dark board: Playwright's default colour threshold (0.2) scored the 8 to 4 px frame change (paid-entry 18) as 0 differing pixels; 0.05 sees 1,516."
+    }
+  ],
   "allow": [
     {
       "rule": "tap-target",

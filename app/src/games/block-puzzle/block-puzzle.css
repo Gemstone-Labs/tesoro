@@ -256,6 +256,15 @@
   .bpx-bar .game-tag { padding-inline: 6px; font-size: var(--fs-10); }
 }
 
+/* Eight 44 px tap areas need a 358 px board (8 × 40 px cells, 7 × 4 px gaps, the 4 px frame and 1 px border each side).
+   On portrait phones the board and tray take that width from the page's side gutters and the height cap, up to the
+   whole screen width: a 320 px screen gets 320 px (39.25 px taps, allowed in ui-baseline.json). Under 560 px tall the
+   tray would leave the screen, so those keep the height cap. */
+@media (max-width: 639px) and (min-height: 560px) {
+  .bpx-mid { --bp-least: min(358px, 100vw); }
+  .bpx-mid .bp-stage, .bpx-mid .bp-tray { width: max(100%, var(--bp-least)); margin-inline: min(0px, (100% - var(--bp-least)) / 2); }
+}
+
 /* Clear ghosts have their own cells, so animation never changes a playable cell's opacity. */
 .bp-clear-grid { position: absolute; inset: 0; padding: calc(var(--bp-frame) + 1px); display: grid; grid-template-columns: repeat(8, 1fr); grid-template-rows: repeat(8, 1fr); gap: 4px; pointer-events: none; }
 /* Connected completion lanes retain the existing cell bevels and gem artwork. */
