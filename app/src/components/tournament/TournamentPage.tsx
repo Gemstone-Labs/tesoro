@@ -73,6 +73,8 @@ function NoTournament({ account, setUp }: { account: AccountView; setUp: boolean
   const first = <p className="meta">The first Tournament opens with the first Gemas purchase.</p>;
   if (!signedIn) return setUp ? first : settingUp;
   switch (buying.kind) {
+    case "unavailable":
+      return setUp ? first : settingUp;
     case "loading":
       return <Busy>Reading your Wallet…</Busy>;
     case "unread":

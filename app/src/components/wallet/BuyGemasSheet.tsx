@@ -9,7 +9,7 @@ import type { PayWith } from "@/lib/chain/core/ix";
 import { walletError } from "@/lib/wallet/errors";
 import { buyPlan, fmtGemasBase, fmtPct, fmtUsd6, parseGemaCount, type BuyPlan } from "@/lib/wallet/plan";
 import { buyGemas } from "@/lib/wallet/send";
-import { buyingOf, canBuy, NOT_SET_UP, purchaseLine, sameBuying, UNREAD, walletRead, type Buying } from "@/lib/wallet/buying";
+import { buyingFor, canBuy, NOT_SET_UP, purchaseLine, sameBuying, UNAVAILABLE, UNREAD, type Buying } from "@/lib/wallet/buying";
 import { nowSecs, useNowSecs } from "@/lib/chain/useNowSecs";
 import "./wallet.css";
 import { GEMA } from "@/lib/chain/core/money";
@@ -81,6 +81,7 @@ export function BuyGemasView(p: BuyViewProps) {
     return (
       <div className="pw-sheet">
         {p.buying.kind === "not-set-up" && <p className="pw-problem" role="status">{NOT_SET_UP}</p>}
+        {p.buying.kind === "unavailable" && <p className="pw-problem" role="status">{UNAVAILABLE}</p>}
         {p.buying.kind === "behind" && <p className="pw-problem" role="status">{purchaseLine(p.buying)}</p>}
         {p.buying.kind === "loading" && <Busy>Reading your Wallet…</Busy>}
         {p.buying.kind === "unread" && (
@@ -154,7 +155,7 @@ export function BuyGemasSheet({ open, onClose, intent }: { open: boolean; onClos
 
 function BuyGemasForm({ onClose, intent }: { onClose: () => void; intent: DepositIntent | null }) {
   const account = useAccount();
-  const { wallet, auth, gemas, readFailed, refresh } = account;
+  const { wallet, auth, gemas, refresh } = account;
   const [step, setStep] = useState<BuyStep>("form");
   // A game that sent the Player here says how many Gemas its entry needs: start with the ones they are short.
   const short = intent?.need ? Math.max(1, intent.need - gemas.available) : null;
@@ -171,12 +172,12 @@ function BuyGemasForm({ onClose, intent }: { onClose: () => void; intent: Deposi
   const clock = useNowSecs();
   const [checkedAt, setCheckedAt] = useState(0);
   const [changed, setChanged] = useState(false);
-  const buying = buyingOf(walletRead(wallet), { failed: readFailed, now: Math.max(clock, checkedAt) });
+  const buying = buyingFor(account, Math.max(clock, checkedAt));
 
   const submit = async () => {
     if (!auth.signer || !wallet || !canBuy(buying) || plan.problem || !plan.quote) return;
     const at = nowSecs();
-    const fresh = buyingOf(walletRead(wallet), { failed: readFailed, now: at });
+    const fresh = buyingFor(account, at);
     setCheckedAt(at);
     setChanged(!sameBuying(fresh, buying));
     if (!sameBuying(fresh, buying)) return;

@@ -174,7 +174,7 @@ describe("Wallet screen, when more Tournaments are due than one purchase opens",
     const html = renderToStaticMarkup(<WalletScreen wallet={wallet()} buying={{ kind: "behind", missed: 4 }} onBuy={vi.fn()} onCashOut={vi.fn()} />);
     expect(html).toMatch(/<button[^>]*disabled[^>]*>Buy Gemas/);
     expect(html).not.toMatch(/<button[^>]*disabled[^>]*>Cash out/);
-    expect(text(html)).toContain("4 Tournaments ended with no purchases");
+    expect(text(html)).toContain("Gema purchases are paused while we catch up on Tournaments.");
   });
 
   it("names every Tournament the next purchase opens", () => {
@@ -187,7 +187,7 @@ describe("Buy Gemas sheet, when more Tournaments are due than one purchase opens
   it("keeps the button off and says why", () => {
     const html = renderToStaticMarkup(<BuyGemasView {...buyProps(10n, { buying: { kind: "behind", missed: 4 } })} />);
     expect(html).toMatch(/<button[^>]*disabled[^>]*>Buy Gemas/);
-    expect(text(html)).toContain("Gemas go back on sale once they’re opened");
+    expect(text(html)).toContain("Gema purchases are paused while we catch up on Tournaments.");
   });
 });
 
@@ -235,9 +235,16 @@ describe("Wallet screen, by whether Gemas can be bought", () => {
   });
 
   it("set up with no Tournament yet: Buy Gemas is on and the next purchase starts one", () => {
-    const html = screen(wallet({ tournament: null, txp: 0n }));
+    const html = screen(wallet({ config: { ...config, latestTournament: 0n }, tournament: null, txp: 0n }));
     expect(html).not.toMatch(buyOff);
     expect(text(html)).toContain("A Tournament starts with the next purchase.");
+  });
+
+  it("when Config names Tournament 7 but the read missed it: a failed read with Try again, never the first Tournament", () => {
+    const html = screen(wallet({ tournament: null, txp: 0n }));
+    expect(html).toMatch(buyOff);
+    expect(text(html)).toContain(UNREAD);
+    expect(text(html)).not.toContain("starts with the next purchase");
   });
 
   it("after the latest Tournament ended: Buy Gemas is on and the next purchase starts a new one", () => {

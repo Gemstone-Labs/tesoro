@@ -6,7 +6,8 @@ import { buyingOf, canBuy, purchaseLine, sameBuying } from "./buying";
 
 const NOW = 1_800_000_000;
 const WEEK = 7 * 24 * 3_600;
-const weekly = { tournamentSecs: WEEK, sealGraceSecs: 3_600 };
+const weekly = { tournamentSecs: WEEK, sealGraceSecs: 3_600, latestTournament: 7n };
+const fresh = { ...weekly, latestTournament: 0n };
 const t7 = { n: 7n, end: NOW + 3_600, sealGraceSecs: 3_600 };
 const ended7 = (ago: number) => ({ n: 7n, end: NOW - ago, sealGraceSecs: 3_600 });
 const at = (now: number) => ({ failed: false, now });
@@ -25,7 +26,11 @@ describe("whether a Player can buy Gemas", () => {
   });
 
   it("starts the first Tournament with the next purchase once set up", () => {
-    expect(buyingOf({ config: weekly, tournament: null }, at(NOW))).toEqual({ kind: "opens-next", ended: null, opens: [1n] });
+    expect(buyingOf({ config: fresh, tournament: null }, at(NOW))).toEqual({ kind: "opens-next", ended: null, opens: [1n] });
+  });
+
+  it("is unread when Config names a latest Tournament the read did not return: never the first Tournament", () => {
+    expect(buyingOf({ config: weekly, tournament: null }, at(NOW))).toEqual({ kind: "unread" });
   });
 
   it("starts a new Tournament when the latest one has ended", () => {
@@ -53,12 +58,12 @@ describe("Tournaments a purchase opens, as the transaction builds them", () => {
     expect(purchaseLine(b)).toBe("Tournaments 8 to 9 ended with no purchases. This purchase opens them and starts Tournament 10.");
   });
 
-  it("3 weeks after: four must open, more than one purchase carries, so buying is off and says why", () => {
+  it("3 weeks after: four must open, more than one purchase carries, so buying is paused and says so", () => {
     const b = buyingOf({ config: weekly, tournament: ended7(3 * WEEK) }, at(NOW));
     expect(b).toEqual({ kind: "behind", missed: 4 });
     expect(canBuy(b)).toBe(false);
     expect(() => tournamentOpens({ config, tournament: ended7(3 * WEEK) }, "sells", payer, NOW)).toThrow("4 Tournaments must open first");
-    expect(purchaseLine(b)).toBe("4 Tournaments ended with no purchases, more than one purchase can open. Gemas go back on sale once they’re opened: try again in a moment.");
+    expect(purchaseLine(b)).toBe("Gema purchases are paused while we catch up on Tournaments. Try again in a moment.");
   });
 
   it("one missed Tournament reads as one", () => {

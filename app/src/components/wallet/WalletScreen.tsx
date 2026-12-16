@@ -2,7 +2,7 @@
 
 import { Busy, Button, GemaMark } from "@/components/ui";
 import type { WalletState } from "@/lib/chain/core/state";
-import { canBuy, NOT_SET_UP, purchaseLine, UNREAD, type Buying } from "@/lib/wallet/buying";
+import { canBuy, NOT_SET_UP, purchaseLine, UNAVAILABLE, UNREAD, type Buying } from "@/lib/wallet/buying";
 import { fmtEnds, fmtGemasBase, fmtUsd6 } from "@/lib/wallet/plan";
 import { USDO } from "@/lib/chain/core/money";
 import "./wallet.css";
@@ -48,7 +48,11 @@ export function WalletScreen({ wallet, buying, onRetry, onBuy, onCashOut }: {
           <Button size="lg" onClick={onCashOut} disabled={!canCashOut} aria-describedby={cashOutWhy}>Cash out</Button>
         </div>
       </header>
-      {buying.kind === "unread" ? (
+      {buying.kind === "unavailable" ? (
+        <section className="cut cut-frame pw-hero" aria-label="Your Gemas">
+          <p className="pw-reason" role="status">{UNAVAILABLE}</p>
+        </section>
+      ) : buying.kind === "unread" ? (
         <section className="cut cut-frame pw-hero" aria-label="Your Gemas">
           <div className="pw-state" role="alert">
             <p>{UNREAD}</p>

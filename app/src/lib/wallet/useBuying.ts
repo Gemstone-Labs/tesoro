@@ -2,10 +2,9 @@
 
 import type { AccountView } from "@/lib/account";
 import { useNowSecs } from "@/lib/chain/useNowSecs";
-import { buyingOf, walletRead, type Buying } from "./buying";
+import { buyingFor, type Buying } from "./buying";
 
-/** Whether the signed-in Player can buy Gemas now: the answer the Wallet and the Buy Gemas sheet both show. */
-export function useBuying({ wallet, readFailed }: Pick<AccountView, "wallet" | "readFailed">): Buying {
-  const now = useNowSecs();
-  return buyingOf(walletRead(wallet), { failed: readFailed, now });
+/** Whether the Player can buy Gemas now: the answer the Wallet, Buy Gemas and the Tournament page all show. */
+export function useBuying(account: Pick<AccountView, "auth" | "wallet" | "readFailed">): Buying {
+  return buyingFor(account, useNowSecs());
 }

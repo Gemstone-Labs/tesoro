@@ -6,7 +6,7 @@ import { useAccount } from "@/lib/account";
 import { walletError } from "@/lib/wallet/errors";
 import { cashOutPlan, fmtPct, fmtUsd6, parseUsdo, usdoField, type CashOutPlan } from "@/lib/wallet/plan";
 import { cashOut } from "@/lib/wallet/send";
-import { UNREAD } from "@/lib/wallet/buying";
+import { UNAVAILABLE, UNREAD } from "@/lib/wallet/buying";
 import "./wallet.css";
 
 export type CashOutStep = "form" | "working" | "done" | "error";
@@ -26,7 +26,7 @@ export interface CashOutViewProps {
   received: bigint;
   canSign: boolean;
   /** The Wallet read behind `usdo`: while it loads or after it failed, no balance is shown. */
-  read: "ok" | "loading" | "unread";
+  read: "ok" | "loading" | "unread" | "unavailable";
   /** Read the Wallet again, after a failed read. */
   onReload: () => void;
   onSubmit: () => void;
@@ -66,9 +66,9 @@ export function CashOutView(p: CashOutViewProps) {
   if (p.read !== "ok") {
     return (
       <div className="pw-sheet">
-        {p.read === "loading" ? (
-          <Busy>Reading your Wallet…</Busy>
-        ) : (
+        {p.read === "loading" && <Busy>Reading your Wallet…</Busy>}
+        {p.read === "unavailable" && <p className="pw-problem" role="status">{UNAVAILABLE}</p>}
+        {p.read === "unread" && (
           <div className="pw-state" role="alert">
             <p>{UNREAD}</p>
             <Button size="sm" onClick={p.onReload}>Try again</Button>
@@ -152,7 +152,7 @@ function CashOutForm({ onClose }: { onClose: () => void }) {
       error={error}
       received={received}
       canSign={Boolean(auth.signer && config)}
-      read={readFailed ? "unread" : wallet ? "ok" : "loading"}
+      read={auth.status === "unconfigured" ? "unavailable" : readFailed ? "unread" : wallet ? "ok" : "loading"}
       onReload={() => void refresh()}
       onSubmit={() => void submit()}
       onRetry={() => setStep("form")}
