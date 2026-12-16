@@ -11,7 +11,7 @@ import { buildRuntime, clusterNow, newConnection, solanaFetch } from "./runtime.
 import { drawLimits, fileAskMemo, realTournamentDeps, realTournamentHistory, tournamentRun } from "./tournament-run.ts";
 
 /**
- * The Tournament run, started by a systemd timer every 5 minutes: opens the next Tournament when the latest has ended, then
+ * The Tournament run, started by a systemd timer every minute: opens the next Tournament when the latest has ended, then
  * takes every Tournament as far as the chain allows now (seal, draw, prizes, rollover, closes; see tournament-run.ts), then
  * exits. `--dry-run` prints what it would send and sends nothing.
  */
