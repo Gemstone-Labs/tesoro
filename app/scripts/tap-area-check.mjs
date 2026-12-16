@@ -105,26 +105,33 @@ for (const [id, selector] of CONTROLS) {
  * 4 px frame and a 1 px border each side). Where the screen can't give that, the size is pinned here so it can't
  * shrink unnoticed (ui-baseline checks rules at 390x844 only; paid-entry 18 lists these for the founder).
  */
-const BOARD_SIZES = ["320x568", "360x640", "360x800", "390x844", "430x932", "568x320", "844x390", "639x900", "640x900"];
+const BOARD_SIZES = ["320x568", "360x559", "360x560", "390x568", "360x586", "360x640", "360x800", "390x844", "430x932", "568x320", "844x390", "639x900", "640x900"];
 const BOARD_EXEMPT = { "320x568": 39.25, "568x320": 21.75, "844x390": 35.75 };
 
-/** From 640 px to about 690 px wide the toolbar's stake (276 px) is wider than its column and spills off the right edge, and a phone then lays the whole page out wider. Not the board's doing; open, so only reported. */
-const TOOLBAR_SPILLS = new Set(["640x900"]);
-
-test("Block Burst at 640x900: the toolbar fits the screen", { todo: "the toolbar's stake spills past 640 px (paid-entry 18, 2026-12-15 Comment)" }, async () => {
-  const { browser, page } = await phone({ width: 640, height: 900 });
-  try {
-    await page.goto(story("games-block-burst--play-with-seed"), { waitUntil: "domcontentloaded", timeout: 180_000 });
-    await page.locator(".bp-board.live .bp-cell").first().waitFor({ state: "visible", timeout: 120_000 });
-    assert.ok(await page.evaluate(() => document.querySelector(".bpx-bar").getBoundingClientRect().right <= 640));
-  } finally {
-    await browser.close();
-  }
-});
+/** Wide enough for the desktop toolbar but narrow: its three columns must still fit the screen (the stake used to spill past 640–690 px). */
+for (const size of ["640x900", "667x375", "690x900", "720x900"]) {
+  const [width, height] = size.split("x").map(Number);
+  test(`Block Burst at ${size}: the toolbar and board fit the screen`, async () => {
+    const { browser, page } = await phone({ width, height });
+    try {
+      await page.goto(story("games-block-burst--play-with-seed"), { waitUntil: "domcontentloaded", timeout: 180_000 });
+      await page.locator(".bp-board.live .bp-cell").first().waitFor({ state: "visible", timeout: 120_000 });
+      const fit = await page.evaluate(() => ({
+        page: document.documentElement.scrollWidth,
+        bar: document.querySelector(".bpx-bar").getBoundingClientRect().right,
+        stake: document.querySelector(".bpx-stake").getBoundingClientRect().right,
+        board: document.querySelector(".bp-board").getBoundingClientRect().right,
+      }));
+      for (const [what, right] of Object.entries(fit)) assert.ok(right <= width, `the ${what} ends at ${right} px on a ${width} px screen`);
+    } finally {
+      await browser.close();
+    }
+  });
+}
 
 for (const size of BOARD_SIZES) {
   const [width, height] = size.split("x").map(Number);
-  const portraitPhone = width < 640 && height >= 560;
+  const portraitPhone = width < 640 && height > width;
 
   test(`Block Burst at ${size}: every cell's tap area${BOARD_EXEMPT[size] ? ` stays ${BOARD_EXEMPT[size]} px (allowed)` : " is 44 px or more"}, and the board and tray fit`, async () => {
     const { browser, page } = await phone({ width, height });
@@ -148,7 +155,7 @@ for (const size of BOARD_SIZES) {
         boardLeft: document.querySelector(".bp-board").getBoundingClientRect().left,
         boardRight: document.querySelector(".bp-board").getBoundingClientRect().right,
       }));
-      if (!TOOLBAR_SPILLS.has(size)) assert.ok(fit.boardLeft >= 0 && fit.boardRight <= width, `the board runs off the screen: ${fit.boardLeft} to ${fit.boardRight}`);
+      assert.ok(fit.boardLeft >= 0 && fit.boardRight <= width, `the board runs off the screen: ${fit.boardLeft} to ${fit.boardRight}`);
       if (width < 640) assert.ok(fit.sideways <= 0, `the page scrolls sideways by ${fit.sideways} px`);
       if (portraitPhone) assert.ok(fit.trayBottom <= height, `the tray ends at ${fit.trayBottom} px, below the ${height} px screen`);
     } finally {

@@ -257,12 +257,23 @@
 }
 
 /* Eight 44 px tap areas need a 358 px board (8 × 40 px cells, 7 × 4 px gaps, the 4 px frame and 1 px border each side).
-   On portrait phones the board and tray take that width from the page's side gutters and the height cap, up to the
-   whole screen width: a 320 px screen gets 320 px (39.25 px taps, allowed in ui-baseline.json). Under 560 px tall the
-   tray would leave the screen, so those keep the height cap. */
-@media (max-width: 639px) and (min-height: 560px) {
-  .bpx-mid { --bp-least: min(358px, 100vw); }
+   On phones the board and tray take up to that width from the page's side gutters and the height cap, but never more
+   than the screen's width, nor more than its height leaves once the stack above and the tray below are on screen
+   (--bp-stack: arena padding, toolbar, score, gaps, tray). A 320 px screen gets 320 px (39.25 px taps); landscape keeps
+   the height cap (both pinned in scripts/tap-area-check.mjs). */
+@media (max-width: 639px) {
+  .bpx { --bp-stack: calc(14px + 70px + 12px + var(--bpx-score-height) + 20px + var(--bpx-tray-height)); }
+  .bpx-mid { --bp-least: min(358px, 100vw, 100dvh - var(--bp-stack)); }
   .bpx-mid .bp-stage, .bpx-mid .bp-tray { width: max(100%, var(--bp-least)); margin-inline: min(0px, (100% - var(--bp-least)) / 2); }
+}
+/* Short phones (an iPhone SE is 568 px tall): a tighter score row, gaps and toolbar give the board 36 px more height, so
+   44 px cells fit from 550 px tall with the tray still on screen. */
+@media (max-width: 639px) and (max-height: 600px) {
+  .bpx { gap: 6px; --bpx-score-height: 32px; --bp-stack: calc(14px + 64px + 6px + 32px + 12px + var(--bpx-tray-height)); }
+  .bpx-hud { gap: 6px; }
+  .bpx-bar { padding-block: 5px; }
+  .bp-score-n { font-size: 28px; }
+  .bpx-mid { gap: 6px; }
 }
 
 /* Clear ghosts have their own cells, so animation never changes a playable cell's opacity. */
