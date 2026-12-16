@@ -54,8 +54,14 @@ export const Done: Story = { args: view({ step: "done", bought: 10n }) };
 export const DoneBackToTheGame: Story = { args: view({ step: "done", bought: 5n, back: { href: "/play/block-puzzle", label: "Play Block Burst" } }) };
 export const Failed: Story = { args: view({ step: "error", error: "The fee changed while you were looking. Check the new fee and try again." }) };
 /** Set up with no Tournament running: the purchase opens one. */
-export const StartsATournament: Story = { args: view({ buying: { kind: "opens-next", ended: 7n } }) };
+export const StartsATournament: Story = { args: view({ buying: { kind: "opens-next", ended: 7n, opens: [8n] } }) };
 /** No Config on this network yet: setup is pending and the button is off. */
 export const NotSetUp: Story = { args: { ...view(), plan: buyPlan(null, { usdc: 40n * M, usdo: 0n }, { gemas: 10n, payWith: "usdc" }), buying: { kind: "not-set-up" } } };
 export const WalletLoading: Story = { args: { ...view(), plan: buyPlan(null, { usdc: 0n, usdo: 0n }, { gemas: 10n, payWith: "usdc" }), buying: { kind: "loading" } } };
 export const WalletUnread: Story = { args: { ...view(), plan: buyPlan(null, { usdc: 0n, usdo: 0n }, { gemas: 10n, payWith: "usdc" }), buying: { kind: "unread" } } };
+/** Tournaments 8 and 9 passed unsold: this purchase opens 8, 9 and 10 and buys into 10. */
+export const OpensThreeTournaments: Story = { args: view({ buying: { kind: "opens-next", ended: 7n, opens: [8n, 9n, 10n] } }) };
+/** More Tournaments are due than one purchase opens: off until the keeper opens them. */
+export const BehindOnTournaments: Story = { args: view({ buying: { kind: "behind", missed: 4 } }) };
+/** The answer moved between showing and pressing Buy: shown again, not sent. */
+export const ChangedWhileOpen: Story = { args: view({ buying: { kind: "opens-next", ended: 7n, opens: [8n] }, changed: true }) };

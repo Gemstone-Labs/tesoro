@@ -1,11 +1,12 @@
 "use client";
 
 import { useState } from "react";
-import { Button, Sheet } from "@/components/ui";
+import { Busy, Button, Sheet } from "@/components/ui";
 import { useAccount } from "@/lib/account";
 import { walletError } from "@/lib/wallet/errors";
 import { cashOutPlan, fmtPct, fmtUsd6, parseUsdo, usdoField, type CashOutPlan } from "@/lib/wallet/plan";
 import { cashOut } from "@/lib/wallet/send";
+import { UNREAD } from "@/lib/wallet/buying";
 import "./wallet.css";
 
 export type CashOutStep = "form" | "working" | "done" | "error";
@@ -24,6 +25,10 @@ export interface CashOutViewProps {
   /** USDC received (the done step), base units. */
   received: bigint;
   canSign: boolean;
+  /** The Wallet read behind `usdo`: while it loads or after it failed, no balance is shown. */
+  read: "ok" | "loading" | "unread";
+  /** Read the Wallet again, after a failed read. */
+  onReload: () => void;
   onSubmit: () => void;
   onRetry: () => void;
   onClose: () => void;
@@ -55,6 +60,21 @@ export function CashOutView(p: CashOutViewProps) {
         <p className="pw-problem" role="alert">{p.error ?? "That didn’t go through. Try again in a moment."}</p>
         <Button block variant="money" onClick={p.onRetry}>Try again</Button>
         <Button block onClick={p.onClose}>Close</Button>
+      </div>
+    );
+  }
+  if (p.read !== "ok") {
+    return (
+      <div className="pw-sheet">
+        {p.read === "loading" ? (
+          <Busy>Reading your Wallet…</Busy>
+        ) : (
+          <div className="pw-state" role="alert">
+            <p>{UNREAD}</p>
+            <Button size="sm" onClick={p.onReload}>Try again</Button>
+          </div>
+        )}
+        <Button variant="money" size="lg" block disabled>Cash out</Button>
       </div>
     );
   }
@@ -95,7 +115,7 @@ export function CashOutSheet({ open, onClose }: { open: boolean; onClose: () => 
 }
 
 function CashOutForm({ onClose }: { onClose: () => void }) {
-  const { wallet, auth, refresh } = useAccount();
+  const { wallet, auth, readFailed, refresh } = useAccount();
   const usdo = wallet?.usdo ?? 0n;
   const [step, setStep] = useState<CashOutStep>("form");
   const [amountText, setAmountText] = useState(() => usdoField(usdo));
@@ -132,6 +152,8 @@ function CashOutForm({ onClose }: { onClose: () => void }) {
       error={error}
       received={received}
       canSign={Boolean(auth.signer && config)}
+      read={readFailed ? "unread" : wallet ? "ok" : "loading"}
+      onReload={() => void refresh()}
       onSubmit={() => void submit()}
       onRetry={() => setStep("form")}
       onClose={onClose}

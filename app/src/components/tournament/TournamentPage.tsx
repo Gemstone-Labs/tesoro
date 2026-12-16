@@ -5,7 +5,7 @@ import { AccountLink } from "@/components/account/AccountLink";
 import { Busy, Button } from "@/components/ui";
 import { plainError } from "@/lib/errors";
 import { useAccount, type AccountView } from "@/lib/account";
-import { UNREAD } from "@/lib/wallet/buying";
+import { purchaseLine, UNREAD } from "@/lib/wallet/buying";
 import { useBuying } from "@/lib/wallet/useBuying";
 import { accountKeyOf } from "@/lib/chain/account-key";
 import { getChain } from "@/lib/chain/client";
@@ -62,26 +62,35 @@ export function TournamentPage() {
   );
 }
 
-/** The public view can lag behind a signed-in Player’s Wallet. */
+/**
+ * The public view is cached for up to 30 s, so it can lag behind a signed-in Player’s Wallet: for them the Wallet’s answer
+ * wins (the one Buy Gemas acts on). Signed out, the public view is all there is.
+ */
 function NoTournament({ account, setUp }: { account: AccountView; setUp: boolean }) {
   const buying = useBuying(account);
-  if (!setUp || buying.kind === "not-set-up") {
-    return <p className="meta">This network is still being set up. Tournaments begin once Gemas go on sale.</p>;
-  }
-  if (account.auth.status === "signed-in") {
-    if (buying.kind === "loading") return <Busy>Reading your Wallet…</Busy>;
-    if (buying.kind === "unread") {
+  const signedIn = account.auth.status === "signed-in";
+  const settingUp = <p className="meta">This network is still being set up. Tournaments begin once Gemas go on sale.</p>;
+  const first = <p className="meta">The first Tournament opens with the first Gemas purchase.</p>;
+  if (!signedIn) return setUp ? first : settingUp;
+  switch (buying.kind) {
+    case "loading":
+      return <Busy>Reading your Wallet…</Busy>;
+    case "unread":
       return (
         <div className="mh-state" role="alert">
           <p>{UNREAD}</p>
           <Button size="sm" onClick={() => void account.refresh()}>Try again</Button>
         </div>
       );
-    }
-    if (buying.kind === "open") return <p className="meta">Tournament {buying.n.toString()} is open.</p>;
-    if (buying.ended !== null) return <p className="meta">The next purchase starts a new Tournament.</p>;
+    case "not-set-up":
+      return settingUp;
+    case "open":
+      return <p className="meta">Tournament {buying.n.toString()} is open.</p>;
+    case "behind":
+      return <p className="meta">{purchaseLine(buying)}</p>;
+    case "opens-next":
+      return buying.ended === null ? first : <p className="meta">{purchaseLine(buying, "The next purchase")}</p>;
   }
-  return <p className="meta">The first Tournament opens with the first Gemas purchase.</p>;
 }
 
 function ClaimBanner({ t, p }: { t: PastTournament; p: PastPrize }) {

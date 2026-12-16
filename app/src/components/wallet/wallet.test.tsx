@@ -103,7 +103,7 @@ describe("Buy Gemas sheet", () => {
   });
 
   it("set up with no Tournament running: the purchase is on and starts one", () => {
-    const html = renderToStaticMarkup(<BuyGemasView {...buyProps(10n, { buying: { kind: "opens-next", ended: null } })} />);
+    const html = renderToStaticMarkup(<BuyGemasView {...buyProps(10n, { buying: { kind: "opens-next", ended: null, opens: [1n] } })} />);
     expect(html).not.toMatch(/<button[^>]*disabled[^>]*>Buy/);
     expect(text(html)).toContain("This purchase starts a new Tournament.");
   });
@@ -124,6 +124,8 @@ const cashProps = (amount: bigint, usdo: bigint, over: Partial<CashOutViewProps>
   error: null,
   received: 0n,
   canSign: true,
+  read: "ok",
+  onReload: () => {},
   onSubmit: () => {},
   onRetry: () => {},
   onClose: () => {},
@@ -164,6 +166,28 @@ describe("Wallet screen", () => {
   it("keeps Cash out on from 1 USDO", () => {
     const html = renderToStaticMarkup(<WalletScreen wallet={wallet({ usdo: M })} buying={{ kind: "open", n: 7n, end: 1_800_000_000 }} onBuy={vi.fn()} onCashOut={vi.fn()} />);
     expect(html).not.toMatch(/<button[^>]*disabled[^>]*>Cash out/);
+  });
+});
+
+describe("Wallet screen, when more Tournaments are due than one purchase opens", () => {
+  it("turns Buy Gemas off and says why, but still lets the Player cash out", () => {
+    const html = renderToStaticMarkup(<WalletScreen wallet={wallet()} buying={{ kind: "behind", missed: 4 }} onBuy={vi.fn()} onCashOut={vi.fn()} />);
+    expect(html).toMatch(/<button[^>]*disabled[^>]*>Buy Gemas/);
+    expect(html).not.toMatch(/<button[^>]*disabled[^>]*>Cash out/);
+    expect(text(html)).toContain("4 Tournaments ended with no purchases");
+  });
+
+  it("names every Tournament the next purchase opens", () => {
+    const html = renderToStaticMarkup(<WalletScreen wallet={wallet()} buying={{ kind: "opens-next", ended: 7n, opens: [8n, 9n, 10n] }} onBuy={vi.fn()} onCashOut={vi.fn()} />);
+    expect(text(html)).toContain("Tournaments 8 to 9 ended with no purchases. The next purchase opens them and starts Tournament 10.");
+  });
+});
+
+describe("Buy Gemas sheet, when more Tournaments are due than one purchase opens", () => {
+  it("keeps the button off and says why", () => {
+    const html = renderToStaticMarkup(<BuyGemasView {...buyProps(10n, { buying: { kind: "behind", missed: 4 } })} />);
+    expect(html).toMatch(/<button[^>]*disabled[^>]*>Buy Gemas/);
+    expect(text(html)).toContain("Gemas go back on sale once they’re opened");
   });
 });
 

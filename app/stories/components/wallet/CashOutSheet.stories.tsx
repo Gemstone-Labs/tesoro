@@ -20,6 +20,8 @@ const view = (over: Partial<CashOutViewProps> & { amount?: bigint; usdo?: bigint
     error: null,
     received: 0n,
     canSign: true,
+    read: "ok",
+    onReload: () => {},
     onSubmit: () => {},
     onRetry: () => {},
     onClose: () => {},
@@ -48,3 +50,6 @@ export const MoreThanYouHave: Story = { args: view({ usdo: 20n * M, amount: 50n 
 export const Working: Story = { args: view({ step: "working" }) };
 export const Done: Story = { args: view({ step: "done", received: 95n * M }) };
 export const Failed: Story = { args: view({ step: "error", error: "The fee changed while you were looking. Check the new fee and try again." }) };
+/** The Wallet read failed while the sheet was open: no balance, Try again. */
+export const WalletUnread: Story = { args: view({ read: "unread" }) };
+export const WalletLoading: Story = { args: view({ read: "loading" }) };

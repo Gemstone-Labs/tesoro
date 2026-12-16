@@ -1,12 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { buyingOf } from "./buying";
+import { Keypair } from "@solana/web3.js";
+import { tournamentOpens } from "@/lib/chain/core/ix";
+import type { CoreConfig } from "@/lib/chain/core/state";
+import { buyingOf, canBuy, purchaseLine, sameBuying } from "./buying";
 
 const NOW = 1_800_000_000;
-const t7 = { n: 7n, end: NOW + 3_600 };
+const WEEK = 7 * 24 * 3_600;
+const weekly = { tournamentSecs: WEEK, sealGraceSecs: 3_600 };
+const t7 = { n: 7n, end: NOW + 3_600, sealGraceSecs: 3_600 };
+const ended7 = (ago: number) => ({ n: 7n, end: NOW - ago, sealGraceSecs: 3_600 });
+const at = (now: number) => ({ failed: false, now });
 
 describe("whether a Player can buy Gemas", () => {
   it("is still loading before the first read", () => {
-    expect(buyingOf(null, { failed: false, now: NOW })).toEqual({ kind: "loading" });
+    expect(buyingOf(null, at(NOW))).toEqual({ kind: "loading" });
   });
 
   it("is unread when the first read fails", () => {
@@ -14,22 +21,55 @@ describe("whether a Player can buy Gemas", () => {
   });
 
   it("is not set up while the network has no Config", () => {
-    expect(buyingOf({ setUp: false, tournament: null }, { failed: false, now: NOW })).toEqual({ kind: "not-set-up" });
+    expect(buyingOf({ config: null, tournament: null }, at(NOW))).toEqual({ kind: "not-set-up" });
   });
 
   it("starts the first Tournament with the next purchase once set up", () => {
-    expect(buyingOf({ setUp: true, tournament: null }, { failed: false, now: NOW })).toEqual({ kind: "opens-next", ended: null });
+    expect(buyingOf({ config: weekly, tournament: null }, at(NOW))).toEqual({ kind: "opens-next", ended: null, opens: [1n] });
   });
 
   it("starts a new Tournament when the latest one has ended", () => {
-    expect(buyingOf({ setUp: true, tournament: { n: 7n, end: NOW } }, { failed: false, now: NOW })).toEqual({ kind: "opens-next", ended: 7n });
+    expect(buyingOf({ config: weekly, tournament: ended7(0) }, at(NOW))).toEqual({ kind: "opens-next", ended: 7n, opens: [8n] });
   });
 
   it("buys into the running Tournament until it ends", () => {
-    expect(buyingOf({ setUp: true, tournament: t7 }, { failed: false, now: NOW })).toEqual({ kind: "open", n: 7n, end: NOW + 3_600 });
+    expect(buyingOf({ config: weekly, tournament: t7 }, at(NOW))).toEqual({ kind: "open", n: 7n, end: NOW + 3_600 });
   });
 
   it("is unread when a later read fails, so no earlier balances or purchase stay on offer", () => {
-    expect(buyingOf({ setUp: true, tournament: t7 }, { failed: true, now: NOW })).toEqual({ kind: "unread" });
+    expect(buyingOf({ config: weekly, tournament: t7 }, { failed: true, now: NOW })).toEqual({ kind: "unread" });
+  });
+});
+
+describe("Tournaments a purchase opens, as the transaction builds them", () => {
+  const config = { ...weekly, latestTournament: 7n, usdoMint: Keypair.generate().publicKey } as unknown as CoreConfig;
+  const payer = Keypair.generate().publicKey;
+
+  it("2½ weeks after Tournament 7 ended: the purchase opens 8, 9 and 10, and says so", () => {
+    const b = buyingOf({ config: weekly, tournament: ended7(2.5 * WEEK) }, at(NOW));
+    expect(b).toEqual({ kind: "opens-next", ended: 7n, opens: [8n, 9n, 10n] });
+    expect(canBuy(b)).toBe(true);
+    expect(tournamentOpens({ config, tournament: ended7(2.5 * WEEK) }, "sells", payer, NOW).ixs).toHaveLength(3);
+    expect(purchaseLine(b)).toBe("Tournaments 8 to 9 ended with no purchases. This purchase opens them and starts Tournament 10.");
+  });
+
+  it("3 weeks after: four must open, more than one purchase carries, so buying is off and says why", () => {
+    const b = buyingOf({ config: weekly, tournament: ended7(3 * WEEK) }, at(NOW));
+    expect(b).toEqual({ kind: "behind", missed: 4 });
+    expect(canBuy(b)).toBe(false);
+    expect(() => tournamentOpens({ config, tournament: ended7(3 * WEEK) }, "sells", payer, NOW)).toThrow("4 Tournaments must open first");
+    expect(purchaseLine(b)).toBe("4 Tournaments ended with no purchases, more than one purchase can open. Gemas go back on sale once they’re opened: try again in a moment.");
+  });
+
+  it("one missed Tournament reads as one", () => {
+    expect(purchaseLine(buyingOf({ config: weekly, tournament: ended7(1.5 * WEEK) }, at(NOW)))).toBe("Tournament 8 ended with no purchases. This purchase opens it and starts Tournament 9.");
+    expect(purchaseLine(buyingOf({ config: weekly, tournament: ended7(0) }, at(NOW)))).toBe("This purchase starts a new Tournament.");
+    expect(purchaseLine(buyingOf({ config: weekly, tournament: t7 }, at(NOW)))).toBeNull();
+  });
+
+  it("tells a changed answer from the same one", () => {
+    const before = buyingOf({ config: weekly, tournament: t7 }, at(NOW));
+    expect(sameBuying(before, buyingOf({ config: weekly, tournament: t7 }, at(NOW + 60)))).toBe(true);
+    expect(sameBuying(before, buyingOf({ config: weekly, tournament: t7 }, at(NOW + 3_600)))).toBe(false);
   });
 });

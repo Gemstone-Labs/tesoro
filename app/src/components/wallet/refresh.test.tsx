@@ -6,13 +6,13 @@ import WalletPage from "@/app/(app)/wallet/page";
 import { TournamentPage } from "../tournament/TournamentPage";
 import { BuyGemasSheet } from "./BuyGemasSheet";
 
-const chain = vi.hoisted(() => ({ snapshot: null as unknown, error: null as string | null }));
+const chain = vi.hoisted(() => ({ snapshot: null as unknown, error: null as string | null, publicSetUp: true }));
 vi.mock("@/lib/chain/ChainDataProvider", () => ({ useChainData: () => chain }));
 vi.mock("@/lib/auth/context", () => ({ useAuth: () => ({ status: "signed-in", signer: {}, addresses: { solana: "Ana" } }) }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({}), useSearchParams: () => new URLSearchParams() }));
 // The public Tournament read can be older than the Wallet read.
 vi.mock("@/lib/tournament/useTournament", () => ({
-  useTournament: () => ({ data: { setUp: true, current: null, past: [] }, error: false }),
+  useTournament: () => ({ data: { setUp: chain.publicSetUp, current: null, past: [] }, error: false }),
   useServerNow: () => 1000,
 }));
 
@@ -63,4 +63,22 @@ it("drops the first purchase promise as soon as the Wallet sees an active Tourna
   expect(active.tournament).not.toContain("first Gemas purchase");
   expect(active.tournament).toContain("Tournament 8");
   expect(active.sheet).toContain("Buy 10 Gemas for $10.00");
+});
+
+it("believes a fresh Wallet that sees the Config over an older public answer that doesn't", () => {
+  chain.error = null;
+  chain.publicSetUp = false; // the public view is cached for 30 s
+  chain.snapshot = snapshot({});
+  const { tournament, sheet } = render();
+  expect(sheet).toContain("Buy 10 Gemas for $10.00");
+  expect(tournament).not.toContain("still being set up");
+  expect(tournament).toContain("first Gemas purchase");
+  chain.publicSetUp = true;
+});
+
+it("names the Tournaments a purchase opens on the Tournament page too", () => {
+  chain.error = null;
+  chain.snapshot = snapshot({ tournament: { n: 7n, start: 0, end: 1_000, pool: 0n, sealGraceSecs: 3600 } });
+  const { tournament } = render();
+  expect(tournament).toMatch(/Tournaments 8 to \d+ ended with no purchases|more than one purchase can open/);
 });
