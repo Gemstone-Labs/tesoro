@@ -52,6 +52,16 @@ describe("decoding a delivered transaction", () => {
 });
 
 describe("the webhook route", () => {
+  it("schedules the backstop only for successful deliveries, without waiting for finalization or delaying history", async () => {
+    const backstop = vi.fn<(txs: RawTx[]) => Promise<void>>().mockResolvedValue(undefined);
+    const t = await setup({ backstop });
+    await receiveWebhook(t.deps, SECRET, [START_V0, { ...SETTLE_V0, meta: { err: "failed" } }]);
+    expect(backstop).not.toHaveBeenCalled();
+    expect(t.scheduled).toHaveLength(2);
+    await Promise.all(t.scheduled.map((work) => work()));
+    expect(backstop.mock.calls[0][0].map(sig)).toEqual([sig(START_V0)]);
+  });
+
   it("refuses a wrong secret and stores nothing", async () => {
     const t = await setup();
     await expect(receiveWebhook(t.deps, "Bearer nope", [START_V0])).rejects.toMatchObject({ status: 401 });
