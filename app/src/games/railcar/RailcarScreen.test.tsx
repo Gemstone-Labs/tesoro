@@ -13,15 +13,13 @@ const html = (view: RailcarView, brake: RailcarBrake | null = null) => renderToS
 const text = (h: string) => h.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
 
 describe("Boarding", () => {
-  it("below 5: waiting, how many aboard, my seat, Step off with the entry back, and what the places earn", () => {
+  it("below 5: waiting, how many aboard, my seat, and Step off with the entry back", () => {
     const t = text(html(boardingWaiting()));
     expect(t).toContain("Waiting for 5 Players");
     expect(t).toContain("3 aboard of 100 seats");
     expect(t).toContain("Your seat 3");
     expect(t).toContain("Step off");
     expect(t).toMatch(/Your .*1 back/);
-    // five seats at the 1 Gema entry: 250 TXP split 60 / 25 / 15
-    expect(t).toMatch(/Last three off earn.*Last off 151 TXP.*Second-last off 62 TXP.*Third-last off 37 TXP/);
     expect(t).not.toContain("Jump");
   });
 
@@ -51,27 +49,21 @@ describe("the Ride, in the same screen", () => {
     expect(html(boardingCountdown())).not.toContain("rc-stage moving");
   });
 
-  it("shows the clock, the Tells, who is aboard, the TXP of the places and the pile, and Jump; never speed, distance or a refund percentage", () => {
+  it("shows the clock, the Tells, who is aboard, and Jump; never speed, distance or a refund percentage", () => {
     const t = text(html(riding()));
     expect(t).toContain("1:12");
     expect(t).toMatch(/Glow.*Hot seams.*White-hot/);
     expect(t).toContain("Aboard 29");
-    // 40 Players at 1 Gema: 2,000 TXP, 1,200 / 500 / 300 for the last three off, fixed when the car left.
-    expect(t).toMatch(/Last off 1,?200 TXP.*Second-last off 500 TXP.*Third-last off 300 TXP/);
-    expect(t).toContain("11 on the pile");
     expect(t).toContain("Jump");
     expect(t).toContain("last three off paid");
     expect(t).not.toMatch(/%|km|speed|distance|refund/i);
   });
 
-  it("the pile never suggests the TXP grow: they are the same before and after a Jump, and no +1 shows", () => {
-    const before = html(riding());
-    const after = html(riding(PLAYERS[0], { jumpedMe: true }));
-    const txp = (h: string) => text(h).match(/Last off ([\d,]+) TXP/)?.[1];
-    expect(txp(before)).toBe(txp(after));
-    expect(text(after)).toContain("12 on the pile");
-    expect(text(before + after)).not.toMatch(/\+\s*1\b|grows|growing/i);
-    expect(before).toContain("Fixed when the car left");
+  it("omits the earnings panel and pile from boarding, riding, watching and Practice", () => {
+    for (const view of [boardingWaiting(), boardingCountdown(), boardingNotAboard(), riding(), riding(null), riding(PLAYERS[0], { jumpedMe: true })]) {
+      expect(html(view)).not.toMatch(/Last three off earn|Places earn|on the pile|Fixed when the car left|[0-9] TXP/i);
+    }
+    expect(renderToStaticMarkup(<RailcarScreen view={riding()} practice />)).not.toMatch(/Last three off earn|on the pile|[0-9] TXP/i);
   });
 
   it("after my Jump: my place so far, never a refund, and I keep watching", () => {
@@ -100,10 +92,10 @@ describe("staging round 1: what the screen no longer says", () => {
     expect(text(html(boardingWaiting()))).not.toMatch(/\bAboard\b[^a-z]/);
   });
 
-  it("the ride keeps its count and the TXP of the places, but not 'Names leave when they Jump' or 'At stake'", () => {
+  it("the ride keeps its count, but not 'Names leave when they Jump' or 'At stake'", () => {
     const t = text(html(riding()));
     expect(t).toContain("Aboard 29");
-    expect(t).toContain("TXP");
+    expect(t).not.toContain("TXP");
     expect(t).not.toContain("Prize");
     expect(t).not.toContain("At stake");
     expect(t).not.toContain("Names leave");
@@ -218,13 +210,13 @@ describe("the Result", () => {
 describe("Spectators", () => {
   const watch = (signedIn: boolean, nextSeated: number | null = 12) => renderToStaticMarkup(<RailcarScreen view={riding(null)} watch={{ signedIn, nextSeated }} actions={{ onBoard: () => undefined, onSignIn: () => undefined }} />);
 
-  it("watch the live ride as a Player who has not Braked: clock, Tells, aboard, the TXP of the places; no Jump, no Brake", () => {
+  it("watch the live ride as a Player who has not Braked: clock, Tells, aboard; no Jump, no Brake", () => {
     const h = watch(false);
     const t = text(h);
     expect(t).toContain("Live");
     expect(t).toContain("1:12");
     expect(t).toContain("Aboard 29");
-    expect(t).toMatch(/Last off .*TXP/);
+    expect(t).not.toMatch(/Last off .*TXP/);
     expect(h).not.toMatch(/<button[^>]*>(Jump|Brake)/);
   });
 

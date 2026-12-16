@@ -55,7 +55,7 @@ use tesoro_core::{
     ledger::many_seat::{seat_index, ManyStage, Seat, SeatState},
     state::{
         Config as CoreConfig, GameRecord, ManySeatMatch, SeatPage, TesoroAccount, ACCOUNT_SEED,
-        CONFIG_SEED as CORE_CONFIG_SEED, GAME_SEED, V2,
+        CONFIG_SEED as CORE_CONFIG_SEED, GAME_SEED, MATCH_SEED, V2,
     },
     util::acts_for,
 };
@@ -216,6 +216,11 @@ pub struct RevealedSeat {
 
 /// Bytes of one `RevealedSeat`.
 const REVEALED_SEAT_LEN: usize = 1 + 1 + 4 + 32;
+/// Bytes of one `RevealedBrake`.
+const REVEALED_BRAKE_LEN: usize = 1 + 4;
+/// Bytes of a `RideRevealed` event-CPI call without its Brakes and seats: the two tags, the
+/// head, the two list lengths and the rules.
+const REVEAL_FIXED_LEN: usize = 8 + 8 + 32 + 8 + 8 + 32 + 1 + 1 + 32 + 4 + 4 + 1;
 
 /// `RideRevealed` as event-CPI data, written field by field into one buffer of the exact size while `reveal_ride`
 /// reads the seats. A 100-seat reveal is up to 8.7 KB (under the 10,240 B CPI data limit) and Anchor's `emit_cpi!`
@@ -224,25 +229,24 @@ struct RideReveal {
     data: Vec<u8>,
 }
 
+/// A Borsh list length.
+fn list_len(n: usize) -> Result<u32> {
+    u32::try_from(n).map_err(|_| error!(RailcarError::Overflow))
+}
+
 impl RideReveal {
     /// The head, the draw and every Brake; the seats follow with `seat`, in core seat order.
     fn new(opener: &Pubkey, n: u64, car_no: u64, tesoro_match: &Pubkey, t: &Table) -> Result<Self> {
-        let seats = &t.seats[..usize::from(t.seated)];
+        let seats = t
+            .seats
+            .get(..usize::from(t.seated))
+            .ok_or(RailcarError::BadTable)?;
         let brakes = seats.iter().filter(|s| s.brake_ms().is_some()).count();
-        let cap = 8
-            + 8
-            + 32
-            + 8
-            + 8
-            + 32
-            + 1
-            + 1
-            + 32
-            + 4
-            + brakes * 5
-            + 4
-            + seats.len() * REVEALED_SEAT_LEN
-            + 1;
+        let cap = brakes
+            .checked_mul(REVEALED_BRAKE_LEN)
+            .zip(seats.len().checked_mul(REVEALED_SEAT_LEN))
+            .and_then(|(brakes, seats)| REVEAL_FIXED_LEN.checked_add(brakes)?.checked_add(seats))
+            .ok_or(RailcarError::Overflow)?;
         let mut data = Vec::with_capacity(cap);
         data.extend_from_slice(anchor_lang::event::EVENT_IX_TAG_LE);
         data.extend_from_slice(RideRevealed::DISCRIMINATOR);
@@ -253,13 +257,13 @@ impl RideReveal {
         t.outcome.serialize(&mut data)?;
         t.reason.serialize(&mut data)?;
         t.reveal_draw.serialize(&mut data)?;
-        (brakes as u32).serialize(&mut data)?;
+        list_len(brakes)?.serialize(&mut data)?;
         for s in seats {
             if let Some(ms) = s.brake_ms() {
                 RevealedBrake { seat: s.seat, ms }.serialize(&mut data)?;
             }
         }
-        (seats.len() as u32).serialize(&mut data)?;
+        list_len(seats.len())?.serialize(&mut data)?;
         Ok(Self { data })
     }
 
@@ -330,6 +334,41 @@ pub fn brake_seat_address(table: &Pubkey, seat: u8) -> (Pubkey, u8) {
     Pubkey::find_program_address(&[BRAKE_SEED, table.as_ref(), &[seat]], &ID)
 }
 
+/// The size of an Anchor account whose data takes `init_space` bytes.
+fn account_space(init_space: usize) -> Result<u32> {
+    init_space
+        .checked_add(8)
+        .and_then(|space| u32::try_from(space).ok())
+        .ok_or_else(|| error!(RailcarError::Overflow))
+}
+
+/// The zero-copy account `T` held in `data`: its discriminator, then exactly its bytes.
+fn zero_copy<T: bytemuck::AnyBitPattern + Discriminator>(data: &[u8]) -> Option<&T> {
+    bytemuck::try_from_bytes(data.strip_prefix(T::DISCRIMINATOR)?).ok()
+}
+
+/// Whether `info` is the car's core Match `match_key` and was left by the core before paid
+/// entry: still core's account, yet not a many-seat Match at its own
+/// `["v2", "match", opener, n]` address. That core is gone, so nothing will ever settle, refund
+/// or close such a Match. A Match this core opened is always at that address, so a car that may
+/// still ride never reads as old.
+fn old_generation_match(info: &AccountInfo, match_key: &Pubkey) -> bool {
+    if info.key != match_key || info.owner != &tesoro_core::ID {
+        return false;
+    }
+    let Ok(data) = info.try_borrow_data() else {
+        return false;
+    };
+    let Some(m) = zero_copy::<ManySeatMatch>(&data) else {
+        return true;
+    };
+    let at = Pubkey::create_program_address(
+        &[V2, MATCH_SEED, &m.inner.opener, &m.inner.n, &[m.bump]],
+        &tesoro_core::ID,
+    );
+    at.ok() != Some(*info.key)
+}
+
 /// Whether the core Match in `info` can still take seats: a Boarding car before its boarding
 /// ends. A missing, closed or departed car cannot.
 fn still_boarding(info: &AccountInfo, now: i64) -> Result<bool> {
@@ -340,10 +379,9 @@ fn still_boarding(info: &AccountInfo, now: i64) -> Result<bool> {
         return Ok(false);
     }
     let data = info.try_borrow_data()?;
-    if data[..8] != *ManySeatMatch::DISCRIMINATOR {
+    let Some(car) = zero_copy::<ManySeatMatch>(&data) else {
         return Ok(false);
-    }
-    let car: &ManySeatMatch = bytemuck::from_bytes(&data[8..ManySeatMatch::SPACE]);
+    };
     Ok(car.inner.stage() == ManyStage::Boarding && now < car.inner.boarding_ends())
 }
 
@@ -361,7 +399,7 @@ fn for_each_seated(
             .find(|i| is_page(i, match_key, p))
             .ok_or_else(|| error!(RailcarError::PagesMissing))?;
         let data = info.try_borrow_data()?;
-        let page: &SeatPage = bytemuck::from_bytes(&data[8..SeatPage::SPACE]);
+        let page: &SeatPage = zero_copy(&data).ok_or(RailcarError::PagesMissing)?;
         for (slot, seat) in page.seats.iter().enumerate() {
             if seat.state() == SeatState::Seated {
                 f(seat_index(p, slot).ok_or(RailcarError::Overflow)?, seat)?;
@@ -379,10 +417,9 @@ fn is_page(info: &AccountInfo, match_key: &Pubkey, p: u8) -> bool {
     let Ok(data) = info.try_borrow_data() else {
         return false;
     };
-    if data[..8] != *SeatPage::DISCRIMINATOR {
+    let Some(page) = zero_copy::<SeatPage>(&data) else {
         return false;
-    }
-    let page: &SeatPage = bytemuck::from_bytes(&data[8..SeatPage::SPACE]);
+    };
     page.match_key == match_key.to_bytes() && page.index == p
 }
 
@@ -390,11 +427,7 @@ fn is_page(info: &AccountInfo, match_key: &Pubkey, p: u8) -> bool {
 fn car_shape(info: &AccountInfo) -> Result<(u8, u8)> {
     require_keys_eq!(*info.owner, tesoro_core::ID, RailcarError::BadTable);
     let data = info.try_borrow_data()?;
-    require!(
-        data.len() == ManySeatMatch::SPACE && data[..8] == *ManySeatMatch::DISCRIMINATOR,
-        RailcarError::BadTable
-    );
-    let car: &ManySeatMatch = bytemuck::from_bytes(&data[8..ManySeatMatch::SPACE]);
+    let car: &ManySeatMatch = zero_copy(&data).ok_or(RailcarError::BadTable)?;
     Ok((car.inner.pages, car.inner.seated))
 }
 
@@ -402,11 +435,7 @@ fn car_shape(info: &AccountInfo) -> Result<(u8, u8)> {
 fn car_id(info: &AccountInfo) -> Result<(Pubkey, u64)> {
     require_keys_eq!(*info.owner, tesoro_core::ID, RailcarError::BadTable);
     let data = info.try_borrow_data()?;
-    require!(
-        data.len() == ManySeatMatch::SPACE && data[..8] == *ManySeatMatch::DISCRIMINATOR,
-        RailcarError::BadTable
-    );
-    let car: &ManySeatMatch = bytemuck::from_bytes(&data[8..ManySeatMatch::SPACE]);
+    let car: &ManySeatMatch = zero_copy(&data).ok_or(RailcarError::BadTable)?;
     let id = car.inner.id();
     Ok((Pubkey::new_from_array(id.opener), id.n))
 }
@@ -425,11 +454,7 @@ fn with_finished_table<R>(
         RailcarError::BadTable
     );
     let data = info.try_borrow_data()?;
-    require!(
-        data.len() == Table::SPACE && data[..8] == *Table::DISCRIMINATOR,
-        RailcarError::BadTable
-    );
-    let t: &Table = bytemuck::from_bytes(&data[8..Table::SPACE]);
+    let t: &Table = zero_copy(&data).ok_or(RailcarError::BadTable)?;
     let at =
         Pubkey::create_program_address(&[TABLE_SEED, &car.table.to_le_bytes(), &[t.bump]], &ID)
             .map_err(|_| error!(RailcarError::BadTable))?;
@@ -680,8 +705,10 @@ pub mod railcar {
         )?;
         let config = &mut ctx.accounts.config;
         let car_no = config.next_car;
-        let table = u16::try_from(car_no % u64::from(config.tables))
-            .map_err(|_| error!(RailcarError::Overflow))?;
+        let table = car_no
+            .checked_rem(u64::from(config.tables))
+            .ok_or(RailcarError::BadConfig)?;
+        let table = u16::try_from(table).map_err(|_| error!(RailcarError::Overflow))?;
         let car = &mut ctx.accounts.car;
         car.bump = ctx.bumps.car;
         car.car_no = car_no;
@@ -769,7 +796,7 @@ pub mod railcar {
                     s.seat == seat && s.account == core.player(),
                     RailcarError::SeatsDiffer
                 );
-                n += 1;
+                n = n.checked_add(1).ok_or(RailcarError::Overflow)?;
                 Ok(())
             })?;
             require!(n == usize::from(seated), RailcarError::SeatsDiffer);
@@ -821,7 +848,7 @@ pub mod railcar {
                     RailcarError::SeatsDiffer
                 );
                 reveal.seat(s, core)?;
-                k += 1;
+                k = k.checked_add(1).ok_or(RailcarError::Overflow)?;
                 Ok(())
             })?;
             require!(k == usize::from(seated), RailcarError::SeatsDiffer);
@@ -835,13 +862,15 @@ pub mod railcar {
         )
     }
 
-    /// Base, anyone. Closes a car core has frozen (its receipt exists) or closed (an empty car);
-    /// the rent goes back to whoever paid it.
+    /// Base, anyone. Closes a car core has frozen (its receipt exists) or closed (an empty car),
+    /// or one whose Match belongs to the core before paid entry; the rent goes back to whoever
+    /// paid it.
     pub fn close_car(ctx: Context<CloseCar>) -> Result<()> {
         let key = ctx.accounts.car.tesoro_match;
         require!(
             receipt_at(&ctx.accounts.receipt, &key).is_some()
-                || match_state_gone(&ctx.accounts.match_state, &key),
+                || match_state_gone(&ctx.accounts.match_state, &key)
+                || old_generation_match(&ctx.accounts.match_state, &key),
             RailcarError::NotFrozen
         );
         Ok(())
@@ -877,7 +906,7 @@ pub mod railcar {
             },
             table_seeds,
             vault_seeds,
-            (8 + Vault::INIT_SPACE) as u32,
+            account_space(Vault::INIT_SPACE)?,
             None,
         )?;
         {
@@ -956,7 +985,7 @@ pub mod railcar {
                 s.seat = seat;
                 s.account = core.player();
                 s.signer = core.signer();
-                n += 1;
+                n = n.checked_add(1).ok_or(RailcarError::Overflow)?;
                 Ok(())
             })?;
             require!(n == usize::from(seated), RailcarError::PagesMissing);
@@ -997,7 +1026,8 @@ pub mod railcar {
     }
 
     /// Rollup, anyone. Passes over the Table's next car when it will never ride: it was closed
-    /// (core froze or closed its Match), its Match is gone, or core has frozen it.
+    /// (core froze or closed its Match), its Match is gone, core has frozen it, or its Match
+    /// belongs to the core before paid entry.
     pub fn skip_car(ctx: Context<SkipCar>) -> Result<()> {
         let mut t = ctx.accounts.table.load_mut()?;
         let next = t.next_car();
@@ -1018,6 +1048,7 @@ pub mod railcar {
             );
             match_state_gone(&ctx.accounts.match_state, &car.tesoro_match)
                 || receipt_at(&ctx.accounts.receipt, &car.tesoro_match).is_some()
+                || old_generation_match(&ctx.accounts.match_state, &car.tesoro_match)
         };
         require!(done, RailcarError::CannotSkip);
         t.set_next_car(
@@ -1108,7 +1139,7 @@ pub mod railcar {
                     if ride::pace(&mut t, clock.slot, clock.unix_timestamp) {
                         ride::void(&mut t, Some(&***v), REASON_OUTAGE, clock.unix_timestamp);
                         true
-                    } else if ride::advance(&mut t, v, clock.slot) {
+                    } else if ride::advance(&mut t, v, clock.slot).map_err(ride_err)? {
                         ride::conclude(&mut t, v, ride::impact_ms(v), clock.unix_timestamp);
                         true
                     } else {
@@ -1165,7 +1196,7 @@ pub mod railcar {
             );
             let i = usize::from(seat);
             require!(i < usize::from(t.seated), RailcarError::NotAPlayer);
-            let s = t.seats[i];
+            let s = *t.seats.get(i).ok_or(RailcarError::NotAPlayer)?;
             require!(
                 acts_for(
                     &Pubkey::new_from_array(s.account),
@@ -1178,12 +1209,12 @@ pub mod railcar {
                 // the rollup stalled: nobody could Jump, the Jump is not recorded
                 ride::void(&mut t, Some(&***v), REASON_OUTAGE, clock.unix_timestamp);
                 true
-            } else if ride::advance(&mut t, v, clock.slot) {
+            } else if ride::advance(&mut t, v, clock.slot).map_err(ride_err)? {
                 ride::conclude(&mut t, v, ride::impact_ms(v), clock.unix_timestamp);
                 true
             } else {
                 let empty = ride::jump(&mut t, i, clock.slot).map_err(ride_err)?;
-                let s = t.seats[i];
+                let s = *t.seats.get(i).ok_or(RailcarError::NotAPlayer)?;
                 emit!(Jumped {
                     car_no,
                     seat: s.seat,
@@ -1229,7 +1260,7 @@ pub mod railcar {
             );
             let i = usize::from(seat);
             require!(i < usize::from(t.seated), RailcarError::NotAPlayer);
-            let s = &t.seats[i];
+            let s = t.seats.get(i).ok_or(RailcarError::NotAPlayer)?;
             let account = &ctx.accounts.player_account;
             require!(
                 account.key().to_bytes() == s.account,
@@ -1284,7 +1315,7 @@ pub mod railcar {
                 &accounts,
                 table_seeds,
                 seat_seeds,
-                (8 + BrakeSeat::INIT_SPACE) as u32,
+                account_space(BrakeSeat::INIT_SPACE)?,
                 Some(keys),
             )?;
         }
@@ -1317,7 +1348,7 @@ pub mod railcar {
             );
             let i = usize::from(seat);
             require!(i < usize::from(t.seated), RailcarError::NotAPlayer);
-            let s = t.seats[i];
+            let s = *t.seats.get(i).ok_or(RailcarError::NotAPlayer)?;
             require!(
                 acts_for(
                     &Pubkey::new_from_array(s.account),
@@ -1336,12 +1367,13 @@ pub mod railcar {
                 // the rollup stalled: the ride is void and the Brake does not count
                 ride::void(&mut t, Some(&***v), REASON_OUTAGE, clock.unix_timestamp);
                 true
-            } else if ride::advance(&mut t, v, clock.slot) {
+            } else if ride::advance(&mut t, v, clock.slot).map_err(ride_err)? {
                 ride::conclude(&mut t, v, ride::impact_ms(v), clock.unix_timestamp);
                 true
             } else {
                 let ms = t.ride_ms(clock.slot);
-                ride::tick(&t, v, &mut ctx.accounts.brake_seat, seat, ms, brake);
+                ride::tick(&t, v, &mut ctx.accounts.brake_seat, seat, ms, brake)
+                    .map_err(ride_err)?;
                 false
             }
         };

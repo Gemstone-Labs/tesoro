@@ -30,6 +30,12 @@ export const profilePda = (account: PublicKey) => pda("profile", account.toBuffe
 export const gameRecordPda = (game: PublicKey) => pda("game", game.toBuffer());
 /** A head-to-head Match: `["v2", "match", opener Account, n]`. */
 export const matchPda = (opener: PublicKey, n: bigint) => pda("match", opener.toBuffer(), u64(n));
+/** MatchState starts with discriminator, bump, rules version, then the opener and its u64 counter. */
+export function matchPdaFromHead(data: Uint8Array): PublicKey | null {
+  if (data.length < 51) return null;
+  const opener = new PublicKey(data.subarray(11, 43));
+  return matchPda(opener, new DataView(data.buffer, data.byteOffset, data.byteLength).getBigUint64(43, true));
+}
 /** Written when a Match closes: `["v2", "settled", match]`. */
 export const receiptPda = (match: PublicKey) => pda("settled", match.toBuffer());
 export const pairPda = (openerAccount: PublicKey, joinerAccount: PublicKey) => pda("pair", openerAccount.toBuffer(), joinerAccount.toBuffer());

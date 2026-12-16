@@ -33,7 +33,9 @@ import { countingFor } from "@/lib/seat/signature-counter";
 import { browserStore } from "@/lib/storage";
 import { bindTargets, brakeState, earlyCopyDue, pageSend, tellCues, type EarlyCopy } from "./brake";
 import { cosigned } from "@/lib/seat/cosigned";
-import { ENTRY_UNITS, RAILCAR_PROGRAM_ID, bindBrakeIx, brakeSeatPda, carPda, checkDepartureIx, commitTableIx, configPda, decodeBrakeSeat, decodeCarAccount, decodeConfig, decodeTable, jumpIx, openCarIx, signalIx, skipCarIx, startRideIx, tablePda, tickIx, type BrakeSeatView, type RailcarConfigView, type TableView } from "./chain";
+import { ENTRY_UNITS, RAILCAR_PROGRAM_ID, bindBrakeIx, brakeSeatPda, checkDepartureIx, commitTableIx, configPda, decodeBrakeSeat, decodeConfig, decodeTable, jumpIx, openCarIx, signalIx, skipCarIx, startRideIx, tablePda, tickIx, type BrakeSeatView, type RailcarConfigView, type TableView } from "./chain";
+import { loadQueueCar } from "./queue-car";
+import { boardTarget } from "./board-target";
 import { boardWithRetry } from "./boarding";
 import { stepOffFor } from "./step-off";
 import { sendStepOff } from "./step-off-send";
@@ -136,17 +138,12 @@ export async function readSnapshot(read: Reader, tee: () => Promise<Connection |
   let car: Snapshot["car"] = my ? { carNo: BigInt(my.carNo), table: my.table, match: new PublicKey(my.match) } : null;
   let boarding: Snapshot["boarding"] = null;
   let watching = false;
-  if (!car && config && !config.boardingMatch.equals(PublicKey.default) && config.nextCar > 0n) {
-    const carNo = config.nextCar - 1n;
-    const [info] = await read.many([carPda(carNo)]);
-    if (info) {
-      const c = decodeCarAccount(info.data);
-      const loadedBoarding = await loadCar(read, c.tesoroMatch);
-      // The last car's core Match is gone once its ride was paid and closed: there is no car to show, and the Queue opens the next.
-      if (loadedBoarding) {
-        car = { carNo, table: c.table, match: c.tesoroMatch };
-        if (loadedBoarding.car.stage === "boarding") boarding = { carNo, loaded: loadedBoarding };
-      }
+  if (!car && config) {
+    const last = await loadQueueCar(read, config);
+    if (last) {
+      const { carNo, table, loaded } = last;
+      car = { carNo, table, match: loaded.car.address };
+      if (loaded.car.stage === "boarding") boarding = { carNo, loaded };
     }
   }
   // Not in a car: watch the ride in progress, if any, on the rollup's Tables.
@@ -635,7 +632,7 @@ export function useRailcar(): RailcarPage {
 
   const board = useCallback(
     () =>
-      act("board", () => boardWithRetry(async () => {
+      act("board", () => boardWithRetry(async (checkTarget) => {
         if (!wallet || !me || !meKey) throw new Error("Sign in to board.");
         const chain = getChain();
         const s = await refresh();
@@ -643,10 +640,11 @@ export function useRailcar(): RailcarPage {
         const loaded = s.boarding?.loaded ?? null;
         const seatedThere = !!loaded?.seats.some((x) => x.seated && x.player.equals(me));
         const choice = queueChoice({ config: s.config, boarding: loaded && s.boarding ? { car: loaded.car, carNo: s.boarding.carNo, pages: loaded.pages } : null, now: Math.floor(Date.now() / 1000), mine: seatedThere });
-        if (choice.kind === "seated") return;
+        if (choice.kind === "seated") return checkTarget(choice.carNo, choice.car.toBase58());
         // The car's Match key names the seat key: the boarding car's opener and number, or the Player's own next Match.
         const n = choice.kind === "open" ? nextMatchNo(await chain.base.getAccountInfo(accountPda(wallet.publicKey))) : 0n;
         const match = choice.kind === "join" ? choice.car : matchPda(me, n);
+        checkTarget(choice.carNo, match.toBase58());
         const key = choice.kind === "join" ? matchKeyOf({ opener: loaded!.car.opener.toBase58(), n: loaded!.car.n }) : matchKeyOf({ opener: me.toBase58(), n });
         countingFor(key);
         const seatKey = await seatKeys().forMatch(key, wallet.publicKey);
@@ -665,7 +663,7 @@ export function useRailcar(): RailcarPage {
         const carNo = choice.carNo;
         remember(meKey, { carNo: carNo.toString(), table: Number(carNo % BigInt(s.config.tables)), match: match.toBase58(), matchKey: key });
         setSeat(seatKey);
-      })),
+      }, { target: boardTarget(window.location.search) })),
     [act, wallet, me, meKey, getToken, refresh],
   );
 

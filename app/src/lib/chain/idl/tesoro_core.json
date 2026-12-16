@@ -2336,6 +2336,13 @@
           "signer": true
         },
         {
+          "name": "program",
+          "address": "AR9c426k5531GhYNSvQAz3YhpBvCc5x22YaKCesTAckh"
+        },
+        {
+          "name": "program_data"
+        },
+        {
           "name": "config",
           "writable": true,
           "pda": {
@@ -3872,10 +3879,6 @@
         {
           "name": "prize",
           "type": "u32"
-        },
-        {
-          "name": "target_tag",
-          "type": "u64"
         }
       ]
     },

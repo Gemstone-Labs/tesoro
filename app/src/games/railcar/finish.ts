@@ -34,13 +34,19 @@ export interface RideFinishDeps {
   now: number;
   /** Also close Railcar's Car after a core refund (`close-ride`): the keeper's sweep, which pays itself; no seat key can vouch for it. */
   closeRide?: boolean;
+  /**
+   * The Tournaments a finalize must open first may go in their own transaction (`open`) when they do not fit with it: the
+   * keeper's sweep, which pays itself. Without it the finish waits (`tournament`) for the keeper's Tournament run to open them:
+   * the sponsor pays for an open only in front of what needs it.
+   */
+  opensAlone?: boolean;
 }
 
 export interface FinishResult {
   done: boolean;
   sent: FinishStep[];
   /** Why it stopped before the end (nothing to do yet, the send cap). */
-  waiting?: "not-committed" | "cap" | "no-car";
+  waiting?: "not-committed" | "cap" | "no-car" | "tournament";
 }
 
 /** Groups `ixs` into as few transactions as fit, in order, none longer than the sponsor's many-seat batch limit. */
@@ -94,7 +100,14 @@ export async function finishRide(d: RideFinishDeps): Promise<FinishResult> {
           break;
         }
         const placed = table.outcome === "placed" ? await placedAccountsFor(d.read, l.car, placedAccounts(table), d.caller, d.now) : { prefix: [], remaining: [] };
-        await send([...placed.prefix, finalizeIx(d.caller, { ...car, carNo: d.carNo }, l.car.pages, placed.remaining)], "finalize");
+        const finalize = finalizeIx(d.caller, { ...car, carNo: d.carNo }, l.car.pages, placed.remaining);
+        if (placed.prefix.length > 0 && !d.fitsTx([...placed.prefix, finalize])) {
+          // A full car near a Tournament's end (ticket 19). Opened already in this run: the read still shows the old latest.
+          if (!d.opensAlone || sent.includes("open")) return { done: false, sent, waiting: "tournament" };
+          await send(placed.prefix, "open");
+          break;
+        }
+        await send([...placed.prefix, finalize], "finalize");
         break;
       }
       case "refunding": {

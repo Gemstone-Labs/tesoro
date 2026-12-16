@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Refuse an SBF artifact when LLVM reports stack corruption even if Cargo returned zero."""
+"""Refuse an SBF artifact when LLVM reports stack corruption even if Cargo returned zero.
+
+An SBPFv3 program has no gaps between stack frames: a frame that overflows writes into its caller's frame without a fault."""
 from pathlib import Path
 import re
 import sys
@@ -7,7 +9,7 @@ import sys
 
 def violations(log):
     clean = re.sub(r'\x1b\[[0-9;]*m', '', log)
-    return [line for line in clean.splitlines() if re.search(r'Stack offset .*exceeded|max(?:imum)? stack frame|overwrites values in the frame|stack frame size .*exceed', line, re.I)]
+    return [line for line in clean.splitlines() if re.search(r'Stack offset .*exceeded|max(?:imum)? stack (?:frame|offset)|maximum allowed frame space|overwrites values in the frame|stack frame size .*exceed', line, re.I)]
 
 
 if __name__ == '__main__':

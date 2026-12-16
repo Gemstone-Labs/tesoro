@@ -74,13 +74,14 @@ pub fn answer(info: &AccountInfo, seed: &[u8; 32]) -> Option<[u8; 64]> {
 }
 
 fn fulfilled(data: &[u8], seed: &[u8; 32]) -> Option<[u8; 64]> {
-    if data.len() != FULFILLED_LEN || data[..TAG_AT] != RANDOMNESS_V2 || data[TAG_AT] != FULFILLED {
+    if data.len() != FULFILLED_LEN
+        || data.get(..TAG_AT)? != RANDOMNESS_V2
+        || *data.get(TAG_AT)? != FULFILLED
+        || data.get(SEED_AT..ANSWER_AT)? != seed.as_slice()
+    {
         return None;
     }
-    if data[SEED_AT..ANSWER_AT] != seed[..] {
-        return None;
-    }
-    data[ANSWER_AT..FULFILLED_LEN].try_into().ok()
+    data.get(ANSWER_AT..FULFILLED_LEN)?.try_into().ok()
 }
 
 #[cfg(test)]

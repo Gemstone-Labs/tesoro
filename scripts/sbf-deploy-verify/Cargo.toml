@@ -1,0 +1,13 @@
+[package]
+name = "sbf-deploy-verify"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+agave-feature-set = { version = "=4.5.0", features = ["agave-unstable-api"] }
+solana-program-runtime = { version = "=4.5.0", features = ["agave-unstable-api"] }
+solana-syscalls = { version = "=4.5.0", default-features = false, features = ["agave-unstable-api"] }
+solana-pubkey = "4.4.0"

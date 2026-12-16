@@ -3,13 +3,12 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { isMuted, subscribeMuted } from "@/games/fx/sfx";
 import { brakeState, type BrakeFacts, type TellCue } from "@/games/railcar/brake";
 import { Button } from "@/components/ui";
-import { PlaceTxp, RailcarScreen, TxpPile, type RailcarBrake, type RailcarWatch } from "@/games/railcar/RailcarScreen";
+import { RailcarScreen, type RailcarBrake, type RailcarWatch } from "@/games/railcar/RailcarScreen";
 import { RailcarStage } from "@/games/railcar/RailcarStage";
 import { RailcarShowcase } from "@/games/railcar/showcase";
 import { RideHistory } from "@/games/railcar/RideHistory";
 import { playTells, railcarHaptics } from "@/games/railcar/tells";
 import * as fx from "@/games/railcar/fixtures";
-import { placeTxp } from "@/games/railcar/rules";
 import { hexToBytes } from "@/games/railcar/engine";
 import { RailcarPractice } from "@/games/railcar/practice/RailcarPractice";
 import { newPractice, practiceBrake, practiceJump, practiceView, type Practice } from "@/games/railcar/practice/session";
@@ -47,7 +46,7 @@ export const RideDelayed = { ...screen(fx.rideDelayed()), ...phone };
 export const RideDelayedWatching = { ...screen(fx.rideDelayed(null), { watch: { signedIn: true, nextSeated: 3 } }), ...phone };
 /** A day after it left: the refund is open. */
 export const RideDelayedRefundOpen = { ...screen(fx.rideDelayed(fx.PLAYERS[0], true)), ...phone };
-/** Mid-ride: 1:12, the first glow heard, 29 of 40 still aboard; the last three off earn 1,200 / 500 / 300 TXP (40 entries of 1 Gema, 50 TXP each) with 11 entries on the pile. */
+/** Mid-ride: 1:12, the first glow heard, 29 of 40 still aboard. */
 export const Riding = screen(fx.riding());
 export const Riding390: StoryObj = { ...Riding, ...phone };
 /** You jumped at 0:25: last off so far, and you keep watching. You earn TXP only if fewer than three Jump after you. */
@@ -57,30 +56,6 @@ const outOfPlaces = (v: RailcarView): RailcarView => (v.phase === "ride" && v.me
 /** Three Jumped after you: out of the last three, 0. */
 export const RidingAfterYourJumpOutOfPlaces = { ...screen(outOfPlaces(fx.riding(fx.PLAYERS[0], { jumpedMe: true }))), ...phone };
 
-// ---- What the places earn and the pile (paid entry: TXP, no Prize) -----------------------------------------------------
-
-/** Before departure: what the three places would earn at 5 aboard (250 TXP split 60 / 25 / 15), more as the car fills. */
-export const PlaceTxpBoarding: StoryObj = { render: () => <PlaceTxp txp={placeTxp(5)} seats={5} />, ...phone };
-/** A full car of 100: 5,000 TXP, 3,000 / 1,250 / 750. */
-export const PlaceTxpFullCar: StoryObj = { render: () => <PlaceTxp txp={placeTxp(100)} seats={100} />, ...phone };
-/** At departure: the TXP are fixed (5 x 50 = 250) and nothing is on the pile yet. */
-export const TxpPileAtDeparture: StoryObj = { render: () => <TxpPile txp={placeTxp(5)} pile={0} />, ...phone };
-/** Two Jumped: their entries lie on the pile; the TXP still read 151 / 62 / 37. */
-export const TxpPileTwoJumped: StoryObj = { render: () => <TxpPile txp={placeTxp(5)} pile={2} />, ...phone };
-/** A 100-seat car with 37 Jumped: 8 entries drawn, the rest as +29; the TXP never move. */
-export const TxpPileFullCar: StoryObj = { render: () => <TxpPile txp={placeTxp(100)} pile={37} />, ...phone };
-/** Live: a Jump every 1.2 s drops one entry onto the pile (the newest falls in); the TXP stay the same the whole time. Loops. */
-export const TxpPileDropping: StoryObj = {
-  render: function Dropping() {
-    const [n, setN] = useState(0);
-    useEffect(() => {
-      const id = setInterval(() => setN((x) => (x >= 5 ? 0 : x + 1)), 1_200);
-      return () => clearInterval(id);
-    }, []);
-    return <TxpPile txp={placeTxp(5)} pile={n} />;
-  },
-  ...phone,
-};
 const brake = (o: Partial<BrakeFacts>): RailcarBrake => ({ ...brakeState({ aboard: true, allBound: true, myBound: true, canSign: true, walletCopied: true, pressMs: null, pending: false, rideMs: 72_000, ...o })!, onBrake: noop });
 /** Your Brake, ready: one per ride, halves the car for 5 s, only you see it. */
 /** The base RPC refused reads (429): a plain line, never the raw reply. It goes away on the next read that works. */

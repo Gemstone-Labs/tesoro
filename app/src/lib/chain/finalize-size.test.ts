@@ -17,6 +17,7 @@ import { configPda, tournamentPda, txpRecordPda, usdoMintPda } from "./core/pdas
 import { planTransaction } from "@/server/sponsor/rules";
 import { sponsoredInstructions } from "@/server/sponsor/service";
 import { MAX_TX_BYTES, checkedV0, instructionName } from "./tx-size";
+import { extendBatches, sponsorTableAddresses } from "../../../scripts/sponsor-lookup-table-plan.mjs";
 
 const key = () => Keypair.generate().publicKey;
 const operator = Keypair.generate();
@@ -25,19 +26,25 @@ const wallet = Keypair.generate();
 const keeper = Keypair.generate();
 const blockhash = key().toBase58();
 
-// Read the rollout script's actual address list. A second copy can pass while the deployed table misses a Game.
-const script = fileURLToPath(new URL("../../../scripts/sponsor-lookup-table.mjs", import.meta.url));
-const addresses = execFileSync(process.execPath, [script, "plan", operator.publicKey.toBase58(), relayer.publicKey.toBase58()], { encoding: "utf8" })
-  .trim()
-  .split("\n")
-  .map((s) => new PublicKey(s));
+// The rollout script's own address list (the CLI prints the same module). A second copy can pass while the deployed table misses a Game.
+const addresses = sponsorTableAddresses({ operator: operator.publicKey, relayer: relayer.publicKey, railcarTables: 2 });
 const table = new AddressLookupTableAccount({ key: key(), state: { deactivationSlot: 2n ** 64n - 1n, lastExtendedSlot: 0, lastExtendedSlotStartIndex: 0, authority: undefined, addresses } });
 
-it("the entire sponsor table can be extended in one packet", () => {
+it("the script's plan prints the addresses the tests use", () => {
+  const script = fileURLToPath(new URL("../../../scripts/sponsor-lookup-table.mjs", import.meta.url));
+  const printed = execFileSync(process.execPath, [script, "plan", operator.publicKey.toBase58(), relayer.publicKey.toBase58(), "--railcar-tables", "2"], { encoding: "utf8" }).trim().split("\n");
+  expect(printed).toEqual(addresses.map((a) => a.toBase58()));
+});
+
+it("the whole sponsor table is extended in batches that each fit one packet", () => {
   const payer = key();
-  const extend = AddressLookupTableProgram.extendLookupTable({ lookupTable: table.key, authority: payer, payer, addresses });
-  const tx = new Transaction({ feePayer: payer, recentBlockhash: blockhash }).add(extend);
-  expect(tx.serialize({ requireAllSignatures: false }).length).toBeLessThanOrEqual(MAX_TX_BYTES);
+  const batches = extendBatches(addresses);
+  expect(batches.flat()).toEqual(addresses);
+  for (const batch of batches) {
+    const extend = AddressLookupTableProgram.extendLookupTable({ lookupTable: table.key, authority: payer, payer, addresses: batch });
+    const tx = new Transaction({ feePayer: payer, recentBlockhash: blockhash }).add(extend);
+    expect(tx.serialize({ requireAllSignatures: false }).length).toBeLessThanOrEqual(MAX_TX_BYTES);
+  }
 });
 
 const GAMES = [
@@ -66,25 +73,27 @@ const ana = new PublicKey(new Uint8Array(32).fill(1));
 const ben = new PublicKey(new Uint8Array(32).fill(32));
 const side = (p: PublicKey) => ({ player: [...p.toBytes()], signer: [...key().toBytes()], limit_from: new BN(1) });
 
-async function fixture({ idl, Chain }: typeof GAMES[number], { latest, grace, elapsed, opens }: typeof cases[number]) {
+// `shift` moves every Tournament number, `players` the two sides and `index` the Table: what stays the same across fixtures
+// is shared by every Match.
+async function fixture({ idl, Chain }: typeof GAMES[number], { latest, grace, elapsed, opens }: typeof cases[number], { shift = 0, players = [ana, ben], index = 3 } = {}) {
   const game = new PublicKey(idl.address);
   const match = key();
   const end = Math.floor(Date.now() / 1000) - elapsed;
   const tournament = (n: number, seconds: number) => encodeWith("Tournament", {
-    n: new BN(n), end: new BN(end + (n - 1) * HOUR), rules: { seal_grace_secs: new BN(seconds) },
+    n: new BN(n + shift), end: new BN(end + (n - 1) * HOUR), rules: { seal_grace_secs: new BN(seconds) },
   });
   const config = (n: number) => encodeWith("Config", {
-    usdo_mint: usdoMintPda(), latest_tournament: new BN(n), settings: { tournament_secs: new BN(HOUR), seal_grace_secs: new BN(HOUR) },
+    usdo_mint: usdoMintPda(), latest_tournament: new BN(n + shift), settings: { tournament_secs: new BN(HOUR), seal_grace_secs: new BN(HOUR) },
   });
   const accounts = new Map([
-    [match.toBase58(), await encodeWith("MatchState", { inner: { stage: { Active: {} }, tournament: new BN(1), a: side(ana), b: side(ben) } })],
+    [match.toBase58(), await encodeWith("MatchState", { inner: { stage: { Active: {} }, tournament: new BN(1 + shift), a: side(players[0]), b: side(players[1]) } })],
     [configPda().toBase58(), await config(latest)],
-    [tournamentPda(1n).toBase58(), await tournament(1, grace)],
-    [tournamentPda(2n).toBase58(), await tournament(2, HOUR)],
+    [tournamentPda(BigInt(1 + shift)).toBase58(), await tournament(1, grace)],
+    [tournamentPda(BigInt(2 + shift)).toBase58(), await tournament(2, HOUR)],
   ]);
   async function advanceTo(n: number) {
     accounts.set(configPda().toBase58(), await config(n));
-    accounts.set(tournamentPda(BigInt(n)).toBase58(), await tournament(n, HOUR));
+    accounts.set(tournamentPda(BigInt(n + shift)).toBase58(), await tournament(n, HOUR));
   }
   const sent: Transaction[] = [];
   const base = {
@@ -102,11 +111,28 @@ async function fixture({ idl, Chain }: typeof GAMES[number], { latest, grace, el
   } as unknown as Connection;
   const address = PublicKey.findProgramAddressSync([Buffer.from("assign"), match.toBuffer()], game)[0];
   const pair = (): [PublicKey, PublicKey] => [key(), key()];
-  const assignment = { address, tesoroMatch: match, generation: 0, index: 3, epoch: 9, startDeadline: 0, payer: operator.publicKey, players: pair(), signers: pair(), speed: 0, asset: ASSETS[0] };
+  const assignment = { address, tesoroMatch: match, generation: 0, index, epoch: 9, startDeadline: 0, payer: operator.publicKey, players: pair(), signers: pair(), speed: 0, asset: ASSETS[0] };
   return { game, chain: new Chain(idl as never, coreIdl, { base }), base, assignment, sent, advanceTo };
 }
 
 describe.each(GAMES)("$name public finalize", (entry) => {
+  // A Game or core account the program adds to finalize later must reach the table too, or the sponsor's packet grows unseen.
+  // A Game's 64 Tables stay out (the sizes below fit without them).
+  it("every account the largest finalize shares with other Matches is in the sponsor table", async () => {
+    const largest = cases.at(-1)!;
+    const keysOf = async (o: { shift: number; players: PublicKey[]; index: number }) => {
+      const { chain, assignment } = await fixture(entry, largest, o);
+      const ixs = (await chain.finalizeIx(relayer.publicKey, assignment))!;
+      const invoked = new Set(ixs.map((i) => i.programId.toBase58()));
+      return new Set(ixs.flatMap((i) => i.keys).filter((k) => !k.isSigner && !invoked.has(k.pubkey.toBase58())).map((k) => k.pubkey.toBase58()));
+    };
+    const one = await keysOf({ shift: 0, players: [ana, ben], index: 3 });
+    const other = await keysOf({ shift: 40, players: [key(), key()], index: 9 });
+    const shared = [...one].filter((k) => other.has(k));
+    expect(shared.length).toBeGreaterThan(5);
+    expect(shared.filter((k) => !addresses.some((a) => a.toBase58() === k))).toEqual([]);
+  });
+
   it.each(cases)("sponsored, $label", async (shape) => {
     const { game, chain, assignment } = await fixture(entry, shape);
     const ixs = (await chain.finalizeIx(relayer.publicKey, assignment))!;

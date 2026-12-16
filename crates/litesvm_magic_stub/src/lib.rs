@@ -6,7 +6,9 @@
 
 use ephemeral_rollups_sdk::consts::{MAGIC_PROGRAM_ID, PERMISSION_PROGRAM_ID};
 use litesvm::LiteSVM;
-use solana_program_runtime::declare_process_instruction;
+use solana_program_runtime::{
+    declare_process_instruction, solana_sbpf::program::BuiltinFunctionDefinition,
+};
 use solana_sdk::pubkey::Pubkey;
 
 declare_process_instruction!(AcceptAnything, 1, |_invoke_context| { Ok(()) });
@@ -34,17 +36,16 @@ pub fn install(svm: &mut LiteSVM) {
 
 /// Loads the stub at `id` too (another MagicBlock program a Game calls, such as the VRF program).
 pub fn install_at(svm: &mut LiteSVM, id: Pubkey) {
-    svm.add_builtin(id, AcceptAnything::vm);
+    svm.add_builtin(id, AcceptAnything::register);
     // `add_builtin` leaves the account owned by the BPF loader, but a builtin is owned by the native loader.
-    svm.set_account(
-        id,
-        solana_sdk::account::Account {
-            lamports: 1,
-            data: b"accept_anything".to_vec(),
-            owner: solana_sdk::native_loader::id(),
-            executable: true,
-            rent_epoch: 0,
-        },
-    )
-    .expect("builtin account");
+    let builtin = solana_sdk::account::Account {
+        lamports: 1,
+        data: b"accept_anything".to_vec(),
+        owner: solana_sdk::native_loader::id(),
+        executable: true,
+        rent_epoch: 0,
+    };
+    if let Err(e) = svm.set_account(id, builtin) {
+        panic!("builtin account: {e:?}");
+    }
 }
