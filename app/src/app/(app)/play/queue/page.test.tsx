@@ -20,4 +20,8 @@ describe("Queue page", () => {
     expect(props).toMatchObject({ kind: "queue", game: "trading-duel" });
     expect(props).not.toHaveProperty("games");
   });
+
+  it("a link with no Game enters Block Burst: Block Burst's Play again carries only the entry", async () => {
+    expect(await open({ entry: "5" })).toMatchObject({ kind: "queue", game: "block-puzzle", entry: 5 });
+  });
 });
