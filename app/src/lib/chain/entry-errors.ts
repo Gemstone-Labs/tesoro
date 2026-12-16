@@ -1,4 +1,8 @@
+import { programs } from "./idl/error-names";
+import { programErrorName, PROGRAM_WORDS } from "./program-errors";
 import { plainError } from "../errors";
+
+export { CORE } from "./program-errors";
 
 /**
  * What a refused entry, purchase or cash-out says in plain words. tesoro_core numbers its errors in two ranges: TesoroError
@@ -6,11 +10,11 @@ import { plainError } from "../errors";
  * by position in `core_errors!` in ledger/mod.rs). The name is read from the program log ("Error Code: X") first and the
  * number second, so a log-less failure still reads well.
  */
-export const TESORO = ["Unauthorized", "InvalidAccount", "NotWritable", "InviteRequired", "PayerNeedsSponsor", "SponsorPaused", "NotSponsorRelayer", "AccountsSponsorCap", "ProfilesSponsorCap", "SponsorShort", "GameProofInvalid", "ProgramTooLarge", "NotGameControl", "NoPendingChange", "ChangeDelayNotElapsed", "CodeHashMismatch", "NotListed", "ListingCurrent", "CodeChanged", "PairLimitReached", "TooManyOpenMatches", "NotEnoughGemas", "PublicNeedsListing", "NoTournament", "InvalidName", "InvalidAvatar", "WrongMint", "AliasedAccount", "MissingAccount", "NoSurplus", "InvalidStage", "Expired", "NotExpired", "GameUpgraded", "InvalidEntry", "TermsMismatch", "SelfMatch", "InvalidDeadline", "ReceiptTooYoung", "PairWindowOpen", "BadSeatBounds", "BoardingOver", "CarFull", "BelowMinimum", "BadResult", "NotSeated", "NothingToRefund", "CarNotFinished", "WrongTournamentStage", "SealNotStarted", "SealIncomplete", "WrongRecord", "ReviewOver", "ReviewNotOver", "DrawOutOfOrder", "StaleRequest", "AlreadyAsked", "ResolveOutOfOrder", "NoSuchPrize", "RecordDoesNotCover", "PrizeNotClaimable", "NotTheWinner", "KycExpired", "ClaimWindowClosed", "ClaimWindowOpen", "DuplicateAccount", "NotThisWindow", "NoBackup", "WrongBackupAnswer", "BackupAnswered", "NotAnswered", "FeeTooHigh", "AnswerTooLate", "BackupAlreadyAsked"];
-export const CORE = ["Math", "EntryLimitReached", "OnBreak", "SelfExcluded", "InvalidBreak", "InvalidSelfExclusion", "ProtectionCannotShorten", "NotWholeGemas", "FeeAboveMax", "BelowMinimum", "ReceivedBelowMin", "InvalidConfig", "TournamentNotNext", "TournamentNotEnded", "NoRunningTournament"];
+export const TESORO = programs.tesoro_core.names;
 
 /** Plain words for the errors a Player can run into. Names not listed here fall through to `plainError`. */
 export const ENTRY_WORDS: Record<string, string> = {
+  ...PROGRAM_WORDS,
   NotEnoughGemas: "You don't have enough Gemas for this entry. Buy Gemas in your Wallet.",
   InvalidEntry: "That entry size isn't available. Pick $1, $5 or $10.",
   TermsMismatch: "This Match changed since you saw it. Go back and pick it again.",
@@ -41,25 +45,13 @@ export const ENTRY_WORDS: Record<string, string> = {
   InvalidAccount: "Something in this request doesn't match your account. Reload and try again.",
 };
 
-function nameOf(text: string): string | null {
-  const named = /Error Code: (\w+)/.exec(text);
-  if (named) return named[1];
-  const hex = /custom program error: 0x([0-9a-f]+)/i.exec(text);
-  const dec = /"Custom":\s*(\d+)/.exec(text);
-  const code = hex ? parseInt(hex[1], 16) : dec ? Number(dec[1]) : null;
-  if (code === null) return null;
-  if (code >= 9000) return CORE[code - 9000] ?? null;
-  if (code >= 6000) return TESORO[code - 6000] ?? null;
-  return null;
-}
-
-/** The program's name for the error behind `e` (`NotEnoughGemas`, ...), or null when it is not one of tesoro_core's. */
+/** Entry failures without a program log default to tesoro_core. */
 export function errorNameOf(e: unknown): string | null {
-  return nameOf(e instanceof Error ? `${e.message}\n${(e as { logs?: string[] }).logs?.join("\n") ?? ""}` : String(e));
+  return programErrorName(e, programs.tesoro_core.address);
 }
 
 /** The sentence for a failed step: ours when we know the error, else the shared `plainError`. */
 export function entryError(e: unknown): string {
   const name = errorNameOf(e);
-  return (name && ENTRY_WORDS[name]) || plainError(e);
+  return name && Object.hasOwn(ENTRY_WORDS, name) ? ENTRY_WORDS[name] : plainError(e);
 }

@@ -5431,6 +5431,26 @@
       "code": 6046,
       "name": "BudgetTooShort",
       "msg": "The Block Burst Match cannot finish inside the core deadline"
+    },
+    {
+      "code": 6047,
+      "name": "NotUntabled",
+      "msg": "That Match is not a joined Match without a table"
+    },
+    {
+      "code": 6048,
+      "name": "TableWaitNotOver",
+      "msg": "The Match has not waited long enough for a table"
+    },
+    {
+      "code": 6049,
+      "name": "CannotSkip",
+      "msg": "This Assignment cannot be given up yet, or any more"
+    },
+    {
+      "code": 6050,
+      "name": "NotLegacy",
+      "msg": "Not an old per-Match record of an exact length this instruction retires"
     }
   ],
   "types": [

@@ -3487,7 +3487,7 @@
     {
       "code": 6017,
       "name": "PreviousNotFrozen",
-      "msg": "Core has not frozen the Table's previous car yet, and its ride is not two weeks old"
+      "msg": "Core has not frozen the Table's previous car yet, and this car left before that car's deadline"
     },
     {
       "code": 6018,
@@ -3533,6 +3533,11 @@
       "code": 6026,
       "name": "AlreadyRevealed",
       "msg": "The ride is already revealed"
+    },
+    {
+      "code": 6027,
+      "name": "CarPastDeadline",
+      "msg": "The car's settle cutoff has passed: core can only refund it"
     }
   ],
   "types": [

@@ -6076,6 +6076,121 @@
       "code": 6026,
       "name": "StaleSeq",
       "msg": "The action was sealed for an earlier turn"
+    },
+    {
+      "code": 6027,
+      "name": "NotOperator",
+      "msg": "Only the operator may do this"
+    },
+    {
+      "code": 6028,
+      "name": "BadConfig",
+      "msg": "Invalid configuration"
+    },
+    {
+      "code": 6029,
+      "name": "BadTableSlot",
+      "msg": "That table index or generation is not allowed"
+    },
+    {
+      "code": 6030,
+      "name": "NotAssigned",
+      "msg": "The Assignment names another table, generation or epoch"
+    },
+    {
+      "code": 6031,
+      "name": "SeatsNotOpen",
+      "msg": "The seats are not open"
+    },
+    {
+      "code": 6032,
+      "name": "SeatsOpen",
+      "msg": "The seats are already open or still open"
+    },
+    {
+      "code": 6033,
+      "name": "SeatsMissing",
+      "msg": "The table has no seats yet"
+    },
+    {
+      "code": 6034,
+      "name": "SeatNotBlank",
+      "msg": "A seat still holds data from an earlier Match"
+    },
+    {
+      "code": 6035,
+      "name": "RingFull",
+      "msg": "The result ring is full"
+    },
+    {
+      "code": 6036,
+      "name": "NoResult",
+      "msg": "The ring has no result for this Match and epoch"
+    },
+    {
+      "code": 6037,
+      "name": "NoReceipt",
+      "msg": "The evidence that frees the slot is missing or too recent"
+    },
+    {
+      "code": 6038,
+      "name": "BadSlot",
+      "msg": "The ring slot is not in the state this needs"
+    },
+    {
+      "code": 6039,
+      "name": "NotDirty",
+      "msg": "The table has no result to commit"
+    },
+    {
+      "code": 6040,
+      "name": "NotCommitted",
+      "msg": "The table result has not been committed yet"
+    },
+    {
+      "code": 6041,
+      "name": "ResetTooEarly",
+      "msg": "The table is not ready to be reset"
+    },
+    {
+      "code": 6042,
+      "name": "BadTable",
+      "msg": "Not the table of this Assignment, or not a valid table"
+    },
+    {
+      "code": 6043,
+      "name": "BadFeeVault",
+      "msg": "Not the TEE validator's fee vault"
+    },
+    {
+      "code": 6044,
+      "name": "StartWindowPassed",
+      "msg": "The start deadline has passed"
+    },
+    {
+      "code": 6045,
+      "name": "StaleRequest",
+      "msg": "The randomness answer is not for the current request"
+    },
+    {
+      "code": 6046,
+      "name": "NotUntabled",
+      "msg": "That Match is not a joined Match without a table"
+    },
+    {
+      "code": 6047,
+      "name": "TableWaitNotOver",
+      "msg": "The Match has not waited long enough for a table"
+    },
+    {
+      "code": 6048,
+      "name": "CannotSkip",
+      "msg": "This Assignment cannot be given up yet, or any more"
+    },
+    {
+      "code": 6049,
+      "name": "NotLegacy",
+      "msg": "Not an old per-Match record of an exact length this instruction retires"
     }
   ],
   "types": [

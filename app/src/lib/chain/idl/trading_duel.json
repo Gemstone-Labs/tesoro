@@ -4350,6 +4350,21 @@
       "code": 6033,
       "name": "PermissionNotReady",
       "msg": "A permission for this account is missing or is not a real permission"
+    },
+    {
+      "code": 6034,
+      "name": "NotUntabled",
+      "msg": "That Match is not a joined Match without a table"
+    },
+    {
+      "code": 6035,
+      "name": "TableWaitNotOver",
+      "msg": "The Match has not waited long enough for a table"
+    },
+    {
+      "code": 6036,
+      "name": "CannotSkip",
+      "msg": "This Assignment cannot be given up yet, or any more"
     }
   ],
   "types": [

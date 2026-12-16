@@ -1,0 +1,28 @@
+import { readFileSync, readdirSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+
+// The deployed sbpf-v3 build (05cbf013), except Trading Duel from product backlog 11.
+// All six builds number their errors consecutively from 6000.
+const lastCode = {
+  block_puzzle: 6050,
+  holdem: 6045,
+  railcar: 6027,
+  tesoro_core: 6073,
+  trading_duel: 6036,
+  vanguard: 6049,
+};
+const dir = new URL("./idl/", import.meta.url);
+
+describe("deployed IDL errors", () => {
+  it("covers every app IDL", () => {
+    expect(readdirSync(dir).filter(f => f.endsWith(".json")).sort()).toEqual(Object.keys(lastCode).map(n => n + ".json"));
+  });
+  for (const [program, last] of Object.entries(lastCode)) {
+    it(program, () => {
+      const idl = JSON.parse(readFileSync(new URL(program + ".json", dir), "utf8"));
+      expect(idl.errors.map((e: { code: number }) => e.code)).toEqual(
+        Array.from({ length: last - 6000 + 1 }, (_, i) => 6000 + i),
+      );
+    });
+  }
+});
