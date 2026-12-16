@@ -35,12 +35,6 @@
   "allow": [
     {
       "rule": "tap-target",
-      "screen": "^games-block-burst--",
-      "match": "^button\\.bp-cell[. ]",
-      "why": "Block Burst's 8 x 8 board on a 390 px phone has 39.5 px cells 43.5 px apart (WCAG 2.2 AA asks 24 px). Each cell takes taps across half the gap on every side, 43.5 px, half a pixel under the rule; a full 44 px needs the board's 8 px frame cut to 4 px."
-    },
-    {
-      "rule": "tap-target",
       "screen": "^screens-(match-vanguard-clock-and-endings|vanguard-resilience)--",
       "match": "^button\\.vg-piece\\.",
       "why": "Vanguard's 10 x 10 board fills a 390 px phone with 35 px squares (WCAG 2.2 AA asks 24 px). Pieces sit on touching squares, so a 44 px tap area would overlap the next square's piece."

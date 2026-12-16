@@ -100,6 +100,66 @@ for (const [id, selector] of CONTROLS) {
   });
 }
 
+test("Block Burst's 64 cells each have a 44 × 44 px tap area or larger", async () => {
+  const { browser, page } = await phone();
+  try {
+    await page.goto(story("games-block-burst--play-with-seed"), { waitUntil: "domcontentloaded", timeout: 180_000 });
+    const cells = page.locator(".bp-board.live .bp-cell");
+    await cells.first().waitFor({ state: "visible", timeout: 120_000 });
+    const targets = await cells.evaluateAll((elements) => elements.map((cell) => {
+      // The absolutely positioned pseudo-element extends halfway into each gap.
+      const area = getComputedStyle(cell, "::before");
+      return { width: parseFloat(area.width), height: parseFloat(area.height) };
+    }));
+    assert.equal(targets.length, 64);
+    for (const [index, { width, height }] of targets.entries()) {
+      assert.ok(width >= 44 && height >= 44, `cell ${index + 1} takes taps on ${width} × ${height} px`);
+    }
+  } finally {
+    await browser.close();
+  }
+});
+
+test("Block Burst's clear, ready and sweep layers sit on the board's cells", async () => {
+  const { browser, page } = await phone();
+  try {
+    await page.goto(story("games-block-burst--play-with-seed"), { waitUntil: "domcontentloaded", timeout: 180_000 });
+    await page.locator(".bp-board.live .bp-cell").first().waitFor({ state: "visible", timeout: 120_000 });
+    const off = await page.evaluate(() => {
+      const box = (el) => el.getBoundingClientRect();
+      const cells = [...document.querySelectorAll(".bp-board .bp-cell")].map(box);
+      const visual = document.querySelector(".bp-board-visual");
+      const misses = [];
+      const near = (what, a, b) => {
+        for (const k of ["left", "top", "width", "height"]) if (Math.abs(a[k] - b[k]) > 0.5) misses.push(`${what} ${k} ${a[k].toFixed(1)} vs cell ${b[k].toFixed(1)}`);
+      };
+      for (const grid of [".bp-clear-grid", ".bp-ready-grid"]) {
+        const probe = document.createElement("i");
+        probe.style.cssText = "grid-column: 4; grid-row: 6";
+        document.querySelector(grid).append(probe);
+        near(grid, box(probe), cells[5 * 8 + 3]);
+        probe.remove();
+      }
+      for (const axis of ["row", "col"]) {
+        const sweep = document.createElement("span");
+        sweep.className = "bp-sweep";
+        sweep.dataset.axis = axis;
+        sweep.style.setProperty("--at", "5");
+        visual.append(sweep);
+        const s = box(sweep);
+        const first = cells[axis === "row" ? 5 * 8 : 5];
+        const last = cells[axis === "row" ? 5 * 8 + 7 : 7 * 8 + 5];
+        near(`${axis} sweep`, s, { left: first.left, top: first.top, width: last.right - first.left, height: last.bottom - first.top });
+        sweep.remove();
+      }
+      return misses;
+    });
+    assert.deepEqual(off, []);
+  } finally {
+    await browser.close();
+  }
+});
+
 test("Block Burst's board moves focus between cells with the arrow keys", async () => {
   const { browser, page } = await phone();
   try {
