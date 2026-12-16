@@ -103,10 +103,15 @@ for (const [id, selector] of CONTROLS) {
 /**
  * Block Burst's board across phone sizes. Eight 44 px tap areas need a 358 px board (8 × 40 px cells, 7 × 4 px gaps, a
  * 4 px frame and a 1 px border each side). Where the screen can't give that, the size is pinned here so it can't
- * shrink unnoticed (ui-baseline checks rules at 390x844 only; paid-entry 18 lists these for the founder).
+ * shrink unnoticed (ui-baseline checks rules at 390x844 only).
  */
-const BOARD_SIZES = ["320x568", "360x559", "360x560", "390x568", "360x586", "360x640", "360x800", "390x844", "430x932", "568x320", "844x390", "639x900", "640x900"];
-const BOARD_EXEMPT = { "320x568": 39.25, "568x320": 21.75, "844x390": 35.75 };
+const BOARD_SIZES = ["320x568", "360x540", "360x559", "360x560", "390x568", "360x586", "360x640", "360x800", "390x844", "430x932", "568x320", "667x375", "844x390", "639x900", "640x900"];
+/**
+ * Sizes under 44 px, accepted by the founder 2026-12-16 (paid-entry 18). Width: 320x568 is narrower than the 358 px board.
+ * Height: under 550 px tall the compact stack (toolbar, score, gaps, tray: 192 px) leaves less than 358 px for the board
+ * (360x540), and landscape phones keep the height cap (568x320, 667x375, 844x390).
+ */
+const BOARD_EXEMPT = { "320x568": 39.25, "360x540": 42.75, "568x320": 21.75, "667x375": 35.75, "844x390": 35.75 };
 
 /** Wide enough for the desktop toolbar but narrow: its three columns must still fit the screen (the stake used to spill past 640–690 px). */
 for (const size of ["640x900", "667x375", "690x900", "720x900"]) {
@@ -198,6 +203,44 @@ for (const size of BOARD_SIZES) {
       return misses;
     });
     assert.deepEqual(off, []);
+    } finally {
+      await browser.close();
+    }
+  });
+}
+
+/** The last-ten-seconds rim (low, then critical in the last five) must be drawn whole on the screen at every size. */
+for (const size of BOARD_SIZES) {
+  const [width, height] = size.split("x").map(Number);
+  test(`Block Burst at ${size}: the low and critical countdown rim stays on the screen`, async () => {
+    const { browser, page } = await phone({ width, height });
+    try {
+      await page.clock.install();
+      await page.goto(story("games-block-burst--play-with-seed"), { waitUntil: "domcontentloaded", timeout: 180_000 });
+      await page.locator(".bp-board.live .bp-cell").first().waitFor({ state: "visible", timeout: 120_000 });
+      // Pause the page's clock (a slow load can't skip a state), then jump to 8 s left (low, from 10 s) and 3 s (critical, from 5 s).
+      await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1_000));
+      for (const [urgency, at] of [["low", 8], ["critical", 3]]) {
+        const now = await page.evaluate(() => {
+          const [m, sec] = document.querySelector(".bpx-ring span").textContent.split(":").map(Number);
+          return m * 60 + sec;
+        });
+        await page.clock.runFor(Math.max(0, now - at) * 1_000);
+        const rim = await page.evaluate(() => {
+          const space = document.querySelector(".bp-board-space");
+          const box = space.getBoundingClientRect();
+          const rims = ["::before", "::after"].map((at) => {
+            const cs = getComputedStyle(space, at);
+            return { at, left: box.left + parseFloat(cs.left), right: box.right - parseFloat(cs.right), border: parseFloat(cs.borderLeftWidth) };
+          });
+          return { urgency: space.dataset.urgency, rims };
+        });
+        assert.equal(rim.urgency, urgency);
+        for (const r of rim.rims) {
+          assert.ok(r.border >= 3, `the ${urgency} rim ${r.at} is ${r.border} px wide`);
+          assert.ok(r.left >= 0 && r.right <= width, `the ${urgency} rim ${r.at} runs from ${r.left} to ${r.right} on a ${width} px screen`);
+        }
+      }
     } finally {
       await browser.close();
     }
