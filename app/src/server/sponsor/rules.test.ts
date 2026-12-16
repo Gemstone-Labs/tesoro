@@ -42,6 +42,7 @@ describe("the table matches the program", () => {
       "refund_many_seat_match",
       "refund_many_seat_page",
       "refund_match",
+      "set_profile",
       "step_off_many_seat_match",
     ]);
   });
@@ -53,6 +54,8 @@ describe("the table matches the program", () => {
 describe("shapes", () => {
   it.each([
     [["create_account"], true],
+    [["set_profile"], true],
+    [["create_account", "set_profile"], false],
     [["open_match"], true],
     [["join_match"], true],
     [["close_match"], true],
@@ -443,7 +446,7 @@ describe("refused", () => {
   });
   it("Core instructions that are not in the table, and unknown discriminators", () => {
     const named = (name: string): Ix => ({ programId: CORE_ID, keys: [], data: Buffer.from((coreIdl as unknown as { instructions: { name: string; discriminator: number[] }[] }).instructions.find((i) => i.name === name)!.discriminator) });
-    for (const n of ["set_sponsor", "settle_match", "sweep_surplus", "set_break", "set_self_exclusion", "set_entry_limit", "set_profile", "close_receipt", "close_pair", "extend_match_deadline"]) {
+    for (const n of ["set_sponsor", "settle_match", "sweep_surplus", "set_break", "set_self_exclusion", "set_entry_limit", "set_name_wallet", "close_receipt", "close_pair", "extend_match_deadline"]) {
       refused([named(n)], "unknown-instruction");
     }
     refused([{ programId: CORE_ID, keys: [], data: new Uint8Array(8) }], "unknown-instruction");

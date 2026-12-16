@@ -3,7 +3,7 @@
  * many lamports one can cost it. Pure: no network, no keys. The service (./service.ts) only builds a transaction that
  * `planTransaction` accepted, and `planTransaction` has no other way to say yes.
  *
- * The paid-entry core (ADR 0016) has few instructions a Player's transaction needs: a new Account, buying Gemas, cashing
+ * The paid-entry core (ADR 0016) has few instructions a Player's transaction needs: a new Account, a Profile, buying Gemas, cashing
  * out, an entry (open or join a Match), the closes of a Match, and the Tournaments (`open_tournament`) a purchase or a
  * public settle needs first. A Game's own steps (`finalize`, `refund_untabled`, `close_assignment`) are admitted through
  * `GAME_STEPS`. Everything that needs the chain (the Gemas an entry spends, the next Tournament number, the accounts a close
@@ -100,6 +100,8 @@ export const PUBLIC_SETTLE_RENT = 2n * (TXP_RECORD_RENT + TXP_SHARD_RENT);
 export const OPEN_TOURNAMENT_SUNK = 6_000_000n;
 /** A sponsored `create_account`: the sponsor repays the relayer, so this only bounds what the relayer fronts. Rent of 61 bytes + 128. */
 export const ACCOUNT_SUNK = (61n + 128n) * 6_960n;
+/** Upper bound for a fresh Profile (Profile::SPACE). Core repays the payer against profiles_cap only on creation. */
+const PROFILE_SUNK = (96n + 128n) * 6_960n;
 /** Rent of a token account (the Player's USDC account when it is missing), 165 bytes. */
 export const TOKEN_ACCOUNT_RENT = 2_039_280n;
 /** Most `open_tournament` one transaction carries (`MAX_OPENS_PER_TX` in lib/chain/core/ix.ts). */
@@ -126,6 +128,7 @@ export const ROWS: Readonly<Record<string, Row>> = {
   // A new Player's Account: the relayer fronts the rent as `payer` and the sponsor pays it back in the same instruction. The one
   // extra account is the Invite key's signature while the Invite gate is on (only the Invite key, see `inviteKey`).
   create_account: { class: "admission", relayer: ["payer"], cu: 300_000, extra: 1, playerSigns: true, spend: () => ({ refundable: 0n, sunk: ACCOUNT_SUNK }) },
+  set_profile: { class: "continue", relayer: ["payer"], cu: 200_000, playerSigns: true, spend: () => ({ refundable: 0n, sunk: PROFILE_SUNK }) },
   // The entry: wallet and seat key both sign, the relayer pays the Match's rent (back at close_match) and the fees.
   open_match: { class: "admission", relayer: ["payer"], cu: 400_000, spend: () => ({ refundable: MATCH_RECORD_RENT, sunk: MATCH_SUNK }) },
   join_match: { class: "admission", relayer: ["payer"], cu: 400_000, spend: () => ({ refundable: MATCH_RECORD_RENT + PAIR_RENT, sunk: MATCH_SUNK }) },
@@ -164,7 +167,7 @@ function isManySeatBatch(names: readonly string[]): boolean {
 }
 
 /** Transactions that carry one core instruction after the prefix (`create_account`, `open_tournament`s) a shape allows. */
-const SOLO = new Set(["open_match", "join_match", "close_match", "refund_match", "cash_out", "step_off_many_seat_match", "refund_many_seat_match"]);
+const SOLO = new Set(["set_profile", "open_match", "join_match", "close_match", "refund_match", "cash_out", "step_off_many_seat_match", "refund_many_seat_match"]);
 
 /**
  * The ordered core instruction lists one sponsored transaction may carry (compute budget instructions are added by the
@@ -374,8 +377,8 @@ export function planCore(ixs: Ix[], relayer: PublicKey, inviteKey?: PublicKey, s
 
     const byName = new Map<string, PublicKey>();
     def.accounts.forEach((a, i) => byName.set(a.name, ix.keys[i].pubkey));
-    // The relayer may pay a new Account's rent only when the sponsor account is there to repay it.
-    if (name === "create_account" && byName.get("payer")?.equals(relayer) && byName.get("sponsor")?.equals(CORE_ID)) {
+    // The relayer may pay Account or Profile rent only when the sponsor account is there to repay it.
+    if ((name === "create_account" || name === "set_profile") && byName.get("payer")?.equals(relayer) && byName.get("sponsor")?.equals(CORE_ID)) {
       throw new RuleError("bad-accounts", `${name}: the relayer needs the sponsor account.`);
     }
     if (row.playerSigns) playerSigns = true;
