@@ -255,6 +255,11 @@ dialog.drawer[open]::backdrop { animation: fade-in 0.24s ease-out; }
 @media (min-width: 640px) and (max-width: 1023px) {
   .pchest span { display: none; }
 }
+/* Under 768px the full bar (wordmark, Pool, balance with its label, you) is wider than the screen and pushes every page
+   sideways (paid-entry 18): the menu holds the wordmark, as on phones. */
+@media (min-width: 640px) and (max-width: 767px) {
+  .top-word { display: none; }
+}
 @media (min-width: 640px) {
   .topbar { padding-left: 20px; padding-right: 20px; }
   .app-main { padding-left: 20px; padding-right: 20px; }

@@ -19,7 +19,7 @@ export function Footer() {
         <nav className="lp-footer-links mono" aria-label="Elsewhere">
           {LINKS.map(([label, href]) =>
             href ? (
-              <a key={label} href={href} rel="noopener">
+              <a key={label} href={href} rel="noopener" className="tap-area">
                 {label}
               </a>
             ) : (
