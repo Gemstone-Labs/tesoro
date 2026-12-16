@@ -1,3 +1,7 @@
+import { Assigner, MemoryLeaseStore, MemoryTablePool } from "./assign";
+import { GAME_IDS } from "@/lib/chain/games";
+import { CORE_WINDOW_SECS, TABLE_WAIT_SECS } from "@/lib/chain/match-status";
+import { coreIx, rawTx } from "../open-match/test-tx";
 import { Keypair, PublicKey, VersionedMessage, VersionedTransaction } from "@solana/web3.js";
 import { describe, expect, it } from "vitest";
 import nacl from "tweetnacl";
@@ -6,7 +10,6 @@ import { accountData, accountPda, buyIxs, cashOutIx, closeIx, config, configData
 import { DEFAULT_LIMITS, type Limits } from "./policy";
 import { CORE_ID, type Ix } from "./rules";
 import { Sponsor, type ChainReads, type SponsorDeps, type WireIx } from "./service";
-import type { Assigner } from "./assign";
 import { MemoryUsageStore } from "./store";
 import { ChainTransactionFailed } from "./chain-send";
 import { matchPda, protectionsPda, shardOf, shardPda, tournamentPda, txpRecordPda, configPda } from "@/lib/chain/core/pdas";
@@ -135,8 +138,9 @@ describe("an entry", () => {
   });
   it("asks for no table for a joined Trading Duel on ETH or HYPE: the chain assigns SOL only", async () => {
     const s = await setup({ game: TRADING_DUEL_PROGRAM_ID });
+    s.deps.now = () => (T7_END - CORE_WINDOW_SECS) * 1000;
     let asked = 0;
-    s.deps.assigner = { assign: async () => (asked++, null) } as unknown as Assigner;
+    s.deps.assigner = { assign: async () => (asked++, null), assignJoined: async () => (asked++, null) } as unknown as Assigner;
     const sides = { a: { player: accountPda(s.p), signer: s.p }, b: { player: accountPda(key()), signer: key() } };
     for (const [n, asset] of [[2n, 1], [3n, 2]] as const) {
       s.put(matchPda(sides.a.player, n), await matchData({ opener: sides.a.player, n, game: s.game, asset, ...sides }));
@@ -380,5 +384,65 @@ describe("how the request was vouched for", () => {
     await refusedWith(build(s, [openMatchIx(s.r, s.p, s.game)], null, auth), "wallet-only");
     await refusedWith(build(s, cashOutIx(s.r, s.p), null, auth), "wallet-only");
     await refusedWith(build(s, [gameStepIx(s.game, "finalize", match, s.r)], null, { ...auth, match: matchPda(opener, 2n) }), "bad-request");
+  });
+});
+
+describe("confirmed join backstop", () => {
+  async function joined(freeAfter = 0) {
+    const s = await setup({ paused: true, limits: { buildsPerDay: 1 } });
+    const opener = key();
+    const match = matchPda(opener, 1n);
+    const game = GAME_IDS.holdem;
+    s.put(match, await matchData({ opener, game, b: { player: accountPda(s.p), signer: key() } }));
+    const joinedAt = T7_END - CORE_WINDOW_SECS;
+    let elapsed = 0;
+    s.deps.now = () => (joinedAt + elapsed) * 1000;
+    const pool = new MemoryTablePool(s.deps.now);
+    pool.publish("holdem", [0, 1].map((index) => ({ generation: 1, index, epoch: 3n })));
+    s.deps.assigner = new Assigner({
+      operator: Keypair.generate(), leases: new MemoryLeaseStore(), now: s.deps.now,
+      tables: async (g) => elapsed >= freeAfter ? pool.tables(g) : [],
+      claim: (g, pick, id) => pool.claim(g, pick, id),
+    });
+    const tx = rawTx("outside-sponsor", [coreIx("join_match", { player_authority: s.p.toBase58(), match_state: match.toBase58() })], { blockTime: joinedAt });
+    const run = () => s.sponsor.backstopJoins([tx, tx], async (ms) => { elapsed += ms / 1000; });
+    return { ...s, match, game, pool, run, elapsed: () => elapsed };
+  }
+
+  it("assigns the join without a page when a table first frees after 20s, before refund", async () => {
+    const s = await joined(30);
+    await s.run();
+    expect(s.sent).toHaveLength(1);
+    expect(s.elapsed()).toBeGreaterThanOrEqual(30);
+    expect(s.elapsed()).toBeLessThan(TABLE_WAIT_SECS);
+    const message = s.sent[0].message;
+    const ix = message.compiledInstructions.at(-1)!;
+    expect(message.staticAccountKeys[ix.programIdIndex]).toEqual(s.game);
+    expect(message.staticAccountKeys[ix.accountKeyIndexes[2]]).toEqual(s.match);
+    expect(await s.pool.tables("holdem")).toHaveLength(1);
+  });
+
+  it("leaves the page's outstanding build alone and stops once its Assignment exists", async () => {
+    const s = await joined();
+    const built = await s.sponsor.buildTable(s.p, s.match);
+    const [address] = PublicKey.findProgramAddressSync([Buffer.from("assign"), s.match.toBuffer()], s.game);
+    const read = s.deps.chain.account;
+    s.deps.chain.account = async (key) => {
+      if (key.equals(address) && s.elapsed() > 0) return { owner: s.game, data: Buffer.alloc(100) };
+      return read(key);
+    };
+    await s.run();
+    expect(s.sent).toHaveLength(0);
+    expect(s.elapsed()).toBeGreaterThan(0);
+    expect(s.elapsed()).toBeLessThan(TABLE_WAIT_SECS);
+    await s.sponsor.submit(signed(built), built.meta, built.mac);
+    expect(s.sent).toHaveLength(1);
+  });
+
+  it("stops at the refund window even if a table becomes free then", async () => {
+    const s = await joined(TABLE_WAIT_SECS);
+    await s.run();
+    expect(s.sent).toHaveLength(0);
+    expect(s.elapsed()).toBeLessThanOrEqual(TABLE_WAIT_SECS);
   });
 });

@@ -1,3 +1,4 @@
+import { sponsor } from "@/server/sponsor/env";
 import { after } from "next/server";
 import { supabaseRpc } from "@/server/history/db";
 import { openMatchPasses } from "@/server/open-match/env";
@@ -6,6 +7,7 @@ import { baseRpc } from "@/lib/chain/rpc-config";
 import { endCaptureHooks } from "@/server/history/end-capture";
 import { decodePending, receiveWebhook, rpcWebhookStore, WebhookHttpError } from "@/server/history/webhook";
 
+export const maxDuration = 300;
 export const runtime = "nodejs";
 
 /**
@@ -23,7 +25,8 @@ export async function POST(request: Request) {
         secret: process.env.HELIUS_WEBHOOK_SECRET,
         deliveredFinalized: process.env.HELIUS_WEBHOOK_FINALIZED === "1",
         capture: ends.capture,
-        schedule: (work) => after(() => work().catch((e) => console.error("helius-webhook decode", e))),
+        backstop: (txs) => sponsor().backstopJoins(txs),
+        schedule: (work) => after(() => work().catch((e) => console.error("helius-webhook background work", e))),
         afterStore: async () => {
           const decoded = await decodePending({ store, rpc: supabaseRpc, captureEnds: ends.captureEnds, warn: (m) => console.warn("helius-webhook", m) }).catch((e) => console.error("helius-webhook decode", e));
           // Keeps the open-Match table in step; the cron picks up what this misses (rows not finalized yet).
