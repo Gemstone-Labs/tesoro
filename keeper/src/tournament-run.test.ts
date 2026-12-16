@@ -1,6 +1,8 @@
 import anchor from "@coral-xyz/anchor";
 import { txpRecordPda } from "../../app/src/lib/chain/core/pdas.ts";
 import { loadIdl } from "./runtime.ts";
+import { readFileSync } from "node:fs";
+import { MAGICBLOCK_WINDOW_SECS } from "../../app/src/lib/tournament/rules.ts";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { Keypair, PublicKey } from "@solana/web3.js";
@@ -35,6 +37,24 @@ const step = (x: Partial<DrawInputs> & Pick<DrawInputs, "t" | "now">) => drawSte
 const answered = { owner: ORAO_PROGRAM_ID, data: oraoFulfilledData(SEED, new Uint8Array(64).fill(1)) };
 
 describe("the draw step", () => {
+  it("asks MagicBlock within two windows for every timer phase", () => {
+    const timer = readFileSync(new URL("../deploy/tesoro-tournament-run.timer", import.meta.url), "utf8");
+    assert.match(timer, /^Unit=tesoro-tournament-run\.service$/m);
+    const minutes = Number(/^OnCalendar=\*:0\/(\d+)$/m.exec(timer)?.[1]);
+    assert.ok(minutes > 0 && 60 % minutes === 0, "expected a uniform minute schedule");
+    const period = minutes * 60;
+    const missed: number[] = [];
+    for (let phase = 0; phase < period; phase++) {
+      let elapsed = phase;
+      while (elapsed < 2 * Number(MAGICBLOCK_WINDOW_SECS) && step({ t: t(), now: at(elapsed) }).do !== "ask_magicblock") {
+        elapsed += period;
+      }
+      if (elapsed >= 2 * Number(MAGICBLOCK_WINDOW_SECS)) missed.push(phase);
+    }
+    assert.deepEqual(missed, [], "seconds from draw start to first tick that miss both windows");
+    assert.match(timer, /^AccuracySec=1s$/m);
+  });
+
   it("asks MagicBlock in window 0 and then waits for it", () => {
     assert.deepEqual(step({ t: t(), now: at(5) }), { do: "ask_magicblock", window: 0n, latestOrao: null });
     assert.equal(step({ t: t({ asked: "magicblock", window: 0n, pending: true }), now: at(60) }).do, "wait");
