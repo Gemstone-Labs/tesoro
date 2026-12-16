@@ -12,7 +12,12 @@ const match = (o: Partial<ChainMatch> = {}): ChainMatch => ({
 
 describe("challengeOffer: what a Challenge link shows before anything is spent", () => {
   it("an open Challenge from someone else asks to accept, with its entry and who sent it", () => {
-    expect(challengeOffer(match())).toEqual({ kind: "offer", entry: 5, opener: ANA });
+    expect(challengeOffer(match())).toEqual({ kind: "offer", game: "block-puzzle", entry: 5, opener: ANA });
+  });
+
+  it("names the Game the Challenge was opened in", () => {
+    expect(challengeOffer(match({ game: "holdem" }))).toMatchObject({ kind: "offer", game: "holdem" });
+    expect(challengeOffer(match({ game: "trading-duel", asset: 0 }))).toMatchObject({ kind: "offer", game: "trading-duel" });
   });
 
   it("a Player already in the Match goes straight on to it: nothing more to spend", () => {
@@ -29,7 +34,7 @@ describe("challengeOffer: what a Challenge link shows before anything is spent",
 
   it("a Trading Duel Challenge opened on ETH or HYPE before Trading Duel became SOL only cannot be accepted", () => {
     const duel = (asset: number) => match({ game: "trading-duel", asset });
-    expect(challengeOffer(duel(0))).toEqual({ kind: "offer", entry: 5, opener: ANA });
+    expect(challengeOffer(duel(0))).toEqual({ kind: "offer", game: "trading-duel", entry: 5, opener: ANA });
     for (const asset of [1, 2]) expect(challengeOffer(duel(asset))).toMatchObject({ kind: "gone", problem: "asset", text: "Trading Duel plays SOL only now, so this Challenge can't be accepted." });
   });
 
