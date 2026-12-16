@@ -94,7 +94,7 @@ it("rejects a second 16-Match rehearsal an hour later before buying", async () =
 
 it("guide creates and funds test USDC and pins every rehearsal action including the grand claim", async () => {
   const { readFileSync } = await import("node:fs");
-  const guide = readFileSync(new URL("../../docs/deployments.md", import.meta.url), "utf8").split("## Paid entry 05")[1].split("\n## ")[0];
+  const guide = readFileSync(new URL("../../docs/deployments.md", import.meta.url), "utf8").split("## Paid entry 05 · Devnet rehearsal")[1].split("\n## ")[0];
   const setup = guide.split("\n").find(line => line.includes("paid-devnet-cli.ts --send"));
   assert.match(setup ?? "", /--usdc-mint "\$USDC_MINT"/);
   for (const cmd of ["--create-test-usdc", "--mint-test-usdc", "sponsor-init-cli.ts --send", "--fund", "--claim-grand"]) assert.ok(guide.includes(cmd), cmd);
