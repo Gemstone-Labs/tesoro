@@ -43,6 +43,14 @@ const OPENED_LINE: Record<GameId, string> = {
   vanguard: "Entered the Queue.",
 };
 
+/** The Game this page enters. A Challenge link's is its Match's, so it is known only once the Challenge is read. */
+export function enterGame(props: Exclude<EnterKind, { kind: "challenge-join" }>): GameId;
+export function enterGame(props: EnterKind, offer: ChallengeOffer | "failed" | null): GameId | null;
+export function enterGame(props: EnterKind, offer: ChallengeOffer | "failed" | null = null): GameId | null {
+  if (props.kind !== "challenge-join") return props.game ?? "block-puzzle";
+  return offer !== null && offer !== "failed" && offer.kind !== "gone" ? offer.game : null;
+}
+
 function explain(e: unknown): { text: string; short?: boolean } {
   // short: the Player is short of Gemas, so the screen offers Buy Gemas instead of Retry
   if (errorNameOf(e) === "NotEnoughGemas") return { text: entryError(e), short: true };
@@ -104,7 +112,7 @@ export function EnterMatch(props: EnterKind) {
   const [ageBusy, setAgeBusy] = useState(false);
   const [ageError, setAgeError] = useState<string | null>(null);
   const seats = useQueue();
-  const game: GameId = props.kind === "challenge-join" ? "block-puzzle" : (props.game ?? "block-puzzle");
+  const game = enterGame(props, offer);
   const signer = auth.signer;
   const signedOut = auth.status === "signed-out";
   const key = props.kind === "challenge-join" ? props.id : String(props.entry);
@@ -209,13 +217,13 @@ export function EnterMatch(props: EnterKind) {
             entered(r, r.game);
           } else {
             const r = await enterQueue(signer, props.entry, auth.getAccessToken, props.game, setStatus);
-            entered(r, game);
+            entered(r, enterGame(props));
           }
         } else if (props.kind === "challenge-new") {
           await checkRoom();
           const id = await createChallenge(signer, props.entry, auth.getAccessToken, props.game, setStatus);
           await tellFriend(id);
-          rememberEntered(id, { game, entry: props.entry, challenge: true });
+          rememberEntered(id, { game: enterGame(props), entry: props.entry, challenge: true });
           router.replace(`/play/match/${id}`);
         } else {
           setStatus("Joining the Challenge…");
@@ -238,7 +246,7 @@ export function EnterMatch(props: EnterKind) {
   // A Player you back never is: tesoro_core refuses that join.
   const waiting =
     props.kind === "queue" && seats
-      ? (quickGames ?? [game]).flatMap((g) => seatsAt(seats[g], props.entry, meKey ?? undefined).open)
+      ? (quickGames ?? (game ? [game] : [])).flatMap((g) => seatsAt(seats[g], props.entry, meKey ?? undefined).open)
       : [];
   const found = status === "Opponent found.";
   const busy = !signedOut && existing === null && !needsGemas && !failure && gate !== "ask";
@@ -253,7 +261,7 @@ export function EnterMatch(props: EnterKind) {
     <section className="enter" aria-label={title}>
       <header className="enter-head">
         <span className="enter-kicker">
-          {quickGames ? quickGames.map((g) => GAME_NAMES[g]).join(" · ") : GAME_NAMES[game]}
+          {quickGames ? quickGames.map((g) => GAME_NAMES[g]).join(" · ") : game && GAME_NAMES[game]}
           {!quickGames && game === "trading-duel" ? " · SOL" : ""}
         </span>
         <h1 className="enter-title">{found ? "Opponent found" : title}</h1>
@@ -306,7 +314,7 @@ export function EnterMatch(props: EnterKind) {
           </>
         ) : gate === "ask" ? (
           <AgeConfirm busy={ageBusy} error={ageError} onConfirm={() => void confirmAge()} onDecline={() => router.replace("/play")} />
-        ) : existing !== null ? (
+        ) : existing !== null && game ? (
           <>
             <p className="status" role="status">You still have a {GAME_NAMES[game]} Match to play. Finish it before entering another.</p>
             <div className="hstack wrap">
@@ -314,7 +322,7 @@ export function EnterMatch(props: EnterKind) {
               <Button href="/play">Back to games</Button>
             </div>
           </>
-        ) : needsGemas ? (
+        ) : needsGemas && game ? (
           <>
             <p className="status err" role="status">You need {fmtGemas(entryGemas)} Gemas to enter. You have {fmtGemas(gemas.available)}.</p>
             <div className="hstack wrap">
@@ -327,7 +335,7 @@ export function EnterMatch(props: EnterKind) {
           <>
             <p className="status err" role="alert">{landing ? "Your new Gemas are still landing. Try again in a few seconds." : failure.text}</p>
             <div className="hstack wrap">
-              {failure.short && !landing ? <GetGemasButton intent={{ game }} /> : <Button onClick={() => window.location.reload()}>Retry</Button>}
+              {failure.short && !landing ? <GetGemasButton intent={game ? { game } : undefined} /> : <Button onClick={() => window.location.reload()}>Retry</Button>}
               <Button href="/play">Back to games</Button>
             </div>
           </>
@@ -348,17 +356,7 @@ export function EnterMatch(props: EnterKind) {
               <Button href="/play">Back to games</Button>
             </>
           ) : offered ? (
-            <>
-              <p className="meta">
-                {openerName} challenged you to {GAME_NAMES[game]}. You both put in {fmtGemas(offered.entry)} {offered.entry === 1 ? "Gema" : "Gemas"}.
-              </p>
-              <div className="hstack wrap">
-                <Button variant="money" onClick={() => setConfirmed(true)}>
-                  Accept Challenge
-                </Button>
-                <Button href="/play">Not now</Button>
-              </div>
-            </>
+            <ChallengeAccept opener={openerName} offer={offered} onAccept={() => setConfirmed(true)} />
           ) : null
         ) : !confirmed ? (
           <>
@@ -387,6 +385,23 @@ export function EnterMatch(props: EnterKind) {
         />
       )}
     </section>
+  );
+}
+
+/** What a Challenge link asks before any Gemas are spent: who sent it, in which Game, for what entry. */
+export function ChallengeAccept({ opener, offer, onAccept }: { opener: string; offer: Extract<ChallengeOffer, { kind: "offer" }>; onAccept: () => void }) {
+  return (
+    <>
+      <p className="meta">
+        {opener} challenged you to {GAME_NAMES[offer.game]}. You both put in {fmtGemas(offer.entry)} {offer.entry === 1 ? "Gema" : "Gemas"}.
+      </p>
+      <div className="hstack wrap">
+        <Button variant="money" onClick={onAccept}>
+          Accept Challenge
+        </Button>
+        <Button href="/play">Not now</Button>
+      </div>
+    </>
   );
 }
 
