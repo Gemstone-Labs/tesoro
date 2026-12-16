@@ -6,6 +6,7 @@ const USDO = 1_000_000n;
 const plan = { grand: String(42_500n * USDO), bigEach: String(4_250n * USDO), bigCount: 10, smallPrize: String(100n * USDO), smallCount: 850, remainder: "0" };
 const view: TournamentView = {
   now: 1_000,
+  setUp: true,
   current: { n: 8, stage: "running", start: 0, end: 1_000 + 2 * 86_400 + 3_600, sealFrom: 0, reviewUntil: 0, claimUntil: 0, totalTxp: "10000000", pool: String(150_000n * USDO), rollover: String(20_000n * USDO), promised: String(170_000n * USDO), carried: String(5n * USDO), plan, maxPayoutPerTxp: "19000" },
   past: [
     {
@@ -17,8 +18,8 @@ const view: TournamentView = {
     },
   ],
 };
-const state = vi.hoisted(() => ({ me: null as string | null }));
-vi.mock("@/lib/tournament/useTournament", () => ({ useTournament: () => ({ data: view, error: false, retry: () => {} }), useServerNow: () => 1_000 }));
+const state = vi.hoisted(() => ({ me: null as string | null, data: null as TournamentView | null, error: false }));
+vi.mock("@/lib/tournament/useTournament", () => ({ useTournament: () => ({ data: state.data, error: state.error, retry: () => {} }), useServerNow: () => 1_000 }));
 vi.mock("@/lib/chain/client", () => ({ getChain: () => ({ base: {} }) }));
 vi.mock("@/components/account/AccountLink", () => ({ AccountLink: ({ children }: { children: unknown }) => children }));
 vi.mock("@/lib/account", () => ({
@@ -29,6 +30,8 @@ const { TournamentPage } = await import("./TournamentPage");
 describe("Tournament page", () => {
   beforeEach(() => {
     state.me = null;
+    state.data = view;
+    state.error = false;
   });
 
   it("shows the prizes at the live total next to the Pool and what carries, with the countdown", () => {
@@ -81,4 +84,47 @@ it("identifies each outstanding grand prize card and waits for ID status before 
     view.past.pop();
     state.me = null;
   }
+});
+
+describe("Tournament page, by whether Gemas can be bought", () => {
+  beforeEach(() => {
+    state.me = null;
+    state.error = false;
+  });
+
+  it("before setup: says setup is pending and promises no Tournament from a purchase", () => {
+    state.data = { now: 1_000, setUp: false, current: null, past: [] };
+    const html = renderToStaticMarkup(<TournamentPage />);
+    expect(html).toContain("This network is still being set up. Tournaments begin once Gemas go on sale.");
+    expect(html).not.toContain("opens with the first Gemas purchase");
+  });
+
+  it("set up with no Tournament yet: the first Gemas purchase opens it", () => {
+    state.data = { now: 1_000, setUp: true, current: null, past: [] };
+    expect(renderToStaticMarkup(<TournamentPage />)).toContain("The first Tournament opens with the first Gemas purchase.");
+  });
+
+  it("while loading: says so and shows no Tournament", () => {
+    state.data = null;
+    const html = renderToStaticMarkup(<TournamentPage />);
+    expect(html).toContain("Loading the Tournament…");
+    expect(html).not.toContain("Gemas purchase");
+  });
+
+  it("drops a previous purchase promise on a failed refresh", () => {
+    state.data = { now: 1_000, setUp: true, current: null, past: [] };
+    state.error = true;
+    const html = renderToStaticMarkup(<TournamentPage />);
+    expect(html).not.toContain("Gemas purchase");
+    expect(html).toContain("Try again");
+  });
+
+  it("when the read failed: says so with Try again", () => {
+    state.data = null;
+    state.error = true;
+    const html = renderToStaticMarkup(<TournamentPage />);
+    expect(html).toContain("The Tournament couldn’t be loaded.");
+    expect(html).toMatch(/<button[^>]*>Try again/);
+    expect(html).not.toContain("still being set up");
+  });
 });

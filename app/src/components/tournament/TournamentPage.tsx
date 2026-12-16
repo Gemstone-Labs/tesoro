@@ -2,8 +2,10 @@
 
 import { useEffect, useRef, useState } from "react";
 import { AccountLink } from "@/components/account/AccountLink";
-import { Button } from "@/components/ui";
-import { useAccount } from "@/lib/account";
+import { Busy, Button } from "@/components/ui";
+import { useAccount, type AccountView } from "@/lib/account";
+import { purchaseLine, unreadLine } from "@/lib/wallet/buying";
+import { useBuying } from "@/lib/wallet/useBuying";
 import { accountKeyOf } from "@/lib/chain/account-key";
 import { useDrawCheck } from "@/lib/tournament/useDrawCheck";
 import { chances, formatChance } from "@/lib/tournament/odds";
@@ -18,12 +20,13 @@ const SMALL_PAGE = 50;
 
 /** The Tournament page: this Tournament's prizes, the Player's TXP and odds, and every past draw with "check the draw". */
 export function TournamentPage() {
-  const { auth, snapshot, wallet } = useAccount();
+  const account = useAccount();
+  const { auth, snapshot, wallet } = account;
   const me = snapshot?.accountKey.toBase58() ?? (auth.addresses.solana ? accountKeyOf(auth.addresses.solana) : null);
   const { data, error, retry } = useTournament();
   const now = useServerNow(data?.now);
 
-  if (!data) {
+  if (!data || error) {
     return (
       <div className="tn">
         <h1 className="page-title">Tournament</h1>
@@ -49,14 +52,47 @@ export function TournamentPage() {
       {mine.map(({ t, p }) => (
         <ClaimBanner key={`${t.n}-${p.arg}`} t={t} p={p} />
       ))}
-      {c ? <Current c={c} now={now ?? data.now} myTxp={myTxp} signedIn={auth.status === "signed-in"} /> : <p className="meta">The first Tournament opens with the first Gemas purchase.</p>}
-      {error && <p className="meta" role="status">Showing the last figures read: the Tournament couldn’t be refreshed.</p>}
+      {c ? <Current c={c} now={now ?? data.now} myTxp={myTxp} signedIn={auth.status === "signed-in"} /> : <NoTournament account={account} setUp={data.setUp} />}
       <section className="tn-past" aria-labelledby="tn-past-h">
         <h2 id="tn-past-h" className="tn-h2">Past Tournaments</h2>
         {data.past.length === 0 ? <p className="meta">No Tournament has been drawn yet.</p> : data.past.map((t, i) => <Past key={t.n} t={t} me={me} open={i === 0} />)}
       </section>
     </div>
   );
+}
+
+/**
+ * The public view is cached for up to 30 s, so it can lag behind a signed-in Player’s Wallet: for them the Wallet’s answer
+ * wins (the one Buy Gemas acts on). Signed out, the public view is all there is.
+ */
+function NoTournament({ account, setUp }: { account: AccountView; setUp: boolean }) {
+  const buying = useBuying(account);
+  const signedIn = account.auth.status === "signed-in";
+  const settingUp = <p className="meta">This network is still being set up. Tournaments begin once Gemas go on sale.</p>;
+  const first = <p className="meta">The first Tournament opens with the first Gemas purchase.</p>;
+  if (!signedIn) return setUp ? first : settingUp;
+  switch (buying.kind) {
+    case "unavailable":
+      return setUp ? first : settingUp;
+    case "loading":
+      return <Busy>Reading your Wallet…</Busy>;
+    case "unread":
+      return (
+        <div className="mh-state" role="alert">
+          <p>{unreadLine(buying)}</p>
+          <Button size="sm" onClick={() => void account.refresh()}>Try again</Button>
+        </div>
+      );
+    case "not-set-up":
+      return settingUp;
+    case "open":
+      return <p className="meta">Tournament {buying.n.toString()} is open.</p>;
+    case "away":
+    case "behind":
+      return <p className="meta">{purchaseLine(buying)}</p>;
+    case "opens-next":
+      return buying.ended === null ? first : <p className="meta">{purchaseLine(buying, "The next purchase")}</p>;
+  }
 }
 
 function ClaimBanner({ t, p }: { t: PastTournament; p: PastPrize }) {
@@ -257,10 +293,10 @@ function PrizeTable({ prizes, me }: { prizes: PastPrize[]; me: string | null }) 
               <td>{prizeName(p)}</td>
               <td className="num tnum">{usd(p.amount)}</td>
               <td className="num tnum">{p.point ? txp(p.point) : "—"}</td>
-              <td>{p.account ? <AccountLink account={p.account}>{p.account === me ? "You" : short(p.account)}</AccountLink> : "—"}</td>
+              <td>{p.account ? <AccountLink account={p.account} className="tap-area">{p.account === me ? "You" : short(p.account)}</AccountLink> : "—"}</td>
               <td>
                 {p.signature ? (
-                  <a href={txLink(p.signature)} target="_blank" rel="noreferrer">
+                  <a href={txLink(p.signature)} target="_blank" rel="noreferrer" className="tap-area">
                     {STATE_WORDS[p.state]}
                   </a>
                 ) : (

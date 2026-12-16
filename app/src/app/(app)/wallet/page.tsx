@@ -6,6 +6,7 @@ import { Button, Card } from "@/components/ui";
 import { CashOutSheet } from "@/components/wallet/CashOutSheet";
 import { WalletScreen } from "@/components/wallet/WalletScreen";
 import { useAccount } from "@/lib/account";
+import { useBuying } from "@/lib/wallet/useBuying";
 import { requestDeposit } from "@/lib/deposit/bus";
 import { readGemasQuery } from "@/lib/deposit/query";
 
@@ -32,7 +33,9 @@ function useGemasQuery(ready: boolean) {
 }
 
 function Wallet() {
-  const { auth, wallet, error } = useAccount();
+  const account = useAccount();
+  const { auth, wallet, refresh } = account;
+  const buying = useBuying(account);
   const [cashing, setCashing] = useState(false);
   useGemasQuery(auth.status === "signed-in" || auth.status === "signed-out");
 
@@ -50,8 +53,7 @@ function Wallet() {
 
   return (
     <>
-      <WalletScreen wallet={wallet} onBuy={() => requestDeposit()} onCashOut={() => setCashing(true)} />
-      {error && !wallet && <p className="meta" role="alert">{error}</p>}
+      <WalletScreen wallet={wallet} buying={buying} onRetry={() => void refresh()} onBuy={() => requestDeposit()} onCashOut={() => setCashing(true)} />
       <CashOutSheet open={cashing} onClose={() => setCashing(false)} />
     </>
   );

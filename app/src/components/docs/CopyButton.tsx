@@ -13,7 +13,7 @@ export function CopyButton({ value, label = "Copy" }: { value: string; label?: s
     } catch {}
   };
   return (
-    <button type="button" className="docs-copy" onClick={copy} aria-label={done ? "Copied" : label}>
+    <button type="button" className="docs-copy tap-area" onClick={copy} aria-label={done ? "Copied" : label}>
       {done ? <Check aria-hidden /> : <Copy aria-hidden />}
       <span aria-live="polite">{done ? "Copied" : "Copy"}</span>
     </button>

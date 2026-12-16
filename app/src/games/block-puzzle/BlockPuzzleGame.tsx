@@ -478,36 +478,39 @@ export function BlockPuzzleGame({ run, matchPanel, overNote }: { run?: MatchRun;
       aria-label="Block Burst board, 8 by 8"
       onPointerLeave={() => !dragMeta.current && setPreview(null)}
     >
-      {Array.from({ length: 64 }, (_, i) => {
-        const cx = i % SIZE;
-        const cy = Math.floor(i / SIZE);
-        const filled = (st.occ >> BigInt(i)) & 1n;
-        const isGem = (st.gems >> BigInt(i)) & 1n;
-        const color = game.colors[i] === NO_COLOR ? 0 : game.colors[i];
-        const cls = ["bp-cell"];
-        if (filled) cls.push(`k${color}`, "on");
-        if (filled && fresh.has(i)) cls.push("drop");
-        if (filled && isGem) cls.push("gem");
-        return (
-          <button
-            key={i}
-            type="button"
-            role="gridcell"
-            className={cls.join(" ")}
-            tabIndex={i === focusCell ? 0 : -1}
-            aria-label={`Row ${cy + 1}, column ${cx + 1}${filled ? (isGem ? ", gem block" : ", filled") : ""}`}
-            disabled={phase !== "play" || paused}
-            onPointerEnter={(e) => e.pointerType === "mouse" && hover(cx, cy)}
-            onFocus={() => setFocusCell(i)}
-            onKeyDown={(e) => onCellKey(e, cx, cy)}
-            onClick={() => {
-              if (!selPiece) return;
-              const a = anchorFor(selPiece, cx, cy);
-              if (!place(sel, a.x, a.y)) reject();
-            }}
-          />
-        );
-      })}
+      {Array.from({ length: SIZE }, (_, cy) => (
+        <div key={cy} role="row" className="bp-row">
+          {Array.from({ length: SIZE }, (_, cx) => {
+            const i = cy * SIZE + cx;
+            const filled = (st.occ >> BigInt(i)) & 1n;
+            const isGem = (st.gems >> BigInt(i)) & 1n;
+            const color = game.colors[i] === NO_COLOR ? 0 : game.colors[i];
+            const cls = ["bp-cell"];
+            if (filled) cls.push(`k${color}`, "on");
+            if (filled && fresh.has(i)) cls.push("drop");
+            if (filled && isGem) cls.push("gem");
+            return (
+              <button
+                key={i}
+                type="button"
+                role="gridcell"
+                className={cls.join(" ")}
+                tabIndex={i === focusCell ? 0 : -1}
+                aria-label={`Row ${cy + 1}, column ${cx + 1}${filled ? (isGem ? ", gem block" : ", filled") : ""}`}
+                disabled={phase !== "play" || paused}
+                onPointerEnter={(e) => e.pointerType === "mouse" && hover(cx, cy)}
+                onFocus={() => setFocusCell(i)}
+                onKeyDown={(e) => onCellKey(e, cx, cy)}
+                onClick={() => {
+                  if (!selPiece) return;
+                  const a = anchorFor(selPiece, cx, cy);
+                  if (!place(sel, a.x, a.y)) reject();
+                }}
+              />
+            );
+          })}
+        </div>
+      ))}
     </div>
   );
 

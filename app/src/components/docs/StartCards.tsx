@@ -45,7 +45,7 @@ export function StartCards() {
             </li>
           ))}
         </ul>
-        <Link href="/docs/developers/programs" className="dx-start-more">
+        <Link href="/docs/developers/programs" className="dx-start-more tap-area">
           All Solana programs <ArrowRight aria-hidden />
         </Link>
       </section>

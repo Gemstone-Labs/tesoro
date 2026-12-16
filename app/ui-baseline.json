@@ -31,5 +31,13 @@
       "screens-wallet--under-one-usdo"
     ]
   },
-  "clock": "2026-11-27T12:00:00Z"
+  "clock": "2026-11-27T12:00:00Z",
+  "allow": [
+    {
+      "rule": "tap-target",
+      "screen": "^screens-(match-vanguard-clock-and-endings|vanguard-resilience)--",
+      "match": "^button\\.vg-piece\\.",
+      "why": "Vanguard's 10 x 10 board fills a 390 px phone with 35 px squares (WCAG 2.2 AA asks 24 px). Pieces sit on touching squares, so a 44 px tap area would overlap the next square's piece."
+    }
+  ]
 }

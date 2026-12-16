@@ -63,6 +63,8 @@
   .tn-band-clock { margin-left: 0; padding-left: 0; border-left: 0; justify-items: start; }
   .tn-table th:nth-child(3), .tn-table td:nth-child(3) { display: none; }
   .tn-table td:last-child { white-space: normal; min-width: 12ch; }
+  /* rows a finger can pick: at least 44 px, the height of each link's tap area */
+  .tn-table td { height: 44px; }
 }
 
 /* the claim screen and the test ID check */

@@ -35,4 +35,6 @@ export interface AuthState {
   getIdentityToken: () => Promise<string | null>;
   /** True when the dev-only local Keypair wallet stands in for Privy (never in production builds). */
   devWallet: boolean;
+  /** Set when creating the Account's embedded Solana wallet failed: tries again. Null otherwise. */
+  retryWallet: (() => void) | null;
 }

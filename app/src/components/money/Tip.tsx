@@ -47,7 +47,7 @@ export function InfoTip({ label, children, align = "center" }: { label: string; 
       <button
         ref={ref}
         type="button"
-        className="tip-btn"
+        className="tip-btn tap-area"
         aria-label={label}
         aria-describedby={id}
         aria-expanded={!!at}

@@ -43,6 +43,7 @@ const SAMPLE_AUTH: AuthState = {
   getAccessToken: async () => null,
   getIdentityToken: async () => null,
   devWallet: false,
+  retryWallet: null,
 };
 
 const TOKENS: [string, string][] = [

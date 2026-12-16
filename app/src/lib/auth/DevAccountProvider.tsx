@@ -104,6 +104,7 @@ function DevBridge({ children }: { children: ReactNode }) {
       getAccessToken: async () => null,
       getIdentityToken: async () => null,
       devWallet: true,
+      retryWallet: null,
     };
   }, [keypair, slot]);
 

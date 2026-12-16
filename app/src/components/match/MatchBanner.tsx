@@ -50,7 +50,7 @@ export function MatchBanner({ r, account, now, backing, me }: { r: HistoryRow; a
         {!own ? null : player === account ? (
           <Seat account={player} score={r.scores?.[0]} lit={r.result === "won"} dim={r.result === "lost"} you={player === me} />
         ) : (
-          <AccountLink account={player} className="mb-seat-link">
+          <AccountLink account={player} className="mb-seat-link tap-area">
             <Seat account={player} score={r.scores?.[0]} lit={r.result === "won"} dim={r.result === "lost"} you={player === me} />
           </AccountLink>
         )}
@@ -65,7 +65,7 @@ export function MatchBanner({ r, account, now, backing, me }: { r: HistoryRow; a
             <span className="mb-plate">{r.ride.seated} Players</span>
           </span>
         ) : r.opp ? (
-          <AccountLink account={r.opp} className="mb-seat-link">
+          <AccountLink account={r.opp} className="mb-seat-link tap-area">
             <Seat account={r.opp} score={r.scores?.[1]} lit={r.result === "lost"} dim={r.result === "won"} you={r.opp === me} />
           </AccountLink>
         ) : (

@@ -100,6 +100,7 @@ export function demoWallet(over: Partial<WalletState> = {}): WalletState {
     txp: 500n,
     usdo: 12_500_000n,
     usdc: 40_000_000n,
+    away: { breakUntil: 0, selfExclusionUntil: 0 },
     ...over,
   };
 }

@@ -19,6 +19,7 @@ export const UNCONFIGURED: AuthState = {
   getAccessToken: async () => null,
   getIdentityToken: async () => null,
   devWallet: false,
+  retryWallet: null,
 };
 
 export const AuthContext = createContext<AuthState>(UNCONFIGURED);
