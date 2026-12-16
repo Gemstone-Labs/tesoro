@@ -26,6 +26,15 @@ Run `python3 scripts/test-predeploy-size-check.py` to exercise the manifest and 
 
 A Railcar upgrade is not done until `pnpm --filter @tesoro/keeper exec tsx scripts/railcar-setup.ts --check` passes (exit 0, every setup step done). tesoro_core lists a Game by the deploy slot and hash of the build it approved, so every upgrade leaves `list-game` to do until the admin re-lists the new build (`railcar-setup.ts --send`, the founder's word on devnet); the upgrades of 2026-11-11 and 2026-11-24 skipped it and Railcar earned no Points, sponsored nothing and took no Backing for 13 days (ticket 38). The check sends nothing; a nonzero exit names the steps left.
 
+## Product backlog 11 · trading_duel SOL only, devnet 2026-12-16
+
+Built from main `5da3b17f` with the deployment keys on the VPS (`scripts/build-programs.sh`, SBPFv3): `trading_duel.so` 710,888 B, sha256 `d7d74512bd574b53…`, e_flags 3; `check-sbf-deployable.sh` OK against devnet. The other five programs rebuilt equal to the live cutover files (`9707d867`, `183f024b`, `9d71244d`, `c31aa8c5`, `e3a61eb4`). No Trading Duel Match was open or active (the 5 Match accounts left are old-core layout), so nothing refunded.
+
+- Extend by 10,240 B (ProgramData was 710,880 B), buffer `8AzbjL4h…`, upgrade `55CDWbX6…` at slot 533844358; the on-chain dump equals the build.
+- `register-game.ts CNETsX9G… --list` (dry run 366,046 CU, then sent `5rS1xaPh…`): listed for build hash `57247d7b…` until 2027-12-16.
+- IDL: the app file is current (only `errors` differ, which `sync-idl.mjs` keeps from the app; 6007 reads "Trading Duel plays SOL only").
+- Rollback: the previous file is the release build `c7afb519…` (dump kept in `~/.cache/tesoro-tmp/product-backlog/ship/trading_duel-live-dump.so`); a rollback is another upgrade plus `--list`.
+
 ## Paid entry 05 · Devnet cutover 2026-12-16
 
 The window ran B1 (freeze) at 15:31Z to the B12 gate at 16:32Z. C1 opened Tournament 1 at 16:31:51Z; that is the point of no return, so problems after it are fixed forward.
