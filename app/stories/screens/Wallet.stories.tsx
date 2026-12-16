@@ -32,6 +32,21 @@ export const BetweenTournaments: Story = {
   parameters: { data: { snapshot: wallet({ tournament: null, txp: 0n }) } },
 };
 
+/** Tournament 7 ended and 8 isn't open yet: the next purchase starts it. */
+export const TournamentEnded: Story = {
+  parameters: { data: { snapshot: wallet({ tournament: { n: 7n, start: 0, end: 1, sealGraceSecs: 3_600, pool: 0n } }) } },
+};
+
+/** No Config on this network yet: setup is pending, both actions are off and no Tournament is promised. */
+export const NotSetUp: Story = {
+  parameters: { data: { snapshot: wallet({ config: null, tournament: null, account: null, txp: 0n, usdo: 0n, usdc: 0n }) }, screen: { tournament: "not-set-up" } },
+};
+
+/** The first read failed: no balances, both actions off, Try again. */
+export const LoadFailed: Story = {
+  parameters: { data: { snapshotError: "The network didn't answer." }, screen: { tournament: "error" } },
+};
+
 export const Loading: Story = {
   parameters: { data: { snapshot: null } },
 };

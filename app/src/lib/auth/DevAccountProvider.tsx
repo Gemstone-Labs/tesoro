@@ -103,6 +103,7 @@ function DevBridge({ children }: { children: ReactNode }) {
       externalSolana: null,
       getAccessToken: async () => null,
       devWallet: true,
+      retryWallet: null,
     };
   }, [keypair, slot]);
 

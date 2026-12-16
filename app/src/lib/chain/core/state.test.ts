@@ -3,7 +3,10 @@ import { Keypair } from "@solana/web3.js";
 import { describe, expect, it } from "vitest";
 import coreIdl from "../idl/tesoro_core.json";
 import { encodeWith } from "./idl-fixture";
-import { decodeAccount, decodeConfig, decodeMatch, decodeTournament, txpOf } from "./state";
+import { AWAY_BYTES } from "../away-plan";
+import { accountPda, configPda, protectionsPda } from "./pdas";
+import { configData } from "@/server/sponsor/fixtures";
+import { decodeAccount, decodeConfig, decodeMatch, decodeTournament, readCore, readWallet, txpOf } from "./state";
 
 const coder = new BorshAccountsCoder(coreIdl as unknown as Idl);
 const k = () => Keypair.generate().publicKey;
@@ -110,5 +113,33 @@ describe("core account decoders", () => {
     data.writeBigUInt64LE(500n, 49);
     expect(txpOf({ data })).toBe(500n);
     expect(txpOf(null)).toBe(0n);
+  });
+});
+
+describe("Wallet and public reads", () => {
+  const owner = k();
+  const conn = (byKey: Map<string, Buffer | null>) => ({
+    getMultipleAccountsInfo: async (keys: { toBase58(): string }[]) => keys.map((key) => {
+      const data = byKey.get(key.toBase58());
+      return data ? ({ data, owner: k(), lamports: 1, executable: false } as never) : null;
+    }),
+  });
+
+  it("readWallet reads the Player's Break and Self-Exclusion with the rest (buy_gemas refuses during either)", async () => {
+    const away = Buffer.alloc(AWAY_BYTES);
+    away.writeBigInt64LE(1_900_000_000n, AWAY_BYTES - 16);
+    away.writeBigInt64LE(0n, AWAY_BYTES - 8);
+    const w = await readWallet(conn(new Map([[configPda().toBase58(), null], [protectionsPda(accountPda(owner)).toBase58(), away]])) as never, owner);
+    expect(w.away).toEqual({ breakUntil: 1_900_000_000, selfExclusionUntil: 0 });
+  });
+
+  it("readWallet: no Protections account means neither", async () => {
+    const w = await readWallet(conn(new Map()) as never, owner);
+    expect(w.away).toEqual({ breakUntil: 0, selfExclusionUntil: 0 });
+  });
+
+  it("readCore fails, never answers 'no Tournament', when Config names one the read missed", async () => {
+    const data = await configData();
+    await expect(readCore(conn(new Map([[configPda().toBase58(), data]])) as never)).rejects.toThrow(/Tournament 7/);
   });
 });

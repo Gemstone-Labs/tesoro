@@ -10,7 +10,7 @@ import { PoolChest } from "./PoolChest";
 import { Wordmark } from "./Sidebar";
 
 export function TopBar({ onMenu }: { onMenu: () => void }) {
-  const { gemas, auth, ready, error } = useAccount();
+  const { gemas, auth, ready, readFailed, error } = useAccount();
   const signedIn = auth.status === "signed-in";
   const signedOut = auth.status === "signed-out";
 
@@ -26,7 +26,7 @@ export function TopBar({ onMenu }: { onMenu: () => void }) {
           (ready || (error && auth.status !== "loading") ? (
             <button type="button" className="cut cut-card gpill" aria-label="Your Gemas, buy Gemas" title="Buy Gemas" onClick={() => requestDeposit()}>
               <GemaMark size={30} glint />
-              <b className="tnum">{ready ? <CountUp value={gemas.owned} /> : "—"}</b>
+              <b className="tnum">{ready && !readFailed ? <CountUp value={gemas.owned} /> : "—"}</b>
               <span>Gemas</span>
             </button>
           ) : (

@@ -21,6 +21,7 @@ import { counted } from "@/lib/seat/signature-counter";
 import { CLUSTER } from "@/lib/cluster-settings";
 import { solanaNetwork } from "@/lib/solana-network";
 import { AuthContext, UNCONFIGURED } from "./context";
+import { useEnsureWallet } from "./ensure-wallet";
 import type { AuthState, LinkedWallet } from "./types";
 
 // Dev-only signer. The condition is a build-time constant, so production builds drop the import entirely.
@@ -141,14 +142,7 @@ function PrivyBridge({ children }: { children: ReactNode }) {
     );
 
   // createOnLogin covers new sign-ins; this covers Accounts created before a chain family was enabled.
-  const ensured = useRef({ solana: false });
-  useEffect(() => {
-    if (!ready || !authenticated || !user) return;
-    if (!solana && !ensured.current.solana) {
-      ensured.current.solana = true;
-      createSolanaWallet().catch(() => (ensured.current.solana = false));
-    }
-  }, [ready, authenticated, user, solana, createSolanaWallet]);
+  const retryWallet = useEnsureWallet(ready && authenticated && !!user && !solana, createSolanaWallet);
 
   const signer = useMemo<ChainSigner | null>(() => {
     const wallet = solana ? solanaWallets.find((w) => w.address === solana) : undefined;
@@ -231,10 +225,11 @@ function PrivyBridge({ children }: { children: ReactNode }) {
       externalSolana,
       getAccessToken,
       devWallet: false,
+      retryWallet,
     }),
     // `linked` is rebuilt every render from `wallets`; depend on its source.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [ready, authenticated, user, solana, wallets, logout, linkWallet, gate, signer, externalSolana, getAccessToken],
+    [ready, authenticated, user, solana, wallets, logout, linkWallet, gate, signer, externalSolana, getAccessToken, retryWallet],
   );
 
   return (

@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Button, GemaMark, Sheet } from "@/components/ui";
+import { Busy, Button, GemaMark, Sheet } from "@/components/ui";
 import { useAccount } from "@/lib/account";
 import { backLink } from "@/lib/deposit/back-link";
 import type { DepositIntent } from "@/lib/deposit/bus";
@@ -9,6 +9,8 @@ import type { PayWith } from "@/lib/chain/core/ix";
 import { walletError } from "@/lib/wallet/errors";
 import { buyPlan, fmtGemasBase, fmtPct, fmtUsd6, parseGemaCount, type BuyPlan } from "@/lib/wallet/plan";
 import { buyGemas } from "@/lib/wallet/send";
+import { buyingFor, canBuy, NOT_SET_UP, purchaseLine, sameBuying, UNAVAILABLE, unreadLine, type Buying } from "@/lib/wallet/buying";
+import { nowSecs, useNowSecs } from "@/lib/chain/useNowSecs";
 import "./wallet.css";
 import { GEMA } from "@/lib/chain/core/money";
 
@@ -29,9 +31,15 @@ export interface BuyViewProps {
   /** Whole Gemas just bought (the done step). */
   bought: bigint;
   canSign: boolean;
+  /** Whether Gemas can be bought now, as the Wallet and the Tournament page say it. */
+  buying: Buying;
+  /** What a purchase would do changed between showing it and pressing Buy: `buying` is the new answer, not yet sent. */
+  changed?: boolean;
   back: { href: string; label: string } | null;
   onSubmit: () => void;
   onRetry: () => void;
+  /** Read the Wallet again, after a failed read. */
+  onReload: () => void;
   onClose: () => void;
 }
 
@@ -69,10 +77,28 @@ export function BuyGemasView(p: BuyViewProps) {
       </div>
     );
   }
+  if (!canBuy(p.buying)) {
+    return (
+      <div className="pw-sheet">
+        {p.buying.kind === "not-set-up" && <p className="pw-problem" role="status">{NOT_SET_UP}</p>}
+        {p.buying.kind === "unavailable" && <p className="pw-problem" role="status">{UNAVAILABLE}</p>}
+        {(p.buying.kind === "behind" || p.buying.kind === "away") && <p className="pw-problem" role="status">{purchaseLine(p.buying)}</p>}
+        {p.buying.kind === "loading" && <Busy>Reading your Wallet…</Busy>}
+        {p.buying.kind === "unread" && (
+          <div className="pw-state" role="alert">
+            <p>{unreadLine(p.buying)}</p>
+            <Button size="sm" onClick={p.onReload}>Try again</Button>
+          </div>
+        )}
+        <Button variant="money" size="lg" block disabled>Buy Gemas</Button>
+      </div>
+    );
+  }
   const picked = parseGemaCount(p.gemasText);
-  const problem = plan.problem;
+  const { problem } = plan;
+  const submitOff = problem !== null || !plan.quote || !p.canSign;
   return (
-    <form className="pw-sheet" onSubmit={(e) => { e.preventDefault(); if (!problem && p.canSign) p.onSubmit(); }}>
+    <form className="pw-sheet" onSubmit={(e) => { e.preventDefault(); if (!submitOff) p.onSubmit(); }}>
       <div className="pw-panel cut">
         <div className="pw-panel-head"><span className="label">How many Gemas</span><span className="meta">1 Gema = $1</span></div>
         <label className="pw-fig">
@@ -109,8 +135,9 @@ export function BuyGemasView(p: BuyViewProps) {
         </p>
       )}
       {problem?.kind === "amount" && <p className="pw-problem">Pick at least 1 Gema.</p>}
-      {problem?.kind === "not-set-up" && <p className="pw-problem" role="alert">Gemas can’t be bought on this network yet.</p>}
-      <Button type="submit" variant="money" size="lg" block disabled={problem !== null || !p.canSign}>
+      {p.changed && <p className="pw-problem" role="alert">This changed while the sheet was open. Check it and buy again.</p>}
+      {!problem && purchaseLine(p.buying) && <p className="pw-fine">{purchaseLine(p.buying)}</p>}
+      <Button type="submit" variant="money" size="lg" block disabled={submitOff}>
         {plan.quote && !problem ? `Buy ${fmtGemasBase(plan.quote.amount)} ${plan.quote.amount === GEMA ? "Gema" : "Gemas"} for ${fmtUsd6(plan.quote.amount)}` : "Buy Gemas"}
       </Button>
     </form>
@@ -127,11 +154,14 @@ export function BuyGemasSheet({ open, onClose, intent }: { open: boolean; onClos
 }
 
 function BuyGemasForm({ onClose, intent }: { onClose: () => void; intent: DepositIntent | null }) {
-  const { wallet, auth, gemas, refresh } = useAccount();
+  const account = useAccount();
+  const { wallet, auth, gemas, refresh } = account;
   const [step, setStep] = useState<BuyStep>("form");
-  // A game that sent the Player here says how many Gemas its entry needs: start with the ones they are short.
+  // A game that sent the Player here says how many Gemas its entry needs: suggest the ones they are short, from the
+  // latest read, until the Player types their own amount.
   const short = intent?.need ? Math.max(1, intent.need - gemas.available) : null;
-  const [gemasText, setGemasText] = useState(String(short ?? 10));
+  const [typed, setTyped] = useState<string | null>(null);
+  const gemasText = typed ?? String(short ?? 10);
   const [payWith, setPayWith] = useState<PayWith>("usdc");
   const [error, setError] = useState<string | null>(null);
   const [bought, setBought] = useState(0n);
@@ -140,13 +170,23 @@ function BuyGemasForm({ onClose, intent }: { onClose: () => void; intent: Deposi
   const hasUsdo = balances.usdo > 0n;
   const coin: PayWith = payWith === "usdo" && !hasUsdo ? "usdc" : payWith;
   const plan = buyPlan(wallet?.config ?? null, balances, { gemas: parseGemaCount(gemasText) ?? 0n, payWith: coin });
+  // The sheet's clock ticks every 15 s; a press checks the answer again at that moment (`checkedAt`) and shows it if it moved.
+  const clock = useNowSecs();
+  const [checkedAt, setCheckedAt] = useState(0);
+  const [changed, setChanged] = useState(false);
+  const buying = buyingFor(account, Math.max(clock, checkedAt));
 
   const submit = async () => {
-    if (!auth.signer || !wallet || plan.problem || !plan.quote) return;
+    if (!auth.signer || !wallet || !canBuy(buying) || plan.problem || !plan.quote) return;
+    const at = nowSecs();
+    const fresh = buyingFor(account, at);
+    setCheckedAt(at);
+    setChanged(!sameBuying(fresh, buying));
+    if (!sameBuying(fresh, buying)) return;
     setStep("working");
     setError(null);
     try {
-      await buyGemas(auth.signer, auth.getAccessToken, wallet, plan);
+      await buyGemas(auth.signer, auth.getAccessToken, wallet, plan, at);
       setBought(plan.quote.amount / GEMA);
       setStep("done");
       await refresh();
@@ -161,7 +201,7 @@ function BuyGemasForm({ onClose, intent }: { onClose: () => void; intent: Deposi
     <BuyGemasView
       step={step}
       gemasText={gemasText}
-      onGemasText={setGemasText}
+      onGemasText={setTyped}
       payWith={coin}
       onPayWith={setPayWith}
       hasUsdo={hasUsdo}
@@ -169,9 +209,12 @@ function BuyGemasForm({ onClose, intent }: { onClose: () => void; intent: Deposi
       error={error}
       bought={bought}
       canSign={Boolean(auth.signer && wallet)}
+      buying={buying}
+      changed={changed}
       back={backLink(intent)}
       onSubmit={() => void submit()}
       onRetry={() => setStep("form")}
+      onReload={() => void refresh()}
       onClose={onClose}
     />
   );

@@ -18,6 +18,7 @@ export const UNCONFIGURED: AuthState = {
   externalSolana: null,
   getAccessToken: async () => null,
   devWallet: false,
+  retryWallet: null,
 };
 
 export const AuthContext = createContext<AuthState>(UNCONFIGURED);

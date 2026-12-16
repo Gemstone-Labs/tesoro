@@ -2,9 +2,11 @@
 
 import { useState } from "react";
 import { AccountLink } from "@/components/account/AccountLink";
-import { Button } from "@/components/ui";
+import { Busy, Button } from "@/components/ui";
 import { plainError } from "@/lib/errors";
-import { useAccount } from "@/lib/account";
+import { useAccount, type AccountView } from "@/lib/account";
+import { purchaseLine, unreadLine } from "@/lib/wallet/buying";
+import { useBuying } from "@/lib/wallet/useBuying";
 import { accountKeyOf } from "@/lib/chain/account-key";
 import { getChain } from "@/lib/chain/client";
 import { runDrawCheck, type RecordSource, type CheckLine } from "@/lib/tournament/check";
@@ -19,12 +21,13 @@ const SMALL_PAGE = 50;
 
 /** The Tournament page: this Tournament's prizes, the Player's TXP and odds, and every past draw with "check the draw". */
 export function TournamentPage() {
-  const { auth, snapshot, wallet } = useAccount();
+  const account = useAccount();
+  const { auth, snapshot, wallet } = account;
   const me = snapshot?.accountKey.toBase58() ?? (auth.addresses.solana ? accountKeyOf(auth.addresses.solana) : null);
   const { data, error, retry } = useTournament();
   const now = useServerNow(data?.now);
 
-  if (!data) {
+  if (!data || error) {
     return (
       <div className="tn">
         <h1 className="page-title">Tournament</h1>
@@ -50,14 +53,47 @@ export function TournamentPage() {
       {mine.map(({ t, p }) => (
         <ClaimBanner key={`${t.n}-${p.arg}`} t={t} p={p} />
       ))}
-      {c ? <Current c={c} now={now ?? data.now} myTxp={myTxp} signedIn={auth.status === "signed-in"} /> : <p className="meta">The first Tournament opens with the first Gemas purchase.</p>}
-      {error && <p className="meta" role="status">Showing the last figures read: the Tournament couldn’t be refreshed.</p>}
+      {c ? <Current c={c} now={now ?? data.now} myTxp={myTxp} signedIn={auth.status === "signed-in"} /> : <NoTournament account={account} setUp={data.setUp} />}
       <section className="tn-past" aria-labelledby="tn-past-h">
         <h2 id="tn-past-h" className="tn-h2">Past Tournaments</h2>
         {data.past.length === 0 ? <p className="meta">No Tournament has been drawn yet.</p> : data.past.map((t, i) => <Past key={t.n} t={t} me={me} open={i === 0} />)}
       </section>
     </div>
   );
+}
+
+/**
+ * The public view is cached for up to 30 s, so it can lag behind a signed-in Player’s Wallet: for them the Wallet’s answer
+ * wins (the one Buy Gemas acts on). Signed out, the public view is all there is.
+ */
+function NoTournament({ account, setUp }: { account: AccountView; setUp: boolean }) {
+  const buying = useBuying(account);
+  const signedIn = account.auth.status === "signed-in";
+  const settingUp = <p className="meta">This network is still being set up. Tournaments begin once Gemas go on sale.</p>;
+  const first = <p className="meta">The first Tournament opens with the first Gemas purchase.</p>;
+  if (!signedIn) return setUp ? first : settingUp;
+  switch (buying.kind) {
+    case "unavailable":
+      return setUp ? first : settingUp;
+    case "loading":
+      return <Busy>Reading your Wallet…</Busy>;
+    case "unread":
+      return (
+        <div className="mh-state" role="alert">
+          <p>{unreadLine(buying)}</p>
+          <Button size="sm" onClick={() => void account.refresh()}>Try again</Button>
+        </div>
+      );
+    case "not-set-up":
+      return settingUp;
+    case "open":
+      return <p className="meta">Tournament {buying.n.toString()} is open.</p>;
+    case "away":
+    case "behind":
+      return <p className="meta">{purchaseLine(buying)}</p>;
+    case "opens-next":
+      return buying.ended === null ? first : <p className="meta">{purchaseLine(buying, "The next purchase")}</p>;
+  }
 }
 
 function ClaimBanner({ t, p }: { t: PastTournament; p: PastPrize }) {
