@@ -18,7 +18,9 @@ use crate::instructions::matching::{
     build_is, create_pda, credit_txp, debit_entry, find, listing, load, store,
 };
 use crate::ledger::lifecycle::{Receipt, RunKind};
-use crate::ledger::many_seat::{seat_index, CarRefundBy, ManySeatRecord, SeatState};
+use crate::ledger::many_seat::{
+    page_of, seat_index, slot_of, CarRefundBy, ManySeatRecord, SeatState,
+};
 use crate::state::*;
 use crate::util::{acts_for, now, release_entry};
 use anchor_lang::prelude::*;
@@ -35,13 +37,24 @@ pub enum ManySeatResult {
     Placed { seats: Vec<u8> },
 }
 
+/// The bytes after the discriminator of an account of exactly `space` bytes that starts with
+/// `disc`.
+fn body_of<'a>(data: &'a [u8], space: usize, disc: &[u8]) -> Option<&'a [u8]> {
+    if data.len() != space {
+        return None;
+    }
+    data.strip_prefix(disc)
+}
+
+fn page_body(data: &[u8]) -> Option<&[u8]> {
+    body_of(data, SeatPage::SPACE, SeatPage::DISCRIMINATOR)
+}
+
 /// Checks that `data` is a seat page naming `car` and `index`.
 fn check_page(data: &[u8], car: &Pubkey, index: u8) -> Result<()> {
-    require!(
-        data.len() == SeatPage::SPACE && data[..DISC] == *SeatPage::DISCRIMINATOR,
-        TesoroError::InvalidAccount
-    );
-    let page = bytemuck::from_bytes::<SeatPage>(&data[DISC..SeatPage::SPACE]);
+    let page = page_body(data)
+        .and_then(|body| bytemuck::try_from_bytes::<SeatPage>(body).ok())
+        .ok_or(TesoroError::InvalidAccount)?;
     require!(
         page.match_key == car.to_bytes() && page.index == index,
         TesoroError::InvalidAccount
@@ -59,9 +72,11 @@ fn page_mut<'a>(
     require!(info.is_writable, TesoroError::NotWritable);
     let data = info.try_borrow_mut_data()?;
     check_page(&data, car, index)?;
-    Ok(std::cell::RefMut::map(data, |d| {
-        bytemuck::from_bytes_mut::<SeatPage>(&mut d[DISC..SeatPage::SPACE])
-    }))
+    std::cell::RefMut::filter_map(data, |d| {
+        let body = d.get_mut(DISC..SeatPage::SPACE)?;
+        bytemuck::try_from_bytes_mut::<SeatPage>(body).ok()
+    })
+    .map_err(|_| error!(TesoroError::InvalidAccount))
 }
 
 /// Read-only [`page_mut`].
@@ -73,9 +88,10 @@ fn page_ref<'a>(
     require_keys_eq!(*info.owner, crate::ID, TesoroError::InvalidAccount);
     let data = info.try_borrow_data()?;
     check_page(&data, car, index)?;
-    Ok(std::cell::Ref::map(data, |d| {
-        bytemuck::from_bytes::<SeatPage>(&d[DISC..SeatPage::SPACE])
-    }))
+    std::cell::Ref::filter_map(data, |d| {
+        bytemuck::try_from_bytes::<SeatPage>(d.get(DISC..SeatPage::SPACE)?).ok()
+    })
+    .map_err(|_| error!(TesoroError::InvalidAccount))
 }
 
 /// Seat page `index` of `car` among `infos`, found by its contents: only core creates pages, at
@@ -175,11 +191,9 @@ fn car_finished(info: &AccountInfo) -> Result<bool> {
     }
     require_keys_eq!(*info.owner, crate::ID, TesoroError::InvalidAccount);
     let data = info.try_borrow_data()?;
-    require!(
-        data.len() == ManySeatMatch::SPACE && data[..DISC] == *ManySeatMatch::DISCRIMINATOR,
-        TesoroError::InvalidAccount
-    );
-    let car = bytemuck::from_bytes::<ManySeatMatch>(&data[DISC..ManySeatMatch::SPACE]);
+    let car = body_of(&data, ManySeatMatch::SPACE, ManySeatMatch::DISCRIMINATOR)
+        .and_then(|body| bytemuck::try_from_bytes::<ManySeatMatch>(body).ok())
+        .ok_or(TesoroError::InvalidAccount)?;
     Ok(car.inner.stage() == crate::ledger::many_seat::ManyStage::Closed)
 }
 
@@ -386,8 +400,12 @@ pub(crate) fn join_many_seat_match(
         )?;
         let info = a.seat_page.to_account_info();
         let mut data = info.try_borrow_mut_data()?;
-        data[..DISC].copy_from_slice(SeatPage::DISCRIMINATOR);
-        let fresh = bytemuck::from_bytes_mut::<SeatPage>(&mut data[DISC..SeatPage::SPACE]);
+        let (disc, body) = data
+            .split_at_mut_checked(DISC)
+            .ok_or(TesoroError::InvalidAccount)?;
+        disc.copy_from_slice(SeatPage::DISCRIMINATOR);
+        let fresh = bytemuck::try_from_bytes_mut::<SeatPage>(body)
+            .map_err(|_| TesoroError::InvalidAccount)?;
         fresh.match_key = car_key.to_bytes();
         fresh.payer = a.payer.key().to_bytes();
         fresh.bump = ctx.bumps.seat_page;
@@ -401,15 +419,21 @@ pub(crate) fn join_many_seat_match(
     let slots = car.inner.page_slots(page);
     let page_info = a.seat_page.to_account_info();
     let mut seats = page_mut(&page_info, &car_key, page)?;
-    let slot = seats.seats[..slots]
+    let slot = seats
+        .seats
         .iter()
+        .take(slots)
         .position(|s| s.state() == SeatState::Empty)
         .ok_or(TesoroError::CarFull)?;
     let seat = seat_index(page, slot).ok_or(ProgramError::ArithmeticOverflow)?;
     let (player, signer, payer) = (a.player_account.key(), a.seat_signer.key(), a.payer.key());
     let protections = a.protections.to_account_info();
     let limit_from = debit_entry(&mut ctx.accounts.player_account, &protections, entry)?;
-    seats.seats[slot].fill(player.to_bytes(), signer.to_bytes(), limit_from);
+    seats.seats.get_mut(slot).ok_or(TesoroError::CarFull)?.fill(
+        player.to_bytes(),
+        signer.to_bytes(),
+        limit_from,
+    );
     drop(seats);
     drop(car);
     let mark = &mut ctx.accounts.seat_mark;
@@ -444,7 +468,7 @@ pub struct StepOffManySeatMatch<'info> {
             V2,
             SEAT_PAGE_SEED,
             match_state.key().as_ref(),
-            &[seat / crate::ledger::many_seat::SEATS_PER_PAGE as u8]
+            &[page_of(seat)]
         ],
         bump
     )]
@@ -477,9 +501,11 @@ pub(crate) fn step_off_many_seat_match(ctx: Context<StepOffManySeatMatch>, seat:
     let a = &ctx.accounts;
     let player = a.player_account.key();
     let page_info = a.seat_page.to_account_info();
-    let per_page = crate::ledger::many_seat::SEATS_PER_PAGE as u8;
-    let mut page = page_mut(&page_info, &car_key, seat / per_page)?;
-    let s = &mut page.seats[usize::from(seat % per_page)];
+    let mut page = page_mut(&page_info, &car_key, page_of(seat))?;
+    let s = page
+        .seats
+        .get_mut(slot_of(seat))
+        .ok_or(TesoroError::NotSeated)?;
     require!(
         s.state() == SeatState::Seated && s.player() == player.to_bytes(),
         TesoroError::NotSeated
@@ -606,14 +632,12 @@ pub(crate) fn settle_many_seat_match<'info>(
         ManySeatResult::Refund => car.inner.refund_by_result(same, ts).map_err(seat_err)?,
         ManySeatResult::Placed { seats } => {
             let txp = car.inner.place(&seats, same, ts).map_err(seat_err)?;
-            let per_page = crate::ledger::many_seat::SEATS_PER_PAGE as u8;
             let payer = a.payer.to_account_info();
             let system = a.system_program.to_account_info();
             for (seat, txp) in seats.iter().zip(txp) {
-                let page = seat / per_page;
                 let player = {
-                    let p = find_page(ctx.remaining_accounts, &car_key, page)?;
-                    let s = &p.seats[usize::from(seat % per_page)];
+                    let p = find_page(ctx.remaining_accounts, &car_key, page_of(*seat))?;
+                    let s = p.seats.get(slot_of(*seat)).ok_or(TesoroError::BadResult)?;
                     require!(s.state() == SeatState::Seated, TesoroError::BadResult);
                     Pubkey::new_from_array(s.player())
                 };

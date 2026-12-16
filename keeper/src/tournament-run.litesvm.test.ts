@@ -11,7 +11,7 @@ import { cosignClaim, prepareClaim, type CosignDeps } from "../../app/src/server
 import { diditKycProvider } from "../../app/src/server/kyc/didit.ts";
 import { receiveKycWebhook } from "../../app/src/server/kyc/routes.ts";
 import { MemoryKycStore } from "../../app/src/server/kyc/store.ts";
-import { checkReserve, devnetSetup, USDC } from "./paid-devnet.ts";
+import { checkReserve, devnetSetup } from "./paid-devnet.ts";
 import { BOT_PURCHASES, botScores, botPurchase, botCashOut } from "./paid-bots.ts";
 import { readWallet, readCore } from "../../app/src/lib/chain/core/state.ts";
 import { CORE_ID, reservePda, poolPda, rolloverPda, shardPda, usdoMintPda } from "../../app/src/lib/chain/core/pdas.ts";
@@ -99,14 +99,14 @@ const programId = CORE_ID.toBytes();
 
 describe("the Tournament run in LiteSVM", { skip: coreBuilt() ? false : "needs target/deploy/tesoro_core.so (or TESORO_CORE_SO)" }, () => {
   it("rehearses five bot purchases, a $100 payout, a big claim, rollover and cash-outs with the devnet setup", async () => {
-    const w = CoreSvm.beforeSetup(USDC);
-    const setup = devnetSetup(w.admin.publicKey, w.kyc.publicKey, w.blockhash());
+    const w = CoreSvm.beforeSetup();
+    const setup = devnetSetup(w.admin.publicKey, w.kyc.publicKey, w.blockhash(), w.usdcMint);
     setup.sign([w.admin]);
     w.sendSigned(setup);
     const { rpc } = await testDb();
     const k = harness(w, rpc);
     const players = BOT_PURCHASES.map(() => w.player());
-    const balances = () => checkReserve(w.info(reservePda()), w.info(usdoMintPda()));
+    const balances = () => checkReserve(w.info(reservePda()), w.info(usdoMintPda()), w.usdcMint);
     for (const [i, player] of players.entries()) {
       const wallet = player.wallet.publicKey;
       const amount = BOT_PURCHASES[i] * USDO;

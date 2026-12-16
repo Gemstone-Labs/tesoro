@@ -1,6 +1,7 @@
 import { PublicKey } from "@solana/web3.js";
 import { utils } from "@coral-xyz/anchor";
 import coreIdl from "../lib/chain/idl/tesoro_core.json";
+import { accountPda, matchPdaFromHead } from "../lib/chain/core/pdas";
 import { CURRENT_SIZE } from "../lib/chain/account-sizes";
 import { gpaRpc } from "../lib/chain/rpc-config";
 import { WindowLimiter } from "./rate-limit";
@@ -134,7 +135,14 @@ export function createListCache(opts: ListCacheOptions = {}) {
       throw new GpaUpstreamError("Upstream list query failed.", 502);
     }
     backoffStep = 0;
-    return body.result ?? [];
+    // The old core shares both discriminators and even the Account size. Filter before caching or serving fresh reads.
+    const name = SHAPES.get(q.disc)?.name;
+    return (body.result ?? []).filter((row) => {
+      const data = Buffer.from(row.account.data[0], "base64");
+      const address = name === "MatchState" ? matchPdaFromHead(data)
+        : name === "TesoroAccount" && data.length >= 41 ? accountPda(new PublicKey(data.subarray(9, 41))) : null;
+      return address?.toBase58() === row.pubkey;
+    });
   }
 
   function refresh(q: GpaQuery, entry: Entry): Promise<void> {

@@ -8,11 +8,17 @@ use anchor_spl::token::{Mint, Token, TokenAccount};
 
 /// Creates Config, the USDO mint (6 decimals, minted only by the authority PDA, no freeze
 /// authority), the Reserve (USDC) and the Rollover (USDO), and pins them with the USDC mint and the
-/// fee account.
+/// fee account. Only this program's upgrade authority may: whoever creates Config becomes its
+/// admin, and after a deploy that must not be whoever calls first.
 #[derive(Accounts)]
 pub struct InitializeConfig<'info> {
     #[account(mut)]
     pub admin: Signer<'info>,
+    /// CHECK: this program; its loader state is read by `registry::read_deploy`.
+    #[account(address = crate::ID @ TesoroError::Unauthorized)]
+    pub program: UncheckedAccount<'info>,
+    /// CHECK: this program's ProgramData; its address is derived and its state tag checked.
+    pub program_data: UncheckedAccount<'info>,
     #[account(init, payer = admin, space = Config::SPACE, seeds = [V2, CONFIG_SEED], bump)]
     pub config: Box<Account<'info, Config>>,
     /// CHECK: the authority PDA; owns no data, only signs.
@@ -64,6 +70,15 @@ pub(crate) fn initialize_config(
 ) -> Result<()> {
     settings.validate().map_err(core_err)?;
     let a = &ctx.accounts;
+    let deploy = super::registry::read_deploy(
+        &a.program.to_account_info(),
+        &a.program_data.to_account_info(),
+    )
+    .map_err(|_| error!(TesoroError::Unauthorized))?;
+    require!(
+        deploy.controller == Some(a.admin.key()),
+        TesoroError::Unauthorized
+    );
     require_keys_neq!(
         a.fee_account.key(),
         a.reserve.key(),

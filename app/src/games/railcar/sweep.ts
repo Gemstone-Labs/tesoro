@@ -7,7 +7,7 @@
  */
 import { PublicKey, type TransactionInstruction } from "@solana/web3.js";
 import { receiptPda as settledPda } from "../../lib/chain/core/pdas";
-import { boardingEnds, decodeCar, type CarView } from "../../lib/chain/many-seat";
+import { boardingEnds, decodeCar, isOldGenerationMatch, type CarView } from "../../lib/chain/many-seat";
 import type { Reader } from "../../lib/chain/tx-fit";
 import { carPda, checkDepartureIx, closeRailcarCarIx, commitTableIx, configPda, decodeCarAccount, decodeConfig, decodeTable, signalIx, skipCarIx, startRideIx, tablePda, type CarAccountView, type TableView } from "./chain";
 import { finishRide } from "./finish";
@@ -156,7 +156,8 @@ async function openCars(base: CarReader, nextCar: bigint): Promise<{ carNo: bigi
  * Each Table's next car and the open Cars, judged on their own (not from an open core Match, which a page may have refunded
  * and closed; a page never sends `close_car`, no seat key can vouch for it). Per Table: a next car whose core car is gone,
  * frozen or closed has its Car closed (its rent back to whoever opened it) and read back, then the Table passes it over; a
- * Car the scan did not list is read by its address first. A failed or unconfirmed close, or a failed skip, goes to `failed`
+ * Car the scan did not list is read by its address first. A next car whose Match the core before paid entry left behind
+ * (nothing will ever settle or close it) is closed and passed over the same way. A failed or unconfirmed close, or a failed skip, goes to `failed`
  * and the other Tables still run; the next pass tries again. A car still boarding, departed and waiting, or not opened is
  * left alone. Last, open Cars no Table waits for any more (passed over already) close once core is done with them.
  */
@@ -166,10 +167,10 @@ export async function reconcileTables(e: Pick<SweepEnv, "base" | "rollup" | "cal
   if (!cfgInfo) return r;
   const cfg = decodeConfig(cfgInfo.data);
   const cars = new Map((await openCars(e.base, cfg.nextCar)).map((c) => [c.carNo, c.car]));
-  /** Core's car is gone, frozen or closed: the Car may close. */
+  /** Core's car is gone, frozen or closed, or belongs to the core before paid entry: the Car may close. */
   const done = async (car: CarAccountView) => {
     const [match, receipt] = await e.base.many([car.tesoroMatch, settledPda(car.tesoroMatch)]);
-    return !match || !!receipt;
+    return !match || !!receipt || isOldGenerationMatch(car.tesoroMatch, match);
   };
   /** Closes the Car and reads it back; false when it is still there (the send failed or has not landed). */
   const close = async (carNo: bigint, car: CarAccountView) => {
@@ -248,7 +249,7 @@ export type SweepResult = { sent: string[] } | { wait: string };
 /** The steps a car whose pages are gone needs now, sent through `env.send`; `wait` when nothing is due yet. */
 export async function rideSweepStep(e: SweepEnv): Promise<SweepResult> {
   const info = await one(e.base, e.match);
-  if (!info) return { sent: [] };
+  if (!info || isOldGenerationMatch(e.match, info)) return { sent: [] };
   const core = decodeCar(e.match, info.data);
   const sent: string[] = [];
   const send = async (s: SweepSend) => {
@@ -300,12 +301,14 @@ export async function finishCar(e: SweepEnv, carNo: bigint | null): Promise<Swee
     fitsTx: e.fitsTx,
     now: e.now,
     closeRide: no !== null,
+    opensAlone: true,
     send: async (ixs, step) => {
       await e.send({ layer: "base", what: step, ixs, units: 400_000 });
       sent.push(step);
     },
     maxSends: 200,
   });
+  if (result.waiting === "tournament") return { wait: "the Tournaments it opened are not read back yet" };
   if (!result.done && result.waiting !== "cap") throw new Error(`stalled: ${result.waiting} after ${result.sent.join(", ") || "nothing"}`);
   if (no !== null)
     await skipIfPassedOver(e, no, async (x) => {

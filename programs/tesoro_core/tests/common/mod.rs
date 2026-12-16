@@ -176,6 +176,15 @@ pub fn set_program_data(svm: &mut LiteSVM, program: Pk, authority: Option<Pk>, s
     .expect("program data");
 }
 
+/// Names `authority` as the upgrade authority of a program LiteSVM loaded from a file.
+pub fn set_upgrade_authority(svm: &mut LiteSVM, program: Pk, authority: Pk) {
+    let pd = program_data_address(program);
+    let mut acct = svm.get_account(&pd).expect("program data");
+    acct.data[12] = 1;
+    acct.data[13..45].copy_from_slice(authority.as_ref());
+    svm.set_account(pd, acct).expect("set program data");
+}
+
 /// The admin's off-chain hash: SHA-256 of the executable bytes without trailing zeros.
 pub fn code_hash(svm: &LiteSVM, program: Pk) -> [u8; 32] {
     let acct = svm
@@ -361,6 +370,8 @@ impl Env {
             Keypair::new(),
             Keypair::new(),
         );
+        // The admin deployed core: only its upgrade authority creates the Config.
+        set_upgrade_authority(&mut svm, s(tesoro_core::ID), admin.pubkey());
         for k in [&admin, &game_auth, &game_ctl, &fee_owner] {
             svm.airdrop(&k.pubkey(), 1_000 * SOL).expect("airdrop");
         }
@@ -391,9 +402,23 @@ impl Env {
     }
 
     pub fn init_config(&mut self, settings: Settings) -> Result<(), FailedTransactionMetadata> {
+        let admin = self.admin.insecure_clone();
+        let program_data = a(program_data_address(s(tesoro_core::ID)));
+        self.init_config_as(&admin, program_data, settings)
+    }
+
+    /// `initialize_config` signed by `admin`, naming `program_data` as core's ProgramData.
+    pub fn init_config_as(
+        &mut self,
+        admin: &Keypair,
+        program_data: APk,
+        settings: Settings,
+    ) -> Result<(), FailedTransactionMetadata> {
         let i = ix(
             accounts::InitializeConfig {
-                admin: a(self.admin.pubkey()),
+                admin: a(admin.pubkey()),
+                program: tesoro_core::ID,
+                program_data,
                 config: config_pda(),
                 authority: authority_pda(),
                 usdc_mint: self.usdc_mint,
@@ -410,7 +435,7 @@ impl Env {
             },
             vec![],
         );
-        self.send_admin(&[i])
+        self.send(&[i], admin, &[])
     }
 
     pub fn update_config(

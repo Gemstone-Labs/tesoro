@@ -1,3 +1,4 @@
+import { gameRecordOf, pairAddress, receiptAddress, CORE_ID } from "./kit.ts";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import anchor from "@coral-xyz/anchor";
@@ -37,8 +38,8 @@ function world(over: { lists?: Record<string, { pubkey: PublicKey; data: Buffer 
   return { d, ctx, sent, slices, sizes };
 }
 
-const receipt = async (at: number) => ({ pubkey: k(), data: await accountBytes(core, "SettlementReceipt", { matchKey: k(), payer: k(), receipt: { at: new anchor.BN(at) } }) });
-const pair = async (windowStart: number) => ({ pubkey: k(), data: await accountBytes(core, "PairState", { payer: k(), windowStart: new anchor.BN(windowStart), opener: k(), joiner: k() }) });
+const receipt = async (at: number, matchKey = k()) => ({ pubkey: receiptAddress(matchKey), data: await accountBytes(core, "SettlementReceipt", { matchKey, payer: k(), receipt: { at: new anchor.BN(at) } }) });
+const pair = async (windowStart: number, opener = k(), joiner = k()) => ({ pubkey: pairAddress(opener, joiner), data: await accountBytes(core, "PairState", { payer: k(), windowStart: new anchor.BN(windowStart), opener, joiner }) });
 
 describe("the janitor with nothing due", () => {
   it("runs every part, sends nothing and says why each did nothing", async () => {
@@ -52,6 +53,13 @@ describe("the janitor with nothing due", () => {
 });
 
 describe("receipts", () => {
+  it("skips a legacy receipt alongside an expired v2 receipt", async () => {
+    const current = await receipt(NOW - RECEIPT_KEEP_SECS);
+    const w = world({ lists: { SettlementReceipt: [{ ...current, pubkey: k() }, current] } });
+    await janitor(w.ctx, w.d, ["receipts"]);
+    assert.deepEqual(w.sent, ["closeReceipt"]);
+  });
+
   it("closes receipts older than 14 days in groups and keeps younger ones", async () => {
     const lists = { SettlementReceipt: [await receipt(NOW - RECEIPT_KEEP_SECS - 1), await receipt(NOW - 10), await receipt(NOW - RECEIPT_KEEP_SECS)] };
     const w = world({ lists });
@@ -62,7 +70,24 @@ describe("receipts", () => {
 });
 
 describe("pair records", () => {
-  it("finds them by scan alone (a head slice, current size only) and closes those whose window ended", async () => {
+  it("skips an expired legacy PairState before batching six v2 closes", async () => {
+    const opener = k(), joiner = k();
+    const legacy = await pair(0, opener, joiner);
+    legacy.pubkey = PublicKey.findProgramAddressSync([Buffer.from("pair"), opener.toBuffer(), joiner.toBuffer()], CORE_ID)[0];
+    const valid = await Promise.all(Array.from({ length: 6 }, () => pair(0)));
+    const w = world({ lists: { PairState: [valid[0], legacy, ...valid.slice(1)] } });
+    const closed: string[] = [];
+    const send = w.d.send;
+    w.d.send = (ixs, opts) => {
+      closed.push(...ixs.map(ix => ix.keys[1].pubkey.toBase58()));
+      return send(ixs, opts);
+    };
+    await janitor(w.ctx, w.d, ["pairs"]);
+    assert.deepEqual(w.sent, [Array(6).fill("closePair").join("+")]);
+    assert.deepEqual(closed, valid.map(r => r.pubkey.toBase58()));
+  });
+
+  it("finds them by scan alone (current size only) and closes those whose window ended", async () => {
     const ended = await pair(NOW - PAIR_WINDOW_SECS);
     const endedToo = await pair(NOW - PAIR_WINDOW_SECS - 99);
     const open = await pair(NOW - 5);
@@ -70,7 +95,7 @@ describe("pair records", () => {
     const r = await janitor(w.ctx, w.d, ["pairs"]);
     assert.deepEqual(w.sent, ["closePair+closePair"]);
     assert.equal(r.parts[0].actions, 1);
-    assert.ok(w.slices.PairState && w.slices.PairState.length < 100, "only the head of each record is read");
+    assert.equal(w.slices.PairState, undefined, "both Player keys at the end are needed to verify the address");
     assert.equal(w.sizes.PairState, PAIR_RECORD_LEN, "records from before the upgrade (other size) are not listed");
   });
 
@@ -99,12 +124,14 @@ describe("spent Assignments", () => {
 });
 
 describe("Listings", () => {
-  const gameRecord = async (game: PublicKey) => ({ pubkey: k(), data: await accountBytes(core, "GameRecord", { game, listedUntil: new anchor.BN(NOW + 1000), approvedSlot: new anchor.BN(50) }) });
+  const gameRecord = async (game: PublicKey) => ({ pubkey: gameRecordOf(game), data: await accountBytes(core, "GameRecord", { game, listedUntil: new anchor.BN(NOW + 1000), approvedSlot: new anchor.BN(50) }) });
   const slotOf = (game: PublicKey, slot: bigint) => new Map([[game.toBase58(), slot]]);
 
   it("refreshes a Listing a stranger's extend broke and raises an alert", async () => {
     const game = k();
-    const w = world({ lists: { GameRecord: [await gameRecord(game)] }, slots: slotOf(game, 60n) });
+    const record = await gameRecord(game);
+    const [legacy] = PublicKey.findProgramAddressSync([Buffer.from("game"), game.toBuffer()], CORE_ID);
+    const w = world({ lists: { GameRecord: [record, { ...record, pubkey: legacy }] }, slots: slotOf(game, 60n) });
     const r = await janitor(w.ctx, w.d, ["listings"]);
     assert.deepEqual(w.sent, ["refreshListing"]);
     assert.equal(r.alerts.length, 1);

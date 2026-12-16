@@ -25,7 +25,8 @@ use super::{is_ladder_entry, Key, GEMA, MATCH_TIMEOUT_SECS};
 pub const MAX_SEATS: u8 = 100;
 /// Fewest seats a many-seat Match departs with.
 pub const MIN_SEATS: u8 = 2;
-pub const SEATS_PER_PAGE: usize = 10;
+pub const SEATS_PER_PAGE: usize = PER_PAGE as usize;
+const PER_PAGE: u8 = 10;
 /// Most places a result names: the last three off.
 pub const MAX_PLACES: usize = 3;
 /// Seats and departure stop this long before the absolute deadline.
@@ -233,8 +234,8 @@ impl ManySeatRecord {
 
     /// Usable slots of page `page`: a car of 25 seats has pages of 10, 10 and 5.
     pub fn page_slots(&self, page: u8) -> usize {
-        let start = page as usize * SEATS_PER_PAGE;
-        (self.max_seats as usize)
+        let start = usize::from(page).saturating_mul(SEATS_PER_PAGE);
+        usize::from(self.max_seats)
             .saturating_sub(start)
             .min(SEATS_PER_PAGE)
     }
@@ -319,7 +320,7 @@ impl ManySeatRecord {
         let distinct = seats
             .iter()
             .enumerate()
-            .all(|(i, s)| !seats[..i].contains(s));
+            .all(|(i, s)| seats.iter().take(i).all(|earlier| earlier != s));
         if seats.is_empty()
             || seats.len() > MAX_PLACES
             || !distinct
@@ -398,6 +399,16 @@ pub fn seat_index(page: u8, slot: usize) -> Option<u8> {
         .checked_mul(SEATS_PER_PAGE)?
         .checked_add(slot)
         .and_then(|i| u8::try_from(i).ok())
+}
+
+/// The page seat `seat` lives on.
+pub const fn page_of(seat: u8) -> u8 {
+    seat / PER_PAGE
+}
+
+/// Seat `seat`'s slot in its page.
+pub const fn slot_of(seat: u8) -> usize {
+    (seat % PER_PAGE) as usize
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

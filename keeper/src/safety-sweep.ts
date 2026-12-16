@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { PublicKey } from "@solana/web3.js";
 import { log } from "./act.ts";
+import { matchPda, matchPdaFromHead } from "../../app/src/lib/chain/core/pdas.ts";
 import { carFieldAt, carLen } from "../../app/src/lib/chain/many-seat.ts";
 import { discriminatorOf } from "./lists.ts";
 
@@ -75,6 +76,8 @@ let carDiscriminator: Buffer | null = null;
 export function carHeadAt(address: PublicKey, data: Buffer): Head | null {
   carDiscriminator ??= discriminatorOf("ManySeatMatch");
   if (data.length < carLen() || !data.subarray(0, 8).equals(carDiscriminator)) return null;
+  const opener = carFieldAt("opener");
+  if (!matchPda(new PublicKey(data.subarray(opener, opener + KEY_LEN)), data.readBigUInt64LE(carFieldAt("n"))).equals(address)) return null;
   const stage = CAR_STAGES[data[carFieldAt("stage")]];
   if (!stage) return null;
   const at = (field: string) => Number(data.readBigInt64LE(carFieldAt(field)));
@@ -115,6 +118,7 @@ let discriminator: Buffer | null = null;
 export function headOf(address: PublicKey, data: Buffer): Head | null {
   discriminator ??= discriminatorOf("MatchState");
   if (data.length <= B_AT || !data.subarray(0, 8).equals(discriminator)) return null;
+  if (!matchPdaFromHead(data)?.equals(address)) return null;
   const game = new PublicKey(data.subarray(GAME_AT, GAME_AT + KEY_LEN));
   const openedAt = Number(data.readBigInt64LE(OPENED_AT));
   const deadline = Number(data.readBigInt64LE(DEADLINE_AT));
@@ -320,7 +324,15 @@ async function findHeads(deps: SweepDeps, state: SweepState, now: number, dryRun
   if (!dryRun) next.fullScanAt = now;
   if (!dbAddresses) return { heads, dbIds: null };
   const live = new Set(heads.map((h) => label(h.address)));
-  await tellGone(dbAddresses.filter((a) => !live.has(label(a))));
+  // The full scan returns only eligible v2 Matches. Confirm absence before retiring a database candidate.
+  const unlisted = dbAddresses.filter((a) => !live.has(label(a)));
+  if (!dryRun && unlisted.length) {
+    const confirmed = await deps.readHeads!(unlisted).catch((e) => {
+      log("sweep", "-", `could not confirm missing Match accounts: ${String(e.message ?? e).slice(0, 160)}`);
+      return null;
+    });
+    if (confirmed) await tellGone(confirmed.gone);
+  }
   return { heads, dbIds: new Set(dbAddresses.map(label)) };
 }
 

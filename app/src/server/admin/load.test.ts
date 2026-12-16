@@ -1,3 +1,4 @@
+import { tournamentPda } from "@/lib/chain/core/pdas";
 import { describe, expect, it, vi } from "vitest";
 import { reviewTournaments } from "./review";
 
@@ -15,7 +16,7 @@ import { reviewWindows } from "./load";
 
 describe("Tournament discovery", () => {
   it("includes a day-long review even after several hourly rounds have opened", async () => {
-    scan.mockReturnValue([1n, 3n, 2n].map(n => ({ account: { data: {
+    scan.mockReturnValue([1n, 3n, 2n, 4n].map(n => ({ pubkey: tournamentPda(n === 4n ? 5n : n), account: { data: {
       n, stage: n === 3n ? "running" : "sealed", sealedAt: Number(n) * 3600, rules: { reviewSecs: 86400 },
     } } })));
     const rows = reviewTournaments(10800, await reviewWindows());

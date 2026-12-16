@@ -365,7 +365,9 @@ impl MatchRecord {
         if self.meta.private {
             let pot = self.entry.checked_mul(2).ok_or(LifecycleError::Math)?;
             let mut credit = [0; 2];
-            credit[winner as usize] = pot;
+            *credit
+                .get_mut(usize::from(winner))
+                .ok_or(LifecycleError::InvalidStage)? = pot;
             return Ok(Payout {
                 kind,
                 credit,

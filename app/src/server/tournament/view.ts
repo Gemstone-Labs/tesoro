@@ -1,7 +1,7 @@
 import { Connection } from "@solana/web3.js";
 import { readCore } from "@/lib/chain/core/state";
 import { CORE_ID } from "@/lib/chain/core/pdas";
-import { decodeTxpRecord, readPrizeMoney, readTournaments, recordFilters, stageAtLeast, type TournamentState } from "@/lib/chain/core/tournament-state";
+import { scannedTxpRecords, readPrizeMoney, readTournaments, recordFilters, stageAtLeast, type TournamentState } from "@/lib/chain/core/tournament-state";
 import { baseRpc, gpaRpc } from "@/lib/chain/rpc-config";
 import { recomputeDraw, type SealedRecord } from "@/lib/tournament/draw-check";
 import { livePrizes } from "@/lib/tournament/odds";
@@ -26,8 +26,7 @@ export async function sealedRecords(n: bigint, rpc: Rpc | null = null, gpa: Pick
   const rows = await gpa.getProgramAccounts(CORE_ID, { commitment: "confirmed", filters: recordFilters(n) });
   return {
     from: "chain",
-    records: rows.map((r) => {
-      const d = decodeTxpRecord(r.pubkey, r.account.data);
+    records: scannedTxpRecords(rows, n).map((d) => {
       return { address: d.address.toBase58(), account: d.account.toBase58(), txp: d.txp, sealedStart: d.sealedStart, excluded: d.excluded };
     }),
   };

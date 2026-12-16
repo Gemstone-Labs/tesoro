@@ -30,6 +30,7 @@ const ORAO_STATE = process.env.ORAO_NETWORK_STATE_BIN;
 export const realOrao = () => !!ORAO_SO && existsSync(ORAO_SO) && !!ORAO_STATE && existsSync(ORAO_STATE);
 
 const UPGRADEABLE = new PublicKey("BPFLoaderUpgradeab1e11111111111111111111111");
+const CORE_PROGRAM_DATA = PublicKey.findProgramAddressSync([CORE_ID.toBuffer()], UPGRADEABLE)[0];
 const SLOT_HASHES = new PublicKey("SysvarS1otHashes111111111111111111111111111");
 const SOL = 1_000_000_000n;
 export const USDO = 1_000_000n;
@@ -108,6 +109,7 @@ export class CoreSvm {
     const lib = loadLib();
     const w = new CoreSvm(lib, new lib.LiteSVM().withSigverify(false).inner);
     w.inner.addProgramWithLoader(CORE_ID.toBytes(), readFileSync(CORE_SO), UPGRADEABLE.toBytes());
+    w.setUpgradeAuthority(w.admin.publicKey);
     const noop = readFileSync(NOOP_SO);
     w.inner.addProgram(VRF_PROGRAM_ID.toBytes(), noop);
     if (realOrao()) {
@@ -126,11 +128,20 @@ export class CoreSvm {
     return w;
   }
 
+  /** Names core's upgrade authority, the only key that may create Config. */
+  setUpgradeAuthority(authority: PublicKey) {
+    const pd = this.info(CORE_PROGRAM_DATA)!;
+    const data = Buffer.from(pd.data);
+    data[12] = 1;
+    authority.toBuffer().copy(data, 13);
+    this.set(CORE_PROGRAM_DATA, { data, owner: UPGRADEABLE, lamports: BigInt(pd.lamports) });
+  }
+
   private initialize(s: Settings, backup: boolean) {
     this.set(this.feeAccount, { data: tokenData(this.usdcMint, this.admin.publicKey, 0n), owner: TOKEN_PROGRAM_ID });
     const init = coreIx(
       "initialize_config",
-      { admin: this.admin.publicKey, config: configPda(), authority: authorityPda(), usdc_mint: this.usdcMint, usdo_mint: usdoMintPda(), reserve: reservePda(), rollover: rolloverPda(), fee_account: this.feeAccount },
+      { admin: this.admin.publicKey, config: configPda(), authority: authorityPda(), usdc_mint: this.usdcMint, usdo_mint: usdoMintPda(), reserve: reservePda(), rollover: rolloverPda(), fee_account: this.feeAccount, program_data: CORE_PROGRAM_DATA },
       {
         settings: {
           purchase_fee_bps: 1_500,
