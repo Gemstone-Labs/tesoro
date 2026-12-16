@@ -35,7 +35,7 @@ The most one Tournament pays out: a fixed amount per TXP, fixed when the Tournam
 _Avoid_: limit, ceiling
 
 **Grand prize, big prizes, small prizes**:
-A Tournament's prizes: one grand prize, up to ten big prizes and as many small prizes ($100 each to start) as half the Pool allows, up to a set number (at most 4,096); past that number each small prize grows, so half the Pool is still paid out. Big prizes need an ID check. One Account and one person win at most one big prize; a big prize drawn to an Account that already holds one rolls over, with no redraw. Small prizes are paid straight to the winner's wallet, with no limit per Player.
+A Tournament's prizes: one grand prize, up to ten big prizes and as many small prizes (25 USDO each to start) as half the Pool allows, up to a set number (at most 4,096); past that number each small prize grows, so half the Pool is still paid out. Big prizes need an ID check. One Account and one person win at most one big prize; a big prize drawn to an Account that already holds one rolls over, with no redraw. Small prizes are paid straight to the winner's wallet, with no limit per Player.
 _Avoid_: jackpot, reward
 
 **Sealing**:
@@ -45,6 +45,10 @@ _Avoid_: snapshot, Merkle root
 **Drawn point**:
 Where one prize lands on the sealed line: `sha256("tesoro-draw-v1" ‖ program id ‖ Tournament (u64 LE) ‖ randomness ‖ prize number (u32 LE) ‖ attempt (u32 LE))`, first 16 bytes as a little-endian u128, mod total TXP. Prize numbers run grand 0, big 1 to 10, then the small prizes. The record whose stretch holds it wins. Anyone can recompute it from chain data. The randomness is MagicBlock VRF's 32 bytes, or, when the draw fell back to the backup (ORAO VRF, after an hour of MagicBlock windows), `sha256` of ORAO's 64 bytes.
 _Avoid_: ticket number, winning number
+
+**Tournament reveal**:
+A replay of one Tournament's recorded draw, opened with "Watch the draw": the grand prize, then the big prizes with their winners' names (a short wallet address when there is none), then the small prizes as a count and size. It plays only after the browser's own check of the draw passes, shows the same winners to everyone at any time, and never claims or pays a prize.
+_Avoid_: live draw, draw show, lottery draw
 
 **USDO**:
 Tesoro's dollar token, minted only against USDC the program holds in the Reserve and burned on cash-out. Prizes are paid in USDO. A Player can spend it on Gemas or cash it out to USDC.
@@ -59,7 +63,7 @@ A Match in the Queue or Railcar. Every entry is burned and the winner earns TXP.
 _Avoid_: ranked, paid Match
 
 **Private Match**:
-A Match against one chosen opponent: every Challenge, including a Friend's. The winner takes both entries as Gemas. No TXP and no fee.
+A Match against one chosen opponent: every paid Challenge, including a Friend's. The winner takes both entries as Gemas. No TXP and no fee.
 _Avoid_: wager, side bet, friendly
 
 **Purchase Fee**:
@@ -169,7 +173,7 @@ A title in Tesoro's catalogue, made by a Studio. The catalogue is four Games: Bu
 _Avoid_: app, title, Match (a single contest)
 
 **Seed**:
-The shared pieces both Players of a Block Burst Match play at the same time, so their scores are directly comparable. A score counts only as the server's replay of the Player's inputs against the Seed.
+The shared pieces both Players of a Block Burst Match or Free Challenge play, so their scores are directly comparable: at the same time in a Match, each on their own clock in a Free Challenge. A score counts only as the server's replay of the Player's inputs against the Seed.
 _Avoid_: level, round, puzzle
 In UI copy the Seed is never named: Players see "the same pieces" (Block Burst).
 
@@ -189,9 +193,17 @@ _Avoid_: bond, stake, buy-in, bet
 The waiting line for one game at one entry size, where Players are paired with the next entrant. An entry that is not paired waits 1 hour before it can be refunded. The opener of a Block Burst Queue Match tells the Queue their page is there (a presence lease); a Match whose opener has been gone for 30 seconds is skipped by the Queue and the Play now count (Challenges ignore it).
 _Avoid_: lobby, matchmaking pool
 
+**Quick play**:
+One Queue entry across the head-to-head Games in the Player's Quick play setting (one or more of Block Burst, Hold'em, Trading Duel and Vanguard; Railcar stays separate), at one entry size. The Play page shows one Quick play button above the Game tiles with the entry picker beside it: the Player picks the entry on each tap (the smallest by default). The setting holds only the Games; it is set on the Player's own Account page and follows them across devices (stored off chain per Account). With no setting, or signed out, it uses all four Games. When the setting cannot be read, Quick play offers Try again and does not enter. It joins an open public Match in any of those Games; if none is open, it opens one in the Game with the most Players waiting and waits there like any Queue entry. A Player is entered once: a Match they already have in any head-to-head Game is continued instead. Trading Duel is searched for SOL only.
+_Avoid_: matchmaking, auto-match, any game
+
 **Challenge**:
-A Match opened by one Player for a specific opponent through a link, outside the Queue.
+A game one Player opens for one chosen opponent, outside the Queue. A paid Challenge is a Private Match, sent through a link (and to a Friend's Friends page); a Free Challenge goes to a Friend only and is not a Match. A Player opens at most 10 Challenges a day, paid and free together.
 _Avoid_: invite, private table, duel
+
+**Free Challenge**:
+A Block Burst game one Player sends to one Friend with no entry: no Gemas, no TXP, no prize chances, nothing on chain, so it works with 0 Gemas. Only that Friend can accept, within 24 hours; the opener can cancel until then. A Player opens at most 10 Challenges a day, free and paid together. Each Player's 90-second run starts when that Player taps Play, any time within a day of acceptance; both runs share one Seed, hidden from each Player until their own run starts. The Friends service replays each Player's moves to score them; both read the same result once both have played, and a Player who never plays by then makes it Not played, with no winner. It is not a Match: it never appears in history, a Tournament, the Leaderboard or a Player's record.
+_Avoid_: free Match, free invite, friendly, practice Match
 
 **Keeper**:
 The off-chain service that does only what no Player transaction can carry: the Season run, the safety sweep, the janitor and the Table-pool repair, each started by a timer and exiting when done, plus on the test cluster the Advance price writer. It pays fees and rent, holds no Player funds and is permissionless on chain. Anything a Player's next transaction can do (join with a Table assigned, finalize, settle chunks, close) is done there instead. See ADR 0016.

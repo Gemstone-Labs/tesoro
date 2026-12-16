@@ -17,6 +17,7 @@ export const UNCONFIGURED: AuthState = {
   signer: null,
   externalSolana: null,
   getAccessToken: async () => null,
+  getIdentityToken: async () => null,
   devWallet: false,
 };
 

@@ -230,6 +230,7 @@ function PrivyBridge({ children }: { children: ReactNode }) {
       signer,
       externalSolana,
       getAccessToken,
+      getIdentityToken: authenticated ? () => getIdentityToken() : async () => null,
       devWallet: false,
     }),
     // `linked` is rebuilt every render from `wallets`; depend on its source.

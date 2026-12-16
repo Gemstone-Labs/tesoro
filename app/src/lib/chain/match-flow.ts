@@ -3,6 +3,7 @@ import { ComputeBudgetProgram, PublicKey, type TransactionInstruction } from "@s
 import { isSeatKey, type ChainSigner } from "@/games/block-puzzle/chain";
 import { seatKeys } from "@/lib/seat/seat-key";
 import type { GameId } from "@/lib/mock/types";
+import { QUICK_PLAY_GAMES } from "@/lib/games";
 import { getChain } from "./client";
 import { SponsorError, sponsorStatus, sponsoredSend } from "./sponsor-client";
 import { sendSponsoredOrOwn } from "./sponsored-or-own";
@@ -16,17 +17,12 @@ import { createAccountIx as coreCreateAccountIx } from "./core/ix";
 import { entryError } from "./entry-errors";
 import { matchKeyOf } from "./match-id";
 import { queueLockName, recentQueueEntry, rememberQueueEntry, withEntryLock } from "./entry-lock";
-import { mergeQueue, queueEntry, type Entered, type MergeDeps, type Merged, type QueueDeps } from "./queue";
+import { enterOnce, type QuickPlayEntered, type QuickPlayGame } from "./quick-play";
+import { canJoinSeat, mergeQueue, queueEntry, type Entered, type MergeDeps, type Merged, type QueueDeps } from "./queue";
 import { CHALLENGE_TEXT, challengeOffer, type ChallengeProblem } from "./challenge-offer";
-import { fetchAccountState, fetchMatch, listLiveMatchIds, listQueueMatchIds, type AccountSnapshot, type ChainMatch } from "./read";
+import { fetchAccountState, fetchMatch, listLiveMatchIds, listQueueMatchIds, queueSeats, type AccountSnapshot, type ChainMatch } from "./read";
 import { filterByLease, freshLeases } from "./presence";
 import { BRAND } from "../brand";
-
-/**
- * What the Match records as `meta.asset`: the Trading Duel asset, and for Hold'em the speed (1, turbo: the 5-level sit-and-go
- * every Hold'em Match plays). Other Games ignore it.
- */
-export const matchAsset = (game: string, asset: number): number => (game === "trading-duel" ? asset : game === "holdem" ? 1 : 0);
 
 export { GAME_IDS } from "./games";
 
@@ -109,17 +105,19 @@ export async function unfinishedMatches(me: PublicKey, game: GameId): Promise<Ch
 }
 
 /** The parts of a Queue entry that do not depend on how the entry is funded. */
-export function queueDeps(signer: ChainSigner, me: PublicKey, game: GameId, entry: number, asset: 0 | 1 | 2 = 0): Omit<QueueDeps, "join" | "open"> {
+export function queueDeps(signer: ChainSigner, me: PublicKey, game: GameId, entry: number): Omit<QueueDeps, "join" | "open"> {
   const chain = getChain();
+  const entrant = { player: me.toBase58(), funder: me.toBase58() };
+  // Block Burst: a Match whose opener left the Queue page would be a seat nobody sits in (Challenges are not in these lists).
+  const present = async (ids: string[]) => (game === "block-puzzle" ? filterByLease(ids, await freshLeases(ids)) : ids);
   return {
     game,
     entry,
-    asset: game === "trading-duel" ? asset : undefined,
-    entrant: { player: me.toBase58(), funder: me.toBase58() },
-    listCandidates: async () => {
-      const ids = await listQueueMatchIds(entry, me, game, game === "trading-duel" ? asset : undefined);
-      // Block Burst: a Match whose opener left the Queue page would be a seat nobody sits in (Challenges are not in this list).
-      return game === "block-puzzle" ? filterByLease(ids, await freshLeases(ids)) : ids;
+    entrant,
+    listCandidates: async () => present(await listQueueMatchIds(entry, me, game)),
+    waiting: async () => {
+      const seats = (await queueSeats())[game].filter((s) => canJoinSeat(s, entrant));
+      return (await present(seats.flatMap((s) => (s.match ? [s.match] : [])))).length;
     },
     readMatch: (id) => fetchMatch(id, me),
     settle: (e) => chain.txOutcome(e),
@@ -129,12 +127,12 @@ export function queueDeps(signer: ChainSigner, me: PublicKey, game: GameId, entr
 }
 
 /** The Queue entry for one Account: how it joins, opens and (for the merge) refunds. Never backed. */
-function plainQueueDeps(signer: ChainSigner, me: PublicKey, getToken: GetToken, game: GameId, entry: number, asset: 0 | 1 | 2, onStep?: (s: string) => void): QueueDeps & Pick<MergeDeps, "refund" | "finish"> {
+function plainQueueDeps(signer: ChainSigner, me: PublicKey, getToken: GetToken, game: GameId, entry: number, onStep?: (s: string) => void): QueueDeps & Pick<MergeDeps, "refund" | "finish"> {
   const common = { signer, getToken, game, entry, onStep };
   return {
-    ...queueDeps(signer, me, game, entry, asset),
+    ...queueDeps(signer, me, game, entry),
     join: (key) => joinEntry({ ...common, key, private: false }),
-    open: () => openEntry({ ...common, private: false, asset: matchAsset(game, asset) }),
+    open: () => openEntry({ ...common, private: false }),
     refund: (id) => refundMatch(signer, id, getToken),
     // a refund closes the Match in one instruction: nothing is left to finish
     finish: async () => undefined,
@@ -142,23 +140,42 @@ function plainQueueDeps(signer: ChainSigner, me: PublicKey, getToken: GetToken, 
   };
 }
 
-/** Queue: join the oldest open public Match at this entry from another Account, else open one. */
-export async function enterQueue(signer: ChainSigner, entry: number, getToken: GetToken, game: GameId = "block-puzzle", onStep?: (s: string) => void, asset: 0 | 1 | 2 = 0): Promise<Entered> {
+/** The Queue entry of one Account in one head-to-head Game, as Quick play and Play now search it. */
+function headToHead(signer: ChainSigner, me: PublicKey, getToken: GetToken, entry: number, onStep?: (s: string) => void) {
+  return (game: GameId): QuickPlayGame => ({
+    game,
+    deps: { ...plainQueueDeps(signer, me, getToken, game, entry, onStep), recentEntry: () => recentQueueEntry(queueLockName(me.toBase58(), game)) },
+  });
+}
+
+/**
+ * Queue (Play now): join the oldest open public Match at this entry from another Account, else open one.
+ * A head-to-head Game enters through `enterOnce`, so a Match the Player already has in any head-to-head Game (a Quick play in
+ * another tab included) is continued instead of entering a second one.
+ */
+export async function enterQueue(signer: ChainSigner, entry: number, getToken: GetToken, game: GameId = "block-puzzle", onStep?: (s: string) => void): Promise<Entered> {
   const snap = await ensureReady(signer, getToken);
+  if (QUICK_PLAY_GAMES.includes(game)) return enterOnce(snap.accountKey.toBase58(), [game], headToHead(signer, snap.accountKey, getToken, entry, onStep));
   const common = { signer, getToken, game, entry, onStep };
   // One Queue entry per Account and Game at a time, across tabs and page instances; the next one finds the Match it entered (ticket 63).
   const lock = queueLockName(snap.accountKey.toBase58(), game);
   return withEntryLock(lock, async () => {
     const r = await queueEntry({
-      ...queueDeps(signer, snap.accountKey, game, entry, asset),
+      ...queueDeps(signer, snap.accountKey, game, entry),
       join: (key) => joinEntry({ ...common, key, private: false }),
-      open: () => openEntry({ ...common, private: false, asset: matchAsset(game, asset) }),
+      open: () => openEntry({ ...common, private: false }),
       recentEntry: () => recentQueueEntry(lock),
       onStep,
     });
     rememberQueueEntry(lock, r.id);
     return r;
   });
+}
+
+/** Quick play: one entry in the first joinable Match across `games`, else one opened in one of them (see `quickPlay`, `enterOnce`). */
+export async function enterQuickPlay(signer: ChainSigner, entry: number, getToken: GetToken, games: GameId[], onStep?: (s: string) => void): Promise<QuickPlayEntered> {
+  const snap = await ensureReady(signer, getToken);
+  return enterOnce(snap.accountKey.toBase58(), games, headToHead(signer, snap.accountKey, getToken, entry, onStep));
 }
 
 /**
@@ -169,17 +186,17 @@ export async function mergeIntoOlderMatch(signer: ChainSigner, getToken: GetToke
   const snap = await fetchAccountState(signer.publicKey, { fresh: true });
   const lock = queueLockName(snap.accountKey.toBase58(), mine.game);
   return withEntryLock(lock, async () => {
-    const r = await mergeQueue({ ...plainQueueDeps(signer, snap.accountKey, getToken, mine.game, mine.entry, mine.asset as 0 | 1 | 2, on.onStep), onMove: on.onMove }, mine);
+    const r = await mergeQueue({ ...plainQueueDeps(signer, snap.accountKey, getToken, mine.game, mine.entry, on.onStep), onMove: on.onMove }, mine);
     if (r.moved) rememberQueueEntry(lock, r.entered.id);
     return r;
   });
 }
 
 /** Challenge: a private Match only reachable through its link (the winner takes both entries, no TXP). Resolves with the Match key. */
-export async function createChallenge(signer: ChainSigner, entry: number, getToken: GetToken, game: GameId = "block-puzzle", asset: 0 | 1 | 2 = 0, onStep?: (s: string) => void): Promise<string> {
+export async function createChallenge(signer: ChainSigner, entry: number, getToken: GetToken, game: GameId = "block-puzzle", onStep?: (s: string) => void): Promise<string> {
   await ensureReady(signer, getToken, onStep);
   onStep?.("Opening your Challenge…");
-  return (await openEntry({ signer, getToken, game, entry, onStep, private: true, asset: matchAsset(game, asset) })).key;
+  return (await openEntry({ signer, getToken, game, entry, onStep, private: true })).key;
 }
 
 export class ChallengeError extends Error {

@@ -18,7 +18,8 @@ import { isLadderEntry } from "@/lib/chain/core/ladder";
 import { ASSOCIATED_TOKEN_PROGRAM_ID, TOKEN_PROGRAM_ID, ataOf } from "@/lib/chain/core/token";
 import { matchIndexOf, stepSlots } from "./game-steps";
 import { RAILCAR_ID, planRailcar } from "./rules-railcar";
-import { assetOfIndex, TRADING_DUEL_PROGRAM_ID } from "@/games/trading-duel/chain";
+import { TRADING_DUEL_PROGRAM_ID } from "@/games/trading-duel/chain";
+import { enterable } from "@/lib/chain/queue";
 
 export const CORE_ID = new PublicKey((coreIdl as { address: string }).address);
 const CORE_IDL = coreIdl as unknown as Idl;
@@ -367,7 +368,7 @@ export function planCore(ixs: Ix[], relayer: PublicKey, inviteKey?: PublicKey, s
     if (name === "open_match" || name === "join_match" || name === "join_many_seat_match") {
       if (!isLadderEntry(u64Of(args.entry))) throw new RuleError("bad-entry", "That entry is not one of the sizes: 1, 5 or 10 Gemas.");
     }
-    if (name === "open_match" && (args.game as PublicKey).equals(TRADING_DUEL_PROGRAM_ID) && !assetOfIndex(Number(args.asset))) throw new RuleError("bad-asset", "That Trading Duel asset is not supported.");
+    if (name === "open_match" && (args.game as PublicKey).equals(TRADING_DUEL_PROGRAM_ID) && !enterable("trading-duel", Number(args.asset))) throw new RuleError("bad-asset", "Trading Duel plays SOL only.");
     const own = def.accounts.length;
     if (ix.keys.length < own || ix.keys.length > own + (row.extra ?? 0)) throw new RuleError("bad-accounts", `${name} has the wrong number of accounts.`);
 

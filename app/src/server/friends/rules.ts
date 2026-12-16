@@ -3,6 +3,8 @@ export const MAX_FRIENDS = 500;
 export const MAX_OUTGOING = 50;
 export const REQUEST_DAYS = 30;
 export const MAX_CHALLENGES_PER_DAY = 10;
+/** The refusal when an opener has used the day's Challenges, free and paid alike. */
+export const CHALLENGE_CAP_LINE = `You can send ${MAX_CHALLENGES_PER_DAY} Challenges a day, free and paid together. Try again tomorrow.`;
 export const SESSION_DAYS = 30;
 export const LINK_REDEEMS_PER_DAY = 20;
 

@@ -32,6 +32,9 @@ export const setIdentityTokenGetter = (get: (() => Promise<string | null>) | nul
   identityTokenGetter = get;
 };
 
+/** The Privy identity token, or null without one (signed out, or no sign-in provider). */
+export const readIdentityToken = (): Promise<string | null> => (identityTokenGetter ? identityTokenGetter().catch(() => null) : Promise.resolve(null));
+
 async function post<T>(path: string, body: unknown, token: string | null, identity: string | null = null): Promise<T> {
   const res = await fetch(path, {
     method: "POST",

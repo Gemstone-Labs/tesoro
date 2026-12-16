@@ -101,7 +101,6 @@ export function MatchView({ matchId }: { matchId: string }) {
         outcome={outcome}
         delta={delta}
         entry={m.entry}
-        asset={m.asset}
         cancelled={refundSig.length > 0}
         momentKey={m.id.toString()}
         matchId={m.id.toString()}

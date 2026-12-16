@@ -122,9 +122,9 @@ describe("Trading Duel in a Player's record", () => {
   });
 
   it("orders Trading Duel rows by their opening time", () => {
-    const rows = playedRows([duelWin(30), duelLoss(10)]);
+    const rows = playedRows([duelWin(30), { ...duelLoss(10), asset: 1 }]);
     expect(rows[0].at).toBeGreaterThan(rows[1].at);
-    expect(rows[0].asset).toBe(1);
+    expect(rows.map((r) => r.asset)).toEqual([1, 0]);
   });
 });
 

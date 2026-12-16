@@ -31,6 +31,8 @@ export interface AuthState {
   externalSolana: ChainSigner | null;
   /** Privy access token for server routes (null when signed out or in dev-wallet mode). */
   getAccessToken: () => Promise<string | null>;
+  /** Privy identity token: shows the server the wallet is this sign-in's (null when signed out or in dev-wallet mode). Ready in the same render as `signed-in`. */
+  getIdentityToken: () => Promise<string | null>;
   /** True when the dev-only local Keypair wallet stands in for Privy (never in production builds). */
   devWallet: boolean;
 }

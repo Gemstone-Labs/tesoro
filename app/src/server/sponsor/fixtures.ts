@@ -59,7 +59,7 @@ export const configData = (c: CoreConfig = config): Promise<Buffer> =>
     settings: {
       purchase_fee_bps: c.purchaseFeeBps,
       cashout_fee_bps: c.cashoutFeeBps,
-      prize_rules: { grand_bps: 2_500, big_count: 10, big_bps: 250, small_bps: 5_000, small_prize: new BN(100_000_000), max_small: 4_096 },
+      prize_rules: { grand_bps: 2_500, big_count: 10, big_bps: 250, small_bps: 5_000, small_prize: new BN(25_000_000), max_small: 4_096 },
       max_payout_per_txp: new BN(19_000),
       tournament_secs: new BN(c.tournamentSecs),
       seal_grace_secs: new BN(c.sealGraceSecs),

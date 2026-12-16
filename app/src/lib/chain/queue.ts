@@ -23,15 +23,18 @@ export function canJoinSeat(seat: SideKeys, entrant: SideKeys): boolean {
   return entrant.player !== seat.player && entrant.funder !== seat.funder && entrant.player !== seat.funder;
 }
 
+/** Whether a new entry may go into a Match: Trading Duel plays SOL only (`meta.asset` 0), so a Match opened on another asset before is never joined. */
+export const enterable = (game: GameId, asset: number): boolean => game !== "trading-duel" || asset === 0;
+
 export interface QueueDeps {
   game: GameId;
   entry: number;
-  /** Trading Duel: the asset index (0 SOL, 1 ETH, 2 HYPE) this Queue is for. Other Games ignore it. */
-  asset?: number;
   /** Who enters and who pays: seats tesoro_core would refuse to this pair are skipped. */
   entrant?: SideKeys;
   /** Open Queue Match keys at this entry, oldest first. A list read: it may lag the chain. */
   listCandidates(): Promise<string[]>;
+  /** Players waiting in this Game's Queue at any entry whom this Player could play (the Lobby's "N waiting"). A list read. */
+  waiting?(): Promise<number>;
   /** Fresh read of one Match as this Account sees it. */
   readMatch(id: string): Promise<ChainMatch | null>;
   join(id: string): Promise<unknown>;
@@ -94,8 +97,7 @@ function joinable(d: QueueDeps, m: ChainMatch, now: number): boolean {
     m.backerSeat === null &&
     m.deadline > now + MIN_LEFT_SECS &&
     (!d.entrant || !m.sides[0] || canJoinSeat(m.sides[0], d.entrant)) &&
-    // Trading Duel: the Queue is per asset, which the Match records (`meta.asset`).
-    (d.game !== "trading-duel" || d.asset === undefined || m.asset === d.asset)
+    enterable(d.game, m.asset)
   );
 }
 
@@ -111,23 +113,23 @@ async function nextCandidate(d: QueueDeps, tried: Set<string>): Promise<string |
   return null;
 }
 
-/** Queue: join the oldest open Match at this entry from another Account, else open one. */
-export async function queueEntry(d: QueueDeps): Promise<Entered> {
-  const step = d.onStep ?? (() => undefined);
-  const existing = async () => (await d.unfinished())[0] ?? null;
-
+/** The Match this Player is already in for this Game, from the last entry or a fresh read; null when free to enter. */
+export async function existingEntry(d: QueueDeps): Promise<Entered | null> {
   const recent = d.recentEntry?.() ?? null;
   const last = recent ? await d.readMatch(recent).catch(() => null) : null;
   if (recent && last && last.seat !== null && last.running === null && (last.status === "open" || last.status === "active")) return { id: recent, via: "existing" };
+  const before = (await d.unfinished())[0];
+  return before ? { id: before.id, via: "existing" } : null;
+}
 
-  const before = await existing();
-  if (before) return { id: before.id, via: "existing" };
-
+/** Joins the oldest joinable open Match at this entry, or null when none could be joined. Throws when a send's fate is unknown. */
+export async function tryJoin(d: QueueDeps): Promise<Entered | null> {
+  const step = d.onStep ?? (() => undefined);
   const tried = new Set<string>();
   for (let attempt = 0; attempt < 3; attempt++) {
     step("Looking for an opponent…");
     const id = await nextCandidate(d, tried);
-    if (id === null) break;
+    if (id === null) return null;
     tried.add(id);
     step("Joining a Match…");
     try {
@@ -143,10 +145,12 @@ export async function queueEntry(d: QueueDeps): Promise<Entered> {
       if (d.canRetry && !(await d.canRetry())) throw e;
     }
   }
+  return null;
+}
 
-  const after = await existing();
-  if (after) return { id: after.id, via: "existing" };
-
+/** Opens a Match of this Game and waits in it. */
+export async function openQueueMatch(d: QueueDeps): Promise<Entered> {
+  const step = d.onStep ?? (() => undefined);
   step("Opening a Match…");
   const id = await d.newId();
   try {
@@ -158,6 +162,17 @@ export async function queueEntry(d: QueueDeps): Promise<Entered> {
     if (r !== "landed") throw e;
   }
   return { id, via: "opened" };
+}
+
+/** Queue: join the oldest open Match at this entry from another Account, else open one. */
+export async function queueEntry(d: QueueDeps): Promise<Entered> {
+  const before = await existingEntry(d);
+  if (before) return before;
+  const joined = await tryJoin(d);
+  if (joined) return joined;
+  const after = (await d.unfinished())[0];
+  if (after) return { id: after.id, via: "existing" };
+  return openQueueMatch(d);
 }
 
 /** What `mergeQueue` needs beyond a Queue entry: the way out of the Player's own waiting Match. */

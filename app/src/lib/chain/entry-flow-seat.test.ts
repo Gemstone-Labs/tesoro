@@ -37,7 +37,7 @@ const ixCoder = new BorshInstructionCoder(coreIdl as unknown as Idl);
 const args = (name: string, ix: Ix) => {
   const d = ixCoder.decode(ix.data)!;
   expect(d.name).toBe(name);
-  return d.data as { entry: { toString(): string }; private: boolean };
+  return d.data as { entry: { toString(): string }; private: boolean; asset: number };
 };
 let manager: SeatKeyManager;
 
@@ -77,6 +77,13 @@ describe("opening a Match", () => {
     await openEntry({ signer: wallet, getToken: async () => null, game: "block-puzzle", entry: 1, private: true });
     expect(listed).toHaveBeenCalledTimes(1);
     expect(args("open_match", sent[1].ixs[0]).private).toBe(true);
+  });
+
+  it("opens every Trading Duel on SOL (`meta.asset` 0), public or Challenge, and every Hold'em at turbo speed (1)", async () => {
+    await openEntry({ signer: wallet, getToken: async () => null, game: "trading-duel", entry: 1, private: false });
+    await openEntry({ signer: wallet, getToken: async () => null, game: "trading-duel", entry: 1, private: true });
+    await openEntry({ signer: wallet, getToken: async () => null, game: "holdem", entry: 1, private: false });
+    expect(sent.map((t) => args("open_match", t.ixs[0]).asset)).toEqual([0, 0, 1]);
   });
 
   it("reuses the key when the page reloads before the Match lands (same n, same key)", async () => {
