@@ -101,6 +101,8 @@ export function useAccount(): AccountView {
   const onChain = auth.status === "signed-in";
   // Mock data only where there is no session to read for: never while Privy is still deciding.
   const mock = auth.status === "signed-out" || auth.status === "unconfigured";
+  // Signed in, but creating the Account's wallet failed: there is nothing to read until a retry works.
+  const noWallet = onChain && !auth.addresses.solana && Boolean(auth.retryWallet);
 
   const real = chain.snapshot ? fromSnapshot(chain.snapshot) : null;
   const account: Account = {
@@ -114,14 +116,19 @@ export function useAccount(): AccountView {
     matches: mock ? mockMatches : (real?.matches ?? []),
     gemas: walletGemas(chain.snapshot?.wallet),
     onChain,
-    loading: auth.status === "loading" || (onChain && (chain.loading || !auth.addresses.solana)),
+    loading: auth.status === "loading" || (onChain && !noWallet && (chain.loading || !auth.addresses.solana)),
     ready: mock || (onChain && chain.snapshot !== null),
     error: onChain && !chain.snapshot ? chain.error : null,
-    readFailed: onChain && chain.error !== null,
+    readFailed: onChain && (chain.error !== null || noWallet),
     openMatches: real?.openMatches ?? [],
     snapshot: chain.snapshot,
     wallet: onChain && chain.error === null ? (chain.snapshot?.wallet ?? null) : null,
-    refresh: chain.refresh,
+    refresh: noWallet
+      ? async () => {
+          auth.retryWallet?.();
+          return false;
+        }
+      : chain.refresh,
     entryProblem: (entry) => {
       const snap = chain.snapshot;
       if (!onChain || !snap) return null;

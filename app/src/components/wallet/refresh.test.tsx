@@ -1,15 +1,20 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
 import { demoWallet } from "@/lib/chain/fixture";
-import { NOT_SET_UP, UNAVAILABLE, UNREAD } from "@/lib/wallet/buying";
+import { NOT_SET_UP, UNAVAILABLE, UNREAD, WALLET_NOT_CREATED } from "@/lib/wallet/buying";
 import WalletPage from "@/app/(app)/wallet/page";
 import { TournamentPage } from "../tournament/TournamentPage";
 import { BuyGemasSheet } from "./BuyGemasSheet";
 import { CashOutSheet } from "./CashOutSheet";
 
-const chain = vi.hoisted(() => ({ snapshot: null as unknown, error: null as string | null, publicSetUp: true, auth: "signed-in" }));
+const chain = vi.hoisted(() => ({ snapshot: null as unknown, error: null as string | null, publicSetUp: true, auth: "signed-in", walletFailed: false, retryWallet: vi.fn() }));
 vi.mock("@/lib/chain/ChainDataProvider", () => ({ useChainData: () => chain }));
-vi.mock("@/lib/auth/context", () => ({ useAuth: () => ({ status: chain.auth, signer: chain.auth === "signed-in" ? {} : null, addresses: chain.auth === "signed-in" ? { solana: "Ana" } : {} }) }));
+vi.mock("@/lib/auth/context", () => ({
+  useAuth: () =>
+    chain.walletFailed
+      ? { status: "signed-in", signer: null, addresses: { solana: null }, retryWallet: chain.retryWallet }
+      : { status: chain.auth, signer: chain.auth === "signed-in" ? {} : null, addresses: chain.auth === "signed-in" ? { solana: "Ana" } : {}, retryWallet: null },
+}));
 vi.mock("next/navigation", () => ({ useRouter: () => ({}), useSearchParams: () => new URLSearchParams() }));
 // The public Tournament read can be older than the Wallet read.
 vi.mock("@/lib/tournament/useTournament", () => ({
@@ -112,4 +117,20 @@ it("says the Wallet is unavailable, not loading, when this build has no sign-in"
   expect(sheet).toMatch(/<button[^>]*disabled[^>]*>Buy Gemas/);
   expect(cash).toMatch(/<button[^>]*disabled[^>]*>Cash out/);
   chain.auth = "signed-in";
+});
+
+it("when creating the Account's wallet failed: Wallet, Buy Gemas, Cash out and the Tournament page say so with Try again, not loading", () => {
+  chain.walletFailed = true;
+  chain.snapshot = null;
+  chain.error = null;
+  chain.publicSetUp = true;
+  const cash = renderToStaticMarkup(<CashOutSheet open onClose={() => {}} />);
+  const { page, sheet, tournament } = render();
+  for (const html of [page, sheet, cash, tournament]) {
+    expect(html).toContain(WALLET_NOT_CREATED);
+    expect(html).toContain("Try again");
+    expect(html).not.toContain("Reading your Wallet");
+    expect(html).not.toContain("first Gemas purchase");
+  }
+  chain.walletFailed = false;
 });

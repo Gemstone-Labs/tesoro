@@ -5,7 +5,7 @@ import { AccountLink } from "@/components/account/AccountLink";
 import { Busy, Button } from "@/components/ui";
 import { plainError } from "@/lib/errors";
 import { useAccount, type AccountView } from "@/lib/account";
-import { purchaseLine, UNREAD } from "@/lib/wallet/buying";
+import { purchaseLine, unreadLine } from "@/lib/wallet/buying";
 import { useBuying } from "@/lib/wallet/useBuying";
 import { accountKeyOf } from "@/lib/chain/account-key";
 import { getChain } from "@/lib/chain/client";
@@ -80,7 +80,7 @@ function NoTournament({ account, setUp }: { account: AccountView; setUp: boolean
     case "unread":
       return (
         <div className="mh-state" role="alert">
-          <p>{UNREAD}</p>
+          <p>{unreadLine(buying)}</p>
           <Button size="sm" onClick={() => void account.refresh()}>Try again</Button>
         </div>
       );
@@ -88,6 +88,7 @@ function NoTournament({ account, setUp }: { account: AccountView; setUp: boolean
       return settingUp;
     case "open":
       return <p className="meta">Tournament {buying.n.toString()} is open.</p>;
+    case "away":
     case "behind":
       return <p className="meta">{purchaseLine(buying)}</p>;
     case "opens-next":

@@ -9,6 +9,7 @@ import { UNREAD } from "@/lib/wallet/buying";
 const s = vi.hoisted(() => ({
   wallet: null as WalletState | null,
   readFailed: false,
+  gemas: 0,
   refresh: vi.fn(async () => true),
   buyGemas: vi.fn(async () => "sig"),
   cashOut: vi.fn(async () => "sig"),
@@ -18,7 +19,7 @@ vi.mock("@/lib/account", () => ({
     wallet: s.wallet,
     readFailed: s.readFailed,
     refresh: s.refresh,
-    gemas: { available: 0, owned: 0, total: 0 },
+    gemas: { available: s.gemas, owned: s.gemas, total: s.gemas },
     auth: { status: "signed-in", signer: { publicKey: {} }, getAccessToken: async () => null, addresses: { solana: "Ana" } },
   }),
 }));
@@ -48,6 +49,7 @@ beforeEach(() => {
   document.body.append(host);
   root = createRoot(host);
   s.readFailed = false;
+  s.gemas = 0;
   s.buyGemas.mockClear();
   s.refresh.mockClear();
 });
@@ -106,5 +108,42 @@ describe("Cash out sheet, open when an Account refresh fails", () => {
     s.readFailed = false;
     mount(<CashOutSheet open onClose={() => {}} />);
     expect(text()).toContain("$12.50 available");
+  });
+});
+
+describe("Buy Gemas sheet, the suggested amount after a failed read", () => {
+  const live = () => demoWallet({ tournament: { n: 7n, start: END - 604_800, end: END, sealGraceSecs: 3_600, pool: 0n } });
+  const amount = () => (host.querySelector('input[aria-label="Gemas to buy"]') as HTMLInputElement).value;
+  const intent = { game: "block-puzzle" as const, need: 10 };
+
+  it("follows the Gemas the recovered read shows while the Player hasn't touched it", async () => {
+    s.wallet = live();
+    s.gemas = 8; // the snapshot kept through a failed read: 8 Gemas the Player has since spent
+    s.readFailed = true;
+    vi.setSystemTime((END - 100) * 1000);
+    mount(<BuyGemasSheet open onClose={() => {}} intent={intent} />);
+    expect(text()).toContain("couldn’t be loaded");
+
+    s.gemas = 0;
+    s.readFailed = false;
+    mount(<BuyGemasSheet open onClose={() => {}} intent={intent} />);
+    expect(amount()).toBe("10");
+    expect(button(/^Buy 10 Gemas/).disabled).toBe(false);
+  });
+
+  it("keeps an amount the Player typed", async () => {
+    s.wallet = live();
+    s.gemas = 8;
+    vi.setSystemTime((END - 100) * 1000);
+    mount(<BuyGemasSheet open onClose={() => {}} intent={intent} />);
+    const input = host.querySelector('input[aria-label="Gemas to buy"]') as HTMLInputElement;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "5");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(amount()).toBe("5");
+    s.gemas = 0;
+    mount(<BuyGemasSheet open onClose={() => {}} intent={intent} />);
+    expect(amount()).toBe("5");
   });
 });

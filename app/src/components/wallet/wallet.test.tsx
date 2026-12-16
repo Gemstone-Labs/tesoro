@@ -18,6 +18,7 @@ const wallet = (over: Partial<WalletState> = {}): WalletState => ({
   txp: 500n,
   usdo: 12_500_000n,
   usdc: 40n * M,
+  away: { breakUntil: 0, selfExclusionUntil: 0 },
   ...over,
 });
 const text = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
@@ -257,5 +258,26 @@ describe("Wallet screen, by whether Gemas can be bought", () => {
     const html = screen(wallet());
     expect(html).not.toMatch(buyOff);
     expect(text(html)).toMatch(/Tournament 7 ends/);
+  });
+});
+
+describe("Wallet and Buy Gemas during a Break", () => {
+  const NOW = 1_799_900_000;
+  const onBreak = wallet({ away: { breakUntil: NOW + 3 * 86_400, selfExclusionUntil: 0 } });
+  const b = buyingOf(walletRead(onBreak), { failed: false, now: NOW });
+
+  it("Wallet: Buy Gemas off, says when buying resumes, Cash out and balances stay", () => {
+    const html = renderToStaticMarkup(<WalletScreen wallet={onBreak} buying={b} onBuy={vi.fn()} onCashOut={vi.fn()} />);
+    expect(html).toMatch(/<button[^>]*disabled[^>]*>Buy Gemas/);
+    expect(html).not.toMatch(/<button[^>]*disabled[^>]*>Cash out/);
+    expect(text(html)).toContain("On a Break until");
+    expect(text(html)).toContain("You can buy Gemas again then.");
+    expect(text(html)).toContain("12.50");
+  });
+
+  it("Buy Gemas sheet: the button is off with the same line", () => {
+    const html = renderToStaticMarkup(<BuyGemasView {...buyProps(10n, { buying: b })} />);
+    expect(html).toMatch(/<button[^>]*disabled[^>]*>Buy Gemas/);
+    expect(text(html)).toContain("On a Break until");
   });
 });

@@ -42,6 +42,7 @@ const SAMPLE_AUTH: AuthState = {
   externalSolana: null,
   getAccessToken: async () => null,
   devWallet: false,
+  retryWallet: null,
 };
 
 const TOKENS: [string, string][] = [

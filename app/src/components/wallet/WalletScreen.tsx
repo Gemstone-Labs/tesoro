@@ -2,7 +2,7 @@
 
 import { Busy, Button, GemaMark } from "@/components/ui";
 import type { WalletState } from "@/lib/chain/core/state";
-import { canBuy, NOT_SET_UP, purchaseLine, UNAVAILABLE, UNREAD, type Buying } from "@/lib/wallet/buying";
+import { canBuy, NOT_SET_UP, purchaseLine, readOk, UNAVAILABLE, unreadLine, type Buying } from "@/lib/wallet/buying";
 import { fmtEnds, fmtGemasBase, fmtUsd6 } from "@/lib/wallet/plan";
 import { USDO } from "@/lib/chain/core/money";
 import "./wallet.css";
@@ -12,7 +12,7 @@ export const CASH_OUT_REASON = "You can cash out once you have 1 USDO.";
 
 function tournamentLine(b: Buying): string {
   if (b.kind === "open") return `Tournament ${b.n} ends ${fmtEnds(b.end)}.`;
-  if (b.kind === "behind" || (b.kind === "opens-next" && b.opens.length > 1)) return purchaseLine(b, "The next purchase")!;
+  if (b.kind === "behind" || b.kind === "away" || (b.kind === "opens-next" && b.opens.length > 1)) return purchaseLine(b, "The next purchase")!;
   if (b.kind === "opens-next" && b.ended !== null) return `Tournament ${b.ended} has ended. The next purchase starts a new one.`;
   return "A Tournament starts with the next purchase.";
 }
@@ -36,9 +36,9 @@ export function WalletScreen({ wallet, buying, onRetry, onBuy, onCashOut }: {
   const t = wallet?.tournament ?? null;
   const hasUsdo = usdo >= USDO;
   // Cash out needs a good read and a Config, not a Tournament that sells.
-  const readOk = buyable || buying.kind === "behind";
-  const canCashOut = readOk && hasUsdo;
-  const cashOutWhy = notSetUp ? "pw-setup" : readOk && !hasUsdo ? "pw-cash-reason" : undefined;
+  const shown = readOk(buying);
+  const canCashOut = shown && hasUsdo;
+  const cashOutWhy = notSetUp ? "pw-setup" : shown && !hasUsdo ? "pw-cash-reason" : undefined;
   return (
     <div className="pw-page">
       <header className="pw-head">
@@ -55,7 +55,7 @@ export function WalletScreen({ wallet, buying, onRetry, onBuy, onCashOut }: {
       ) : buying.kind === "unread" ? (
         <section className="cut cut-frame pw-hero" aria-label="Your Gemas">
           <div className="pw-state" role="alert">
-            <p>{UNREAD}</p>
+            <p>{unreadLine(buying)}</p>
             {onRetry && <Button size="sm" onClick={onRetry}>Try again</Button>}
           </div>
         </section>
@@ -68,7 +68,7 @@ export function WalletScreen({ wallet, buying, onRetry, onBuy, onCashOut }: {
             <span>Gemas</span>
           </div>
           {notSetUp && <p id="pw-setup" className="pw-reason" role="status">{NOT_SET_UP}</p>}
-          {readOk && !hasUsdo && <p id="pw-cash-reason" className="pw-reason">{CASH_OUT_REASON}</p>}
+          {shown && !hasUsdo && <p id="pw-cash-reason" className="pw-reason">{CASH_OUT_REASON}</p>}
           {!notSetUp && (
             <div className="pw-grid">
               <div className="pw-tile cut">

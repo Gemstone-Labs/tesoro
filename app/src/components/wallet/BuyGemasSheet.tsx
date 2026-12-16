@@ -9,7 +9,7 @@ import type { PayWith } from "@/lib/chain/core/ix";
 import { walletError } from "@/lib/wallet/errors";
 import { buyPlan, fmtGemasBase, fmtPct, fmtUsd6, parseGemaCount, type BuyPlan } from "@/lib/wallet/plan";
 import { buyGemas } from "@/lib/wallet/send";
-import { buyingFor, canBuy, NOT_SET_UP, purchaseLine, sameBuying, UNAVAILABLE, UNREAD, type Buying } from "@/lib/wallet/buying";
+import { buyingFor, canBuy, NOT_SET_UP, purchaseLine, sameBuying, UNAVAILABLE, unreadLine, type Buying } from "@/lib/wallet/buying";
 import { nowSecs, useNowSecs } from "@/lib/chain/useNowSecs";
 import "./wallet.css";
 import { GEMA } from "@/lib/chain/core/money";
@@ -82,11 +82,11 @@ export function BuyGemasView(p: BuyViewProps) {
       <div className="pw-sheet">
         {p.buying.kind === "not-set-up" && <p className="pw-problem" role="status">{NOT_SET_UP}</p>}
         {p.buying.kind === "unavailable" && <p className="pw-problem" role="status">{UNAVAILABLE}</p>}
-        {p.buying.kind === "behind" && <p className="pw-problem" role="status">{purchaseLine(p.buying)}</p>}
+        {(p.buying.kind === "behind" || p.buying.kind === "away") && <p className="pw-problem" role="status">{purchaseLine(p.buying)}</p>}
         {p.buying.kind === "loading" && <Busy>Reading your Wallet…</Busy>}
         {p.buying.kind === "unread" && (
           <div className="pw-state" role="alert">
-            <p>{UNREAD}</p>
+            <p>{unreadLine(p.buying)}</p>
             <Button size="sm" onClick={p.onReload}>Try again</Button>
           </div>
         )}
@@ -157,9 +157,11 @@ function BuyGemasForm({ onClose, intent }: { onClose: () => void; intent: Deposi
   const account = useAccount();
   const { wallet, auth, gemas, refresh } = account;
   const [step, setStep] = useState<BuyStep>("form");
-  // A game that sent the Player here says how many Gemas its entry needs: start with the ones they are short.
+  // A game that sent the Player here says how many Gemas its entry needs: suggest the ones they are short, from the
+  // latest read, until the Player types their own amount.
   const short = intent?.need ? Math.max(1, intent.need - gemas.available) : null;
-  const [gemasText, setGemasText] = useState(String(short ?? 10));
+  const [typed, setTyped] = useState<string | null>(null);
+  const gemasText = typed ?? String(short ?? 10);
   const [payWith, setPayWith] = useState<PayWith>("usdc");
   const [error, setError] = useState<string | null>(null);
   const [bought, setBought] = useState(0n);
@@ -199,7 +201,7 @@ function BuyGemasForm({ onClose, intent }: { onClose: () => void; intent: Deposi
     <BuyGemasView
       step={step}
       gemasText={gemasText}
-      onGemasText={setGemasText}
+      onGemasText={setTyped}
       payWith={coin}
       onPayWith={setPayWith}
       hasUsdo={hasUsdo}

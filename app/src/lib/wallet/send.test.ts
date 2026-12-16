@@ -30,6 +30,7 @@ const state = (over: Partial<WalletState> = {}): WalletState => ({
   txp: 0n,
   usdo: 0n,
   usdc: 100n * M,
+  away: { breakUntil: 0, selfExclusionUntil: 0 },
   ...over,
 });
 beforeEach(() => {
