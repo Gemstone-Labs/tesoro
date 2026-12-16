@@ -94,9 +94,6 @@
 .sparkles i:nth-child(10) { left: 96%; top: 44%; animation-delay: 1.1s; }
 @keyframes twinkle { 0%, 100% { opacity: 0; transform: scale(0.3) rotate(0deg); } 45% { opacity: 1; transform: scale(1) rotate(45deg); } 60% { opacity: 0.2; } }
 @media (prefers-reduced-motion: reduce) { .gp-hero-art, .gp-hero-body > *, .sparkles i { animation: none; } }
-.gp-hero .assets { width: 100%; }
-.gp-hero .asset span { min-height: 60px; }
-.gp-hero .asset b { font-size: var(--fs-18); }
 
 /* phones and tablets: the art keeps its full square; the name and the panel ride up over its lower part instead */
 @media (max-width: 1023px) {

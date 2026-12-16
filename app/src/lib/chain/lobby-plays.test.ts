@@ -24,6 +24,13 @@ describe("lobby plays", () => {
     expect(playAgainTarget(row({ opp: null }))).toEqual({ href: "/play/queue?entry=500", sameOpponent: false });
   });
 
+  it("an ETH or HYPE Trading Duel plays again as one SOL Trading Duel at its entry", () => {
+    const rows = [row({ id: "eth", at: 3, game: "trading-duel", asset: 1 }), row({ id: "sol", at: 2, game: "trading-duel", asset: 0 }), row({ id: "hype", at: 1, game: "trading-duel", asset: 2 })];
+    expect(playAgainRows(rows).map((r) => r.id)).toEqual(["eth"]);
+    expect(playAgainTarget(rows[0]).href).toBe(`/play/challenge?game=trading-duel&entry=500&opponent=${OPP}`);
+    expect(playAgainTarget({ ...rows[0], opp: null }).href).toBe("/play/queue?game=trading-duel&entry=500");
+  });
+
   it("reads last result and best Block Burst score per game", () => {
     const f = gameFacts([row({ at: 2, result: "lost", scores: [90, 100] }), row({ at: 1, scores: [140, 80] }), row({ game: "holdem", at: 3, result: "draw" })]);
     expect(f["block-puzzle"]).toEqual({ last: "lost", best: 140 });

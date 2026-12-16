@@ -224,6 +224,7 @@ function PrivyBridge({ children }: { children: ReactNode }) {
       signer,
       externalSolana,
       getAccessToken,
+      getIdentityToken: authenticated ? () => getIdentityToken() : async () => null,
       devWallet: false,
       retryWallet,
     }),

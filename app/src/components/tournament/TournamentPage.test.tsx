@@ -64,6 +64,7 @@ describe("Tournament page", () => {
     expect(html).toContain('href="/tournament/claim?n=7&amp;prize=0"');
     expect(html).not.toMatch(/ORAO|VRF|MagicBlock/);
     expect(html).toContain("Check the draw");
+    expect(html).toContain("Watch the draw");
     expect(html).toContain("4,999,999");
     expect(html).toContain('href="https://explorer.solana.com/tx/sigBen?cluster=devnet"');
     expect(html).toContain("Waiting for its claim");

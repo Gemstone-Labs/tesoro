@@ -39,7 +39,8 @@ import type { UsageStore } from "./store";
 import { ChainTransactionFailed } from "./chain-send";
 import { completionEffects, completionInput, holdSeeds, recoverCompletions, type CompletionChain, type HoldSeed } from "./completion";
 import { releaseClosedHolds, type ClosureReads } from "./closure";
-import { assetOfIndex } from "@/games/trading-duel/chain";
+import { TRADING_DUEL_PROGRAM_ID, assignableAsset } from "@/games/trading-duel/chain";
+import { enterable } from "@/lib/chain/queue";
 import { canAssign } from "./assign-ix";
 import { joinOf, PlayerBusy, type Assigner, type Assignment, type LeaseRef } from "./assign";
 
@@ -466,6 +467,7 @@ export class Sponsor {
         const m = await this.d.chain.account(e.matchState);
         const open = m && m.owner.equals(CORE_ID) ? matchOf(m.data) : null;
         if (!open || !e.pair || !pairPda(open.opener, e.account).equals(e.pair)) throw new DemoHttpError(400, "bad-account", "That pair counter is not for this Match and Account.");
+        if (open.game.equals(TRADING_DUEL_PROGRAM_ID) && !enterable("trading-duel", open.asset)) throw new DemoHttpError(400, "bad-asset", "Trading Duel plays SOL only.");
       }
     }
   }
@@ -576,8 +578,8 @@ export class Sponsor {
       const m = await this.d.chain.account(join.match);
       const opener = m && m.owner.equals(CORE_ID) ? openerAccountOf(m.data) : null;
       const seed = m && matchSeedOf(m.data);
-      // Trading Duel's assign_match refuses an unknown asset, and the join with it: such a Match is left to the keeper's refund path.
-      if (join.game === "trading-duel" && assetOfIndex((m && matchOf(m.data))?.asset ?? -1) === null) return null;
+      // Trading Duel's assign_match refuses every asset but SOL, and the join with it: such a Match is left to the keeper's refund path.
+      if (join.game === "trading-duel" && !assignableAsset((m && matchOf(m.data))?.asset ?? -1)) return null;
       if (opener?.equals(join.joiner)) return "own";
       return opener && seed ? await this.d.assigner!.assign(join.game, join.match, opener, join.joiner, holder, `${seed.account}-${seed.n}`, who) : null;
     } catch (e) {
@@ -733,7 +735,7 @@ export class Sponsor {
     const game = gameOfProgram((matchOf(match!.data)?.game ?? PublicKey.default));
     const seed = matchSeedOf(match!.data);
     if (!game || !canAssign(game) || !seed) throw new DemoHttpError(400, "bad-request", "That Match has no table to assign.");
-    if (game === "trading-duel" && assetOfIndex(matchOf(match!.data)?.asset ?? -1) === null) throw new DemoHttpError(400, "bad-request", "That Match has no table to assign.");
+    if (game === "trading-duel" && !assignableAsset(matchOf(match!.data)?.asset ?? -1)) throw new DemoHttpError(400, "bad-request", "That Match has no table to assign.");
     const [assignmentAddress] = PublicKey.findProgramAddressSync([Buffer.from("assign"), matchAddress.toBuffer()], GAME_IDS[game]);
     if (await this.d.chain.account(assignmentAddress)) throw new DemoHttpError(409, "assigned", "That Match already has its table.");
     const who = player.toBase58();

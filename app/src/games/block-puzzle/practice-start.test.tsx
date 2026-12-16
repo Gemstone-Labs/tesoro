@@ -36,4 +36,12 @@ describe("Block Burst practice", () => {
     expect(html).toContain('aria-label="Win 500 TXP, entry 5 Gemas"');
     expect(html).not.toContain("Pot");
   });
+
+  it("a Free Challenge's HUD says Free, with no Pot, TXP or Gemas", () => {
+    const run: MatchRun = { seed: 22n, remainingMs: () => 90_000, entry: 0, win: { kind: "free" }, onMove: () => undefined, onEnd: () => undefined };
+    const html = renderToStaticMarkup(<BlockPuzzleGame run={run} />);
+    expect(html).toContain(">Free<");
+    expect(html).not.toMatch(/Pot|TXP|Gemas/);
+  });
+
 });

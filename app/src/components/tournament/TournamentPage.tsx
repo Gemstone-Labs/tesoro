@@ -1,20 +1,19 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AccountLink } from "@/components/account/AccountLink";
 import { Busy, Button } from "@/components/ui";
-import { plainError } from "@/lib/errors";
 import { useAccount, type AccountView } from "@/lib/account";
 import { purchaseLine, unreadLine } from "@/lib/wallet/buying";
 import { useBuying } from "@/lib/wallet/useBuying";
 import { accountKeyOf } from "@/lib/chain/account-key";
-import { getChain } from "@/lib/chain/client";
-import { runDrawCheck, type RecordSource, type CheckLine } from "@/lib/tournament/check";
+import { useDrawCheck } from "@/lib/tournament/useDrawCheck";
 import { chances, formatChance } from "@/lib/tournament/odds";
 import { useServerNow, useTournament } from "@/lib/tournament/useTournament";
 import { planOf, type CurrentTournament, type PastPrize, type PastTournament } from "@/lib/tournament/view";
 import { addressLink, txLink } from "@/lib/tournament/links";
 import { STATE_WORDS, left, prizeName, short, stageLine, txp, usd, when, day } from "@/lib/tournament/words";
+import { TournamentReveal } from "./TournamentReveal";
 import "./tournament.css";
 
 const SMALL_PAGE = 50;
@@ -195,33 +194,31 @@ function PlanRow({ count, name, amount, note }: { count: number; name: string; a
   );
 }
 
-async function fetchRecords(n: bigint): Promise<RecordSource> {
-  const res = await fetch(`/api/tournament/records?n=${n}`);
-  if (!res.ok) throw new Error("The records couldn’t be read.");
-  const { from, records } = (await res.json()) as { from: RecordSource["from"]; records: { address: string; account: string; txp: string; sealedStart: string; excluded: boolean }[] };
-  return { from, records: records.map((r) => ({ ...r, txp: BigInt(r.txp), sealedStart: BigInt(r.sealedStart) })) };
-}
-
 function Past({ t, me, open }: { t: PastTournament; me: string | null; open: boolean }) {
-  const [check, setCheck] = useState<{ state: "idle" | "running" | "done" | "failed"; lines: CheckLine[]; ok?: boolean; error?: string }>({ state: "idle", lines: [] });
+  const { check, run } = useDrawCheck(t);
+  const [watching, setWatching] = useState(false);
   const [page, setPage] = useState(0);
   const big = t.prizes.filter((p) => p.kind !== "small");
   const small = t.prizes.filter((p) => p.kind === "small");
   const pages = Math.max(1, Math.ceil(small.length / SMALL_PAGE));
   const myWins = me ? t.prizes.filter((p) => p.account === me).length : 0;
+  const box = useRef<HTMLDetailsElement>(null);
+  const [seek, setSeek] = useState(0);
 
-  const run = async () => {
-    setCheck({ state: "running", lines: [] });
-    try {
-      const r = await runDrawCheck(getChain().base, BigInt(t.n), t.prizes, fetchRecords);
-      setCheck({ state: "done", lines: r.lines, ok: r.ok });
-    } catch (e) {
-      setCheck({ state: "failed", lines: [], error: plainError(e) });
-    }
+  // "Go to my prize" from the reveal: open this Tournament on the page holding the Player's first prize and bring its row into view.
+  const goToPrize = () => {
+    setWatching(false);
+    const firstSmall = small.findIndex((p) => p.account === me);
+    if (!big.some((p) => p.account === me) && firstSmall >= 0) setPage(Math.floor(firstSmall / SMALL_PAGE));
+    if (box.current) box.current.open = true;
+    setSeek((n) => n + 1);
   };
+  useEffect(() => {
+    if (seek > 0) box.current?.querySelector("tr.me")?.scrollIntoView({ block: "center" });
+  }, [seek]);
 
   return (
-    <details className="cut cut-card tn-past-one" open={open}>
+    <details className="cut cut-card tn-past-one" open={open} ref={box}>
       <summary>
         <span className="tn-past-title">Tournament {t.n}</span>
         <span className="meta">
@@ -234,6 +231,7 @@ function Past({ t, me, open }: { t: PastTournament; me: string | null; open: boo
         <Button size="sm" onClick={run} disabled={check.state === "running"}>
           {check.state === "running" ? "Checking…" : "Check the draw"}
         </Button>
+        <Button size="sm" onClick={() => setWatching(true)}>Watch the draw</Button>
         <span className="meta">Recomputes every prize in your browser, with the same code that drew them, from the draw recorded on chain and the Tournament’s records.</span>
         {check.state === "done" && (
           <div className={`tn-check-out ${check.ok ? "ok" : "bad"}`} role="status">
@@ -255,6 +253,7 @@ function Past({ t, me, open }: { t: PastTournament; me: string | null; open: boo
         {check.state === "failed" && <p className="meta" role="alert">{check.error}</p>}
       </div>
 
+      {watching && <TournamentReveal t={t} me={me} onClose={() => setWatching(false)} onGoToPrize={goToPrize} />}
       <PrizeTable prizes={big} me={me} />
       {small.length > 0 && (
         <>

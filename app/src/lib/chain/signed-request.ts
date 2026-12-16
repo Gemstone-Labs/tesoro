@@ -5,7 +5,7 @@
  */
 export const SIGNED_FIELDS = ["id", "months", "position", "email", "enabled", "code", "intent", "version", "match"] as const;
 export type SignedFields = Partial<Record<(typeof SIGNED_FIELDS)[number], string | number>>;
-export type SignedScope = "tesoro-demo" | "tesoro-admin" | "tesoro-invite" | "tesoro-age" | "tesoro-sponsor" | "tesoro-friends" | "tesoro-presence" | "tesoro-kyc";
+export type SignedScope = "tesoro-demo" | "tesoro-admin" | "tesoro-invite" | "tesoro-age" | "tesoro-sponsor" | "tesoro-friends" | "tesoro-presence" | "tesoro-kyc" | "tesoro-quick-play";
 
 /**
  * `seatKey` is set when a Seat key signs for the wallet `address`: the message then names the key, so a wallet

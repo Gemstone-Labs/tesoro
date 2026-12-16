@@ -32,6 +32,9 @@ export const setIdentityTokenGetter = (get: (() => Promise<string | null>) | nul
   identityTokenGetter = get;
 };
 
+/** The Privy identity token, or null without one (signed out, or no sign-in provider). */
+export const readIdentityToken = (): Promise<string | null> => (identityTokenGetter ? identityTokenGetter().catch(() => null) : Promise.resolve(null));
+
 /** The app the routes live on: empty in the browser (same origin); a script outside the page (the rehearsal bots) names it. */
 let origin = "";
 export const setSponsorOrigin = (value: string) => {

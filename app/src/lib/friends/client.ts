@@ -1,3 +1,4 @@
+import type { FreeSummary } from "./free";
 import type { ChainSigner } from "@/games/block-puzzle/chain";
 import { signAsWallet } from "@/lib/seat/wallet-only";
 import type { GameId } from "@/lib/mock/types";
@@ -6,6 +7,8 @@ import { newNonce, signedMessage } from "@/lib/chain/signed-request";
 /** What `/api/friends` answers for `op: "list"` (server/friends/routes.ts FriendsView). */
 export interface FriendsView {
   me: string;
+  /** Free Challenges I sent or got, still open or finished (server/friends/free.ts). */
+  free: FreeSummary[];
   friends: { account: string; since: number; isNew: boolean }[];
   incoming: { account: string; at: number }[];
   outgoing: { account: string; at: number }[];

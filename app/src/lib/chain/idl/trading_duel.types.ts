@@ -4225,7 +4225,7 @@ export type TradingDuel = {
     {
       "code": 6007,
       "name": "invalidAsset",
-      "msg": "Unknown asset"
+      "msg": "Trading Duel plays SOL only"
     },
     {
       "code": 6008,

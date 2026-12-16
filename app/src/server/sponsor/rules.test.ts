@@ -107,8 +107,8 @@ describe("an entry", () => {
     refused([openMatchIx(relayer, player, game, { entry })], "bad-entry");
     refused([joinMatchIx(relayer, player, game, { entry })], "bad-entry");
   });
-  it("refuses a Trading Duel asset it does not support before the keeper pays to assign it", () => {
-    refused([openMatchIx(relayer, player, GAME_IDS["trading-duel"], { asset: 255 })], "bad-asset");
+  it("pays to open a Trading Duel on SOL only: ETH, HYPE and unknown assets are refused", () => {
+    for (const asset of [1, 2, 255]) refused([openMatchIx(relayer, player, GAME_IDS["trading-duel"], { asset })], "bad-asset");
     expect(plan([openMatchIx(relayer, player, GAME_IDS["trading-duel"], { asset: 0 })]).names).toEqual(["open_match"]);
   });
   it("the seat key must sign, and the wallet too: neither may stay out", () => {

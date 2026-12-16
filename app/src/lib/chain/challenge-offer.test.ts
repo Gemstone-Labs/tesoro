@@ -12,12 +12,17 @@ const match = (o: Partial<ChainMatch> = {}): ChainMatch => ({
 
 describe("challengeOffer: what a Challenge link shows before anything is spent", () => {
   it("an open Challenge from someone else asks to accept, with its entry and who sent it", () => {
-    expect(challengeOffer(match())).toEqual({ kind: "offer", entry: 5, opener: ANA });
+    expect(challengeOffer(match())).toEqual({ kind: "offer", game: "block-puzzle", entry: 5, opener: ANA });
+  });
+
+  it("names the Game the Challenge was opened in", () => {
+    expect(challengeOffer(match({ game: "holdem" }))).toMatchObject({ kind: "offer", game: "holdem" });
+    expect(challengeOffer(match({ game: "trading-duel", asset: 0 }))).toMatchObject({ kind: "offer", game: "trading-duel" });
   });
 
   it("a Player already in the Match goes straight on to it: nothing more to spend", () => {
-    expect(challengeOffer(match({ seat: 0 }))).toEqual({ kind: "yours" });
-    expect(challengeOffer(match({ seat: 1, status: "active" }))).toEqual({ kind: "yours" });
+    expect(challengeOffer(match({ seat: 0 }))).toEqual({ kind: "yours", game: "block-puzzle" });
+    expect(challengeOffer(match({ seat: 1, status: "active", game: "holdem" }))).toEqual({ kind: "yours", game: "holdem" });
   });
 
   it("a link that cannot be accepted says why", () => {
@@ -25,5 +30,15 @@ describe("challengeOffer: what a Challenge link shows before anything is spent",
     expect(challengeOffer(match({ challenge: false }))).toMatchObject({ kind: "gone", text: "This link is not a Challenge." });
     expect(challengeOffer(match({ status: "active" }))).toMatchObject({ kind: "gone", text: "Someone already joined this Challenge." });
     expect(challengeOffer(match({ status: "refunded" }))).toMatchObject({ kind: "gone", text: "This Challenge has ended." });
+  });
+
+  it("a Trading Duel Challenge opened on ETH or HYPE before Trading Duel became SOL only cannot be accepted", () => {
+    const duel = (asset: number) => match({ game: "trading-duel", asset });
+    expect(challengeOffer(duel(0))).toEqual({ kind: "offer", game: "trading-duel", entry: 5, opener: ANA });
+    for (const asset of [1, 2]) expect(challengeOffer(duel(asset))).toMatchObject({ kind: "gone", problem: "asset", text: "Trading Duel plays SOL only now, so this Challenge can't be accepted." });
+  });
+
+  it("the Player who sent a retired-asset Challenge still goes on to it (to play it out or take the entry back)", () => {
+    expect(challengeOffer(match({ game: "trading-duel", asset: 1, seat: 0 }))).toEqual({ kind: "yours", game: "trading-duel" });
   });
 });
