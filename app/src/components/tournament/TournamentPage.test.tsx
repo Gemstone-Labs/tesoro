@@ -70,6 +70,21 @@ describe("Tournament page", () => {
   });
 });
 
+it("identifies each outstanding grand prize card and waits for ID status before offering a check", async () => {
+  state.me = view.past[0].prizes[0].account;
+  const { ClaimScreen } = await import("./ClaimScreen");
+  view.past.push({ ...view.past[0], n: 17 });
+  try {
+    const html = renderToStaticMarkup(<ClaimScreen />);
+    expect(html).toContain('data-prize="7:0"');
+    expect(html).toContain('data-prize="17:0"');
+    expect(html).not.toContain("Start the ID check");
+  } finally {
+    view.past.pop();
+    state.me = null;
+  }
+});
+
 describe("Tournament page, by whether Gemas can be bought", () => {
   beforeEach(() => {
     state.me = null;
@@ -111,19 +126,4 @@ describe("Tournament page, by whether Gemas can be bought", () => {
     expect(html).toMatch(/<button[^>]*>Try again/);
     expect(html).not.toContain("still being set up");
   });
-});
-
-it("identifies each outstanding grand prize card and waits for ID status before offering a check", async () => {
-  state.me = view.past[0].prizes[0].account;
-  const { ClaimScreen } = await import("./ClaimScreen");
-  view.past.push({ ...view.past[0], n: 17 });
-  try {
-    const html = renderToStaticMarkup(<ClaimScreen />);
-    expect(html).toContain('data-prize="7:0"');
-    expect(html).toContain('data-prize="17:0"');
-    expect(html).not.toContain("Start the ID check");
-  } finally {
-    view.past.pop();
-    state.me = null;
-  }
 });
