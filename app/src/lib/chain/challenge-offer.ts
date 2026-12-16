@@ -17,7 +17,7 @@ export type ChallengeProblem = keyof typeof CHALLENGE_TEXT;
 export type ChallengeOffer =
   | { kind: "offer"; game: GameId; entry: number; opener: string }
   /** The Player is already in this Match: nothing to accept, go on to it. */
-  | { kind: "yours" }
+  | { kind: "yours"; game: GameId }
   | { kind: "gone"; problem: ChallengeProblem; text: string };
 
 const gone = (problem: ChallengeProblem): ChallengeOffer => ({ kind: "gone", problem, text: CHALLENGE_TEXT[problem] });
@@ -26,7 +26,7 @@ const gone = (problem: ChallengeProblem): ChallengeOffer => ({ kind: "gone", pro
 export function challengeOffer(m: ChainMatch | null): ChallengeOffer {
   if (!m) return gone("missing");
   if (!m.challenge) return gone("not-challenge");
-  if (m.seat !== null) return { kind: "yours" };
+  if (m.seat !== null) return { kind: "yours", game: m.game };
   if (m.status === "active") return gone("taken");
   if (m.status !== "open") return gone("ended");
   if (!enterable(m.game, m.asset)) return gone("asset");

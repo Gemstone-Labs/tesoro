@@ -21,8 +21,8 @@ describe("challengeOffer: what a Challenge link shows before anything is spent",
   });
 
   it("a Player already in the Match goes straight on to it: nothing more to spend", () => {
-    expect(challengeOffer(match({ seat: 0 }))).toEqual({ kind: "yours" });
-    expect(challengeOffer(match({ seat: 1, status: "active" }))).toEqual({ kind: "yours" });
+    expect(challengeOffer(match({ seat: 0 }))).toEqual({ kind: "yours", game: "block-puzzle" });
+    expect(challengeOffer(match({ seat: 1, status: "active", game: "holdem" }))).toEqual({ kind: "yours", game: "holdem" });
   });
 
   it("a link that cannot be accepted says why", () => {
@@ -39,6 +39,6 @@ describe("challengeOffer: what a Challenge link shows before anything is spent",
   });
 
   it("the Player who sent a retired-asset Challenge still goes on to it (to play it out or take the entry back)", () => {
-    expect(challengeOffer(match({ game: "trading-duel", asset: 1, seat: 0 }))).toEqual({ kind: "yours" });
+    expect(challengeOffer(match({ game: "trading-duel", asset: 1, seat: 0 }))).toEqual({ kind: "yours", game: "trading-duel" });
   });
 });
