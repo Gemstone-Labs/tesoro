@@ -3,7 +3,8 @@
 
 //! Trading Duel: a head-to-head price grid on a live oracle price, as a Tesoro Game.
 //!
-//! One Match is 2.5 minutes on one asset (SOL, ETH or HYPE). The grid has 12 columns of 10 seconds
+//! One Match is 2.5 minutes on SOL (a Match assigned on ETH or HYPE before SOL only still plays
+//! out on its asset). The grid has 12 columns of 10 seconds
 //! and unbounded price bands anchored on the price when the Match starts. Each Player picks one
 //! band per column; a column locks 10 seconds before its window, and both picks are then revealed.
 //! A pick hits when the live price line crosses its band during the column, for 100 points; more
@@ -81,7 +82,7 @@ pub enum DuelError {
     InvalidColumn,
     #[msg("That column is locked")]
     ColumnLocked,
-    #[msg("Unknown asset")]
+    #[msg("Trading Duel plays SOL only")]
     InvalidAsset,
     #[msg("Not the price feed of this Match's asset")]
     BadPriceFeed,
@@ -230,9 +231,10 @@ fn committed_outcome(table: &AccountInfo, assignment: &Assignment, now: i64) -> 
 }
 
 /// The asset a Match plays on: carried explicitly in the tesoro_core Match record (`meta.asset`).
-/// Only 0 (SOL), 1 (ETH) and 2 (HYPE) are valid.
+/// A table is assigned to a SOL Match only. `FEEDS` keeps ETH and HYPE for the Matches assigned
+/// before this rule, which still tick and end on their own feed.
 pub fn check_asset(asset: u8) -> Result<u8> {
-    require!((asset as usize) < FEEDS.len(), DuelError::InvalidAsset);
+    require!(asset == ASSET_SOL, DuelError::InvalidAsset);
     Ok(asset)
 }
 

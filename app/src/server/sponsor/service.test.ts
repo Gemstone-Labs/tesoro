@@ -6,6 +6,7 @@ import { accountData, accountPda, buyIxs, cashOutIx, closeIx, config, configData
 import { DEFAULT_LIMITS, type Limits } from "./policy";
 import { CORE_ID, type Ix } from "./rules";
 import { Sponsor, type ChainReads, type SponsorDeps, type WireIx } from "./service";
+import type { Assigner } from "./assign";
 import { MemoryUsageStore } from "./store";
 import { ChainTransactionFailed } from "./chain-send";
 import { matchPda, protectionsPda, shardOf, shardPda, tournamentPda, txpRecordPda, configPda } from "@/lib/chain/core/pdas";
@@ -131,6 +132,20 @@ describe("an entry", () => {
     const opener = accountPda(key());
     s.put(matchPda(opener, 4n), await matchData({ opener, n: 4n, game: s.game, asset: 0 }));
     await expect(build(s, [joinMatchIx(s.r, s.p, s.game, { opener, n: 4n })])).resolves.toMatchObject({ class: "admission" });
+  });
+  it("asks for no table for a joined Trading Duel on ETH or HYPE: the chain assigns SOL only", async () => {
+    const s = await setup({ game: TRADING_DUEL_PROGRAM_ID });
+    let asked = 0;
+    s.deps.assigner = { assign: async () => (asked++, null) } as unknown as Assigner;
+    const sides = { a: { player: accountPda(s.p), signer: s.p }, b: { player: accountPda(key()), signer: key() } };
+    for (const [n, asset] of [[2n, 1], [3n, 2]] as const) {
+      s.put(matchPda(sides.a.player, n), await matchData({ opener: sides.a.player, n, game: s.game, asset, ...sides }));
+      await refusedWith(s.sponsor.buildTable(s.p, matchPda(sides.a.player, n)), "bad-request");
+    }
+    expect(asked).toBe(0);
+    s.put(matchPda(sides.a.player, 4n), await matchData({ opener: sides.a.player, n: 4n, game: s.game, asset: 0, ...sides }));
+    await refusedWith(s.sponsor.buildTable(s.p, matchPda(sides.a.player, 4n)), "no-table");
+    expect(asked).toBe(1);
   });
   it("holds a completion reserve until the Match's address is gone and its opener's counter is past it", async () => {
     const s = await setup();
