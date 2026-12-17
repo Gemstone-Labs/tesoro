@@ -2,13 +2,14 @@ import type { PastPrize, PastTournament, TournamentView } from "@/lib/tournament
 import { DEMO_ME } from "../../support/data";
 import { demoKey } from "./screen";
 
-export type TournamentKind = "live" | "claim" | "review" | "first" | "loading" | "error";
+export type TournamentKind = "live" | "claim" | "review" | "first" | "none" | "not-set-up" | "loading" | "error";
 
 const USDO = 1_000_000n;
 const now = () => Math.floor(Date.now() / 1000);
 const plan = (pool: bigint) => {
-  const smallCount = Number((pool / 2n) / (100n * USDO));
-  return { grand: String(pool / 4n), bigEach: String(pool / 40n), bigCount: 10, smallPrize: String(100n * USDO), smallCount, remainder: String(pool / 2n - BigInt(smallCount) * 100n * USDO) };
+  const smallPrize = 25n * USDO;
+  const smallCount = Number((pool / 2n) / smallPrize);
+  return { grand: String(pool / 4n), bigEach: String(pool / 40n), bigCount: 10, smallPrize: String(smallPrize), smallCount, remainder: String(pool / 2n - BigInt(smallCount) * smallPrize) };
 };
 const sig = (i: number) => `${"5".repeat(20)}${String(i).padStart(4, "0")}xQ9dK2mT7vLp3sRb8NcYwZa`;
 
@@ -45,6 +46,7 @@ export function tournamentView(kind: Exclude<TournamentKind, "loading" | "error"
     sealFrom: t + 2 * 86_400 + 10_980, reviewUntil: kind === "review" ? t + 3_400 : 0, claimUntil: 0,
     totalTxp: "8730000", pool: String(pool), rollover: String(rollover), promised: String(156_700n * USDO), carried: String(30n * USDO), plan: plan(156_730n * USDO), maxPayoutPerTxp: "19000",
   };
-  if (kind === "first") return { now: t, current: { ...current, n: 1, totalTxp: "0", pool: "0", rollover: "0", promised: "0", carried: "0", plan: plan(0n) }, past: [] };
-  return { now: t, current, past: [past(kind === "claim")] };
+  if (kind === "none" || kind === "not-set-up") return { now: t, setUp: kind === "none", current: null, past: [] };
+  if (kind === "first") return { now: t, setUp: true, current: { ...current, n: 1, totalTxp: "0", pool: "0", rollover: "0", promised: "0", carried: "0", plan: plan(0n) }, past: [] };
+  return { now: t, setUp: true, current, past: [past(kind === "claim")] };
 }

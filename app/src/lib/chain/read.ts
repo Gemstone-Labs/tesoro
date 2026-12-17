@@ -8,7 +8,7 @@ import { isHiddenGame } from "../games";
 import { matchAddressOf, matchKeyOf, parseMatchKey } from "./match-id";
 import { readScores } from "./settled";
 import { burstSession, type BurstSession } from "./burst-read";
-import { canJoinSeat as seatsCanPair } from "./queue";
+import { canJoinSeat as seatsCanPair, enterable } from "./queue";
 import { readAccountState } from "./account-state";
 import { fetchRoutedState } from "./snapshot-wire";
 import type { WalletState } from "./core/state";
@@ -339,7 +339,7 @@ export async function accountExists(key: PublicKey): Promise<boolean> {
  * Open public Matches at this entry (whole Gemas) that `me` may join, oldest first (private Matches, every Challenge, are
  * excluded). A list read that may lag the chain: re-read a Match before acting on it. Nobody joins their own Match (`SelfMatch`).
  */
-export async function listQueueMatchIds(entry: number, me: PublicKey, game: GameId = "block-puzzle", asset?: number): Promise<string[]> {
+export async function listQueueMatchIds(entry: number, me: PublicKey, game: GameId = "block-puzzle"): Promise<string[]> {
   const now = Math.floor(Date.now() / 1000);
   const all = await allMatchStates();
   return all
@@ -350,7 +350,7 @@ export async function listQueueMatchIds(entry: number, me: PublicKey, game: Game
         gameOf(pk(inner.game)) === game &&
         gemasOf(inner.entry) === entry &&
         !inner.meta.private &&
-        (asset === undefined || game !== "trading-duel" || inner.meta.asset === asset) &&
+        enterable(game, inner.meta.asset) &&
         seatsCanPair({ player: pk(inner.a.player).toBase58(), funder: pk(inner.a.player).toBase58() }, { player: me.toBase58(), funder: me.toBase58() }) &&
         Number(inner.deadline.toString()) > now + 60
       );
@@ -383,8 +383,6 @@ export interface QueueSeat {
   /** Account key that paid the entry: the Player, or their Backer. */
   funder: string;
   entry: number;
-  /** Trading Duel asset index; 0 for the other Games. */
-  asset: number;
   /** The Match key (`<opener>-<n>`): Block Burst seats are counted only while their opener's presence lease is fresh. */
   match?: string;
 }
@@ -397,17 +395,16 @@ export async function queueSeats(): Promise<Record<GameId, QueueSeat[]>> {
   for (const m of all) {
     const inner = m.account.inner;
     const game = gameOf(pk(inner.game));
-    if (!game || enumKey(inner.stage) !== "open" || inner.meta.private || Number(inner.deadline.toString()) <= now) continue;
+    if (!game || enumKey(inner.stage) !== "open" || inner.meta.private || Number(inner.deadline.toString()) <= now || !enterable(game, inner.meta.asset)) continue;
     out[game].push({
       player: pk(inner.a.player).toBase58(),
       funder: pk(inner.a.player).toBase58(),
       entry: gemasOf(inner.entry),
-      asset: game === "trading-duel" ? inner.meta.asset : 0,
       at: Number(big(inner.openedAt)),
       match: matchKeyOfState(m.account),
     });
   }
-  const sorted = (seats: (QueueSeat & { at: number })[]) => seats.sort((x, y) => x.at - y.at).map(({ player, funder, entry, asset, match }) => ({ player, funder, entry, asset, match }));
+  const sorted = (seats: (QueueSeat & { at: number })[]) => seats.sort((x, y) => x.at - y.at).map(({ player, funder, entry, match }) => ({ player, funder, entry, match }));
   return { "block-puzzle": sorted(out["block-puzzle"]), holdem: sorted(out.holdem), "trading-duel": sorted(out["trading-duel"]), vanguard: sorted(out.vanguard) };
 }
 

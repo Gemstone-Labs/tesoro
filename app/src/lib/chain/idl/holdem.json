@@ -5480,6 +5480,26 @@
       "code": 6041,
       "name": "StaleRequest",
       "msg": "The randomness answer is not for the current request"
+    },
+    {
+      "code": 6042,
+      "name": "NotUntabled",
+      "msg": "That Match is not a joined Match without a table"
+    },
+    {
+      "code": 6043,
+      "name": "TableWaitNotOver",
+      "msg": "The Match has not waited long enough for a table"
+    },
+    {
+      "code": 6044,
+      "name": "CannotSkip",
+      "msg": "This Assignment cannot be given up yet, or any more"
+    },
+    {
+      "code": 6045,
+      "name": "NotLegacy",
+      "msg": "Not an old per-Match record of an exact length this instruction retires"
     }
   ],
   "types": [

@@ -14,7 +14,7 @@
 
 /* ——— Topic jump links ——— */
 .help-topics { display: flex; flex-wrap: wrap; gap: 8px; }
-.help-topics .chip { color: var(--fg); }
+.help-topics .chip { min-height: 44px; color: var(--fg); }
 .help-topics .chip:hover { background: var(--raised-2); }
 
 /* ——— Questions: native <details>, one per question ——— */

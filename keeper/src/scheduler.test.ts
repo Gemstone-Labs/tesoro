@@ -374,6 +374,17 @@ describe("assignment", () => {
     assert.equal(f.calls.filter((c) => c.startsWith("refund_untabled")).length, 1);
   });
 
+  it("does not pay to assign a Trading Duel Match on ETH or HYPE (the chain assigns SOL only), but still refunds it", async () => {
+    for (const asset of [1, 2]) {
+      const f = new Fake(); withTable(f, 0, {});
+      const match = matchOf(12, { meta: { asset }, deadline: { toString: () => String(NOW + 3600 - 301) } });
+      const adapter = { ...f.adapter(), id: "trading-duel" as const };
+      await runGame(ctxOf(f), adapter, STILL, [match] as never, newGameState(), { gate: gateOk, settings: SCHED });
+      assert.deepEqual(f.calls.filter((c) => c.startsWith("assign")), []);
+      assert.equal(f.calls.filter((c) => c.startsWith("refund_untabled")).length, 1);
+    }
+  });
+
   it("puts the oldest joined Match on an Idle table", async () => {
     const f = new Fake();
     withTable(f, 0, {});

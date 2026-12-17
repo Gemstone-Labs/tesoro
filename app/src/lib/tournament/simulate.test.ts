@@ -15,6 +15,10 @@ const base: Scenario = {
   funding: { at: "purchase" },
 };
 
+it("the starting rules pay small prizes of 25 USDO", () => {
+  expect(STARTING_PRIZE_RULES.smallPrize).toBe(25n * USDO);
+});
+
 describe("simulateTournament", () => {
   it("a self-playing bot earns exactly the TXP per Gema burned that all honest play earns on average", () => {
     const result = simulateTournament(base);

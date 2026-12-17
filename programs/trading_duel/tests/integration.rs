@@ -252,10 +252,10 @@ impl Env {
     fn store<T: AccountSerialize>(&mut self, k: APk, value: &T, owner: APk) {
         let mut data = Vec::new();
         value.try_serialize(&mut data).expect("serialize");
-        let lamports = self
-            .svm
-            .get_account(&s(k))
-            .map_or(SOL, |acct| acct.lamports);
+        let held = self.svm.get_account(&s(k));
+        // An account that exists keeps its allocated size, as on chain.
+        data.resize(held.as_ref().map_or(0, |a| a.data.len()).max(data.len()), 0);
+        let lamports = held.map_or(SOL, |acct| acct.lamports);
         self.svm
             .set_account(
                 s(k),
@@ -1046,6 +1046,20 @@ fn ready() -> Env {
     env
 }
 
+/// The first table, assigned to a Match on `asset` the way the build before SOL only left it: the
+/// Match record and its Assignment both carry the asset.
+fn assigned_before_sol_only(asset: u8) -> Env {
+    let mut env = ready();
+    let mut m: MatchState = env.load(env.tmatch);
+    m.inner.meta.asset = asset;
+    env.store(env.tmatch, &m, tesoro_core::ID);
+    let key = assign_addr(env.tmatch);
+    let mut asg: Assignment = env.load(key);
+    asg.asset = asset;
+    env.store(key, &asg, trading_duel::ID);
+    env
+}
+
 /// A started Match with trading open and a $100 price.
 fn live() -> Env {
     let mut env = ready();
@@ -1180,22 +1194,37 @@ fn assignment_copies_players_and_asset_from_the_match_and_holds_the_refund_timer
 }
 
 #[test]
-fn the_asset_is_the_one_the_match_was_opened_with_and_three_is_refused() {
-    for asset in [1u8, 2] {
+fn only_a_sol_match_is_assigned_eth_hype_and_unknown_assets_are_refused() {
+    for asset in [trading_duel::ASSET_ETH, trading_duel::ASSET_HYPE, 3] {
         let mut env = Env::new();
         env.asset = asset;
-        env.next_match_on(0);
-        let asg: Assignment = env.load(assign_addr(env.tmatch));
-        assert_eq!(asg.asset, asset);
+        env.open_and_join(ENTRY);
+        let err = env.assign(0, 0, 0).unwrap_err();
+        assert_eq!(
+            custom_code(&err),
+            dcode(trading_duel::DuelError::InvalidAsset),
+            "asset {asset}"
+        );
+        assert!(
+            env.svm.get_account(&s(assign_addr(env.tmatch))).is_none(),
+            "asset {asset}: no Assignment is left behind"
+        );
     }
-    let mut env = Env::new();
-    env.asset = 3;
-    env.open_and_join(ENTRY);
-    let err = env.assign(0, 0, 0).unwrap_err();
-    assert_eq!(
-        custom_code(&err),
-        dcode(trading_duel::DuelError::InvalidAsset)
-    );
+}
+
+#[test]
+fn a_match_assigned_on_eth_before_sol_only_still_ticks_and_settles() {
+    let mut env = assigned_before_sol_only(trading_duel::ASSET_ETH);
+    env.start();
+    assert_eq!(env.table().asset, trading_duel::ASSET_ETH);
+    assert_eq!(env.feed_key(), trading_duel::FEEDS[1]);
+    pick_all(&mut env, 0, 0);
+    play_flat(&mut env);
+    assert_eq!(env.table().scores, [1200, 0]);
+    env.commit_standin();
+    env.finalize().expect("settle");
+    assert_eq!(env.tesoro_status(), Stage::Closed);
+    assert_eq!((txp_of(&env, &env.alice), txp_of(&env, &env.bob)), (100, 0));
 }
 
 #[test]

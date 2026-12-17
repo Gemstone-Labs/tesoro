@@ -5,7 +5,8 @@
 import { BorshAccountsCoder, type Idl } from "@coral-xyz/anchor";
 import { PublicKey, type AccountInfo, type Connection } from "@solana/web3.js";
 import coreIdl from "../idl/tesoro_core.json";
-import { accountPda, configPda, poolPda, tournamentPda, txpRecordPda } from "./pdas";
+import { AWAY_BYTES, NOT_AWAY, decodeAway, type AwayData } from "../away-plan";
+import { accountPda, configPda, poolPda, protectionsPda, tournamentPda, txpRecordPda } from "./pdas";
 import { ataOf, tokenAmount } from "./token";
 import type { TournamentWindow } from "./tournament";
 
@@ -13,6 +14,18 @@ const coder = new BorshAccountsCoder(coreIdl as unknown as Idl);
 type Raw = Record<string, any>;
 const big = (v: { toString(): string }) => BigInt(v.toString());
 const key = (v: PublicKey | number[] | Uint8Array) => (v instanceof PublicKey ? v : new PublicKey(Uint8Array.from(v)));
+
+/** Config's settings in the shape `update_config` takes them (u64s as bigint). */
+export interface ConfigSettings {
+  purchase_fee_bps: number;
+  cashout_fee_bps: number;
+  prize_rules: { grand_bps: number; big_count: number; big_bps: number; small_bps: number; small_prize: bigint; max_small: number };
+  max_payout_per_txp: bigint;
+  tournament_secs: bigint;
+  seal_grace_secs: bigint;
+  review_secs: bigint;
+  claim_secs: bigint;
+}
 
 export interface CoreConfig {
   usdcMint: PublicKey;
@@ -40,6 +53,28 @@ export function decodeConfig(data: Uint8Array): CoreConfig {
     tournamentSecs: Number(s.tournament_secs),
     sealGraceSecs: Number(s.seal_grace_secs),
     latestTournament: big(c.latest_tournament),
+  };
+}
+
+/** What only Config's admin changes, as `update_config` takes it: the admin, the KYC key, the fee account and the settings. */
+export function decodeConfigAdmin(data: Uint8Array): { admin: PublicKey; kycAuthority: PublicKey; feeAccount: PublicKey; settings: ConfigSettings } {
+  const c: Raw = coder.decode("Config", Buffer.from(data));
+  const s = c.settings;
+  const p = s.prize_rules;
+  return {
+    admin: c.admin,
+    kycAuthority: c.kyc_authority,
+    feeAccount: c.fee_account,
+    settings: {
+      purchase_fee_bps: s.purchase_fee_bps,
+      cashout_fee_bps: s.cashout_fee_bps,
+      prize_rules: { grand_bps: p.grand_bps, big_count: p.big_count, big_bps: p.big_bps, small_bps: p.small_bps, small_prize: big(p.small_prize), max_small: p.max_small },
+      max_payout_per_txp: big(s.max_payout_per_txp),
+      tournament_secs: big(s.tournament_secs),
+      seal_grace_secs: big(s.seal_grace_secs),
+      review_secs: big(s.review_secs),
+      claim_secs: big(s.claim_secs),
+    },
   };
 }
 
@@ -123,6 +158,8 @@ export interface WalletState {
   txp: bigint;
   usdo: bigint;
   usdc: bigint;
+  /** The Player's Break and Self-Exclusion end times (zero: none); `buy_gemas` refuses while either runs. */
+  away: AwayData;
 }
 
 type Reader = Pick<Connection, "getMultipleAccountsInfo">;
@@ -134,15 +171,18 @@ export async function readCore(conn: Reader): Promise<{ config: CoreConfig | nul
   const config = decodeConfig(c.data);
   if (config.latestTournament === 0n) return { config, tournament: null };
   const [t, pool] = await conn.getMultipleAccountsInfo([tournamentPda(config.latestTournament), poolPda(config.latestTournament)], "confirmed");
-  return { config, tournament: t ? { ...decodeTournament(t.data), pool: tokenAmount(pool) } : null };
+  // A lagging RPC can know the Config before the Tournament it names: that is a failed read, never "no Tournament yet".
+  if (!t) throw new Error(`Tournament ${config.latestTournament} is missing from the read.`);
+  return { config, tournament: { ...decodeTournament(t.data), pool: tokenAmount(pool) } };
 }
 
 export async function readWallet(conn: Reader, wallet: PublicKey): Promise<WalletState> {
   const account = accountPda(wallet);
-  const [c, a] = await conn.getMultipleAccountsInfo([configPda(), account], "confirmed");
+  const [c, a, p] = await conn.getMultipleAccountsInfo([configPda(), account, protectionsPda(account)], "confirmed");
   const config = c ? decodeConfig(c.data) : null;
   const n = config?.latestTournament ?? 0n;
-  if (!config) return { config, tournament: null, account: a ? decodeAccount(a.data) : null, txp: 0n, usdo: 0n, usdc: 0n };
+  const away = p && p.data.length >= AWAY_BYTES ? decodeAway(p.data) : NOT_AWAY;
+  if (!config) return { config, tournament: null, account: a ? decodeAccount(a.data) : null, txp: 0n, usdo: 0n, usdc: 0n, away };
   const [t, pool, usdo, usdc, rec] = await conn.getMultipleAccountsInfo(
     [tournamentPda(n), poolPda(n), ataOf(wallet, config.usdoMint), ataOf(wallet, config.usdcMint), txpRecordPda(n, account)],
     "confirmed",
@@ -154,5 +194,6 @@ export async function readWallet(conn: Reader, wallet: PublicKey): Promise<Walle
     txp: n > 0n ? txpOf(rec) : 0n,
     usdo: tokenAmount(usdo),
     usdc: tokenAmount(usdc),
+    away,
   };
 }

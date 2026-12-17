@@ -29,7 +29,7 @@ type Story = StoryObj<typeof meta>;
 type Step = Omit<Frame, "url" | "show" | "match">;
 
 const BACKING = "8aEXqsYXm4XYC3Bvcb4ctS2FEw7ELaV6ztJvAC9pzhiX";
-const queueUrl = (game: GameId, backing = false) => `/play/queue?entry=1000&game=${game}${game === "trading-duel" ? "&asset=sol" : ""}${backing ? `&backing=${BACKING}` : ""}`;
+const queueUrl = (game: GameId, backing = false) => `/play/queue?entry=1000&game=${game}${backing ? `&backing=${BACKING}` : ""}`;
 const matchUrl = (m: ChainMatch) => `/play/match/${m.id}`;
 
 /** The Queue page, from the Enter button to the redirect into the Match. */
@@ -54,7 +54,7 @@ function queueSteps(game: GameId, via: "joined" | "opened", o: { backing?: boole
       label: "Looking for an opponent",
       status: "Looking for an opponent…",
       layers: ["solana"],
-      what: `First: any unfinished ${bp ? "Block Burst" : game === "holdem" ? "Hold'em" : "Trading Duel"} Match of yours? Then the page offers Continue instead of a second entry. Otherwise it lists open Queue Matches at this entry, oldest first, and re-reads each one fresh: same Game and entry, an even id (odd ids are Challenges), no Backer seat, more than 60 s before its refund deadline${game === "trading-duel" ? ", and the same asset (bits 1–2 of the Match id)" : ""}.`,
+      what: `First: any unfinished ${bp ? "Block Burst" : game === "holdem" ? "Hold'em" : "Trading Duel"} Match of yours? Then the page offers Continue instead of a second entry. Otherwise it lists open Queue Matches at this entry, oldest first, and re-reads each one fresh: same Game and entry, an even id (odd ids are Challenges), no Backer seat, more than 60 s before its refund deadline${game === "trading-duel" ? ", and on SOL (a Match opened on ETH or HYPE before is skipped)" : ""}.`,
       calls: ["unfinishedMatches", "listQueueMatchIds (getProgramAccounts on tesoro_core)", "fetchMatch × up to 6 per round"],
     },
   ];
@@ -82,7 +82,7 @@ function queueSteps(game: GameId, via: "joined" | "opened", o: { backing?: boole
         label: "Opening a Match",
         status: "Opening a Match…",
         layers: ["wallet", "solana"],
-        what: `Nobody was waiting at this entry, so you open a Match with a fresh even id (${game === "trading-duel" ? "ms × 8 + asset × 2" : "ms × 2"}). ${holdingNote} It waits in the Queue for the next Player.`,
+        what: `Nobody was waiting at this entry, so you open a Match with a fresh even id (ms × 2). ${holdingNote} It waits in the Queue for the next Player.`,
         calls: [o.backing ? "tesoro_core.open_match_backed" : "tesoro_core.open_match"],
       },
       {
@@ -488,7 +488,7 @@ function duelSetup(m: ChainMatch, seat: "joiner" | "opener"): (Step & { match?: 
       label: "Setting up the Match",
       screen: dv(m, { stage: "setup", note: "Setting up the Match" }),
       layers: ["wallet", "solana"],
-      what: `Both seats are taken. The joiner creates the Duel account on Solana with both Players' wallets and the asset from the Match id.${late}`,
+      what: `Both seats are taken. The joiner creates the Duel account on Solana with both Players' wallets and the Match's asset (SOL).${late}`,
       calls: ["trading_duel.create_match"],
     },
     {
@@ -578,7 +578,7 @@ function duelOpens(): Frame[] {
           label: "Waiting for an opponent",
           screen: dv(open, { stage: "waiting" }),
           layers: ["solana"],
-          what: "Unlike Block Burst there is nothing to play alone: the Match waits in the SOL Queue until the next Player trading SOL joins. The page re-reads it every few seconds.",
+          what: "Unlike Block Burst there is nothing to play alone: the Match waits in the Queue until the next Player joins. The page re-reads it every few seconds.",
           calls: ["fetchMatch (poll)"],
           ms: 4200,
         },
@@ -606,8 +606,8 @@ export const HoldemChallenge: Story = {
   args: { flow: flow("Hold'em · new Challenge", { kind: "challenge-new", entry: 5, game: "holdem" }, holdemChallenge) },
   parameters: { nextjs: { navigation: { pathname: "/play/challenge" } } },
 };
-export const TradingDuelQueueJoins: Story = { args: { flow: flow("Trading Duel · Queue · joins", { kind: "queue", entry: 5, game: "trading-duel", asset: 0 }, duelJoins) } };
-export const TradingDuelQueueOpens: Story = { args: { flow: flow("Trading Duel · Queue · opens", { kind: "queue", entry: 5, game: "trading-duel", asset: 0 }, duelOpens) } };
+export const TradingDuelQueueJoins: Story = { args: { flow: flow("Trading Duel · Queue · joins", { kind: "queue", entry: 5, game: "trading-duel" }, duelJoins) } };
+export const TradingDuelQueueOpens: Story = { args: { flow: flow("Trading Duel · Queue · opens", { kind: "queue", entry: 5, game: "trading-duel" }, duelOpens) } };
 
 
 /** Nobody joins: Cancel and refund returns the entry. */
@@ -621,4 +621,4 @@ export const BlockPuzzleContinueExistingMatch: Story = { args: { flow: flow("Blo
 /** Hold'em: the opponent wins the Match. */
 export const HoldemQueueLost: Story = { args: { flow: flow("Hold'em · Queue · lost", { kind: "queue", entry: 5, game: "holdem" }, () => holdemJoins({ lost: true })) } };
 /** Trading Duel: the opponent comes out ahead. */
-export const TradingDuelQueueLost: Story = { args: { flow: flow("Trading Duel · Queue · lost", { kind: "queue", entry: 5, game: "trading-duel", asset: 0 }, () => duelJoins({ lost: true })) } };
+export const TradingDuelQueueLost: Story = { args: { flow: flow("Trading Duel · Queue · lost", { kind: "queue", entry: 5, game: "trading-duel" }, () => duelJoins({ lost: true })) } };

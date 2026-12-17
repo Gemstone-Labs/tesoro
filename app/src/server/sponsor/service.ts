@@ -15,8 +15,12 @@ import {
   PublicKey,
   TransactionInstruction,
   TransactionMessage,
+  VersionedMessage,
   VersionedTransaction,
 } from "@solana/web3.js";
+import { TABLE_WAIT_SECS, tableRefundBy } from "@/lib/chain/match-status";
+import { coreInstructionsOf } from "../open-match/core-ix";
+import type { RawTx } from "../history/webhook";
 import nacl from "tweetnacl";
 import { BN, BorshInstructionCoder, type Idl } from "@coral-xyz/anchor";
 import coreIdl from "@/lib/chain/idl/tesoro_core.json";
@@ -28,7 +32,7 @@ import { GAME_IDS, gameOfProgram } from "@/lib/chain/games";
 import { HIDDEN_GAMES } from "@/lib/games";
 import type { GameId } from "@/lib/mock/types";
 import { DemoHttpError } from "../request-auth";
-import { carNamesSeatKey, isManySeat, matchNamesSeatKey, matchSides } from "../seat-keys";
+import { carNamesSeatKey, isManySeat, matchNamesSeatKey } from "../seat-keys";
 import { TxTooLarge, checkedV0 } from "@/lib/chain/tx-size";
 import { admissionFits, admit, checkOnboarding, exitFits, exitsBlocked, rentExitFits, onboardingAlertDue, onboardUserOf, recordCycle, recordFailure, takeOnboarding, type Balance, type Limits } from "./policy";
 import { CORE_ID, PRIORITY_MICROLAMPORTS, RECEIPT_RENT, SETTLEMENT_RECEIPT_BYTES, TOKEN_ACCOUNT_RENT, RuleError, SIGNATURE_LAMPORTS, coreName, planTransaction, type Ix, type Plan } from "./rules";
@@ -39,7 +43,8 @@ import type { UsageStore } from "./store";
 import { ChainTransactionFailed } from "./chain-send";
 import { completionEffects, completionInput, holdSeeds, recoverCompletions, type CompletionChain, type HoldSeed } from "./completion";
 import { releaseClosedHolds, type ClosureReads } from "./closure";
-import { assetOfIndex } from "@/games/trading-duel/chain";
+import { TRADING_DUEL_PROGRAM_ID, assignableAsset } from "@/games/trading-duel/chain";
+import { enterable } from "@/lib/chain/queue";
 import { canAssign } from "./assign-ix";
 import { joinOf, PlayerBusy, type Assigner, type Assignment, type LeaseRef } from "./assign";
 
@@ -195,7 +200,7 @@ interface Meta {
   admission?: boolean;
   ataGrant?: string | null;
   /** The table lease taken for the `assign_match` that rides with the join; the operator signs the transaction too. */
-  assign?: { leaseKey: string; holder: string; lockKey?: string; claim?: Assignment["claim"] };
+  assign?: LeaseRef;
 }
 
 /** What a self-paid build's MAC covers besides its meta: that meta only proves the build to `confirmSelfPaid`, never a transaction. */
@@ -466,6 +471,7 @@ export class Sponsor {
         const m = await this.d.chain.account(e.matchState);
         const open = m && m.owner.equals(CORE_ID) ? matchOf(m.data) : null;
         if (!open || !e.pair || !pairPda(open.opener, e.account).equals(e.pair)) throw new DemoHttpError(400, "bad-account", "That pair counter is not for this Match and Account.");
+        if (open.game.equals(TRADING_DUEL_PROGRAM_ID) && !enterable("trading-duel", open.asset)) throw new DemoHttpError(400, "bad-asset", "Trading Duel plays SOL only.");
       }
     }
   }
@@ -576,8 +582,8 @@ export class Sponsor {
       const m = await this.d.chain.account(join.match);
       const opener = m && m.owner.equals(CORE_ID) ? openerAccountOf(m.data) : null;
       const seed = m && matchSeedOf(m.data);
-      // Trading Duel's assign_match refuses an unknown asset, and the join with it: such a Match is left to the keeper's refund path.
-      if (join.game === "trading-duel" && assetOfIndex((m && matchOf(m.data))?.asset ?? -1) === null) return null;
+      // Trading Duel's assign_match refuses every asset but SOL, and the join with it: such a Match is left to the keeper's refund path.
+      if (join.game === "trading-duel" && !assignableAsset((m && matchOf(m.data))?.asset ?? -1)) return null;
       if (opener?.equals(join.joiner)) return "own";
       return opener && seed ? await this.d.assigner!.assign(join.game, join.match, opener, join.joiner, holder, `${seed.account}-${seed.n}`, who) : null;
     } catch (e) {
@@ -714,33 +720,78 @@ export class Sponsor {
     return { message: Buffer.from(bytes).toString("base64"), meta: metaText, mac: mac(this.d.macKey, bytes, metaText), expiresAt: meta.exp, class: plan.class, ...(joining && !held.assignment ? { table: true } : {}) };
   }
 
+  /** Confirmed core joins include self-paid joins that never contacted the sponsor. */
+  async backstopJoins(txs: RawTx[], sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))) {
+    const joins = new Map<string, string>();
+    for (const tx of txs) {
+      for (const ix of coreInstructionsOf(tx)) {
+        if (ix.name !== "join_match") continue;
+        const match = ix.account("match_state");
+        const player = ix.account("player_authority");
+        if (match && player) joins.set(match, player);
+      }
+    }
+    await Promise.all([...joins].map(async ([address, authority]) => {
+      const match = new PublicKey(address);
+      const player = new PublicKey(authority);
+      const stop = this.d.now() + TABLE_WAIT_SECS * 1000;
+      while (this.d.now() < stop) {
+        try {
+          const built = await this.tableForJoin(player, match, null);
+          const tx = new VersionedTransaction(VersionedMessage.deserialize(Buffer.from(built.message, "base64")));
+          const { signature } = await this.submit(Buffer.from(tx.serialize()).toString("base64"), built.meta, built.mac);
+          console.info("[sponsor] assigned waiting Match", address, signature);
+          return;
+        } catch (e) {
+          if (e instanceof DemoHttpError) {
+            if (e.code === "assigned" || e.code === "table-window-ended") return;
+            if (e.code === "bad-request" || e.code === "not-configured") {
+              console.error("[sponsor] cannot assign Match", address, e.code);
+              return;
+            }
+          }
+          if (!(e instanceof DemoHttpError && ["no-table", "join-pending"].includes(e.code))) {
+            console.warn("[sponsor] retrying table", address, e);
+          }
+        }
+        await sleep(Math.min(5000, Math.max(0, stop - this.d.now())));
+      }
+      console.warn("[sponsor] table wait expired", address);
+    }));
+  }
+
   /**
    * The table for a Match whose join went out without one (`Built.table`): the operator's `assign_match` alone, in a transaction
    * the relayer pays. Asked for by a Player of the joined Match, with the wallet or the seat key the Match names; same lease and
    * pool claim as an assignment inside the join (`submit` confirms it). Never for a Match that already has its Assignment.
    */
   async buildTable(player: PublicKey, matchAddress: PublicKey, auth: BuildAuth = { kind: "wallet" }): Promise<Built> {
-    if (auth.kind === "token") throw new DemoHttpError(403, "wallet-only", "This needs your wallet.");
+    return this.tableForJoin(player, matchAddress, auth);
+  }
+
+  /** Only a confirmed join from the webhook uses null. Retries consume no Player builds or Player lease. */
+  private async tableForJoin(player: PublicKey, matchAddress: PublicKey, auth: BuildAuth | null): Promise<Built> {
+    if (auth?.kind === "token") throw new DemoHttpError(403, "wallet-only", "This needs your wallet.");
     const assigner = this.d.assigner;
     if (!assigner) throw new DemoHttpError(503, "not-configured", "Table assignment is not configured on this server.");
     const now = this.d.now();
     const account = accountPda(player);
     const match = await this.d.chain.account(matchAddress);
-    const sides = match && match.owner.equals(CORE_ID) ? matchSides(match.data) : [];
-    const mine = sides.find((x) => x.player.equals(account));
-    if (sides.length < 2 || !mine) throw new DemoHttpError(403, "not-your-match", "Free transactions are for the Players of a joined Match.");
-    if (auth.kind === "seat" && (!auth.match.equals(matchAddress) || !mine.signer.equals(auth.signer))) throw new DemoHttpError(403, "not-your-seat-key", "That key is not this Player's key for the Match.");
-    const game = gameOfProgram((matchOf(match!.data)?.game ?? PublicKey.default));
-    const seed = matchSeedOf(match!.data);
-    if (!game || !canAssign(game) || !seed) throw new DemoHttpError(400, "bad-request", "That Match has no table to assign.");
-    if (game === "trading-duel" && assetOfIndex(matchOf(match!.data)?.asset ?? -1) === null) throw new DemoHttpError(400, "bad-request", "That Match has no table to assign.");
+    const state = match && match.owner.equals(CORE_ID) ? matchOf(match.data) : null;
+    const mine = state && [state.a, state.b].find((x) => x?.player.equals(account));
+    if (!state?.b || !mine) throw new DemoHttpError(403, "not-your-match", "Free transactions are for the Players of a joined Match.");
+    if (auth?.kind === "seat" && (!auth.match.equals(matchAddress) || !mine.signer.equals(auth.signer))) throw new DemoHttpError(403, "not-your-seat-key", "That key is not this Player's key for the Match.");
+    const game = gameOfProgram(state.game);
+    if (!game || !canAssign(game) || (game === "trading-duel" && !assignableAsset(state.asset))) throw new DemoHttpError(400, "bad-request", "That Match has no table to assign.");
     const [assignmentAddress] = PublicKey.findProgramAddressSync([Buffer.from("assign"), matchAddress.toBuffer()], GAME_IDS[game]);
     if (await this.d.chain.account(assignmentAddress)) throw new DemoHttpError(409, "assigned", "That Match already has its table.");
     const who = player.toBase58();
-    if (!(await this.d.store.take(`table:${who}`, 1, this.d.limits.buildsPerDay, DAY, now))) throw new DemoHttpError(429, "account-limit", "Too many requests today.");
+    const due = tableRefundBy(state.deadline, now / 1000);
+    if (state.stage !== "active" || due === null || now >= due * 1000) throw new DemoHttpError(409, "table-window-ended", "This Match is no longer waiting for a table.");
+    if (auth && !(await this.d.store.take(`table:${who}`, 1, this.d.limits.buildsPerDay, DAY, now))) throw new DemoHttpError(429, "account-limit", "Too many requests today.");
     let assignment: Assignment | null;
     try {
-      assignment = await assigner.assign(game, matchAddress, sides[0].player, sides[1].player, randomUUID(), `${seed.account}-${seed.n}`, who);
+      assignment = await assigner.assignJoined(game, matchAddress, state.a.player, state.b.player, randomUUID(), `${state.opener}-${state.n}`, auth ? who : undefined);
     } catch (e) {
       if (e instanceof PlayerBusy) throw new DemoHttpError(429, "join-pending", "You already have a table request waiting. Try again in a minute.");
       throw e;
@@ -757,7 +808,7 @@ export class Sponsor {
         instructions: [ComputeBudgetProgram.setComputeUnitLimit({ units: ASSIGN_CU }), ComputeBudgetProgram.setComputeUnitPrice({ microLamports: PRIORITY_MICROLAMPORTS }), assignment.ix],
       }).compileToV0Message();
       const bytes = message.serialize();
-      const meta: Meta = { completion: { creates: [], ensures: [], closes: [] }, player: who, exp: now + BUILD_TTL_MS, reserve: "0", fronted: "0", cycle: false, fee: fee.toString(), onboard: null, invite: false, cost: fee.toString(), admission: false, assign: { leaseKey: assignment.leaseKey, holder: assignment.holder, lockKey: assignment.lockKey, claim: assignment.claim } };
+      const meta: Meta = { completion: { creates: [], ensures: [], closes: [] }, player: who, exp: now + BUILD_TTL_MS, reserve: "0", fronted: "0", cycle: false, fee: fee.toString(), onboard: null, invite: false, cost: fee.toString(), admission: false, assign: { leaseKey: assignment.leaseKey, holder: assignment.holder, lockKey: assignment.lockKey, matchLock: assignment.matchLock, claim: assignment.claim } };
       const metaText = JSON.stringify(meta);
       return { message: Buffer.from(bytes).toString("base64"), meta: metaText, mac: mac(this.d.macKey, bytes, metaText), expiresAt: meta.exp, class: "exit" };
     } catch (e) {

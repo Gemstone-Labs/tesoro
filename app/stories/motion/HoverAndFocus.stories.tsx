@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/nextjs-vite";
 import { useState } from "react";
-import { AssetPicker, Button, Chip, EntryPicker, Row, Slider } from "@/components/ui";
+import { Button, Chip, EntryPicker, Row, Slider } from "@/components/ui";
 import type { EntrySize } from "@/lib/mock";
 import { GameGrid } from "@/components/lobby/GameGrid";
 import "@/components/lobby/play-home.css";
@@ -8,7 +8,6 @@ import "./motion.css";
 
 function Demo({ ms }: { ms: number }) {
   const [entry, setEntry] = useState<EntrySize>(1000);
-  const [asset, setAsset] = useState<0 | 1 | 2>(0);
   const [h, setH] = useState(3);
   return (
     <div className="sbm sbm-trans">
@@ -27,7 +26,6 @@ function Demo({ ms }: { ms: number }) {
         <h3>Pickers (ui.css:249: the rail piece slides, 0.32 s with a little overshoot; ui.css:257: label colour, 0.2 s)</h3>
         <div className="sbm-row">
           <EntryPicker value={entry} onChange={setEntry} name="sbm-entry" />
-          <AssetPicker value={asset} onChange={setAsset} name="sbm-asset" />
           <Chip tone="strong">Chip</Chip>
         </div>
         <Slider label="Horizon" value={h} min={1} max={12} onChange={setH} display={`${h} months`} />

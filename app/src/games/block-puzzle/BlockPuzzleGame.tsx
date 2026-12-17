@@ -7,8 +7,9 @@ import { Button, CountUp, GemaMark, Label } from "@/components/ui";
 import { PlayerAvatar } from "@/components/account/Player";
 import { useAccount } from "@/lib/account";
 import { Rows3, Vibrate, VibrateOff, Zap } from "lucide-react";
-import { apply, EngineFailure, MAX_MOVES, SIZE, dims, fitsAnywhere, handBase, newState, pieceAt, pieceCells } from "./engine";
-import type { Piece, State } from "./engine";
+import { EngineFailure, MAX_MOVES, SIZE, dims, fitsAnywhere, handBase, pieceAt, pieceCells } from "./engine";
+import type { Piece } from "./engine";
+import { NO_COLOR, colorOf, emptyBoard, placeOn, type BurstBoard } from "./burst-board";
 import { Arena, Countdown, GameMenu, burst, prefersReducedMotion, sfx } from "../fx";
 import type { CalloutTone } from "../fx";
 import { clearCallout, comboHeat } from "./feel";
@@ -31,7 +32,6 @@ const CLEAR_MS = 450;
 const DROP_MS = 280;
 const BLOCK_HEX = ["#ffb43a", "#3fc6ff", "#ff4d9b", "#9d74ff"];
 const GEM_HEX = ["#6af8d6", "#24d8a8", "#c8fff0"];
-const NO_COLOR = 255;
 
 type Phase = "idle" | "count" | "play" | "over";
 type Reason = "time" | "stuck" | "limit";
@@ -56,19 +56,13 @@ interface Moment {
   y: number;
   combo?: number;
 }
-interface Game {
-  st: State;
-  colors: number[];
-  lines: number;
-  gemsCleared: number;
-}
+type Game = BurstBoard;
 
 const pad = (n: number) => String(n).padStart(2, "0");
 const fmtClock = (ms: number) => {
   const s = Math.ceil(Math.max(0, ms) / 1000);
   return `${pad(Math.floor(s / 60))}:${pad(s % 60)}`;
 };
-const colorOf = (p: Piece) => p.kind % 4;
 
 function randomSeed(): bigint {
   const b = new BigUint64Array(1);
@@ -109,13 +103,13 @@ function PieceArt({ piece, cell, gap = 2 }: { piece: Piece; cell: number; gap?: 
  */
 export interface MatchRun {
   seed: bigint;
-  /** A run resumed after a reload: the engine state the chain holds (the Seed and the move log, replayed). */
-  resume?: State;
+  /** A run resumed after a reload: the board rebuilt from the Seed and the move log, colours included. */
+  resume?: BurstBoard;
   /** Milliseconds left of the run on the table's clock. */
   remainingMs: () => number;
   entry: number;
-  /** What a win gives: TXP in a public Match, both entries in a private one. */
-  win: WinOf;
+  /** What a win gives: TXP in a public Match, both entries in a private one, nothing in a Free Challenge. */
+  win: WinOf | { kind: "free" };
   onMove: (move: { piece: number; x: number; y: number }) => void;
   onEnd: (final: { score: number; moves: number; reason: Reason }) => void;
 }
@@ -140,7 +134,7 @@ export function BlockPuzzleGame({ run, matchPanel, overNote }: { run?: MatchRun;
   const [combo, setCombo] = useState(0);
   useGuideHidden(phase === "play");
   const [reason, setReason] = useState<Reason>("time");
-  const [game, setGame] = useState<Game>(() => ({ st: newState(0n), colors: [], lines: 0, gemsCleared: 0 }));
+  const [game, setGame] = useState<Game>(() => emptyBoard(0n));
   const [sel, setSel] = useState(0);
   const [remaining, setRemaining] = useState(DURATION_MS);
   const [ghosts, setGhosts] = useState<Ghost[]>([]);
@@ -238,9 +232,10 @@ export function BlockPuzzleGame({ run, matchPanel, overNote }: { run?: MatchRun;
     const seed = run ? run.seed : fixed !== undefined ? BigInt(Math.abs(fixed)) : randomSeed();
     resetEffects();
     scorePresentation.reset();
-    const initial = { st: run?.resume ?? newState(seed), colors: Array<number>(64).fill(NO_COLOR), lines: 0, gemsCleared: 0 };
+    if (run?.resume) scorePresentation.settle(run.resume.st.score);
+    const initial = run?.resume ?? emptyBoard(seed);
     gameRef.current = initial;
-    scoreRef.current = { score: 0, moves: 0 };
+    scoreRef.current = { score: initial.st.score, moves: initial.st.moves };
     comboRef.current = 0;
     accepting.current = !!run;
     setGame(initial);
@@ -365,36 +360,25 @@ export function BlockPuzzleGame({ run, matchPanel, overNote }: { run?: MatchRun;
       const current = gameRef.current;
       let next;
       try {
-        next = apply(current.st, { piece: idx, x, y });
+        next = placeOn(current, { piece: idx, x, y });
       } catch (e) {
         if (e instanceof EngineFailure) return false;
         throw e;
       }
-      const piece = pieceAt(current.st.seed, idx);
-      const colors = current.colors.slice();
-      for (const c of pieceCells(piece)) colors[(y + c.dy) * SIZE + x + c.dx] = colorOf(piece);
+      const { piece, board: g } = next;
       const gone: Ghost[] = [];
-      for (let i = 0; i < 64; i++) {
-        if ((next.result.cleared >> BigInt(i)) & 1n) {
-          gone.push({
-            id: popupId.current + 1,
-            i,
-            color: colors[i],
-            gem: ((current.st.gems | footprintGem(piece, x, y)) >> BigInt(i)) & 1n ? true : false,
-            delay: Math.round(Math.hypot((i % SIZE) - (x + 0.5), Math.floor(i / SIZE) - (y + 0.5)) * 7),
-          });
-          colors[i] = NO_COLOR;
-        }
+      for (const [i, color] of next.clearedColors) {
+        gone.push({
+          id: popupId.current + 1,
+          i,
+          color,
+          gem: ((current.st.gems | footprintGem(piece, x, y)) >> BigInt(i)) & 1n ? true : false,
+          delay: Math.round(Math.hypot((i % SIZE) - (x + 0.5), Math.floor(i / SIZE) - (y + 0.5)) * 7),
+        });
       }
-      const g: Game = {
-        st: next.state,
-        colors,
-        lines: current.lines + next.result.lines,
-        gemsCleared: current.gemsCleared + next.result.gems,
-      };
       gameRef.current = g;
       setGame(g);
-      scoreRef.current = { score: next.state.score, moves: next.state.moves };
+      scoreRef.current = { score: g.st.score, moves: g.st.moves };
       runRef.current?.onMove({ piece: idx, x, y });
       setPreview(null);
       popupId.current += 1;
@@ -434,11 +418,11 @@ export function BlockPuzzleGame({ run, matchPanel, overNote }: { run?: MatchRun;
         setBestCombo((b) => Math.max(b, newCombo));
         setAnnounce(`Cleared ${next.result.lines} ${next.result.lines === 1 ? "line" : "lines"}, plus ${next.result.gained}`);
       }
-      if (next.state.over) {
-        finish(next.state.moves >= MAX_MOVES ? "limit" : "stuck", g);
+      if (g.st.over) {
+        finish(g.st.moves >= MAX_MOVES ? "limit" : "stuck", g);
       } else {
-        const nb = handBase(next.state);
-        const free = [0, 1, 2].find((n) => ((next.state.used >> n) & 1) === 0) ?? 0;
+        const nb = handBase(g.st);
+        const free = [0, 1, 2].find((n) => ((g.st.used >> n) & 1) === 0) ?? 0;
         setSel(nb + free);
       }
       return true;
@@ -494,36 +478,39 @@ export function BlockPuzzleGame({ run, matchPanel, overNote }: { run?: MatchRun;
       aria-label="Block Burst board, 8 by 8"
       onPointerLeave={() => !dragMeta.current && setPreview(null)}
     >
-      {Array.from({ length: 64 }, (_, i) => {
-        const cx = i % SIZE;
-        const cy = Math.floor(i / SIZE);
-        const filled = (st.occ >> BigInt(i)) & 1n;
-        const isGem = (st.gems >> BigInt(i)) & 1n;
-        const color = game.colors[i];
-        const cls = ["bp-cell"];
-        if (filled) cls.push(`k${color}`, "on");
-        if (filled && fresh.has(i)) cls.push("drop");
-        if (filled && isGem) cls.push("gem");
-        return (
-          <button
-            key={i}
-            type="button"
-            role="gridcell"
-            className={cls.join(" ")}
-            tabIndex={i === focusCell ? 0 : -1}
-            aria-label={`Row ${cy + 1}, column ${cx + 1}${filled ? (isGem ? ", gem block" : ", filled") : ""}`}
-            disabled={phase !== "play" || paused}
-            onPointerEnter={(e) => e.pointerType === "mouse" && hover(cx, cy)}
-            onFocus={() => setFocusCell(i)}
-            onKeyDown={(e) => onCellKey(e, cx, cy)}
-            onClick={() => {
-              if (!selPiece) return;
-              const a = anchorFor(selPiece, cx, cy);
-              if (!place(sel, a.x, a.y)) reject();
-            }}
-          />
-        );
-      })}
+      {Array.from({ length: SIZE }, (_, cy) => (
+        <div key={cy} role="row" className="bp-row">
+          {Array.from({ length: SIZE }, (_, cx) => {
+            const i = cy * SIZE + cx;
+            const filled = (st.occ >> BigInt(i)) & 1n;
+            const isGem = (st.gems >> BigInt(i)) & 1n;
+            const color = game.colors[i] === NO_COLOR ? 0 : game.colors[i];
+            const cls = ["bp-cell"];
+            if (filled) cls.push(`k${color}`, "on");
+            if (filled && fresh.has(i)) cls.push("drop");
+            if (filled && isGem) cls.push("gem");
+            return (
+              <button
+                key={i}
+                type="button"
+                role="gridcell"
+                className={cls.join(" ")}
+                tabIndex={i === focusCell ? 0 : -1}
+                aria-label={`Row ${cy + 1}, column ${cx + 1}${filled ? (isGem ? ", gem block" : ", filled") : ""}`}
+                disabled={phase !== "play" || paused}
+                onPointerEnter={(e) => e.pointerType === "mouse" && hover(cx, cy)}
+                onFocus={() => setFocusCell(i)}
+                onKeyDown={(e) => onCellKey(e, cx, cy)}
+                onClick={() => {
+                  if (!selPiece) return;
+                  const a = anchorFor(selPiece, cx, cy);
+                  if (!place(sel, a.x, a.y)) reject();
+                }}
+              />
+            );
+          })}
+        </div>
+      ))}
     </div>
   );
 
@@ -554,7 +541,9 @@ export function BlockPuzzleGame({ run, matchPanel, overNote }: { run?: MatchRun;
           <span className="mono">{fmtClock(phase === "idle" || phase === "count" ? DURATION_MS : remaining)}</span>
         </div>
         <div className="bpx-stake">
-          {run ? (
+          {run?.win.kind === "free" ? (
+            <span className="cut cut-chip game-tag">Free</span>
+          ) : run ? (
             run.win.kind === "txp" ? (
               <span className="bpx-pot" aria-label={`Win ${fmtN(run.win.txp)} TXP, entry ${fmtN(run.entry)} Gemas`}>
                 <small>Win</small>

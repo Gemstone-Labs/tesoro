@@ -1,3 +1,5 @@
+import { programErrorName, PROGRAM_WORDS } from "./chain/program-errors";
+
 /**
  * The one line a Player sees for a failed action. Program messages ("Error Message: …") and our own
  * sentences pass through; transport and infrastructure failures (signatures, logs, rollup steps,
@@ -17,6 +19,8 @@ export function plainError(e: unknown): string {
   if (err?.name === "UserRejectedRequestError" || err?.code === 4001 || /user rejected|rejected the request|user denied/i.test(text)) {
     return "You cancelled the request in your wallet.";
   }
+  const name = programErrorName(e);
+  if (name && Object.hasOwn(PROGRAM_WORDS, name)) return PROGRAM_WORDS[name];
   const program = /Error Message: ([^\n]+)/.exec(text);
   if (program) return program[1].replace(/\.$/, "");
   if (/not confirmed|was not confirmed|confirmation timed? ?out|block height exceeded/i.test(text)) return UNCONFIRMED;

@@ -44,8 +44,7 @@ export function match(
     status: "settled",
     running: null,
     openedAt,
-    // Trading Duel demo Matches trade ETH.
-    asset: game === "trading-duel" ? 1 : 0,
+    asset: 0,
     entry,
     seat: 0,
     opponent: them,
@@ -101,6 +100,7 @@ export function demoWallet(over: Partial<WalletState> = {}): WalletState {
     txp: 500n,
     usdo: 12_500_000n,
     usdc: 40_000_000n,
+    away: { breakUntil: 0, selfExclusionUntil: 0 },
     ...over,
   };
 }

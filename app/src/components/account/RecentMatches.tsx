@@ -22,11 +22,11 @@ export function RecentMatches({ rows, now, allHref, onAll }: { rows: PlayedRow[]
         <h2 id="pa-recent-h" className="pa-lab">Recent Matches</h2>
         {(rows.length > RECENT || allHref) &&
           (allHref ? (
-            <Link href={allHref} className="pa-all">
+            <Link href={allHref} className="pa-all tap-area">
               See all <ChevronRight aria-hidden="true" />
             </Link>
           ) : (
-            <button type="button" className="pa-all" onClick={onAll}>
+            <button type="button" className="pa-all tap-area" onClick={onAll}>
               See all <ChevronRight aria-hidden="true" />
             </button>
           ))}

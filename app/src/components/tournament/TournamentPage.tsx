@@ -1,30 +1,32 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AccountLink } from "@/components/account/AccountLink";
-import { Button } from "@/components/ui";
-import { plainError } from "@/lib/errors";
-import { useAccount } from "@/lib/account";
+import { Busy, Button } from "@/components/ui";
+import { useAccount, type AccountView } from "@/lib/account";
+import { purchaseLine, unreadLine } from "@/lib/wallet/buying";
+import { useBuying } from "@/lib/wallet/useBuying";
 import { accountKeyOf } from "@/lib/chain/account-key";
-import { getChain } from "@/lib/chain/client";
-import { runDrawCheck, type RecordSource, type CheckLine } from "@/lib/tournament/check";
+import { useDrawCheck } from "@/lib/tournament/useDrawCheck";
 import { chances, formatChance } from "@/lib/tournament/odds";
 import { useServerNow, useTournament } from "@/lib/tournament/useTournament";
 import { planOf, type CurrentTournament, type PastPrize, type PastTournament } from "@/lib/tournament/view";
 import { addressLink, txLink } from "@/lib/tournament/links";
 import { STATE_WORDS, left, prizeName, short, stageLine, txp, usd, when, day } from "@/lib/tournament/words";
+import { TournamentReveal } from "./TournamentReveal";
 import "./tournament.css";
 
 const SMALL_PAGE = 50;
 
 /** The Tournament page: this Tournament's prizes, the Player's TXP and odds, and every past draw with "check the draw". */
 export function TournamentPage() {
-  const { auth, snapshot, wallet } = useAccount();
+  const account = useAccount();
+  const { auth, snapshot, wallet } = account;
   const me = snapshot?.accountKey.toBase58() ?? (auth.addresses.solana ? accountKeyOf(auth.addresses.solana) : null);
   const { data, error, retry } = useTournament();
   const now = useServerNow(data?.now);
 
-  if (!data) {
+  if (!data || error) {
     return (
       <div className="tn">
         <h1 className="page-title">Tournament</h1>
@@ -50,14 +52,47 @@ export function TournamentPage() {
       {mine.map(({ t, p }) => (
         <ClaimBanner key={`${t.n}-${p.arg}`} t={t} p={p} />
       ))}
-      {c ? <Current c={c} now={now ?? data.now} myTxp={myTxp} signedIn={auth.status === "signed-in"} /> : <p className="meta">The first Tournament opens with the first Gemas purchase.</p>}
-      {error && <p className="meta" role="status">Showing the last figures read: the Tournament couldn’t be refreshed.</p>}
+      {c ? <Current c={c} now={now ?? data.now} myTxp={myTxp} signedIn={auth.status === "signed-in"} /> : <NoTournament account={account} setUp={data.setUp} />}
       <section className="tn-past" aria-labelledby="tn-past-h">
         <h2 id="tn-past-h" className="tn-h2">Past Tournaments</h2>
         {data.past.length === 0 ? <p className="meta">No Tournament has been drawn yet.</p> : data.past.map((t, i) => <Past key={t.n} t={t} me={me} open={i === 0} />)}
       </section>
     </div>
   );
+}
+
+/**
+ * The public view is cached for up to 30 s, so it can lag behind a signed-in Player’s Wallet: for them the Wallet’s answer
+ * wins (the one Buy Gemas acts on). Signed out, the public view is all there is.
+ */
+function NoTournament({ account, setUp }: { account: AccountView; setUp: boolean }) {
+  const buying = useBuying(account);
+  const signedIn = account.auth.status === "signed-in";
+  const settingUp = <p className="meta">This network is still being set up. Tournaments begin once Gemas go on sale.</p>;
+  const first = <p className="meta">The first Tournament opens with the first Gemas purchase.</p>;
+  if (!signedIn) return setUp ? first : settingUp;
+  switch (buying.kind) {
+    case "unavailable":
+      return setUp ? first : settingUp;
+    case "loading":
+      return <Busy>Reading your Wallet…</Busy>;
+    case "unread":
+      return (
+        <div className="mh-state" role="alert">
+          <p>{unreadLine(buying)}</p>
+          <Button size="sm" onClick={() => void account.refresh()}>Try again</Button>
+        </div>
+      );
+    case "not-set-up":
+      return settingUp;
+    case "open":
+      return <p className="meta">Tournament {buying.n.toString()} is open.</p>;
+    case "away":
+    case "behind":
+      return <p className="meta">{purchaseLine(buying)}</p>;
+    case "opens-next":
+      return buying.ended === null ? first : <p className="meta">{purchaseLine(buying, "The next purchase")}</p>;
+  }
 }
 
 function ClaimBanner({ t, p }: { t: PastTournament; p: PastPrize }) {
@@ -159,33 +194,31 @@ function PlanRow({ count, name, amount, note }: { count: number; name: string; a
   );
 }
 
-async function fetchRecords(n: bigint): Promise<RecordSource> {
-  const res = await fetch(`/api/tournament/records?n=${n}`);
-  if (!res.ok) throw new Error("The records couldn’t be read.");
-  const { from, records } = (await res.json()) as { from: RecordSource["from"]; records: { address: string; account: string; txp: string; sealedStart: string; excluded: boolean }[] };
-  return { from, records: records.map((r) => ({ ...r, txp: BigInt(r.txp), sealedStart: BigInt(r.sealedStart) })) };
-}
-
 function Past({ t, me, open }: { t: PastTournament; me: string | null; open: boolean }) {
-  const [check, setCheck] = useState<{ state: "idle" | "running" | "done" | "failed"; lines: CheckLine[]; ok?: boolean; error?: string }>({ state: "idle", lines: [] });
+  const { check, run } = useDrawCheck(t);
+  const [watching, setWatching] = useState(false);
   const [page, setPage] = useState(0);
   const big = t.prizes.filter((p) => p.kind !== "small");
   const small = t.prizes.filter((p) => p.kind === "small");
   const pages = Math.max(1, Math.ceil(small.length / SMALL_PAGE));
   const myWins = me ? t.prizes.filter((p) => p.account === me).length : 0;
+  const box = useRef<HTMLDetailsElement>(null);
+  const [seek, setSeek] = useState(0);
 
-  const run = async () => {
-    setCheck({ state: "running", lines: [] });
-    try {
-      const r = await runDrawCheck(getChain().base, BigInt(t.n), t.prizes, fetchRecords);
-      setCheck({ state: "done", lines: r.lines, ok: r.ok });
-    } catch (e) {
-      setCheck({ state: "failed", lines: [], error: plainError(e) });
-    }
+  // "Go to my prize" from the reveal: open this Tournament on the page holding the Player's first prize and bring its row into view.
+  const goToPrize = () => {
+    setWatching(false);
+    const firstSmall = small.findIndex((p) => p.account === me);
+    if (!big.some((p) => p.account === me) && firstSmall >= 0) setPage(Math.floor(firstSmall / SMALL_PAGE));
+    if (box.current) box.current.open = true;
+    setSeek((n) => n + 1);
   };
+  useEffect(() => {
+    if (seek > 0) box.current?.querySelector("tr.me")?.scrollIntoView({ block: "center" });
+  }, [seek]);
 
   return (
-    <details className="cut cut-card tn-past-one" open={open}>
+    <details className="cut cut-card tn-past-one" open={open} ref={box}>
       <summary>
         <span className="tn-past-title">Tournament {t.n}</span>
         <span className="meta">
@@ -198,6 +231,7 @@ function Past({ t, me, open }: { t: PastTournament; me: string | null; open: boo
         <Button size="sm" onClick={run} disabled={check.state === "running"}>
           {check.state === "running" ? "Checking…" : "Check the draw"}
         </Button>
+        <Button size="sm" onClick={() => setWatching(true)}>Watch the draw</Button>
         <span className="meta">Recomputes every prize in your browser, with the same code that drew them, from the draw recorded on chain and the Tournament’s records.</span>
         {check.state === "done" && (
           <div className={`tn-check-out ${check.ok ? "ok" : "bad"}`} role="status">
@@ -219,6 +253,7 @@ function Past({ t, me, open }: { t: PastTournament; me: string | null; open: boo
         {check.state === "failed" && <p className="meta" role="alert">{check.error}</p>}
       </div>
 
+      {watching && <TournamentReveal t={t} me={me} onClose={() => setWatching(false)} onGoToPrize={goToPrize} />}
       <PrizeTable prizes={big} me={me} />
       {small.length > 0 && (
         <>
@@ -258,10 +293,10 @@ function PrizeTable({ prizes, me }: { prizes: PastPrize[]; me: string | null }) 
               <td>{prizeName(p)}</td>
               <td className="num tnum">{usd(p.amount)}</td>
               <td className="num tnum">{p.point ? txp(p.point) : "—"}</td>
-              <td>{p.account ? <AccountLink account={p.account}>{p.account === me ? "You" : short(p.account)}</AccountLink> : "—"}</td>
+              <td>{p.account ? <AccountLink account={p.account} className="tap-area">{p.account === me ? "You" : short(p.account)}</AccountLink> : "—"}</td>
               <td>
                 {p.signature ? (
-                  <a href={txLink(p.signature)} target="_blank" rel="noreferrer">
+                  <a href={txLink(p.signature)} target="_blank" rel="noreferrer" className="tap-area">
                     {STATE_WORDS[p.state]}
                   </a>
                 ) : (

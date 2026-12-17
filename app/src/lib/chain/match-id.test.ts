@@ -1,7 +1,7 @@
 import { Keypair } from "@solana/web3.js";
 import { describe, expect, it } from "vitest";
 import { matchPda } from "./core/pdas";
-import { ASSET_PARAMS, assetIndexFromParam, matchAddressOf, matchKeyOf, parseMatchKey } from "./match-id";
+import { matchAddressOf, matchKeyOf, parseMatchKey } from "./match-id";
 import { sessionOf } from "./game-accounts";
 import { gameFromParam, gameQuery } from "../game-params";
 
@@ -34,22 +34,11 @@ describe("Match keys", () => {
   });
 });
 
-describe("asset params", () => {
-  it("maps ?asset= to an asset index, SOL for anything unknown", () => {
-    expect(ASSET_PARAMS).toEqual(["sol", "eth", "hype"]);
-    expect(assetIndexFromParam("eth")).toBe(1);
-    expect(assetIndexFromParam("HYPE")).toBe(2);
-    expect(assetIndexFromParam("nope")).toBe(0);
-    expect(assetIndexFromParam(undefined)).toBe(0);
-    expect(assetIndexFromParam(["hype", "eth"])).toBe(2);
-  });
-});
-
 describe("play links", () => {
-  it("carry the game and the asset", () => {
+  it("carry the game, and no Trading Duel asset (SOL only)", () => {
     expect(gameQuery("block-puzzle")).toBe("");
     expect(gameQuery("holdem")).toBe("game=holdem&");
-    expect(gameQuery("trading-duel", 1)).toBe("game=trading-duel&asset=eth&");
+    expect(gameQuery("trading-duel")).toBe("game=trading-duel&");
     expect(gameFromParam("trading-duel")).toBe("trading-duel");
     expect(gameFromParam("nope")).toBe("block-puzzle");
   });

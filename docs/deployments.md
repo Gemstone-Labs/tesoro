@@ -26,6 +26,52 @@ Run `python3 scripts/test-predeploy-size-check.py` to exercise the manifest and 
 
 A Railcar upgrade is not done until `pnpm --filter @tesoro/keeper exec tsx scripts/railcar-setup.ts --check` passes (exit 0, every setup step done). tesoro_core lists a Game by the deploy slot and hash of the build it approved, so every upgrade leaves `list-game` to do until the admin re-lists the new build (`railcar-setup.ts --send`, the founder's word on devnet); the upgrades of 2026-11-11 and 2026-11-24 skipped it and Railcar earned no Points, sponsored nothing and took no Backing for 13 days (ticket 38). The check sends nothing; a nonzero exit names the steps left.
 
+## Product backlog 11 · trading_duel SOL only, devnet 2026-12-16
+
+Built from main `5da3b17f` with the deployment keys on the VPS (`scripts/build-programs.sh`, SBPFv3): `trading_duel.so` 710,888 B, sha256 `d7d74512bd574b53…`, e_flags 3; `check-sbf-deployable.sh` OK against devnet. The other five programs rebuilt equal to the live cutover files (`9707d867`, `183f024b`, `9d71244d`, `c31aa8c5`, `e3a61eb4`). No Trading Duel Match was open or active (the 5 Match accounts left are old-core layout), so nothing refunded.
+
+- Extend by 10,240 B (ProgramData was 710,880 B), buffer `8AzbjL4h…`, upgrade `55CDWbX6…` at slot 533844358; the on-chain dump equals the build.
+- `register-game.ts CNETsX9G… --list` (dry run 366,046 CU, then sent `5rS1xaPh…`): listed for build hash `57247d7b…` until 2027-12-16.
+- IDL: the app file is current (only `errors` differ, which `sync-idl.mjs` keeps from the app; 6007 reads "Trading Duel plays SOL only").
+- Rollback: the previous file is the release build `c7afb519…` (dump kept in `~/.cache/tesoro-tmp/product-backlog/ship/trading_duel-live-dump.so`); a rollback is another upgrade plus `--list`.
+
+## Paid entry 05 · Devnet cutover 2026-12-16
+
+The window ran B1 (freeze) at 15:31Z to the B12 gate at 16:32Z. C1 opened Tournament 1 at 16:31:51Z; that is the point of no return, so problems after it are fixed forward.
+
+| Program | Upgrade slot | Build |
+|---|---|---|
+| tesoro_core | 533750684 | SBPFv3 |
+| block_puzzle | 533751332 | SBPFv3 |
+| holdem | 533751436 | SBPFv3 |
+| trading_duel | 533751520 | SBPFv3 |
+| vanguard | 533751630 | SBPFv3 |
+| railcar | 533751716 | SBPFv3 |
+
+- Built with `--arch v3`: devnet (Agave 4.5, SIMD-0500) refuses to deploy SBPFv0. The send CLI must be Solana 4.0.3.
+- The canary read the served executable on base and on the rollup; both matched the manifest.
+- Sponsor lookup table `HcQqickL…` extended to 35 addresses.
+- Supabase migrations 0029, 0030, 0031 and 0032 applied to production, in order.
+- The keeper runs as timers (tournament run, safety sweep) at the release commit. The `tesoro-keeper` service stays stopped.
+- main was pushed as `7f832d0e`. That is the release plus a `.vercelignore` fix: `next build` typechecks `rules.test.ts`, which imports `crates/tournament_rules/tests/vectors.json`.
+- Config uses the test USDC mint. Sponsor caps are 3 SOL a day overall and 1 SOL per Account. The Games and Railcar are listed.
+- Tournament 1:
+  - Sealed with 3 records and drawn by MagicBlock VRF; 11 big prizes resolved. The keeper's draw was asked by hand, because of ticket 24.
+  - Grand prize claimed (tx `4TqdMy9W…`).
+  - Railcar car 22 settled (`Finalize+SettleManySeatMatch` tx `eSzSTtgHQ8P6…`, 667 B through the lookup table).
+- 1v1 under paid entry, Tournament 3 (bots paired through the sponsor):
+  - open `4EnsE98N…` 523 B
+  - join + AssignMatch `4eDGWSX7…` 772 B
+  - `Finalize+SettleMatch` `5BrYhqfq…` 649 B
+  - `CloseMatch` `5zqyWY2v…`
+- `paid-bots --pair` now needs `--app`. It used to send the open and the join from the wallets, so no table was ever assigned (ticket 07 moved assignment into the sponsor). Every Tournament 1 bot Match was refunded with `refund_untabled`.
+- Not proven yet: the ORAO backup draw (ticket 20), and the phone checks (tickets 10 and 22).
+- Follow-ups:
+  - Ticket 23: profile save is no longer sponsored.
+  - Ticket 24: the draw timer aliases with the 150 s MagicBlock windows.
+  - Ticket 25: a join whose table request fails has no backstop.
+  - The block_puzzle IDL is missing error 6047 `NotUntabled`.
+
 ## Paid entry 05 · Devnet rehearsal prepared 2026-12-12
 
 **No deployment or live draw yet.** Use a dedicated six-decimal test USDC mint with the deployer as mint authority. Issue test USDC only to the five bots until the rehearsal ends. The earlier unsigned setup used a different mint and sent zero transactions.
@@ -34,14 +80,14 @@ A Railcar upgrade is not done until `pnpm --filter @tesoro/keeper exec tsx scrip
 
 Ana and Ben each buy 180 Gemas. Cy, Dee and Eli each buy 10. At the proposed 15% Purchase Fee the five wallets pay 390 devnet USDC, the fee account receives 58.5 and the Pool receives 331.5 USDO. The Reserve and USDO supply both increase by 331.5.
 
-Ana and Ben play three decisive public Matches at 10 Gemas and one private Challenge at 5 in each of the four table Games. The twelve public wins earn 12,000 TXP. Private wins pay 10 Gemas and earn no TXP. A five-rider Railcar with three finishers adds 151, 62 and 37 TXP. With 12,250 TXP, the 0.019 cap freezes 232.75 USDO. The plan sets aside one automatic 100 USDO prize, a 58.1875 grand prize and ten 5.81875 big prizes. Results depend on actual finishes and any other Players.
+Ana and Ben play three decisive public Matches at 10 Gemas and one private Challenge at 5 in each of the four table Games. The twelve public wins earn 12,000 TXP. Private wins pay 10 Gemas and earn no TXP. A five-rider Railcar with three finishers adds 151, 62 and 37 TXP. With 12,250 TXP, the 0.019 cap freezes 232.75 USDO. The plan sets aside four automatic 25 USDO prizes, a 58.1875 grand prize and ten 5.81875 big prizes. Results depend on actual finishes and any other Players.
 
 In the five-bot LiteSVM test the grand winner passes test KYC and claims. With only five wallets, at least six of the eleven big draws repeat a winner. Those prizes go straight to Rollover. The remaining unique winners leave their claims to expire. After cashing out the small and grand prizes, 173.3125 remains in Rollover, Reserve and supply. The test uses fixture TXP and a simulated MagicBlock callback. It does not prove live gameplay or delivery by either randomness provider.
 
 ### Before the orchestrator starts
 
 - Confirm the coordinated release window. Production and the VPS keeper share devnet. Keep admissions paused through the cutover. Use a build that includes tickets 12 and 13 (integration fc58e730). Build with the deployment keys in the release environment and run the account-size preflight above. Test builds made with `--throwaway-keys` are for LiteSVM only.
-- Confirm the settings with the founders. The rehearsal uses 15% purchase and 5% cash-out, 25% grand, ten at 2.5% each, 50% in whole 100 USDO prizes up to 4,096, and 19,000 millionths per TXP. The clock is one hour, 60 seconds of grace, ten minutes of review and two hours to claim. These are test values. The sponsor caps are 3 SOL for Accounts and 1 SOL for Profiles.
+- Confirm the settings with the founders. The rehearsal uses 15% purchase and 5% cash-out, 25% grand, ten at 2.5% each, 50% in whole 25 USDO prizes up to 4,096, and 19,000 millionths per TXP. The clock is one hour, 60 seconds of grace, ten minutes of review and two hours to claim. These are test values. The sponsor caps are 3 SOL for Accounts and 1 SOL for Profiles.
 - Coordinate Core, the four table Games, Railcar, keeper and app. Apply history migrations 0029 through 0032 in order. Configure the test KYC signer and provider, history and the Tournament timer. Prepare five fresh bot wallets with SOL for rent and fees. Fund them separately from the rollback reserve. Keep bot and KYC keys separate from the admin.
 - Sponsor lookup table (tickets 12 and 19), after the program deploys: `node app/scripts/sponsor-lookup-table.mjs extend <payer-file> HcQqickLYCgnPkkmWZgHFjq5sThNeow19WnLZDwKF3KZ CHbSyR6HQ3XYyqNBFBqANmBGsRcB9kVjGWiX92WQK2ms` (the payer is the table's authority, the deployer `7zr1j185…`; it reads Railcar's Table count from its config and sends the missing addresses in batches of 25). Then `node app/scripts/sponsor-lookup-table.mjs check HcQqickLYCgnPkkmWZgHFjq5sThNeow19WnLZDwKF3KZ` must exit 0: it reads each Game's operator and Railcar's Tables at one slot and lists anything the table lacks. Keep the table first in `TESORO_SPONSOR_LOOKUP_TABLES`, set `KEEPER_LOOKUP_TABLES` to it in the VPS keeper env (the Railcar sweep sizes and sends a full car's finalize with it), restart the keeper, and restart the sponsor or wait five minutes before enabling settlement. If a Game's operator or Railcar's Table count changes later, run `check` again. Check registered Games, listings, Tables, permissions, operator funds and price feeds.
 
@@ -87,12 +133,12 @@ pnpm exec tsx src/sponsor-init-cli.ts --dry-run --accounts-cap-sol 3 --profiles-
 pnpm exec tsx src/sponsor-init-cli.ts --send --keypair "$ADMIN_FILE" --accounts-cap-sol 3 --profiles-cap-sol 1 --relayer "$RELAYER" --fund "$SPONSOR_FUND_SOL"
 ```
 
-Record the Tournament number once at the start of each run. Initial setup opens 1. For a later run use its actual open number. Keep that value through the claim and cash-out even after the keeper opens the next Tournament. Bots 0 and 1 need capacity for 16 Matches in that direction. After a full run only four of 20 remain until the 24-hour window ends. Use fresh funded wallets for a second run inside that window. Keep the original wallets for outstanding claims.
+Record the Tournament number once at the start of each run. Initial setup opens 1. For a later run use its actual open number. Keep that value through the claim and cash-out even after the keeper opens the next Tournament. Bots 0 and 1 need capacity for 16 Matches in that direction; pass `--rounds K` to the buy and pair commands when the run pairs only rounds 0 to K-1, and the capacity check counts only those. After a full run only four of 20 remain until the 24-hour window ends. Use fresh funded wallets for a second run inside that window. Keep the original wallets for outstanding claims.
 
 ```sh
 TOURNAMENT=1
 pnpm exec tsx src/paid-bots-cli.ts --send --tournament "$TOURNAMENT" --keys "$BOT_DIR" --buy "$BOT_INDEX"
-pnpm exec tsx src/paid-bots-cli.ts --send --tournament "$TOURNAMENT" --keys "$BOT_DIR" --pair "$ROUND_INDEX"
+pnpm exec tsx src/paid-bots-cli.ts --send --tournament "$TOURNAMENT" --app "$APP" --keys "$BOT_DIR" --pair "$ROUND_INDEX"
 pnpm exec tsx ../app/scripts/paid-play.mjs --send --tournament "$TOURNAMENT" --app "$APP" --keys "$BOT_DIR" --play "$ROUND_INDEX"
 pnpm exec tsx ../app/scripts/paid-play.mjs --send --tournament "$TOURNAMENT" --app "$APP" --keys "$BOT_DIR" --ride
 # After the keeper seals, draws, resolves the big prizes and pays small prizes
@@ -104,7 +150,7 @@ pnpm exec tsx src/paid-devnet-cli.ts --check-reserve --usdc-mint "$USDC_MINT"
 
 Run the buy command for each BOT_INDEX from 0 through 4. After an interruption, reuse the same directory and Tournament. If boarding cannot be confirmed, inspect the recorded Railcar Match and its settlement receipt before any further purchase.
 
-The pair command opens and joins a Match for bots 0 and 1 in one transaction, with wallets as seat signers. It prints the Match key. Alternate pair and play for indices 0–15. Wait for each Match to close and check the entries and TXP against history before proceeding. A closed Match may be a draw or refund. Run the ride once after the table Games. The driver attempts three Jumps, but Impact can come first. Verify the actual TXP and prize plan before sealing. A five-bot rehearsal needs at least 10,527 TXP for the proposed 50% small-prize share to pay 100 USDO at this cap. If the run falls short, record the shortfall and repeat the rehearsal. Use the claim command only for the drawn grand winner. The browser driver prints observed base-layer signatures. Confirm all missing signatures against the keeper, provider and rollup logs.
+The pair command enters the way the app does: bot 0's open and then bot 1's join each go through the app's sponsor (`/api/sponsor/build`, `/api/sponsor/submit`), so the relayer pays and the join carries its table assignment. The app at `$APP` must run with `NEXT_PUBLIC_DEV_WALLET=1` and the sponsor and table operator configured. Wallets are their own seat signers. It prints the Match key and stops with an error unless the Match's Assignment is on chain: an untabled Match is only ever refunded. A rerun resumes from chain state (at the join, or at the table request). Alternate pair and play for indices 0–15. Wait for each Match to close and check the entries and TXP against history before proceeding. A closed Match may be a draw or refund. Run the ride once after the table Games. The driver attempts three Jumps, but Impact can come first. Verify the actual TXP and prize plan before sealing. A five-bot rehearsal needs at least 2,632 TXP for the 50% small-prize share to pay one 25 USDO prize at this cap. If the run falls short, record the shortfall and repeat the rehearsal. Use the claim command only for the drawn grand winner. The browser driver prints observed base-layer signatures. Confirm all missing signatures against the keeper, provider and rollup logs.
 
 Save every purchase, pair, gameplay, ride, settlement, seal, draw request, provider answer, payout, claim, rollover and cash-out signature with its slot. Check the recomputed winners, the test-provider claim and the final Reserve and supply from a single bank. Record actual balances here. For ticket 07, capture a separate eligible backup window when MagicBlock has not answered for an hour. Verify a real 137-byte fulfilled ORAO account, `draw_from_orao`, and that `BackupAlreadyAsked` waits. A successful primary draw cannot also prove fallback. Keep the worktrees and build evidence until the live checks are complete.
 

@@ -1,55 +1,72 @@
 #!/usr/bin/env node
-// Copies every freshly built IDL that the app keeps a copy of (target/idl/<program>.json, from `anchor idl build`) into
-// app/src/lib/chain/idl/<program>.json, keeping each app file's `errors`.
-//
-// Why `errors` stay: `anchor idl build` lists the errors of only ONE `#[error_code]` enum (the program has three:
-// TesoroError at 6000, BasketError at 6300, MatchError at 6400), and numbers them from 6000 whatever their `offset`.
-// The app reads error names from the program log and from the hand-kept lists in app/src/lib/chain/entry-errors.ts,
-// which app/src/lib/chain/entry-errors.test.ts checks against programs/tesoro_core/src/error.rs.
-//
-// `--check` exits 1 instead of writing when the app copy differs.
-import { readdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
+// Sync the complete Anchor IDLs, including errors. Ledger errors at 9000 are
+// defined separately in core_errors! and decoded in entry-errors.ts.
+// `anchor idl build` lists only ONE `#[error_code]` enum and numbers it from 6000 whatever its `offset`, so each
+// program must keep exactly one enum with no offset; errorEnumsOk() fails the sync otherwise.
+import { readdirSync, readFileSync, writeFileSync, existsSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const appDir = join(root, "app/src/lib/chain/idl");
 const check = process.argv.includes("--check");
-const programs = readdirSync(appDir).filter((f) => f.endsWith(".json")).map((f) => f.slice(0, -5));
+const programs = readdirSync(appDir).filter((f) => f.endsWith(".json")).sort();
 let drift = false;
-// A program the app calls through generated types (`<program>.types.ts` next to its IDL) keeps that file in step too, so a call
-// to an instruction the program no longer has fails `tsc`.
-function syncTypes(name) {
-  const app = join(appDir, `${name}.types.ts`);
-  const built = join(root, "target/types", `${name}.ts`);
-  if (!existsSync(app) || !existsSync(built)) return;
-  const text = readFileSync(built, "utf8");
-  if (readFileSync(app, "utf8") === text) return;
+
+function sync(file, text) {
+  const app = join(appDir, file);
+  if (existsSync(app) && readFileSync(app, "utf8") === text) return;
   if (check) {
-    console.error(`app/src/lib/chain/idl/${name}.types.ts differs from the built types: run \`node scripts/sync-idl.mjs\` and commit it.`);
+    console.error(`app/src/lib/chain/idl/${file} differs from the build: run \`node scripts/sync-idl.mjs\` and commit it.`);
     drift = true;
   } else {
     writeFileSync(app, text);
-    console.log(`app types updated from target/types/${name}.ts`);
+    console.log(`Updated app/src/lib/chain/idl/${file}`);
   }
 }
-for (const name of programs) {
-  const built = join(root, "target/idl", `${name}.json`);
-  const app = join(appDir, `${name}.json`);
-  if (!existsSync(built)) {
-    console.error(`target/idl/${name}.json is missing: run \`pnpm build:programs\` first.`);
+
+function rustFiles(dir) {
+  return readdirSync(dir).flatMap((f) => {
+    const path = join(dir, f);
+    return statSync(path).isDirectory() ? rustFiles(path) : f.endsWith(".rs") ? [path] : [];
+  });
+}
+
+function errorEnumsOk(name) {
+  const src = join(root, "programs", name, "src");
+  if (!existsSync(src)) return;
+  const attrs = rustFiles(src).flatMap((f) => readFileSync(f, "utf8").match(/#\[error_code[^\]]*\]/g) ?? []);
+  if (attrs.length !== 1 || attrs[0] !== "#[error_code]") {
+    console.error(`programs/${name}: found ${attrs.join(", ") || "no #[error_code]"}. The built IDL holds one enum numbered from 6000, so its error names would be wrong: keep one #[error_code] enum with no offset.`);
     process.exit(2);
   }
-  const next = { ...JSON.parse(readFileSync(built, "utf8")), errors: JSON.parse(readFileSync(app, "utf8")).errors };
-  syncTypes(name);
-  const text = JSON.stringify(next, null, 2);
-  if (readFileSync(app, "utf8") === text) continue;
-  if (check) {
-    console.error(`app/src/lib/chain/idl/${name}.json differs from the built IDL: run \`node scripts/sync-idl.mjs\` and commit it.`);
-    drift = true;
-  } else {
-    writeFileSync(app, text);
-    console.log(`app IDL updated from target/idl/${name}.json`);
-  }
 }
-process.exit(drift ? 1 : 0);
+
+// Keep the shared error formatter small: importing six full IDLs pulls in
+// every instruction and account layout even on screens that use none of them.
+const tables = [];
+for (const file of programs) {
+  const name = file.slice(0, -5);
+  const built = join(root, "target/idl", file);
+  const types = join(root, "target/types", name + ".ts");
+  if (!existsSync(built) || !existsSync(types)) {
+    console.error(`Missing built IDL or types for ${name}: run \`pnpm build:programs\` first.`);
+    process.exit(2);
+  }
+  errorEnumsOk(name);
+  const idl = JSON.parse(readFileSync(built, "utf8"));
+  if (!idl.errors?.length || idl.errors.some((e, i) => e.code !== 6000 + i)) {
+    throw new Error(`${name}: expected consecutive Anchor errors from 6000. Check the IDL and update the decoder.`);
+  }
+  const names = idl.errors.map(e => e.name);
+  tables.push(`  ${name}: { address: "${idl.address}", names: ${JSON.stringify(names)} },`);
+  sync(file, JSON.stringify(idl, null, 2));
+  // only the programs the app calls through generated types keep a `.types.ts` next to the IDL
+  if (existsSync(join(appDir, name + ".types.ts"))) sync(name + ".types.ts", readFileSync(types, "utf8"));
+}
+sync("error-names.ts", `// Generated by scripts/sync-idl.mjs. Index 0 is Anchor error 6000.
+export const programs = {
+${tables.join("\n")}
+};
+`);
+process.exitCode = drift ? 1 : 0;

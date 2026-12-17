@@ -6,7 +6,7 @@ Off-chain service for what no Player transaction can carry (ADR 0016). Every ste
 
 | Run | Started by | What it does |
 |---|---|---|
-| Tournament run | `deploy/tesoro-tournament-run.timer` (5 min) | opens every Tournament that is due, then takes each Tournament as far as the chain allows: seal, draw, prizes, rollover, closes (`src/tournament-run.ts`, below) |
+| Tournament run | `deploy/tesoro-tournament-run.timer` (1 min) | opens every Tournament that is due, then takes each Tournament as far as the chain allows: seal, draw, prizes, rollover, closes (`src/tournament-run.ts`, below) |
 | Safety sweep | `deploy/tesoro-safety-sweep.timer` (5 min) | refunds an Open Match nobody joined past its deadline, finalizes an Active Match whose committed Table holds a result, refunds a joined Match that got no table in 5 minutes, closes a Closed Match (`close_match`, rent back to its payer); hourly balance check |
 | Janitor | `deploy/tesoro-janitor.timer` (daily 03:30 UTC) | receipts, pair records, Assignments, Listings |
 | Table-pool repair | `deploy/tesoro-table-pool.timer` (15 min) | republishes each Table's live epoch to `table_pool`, Sponsor balance alerts |

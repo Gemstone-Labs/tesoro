@@ -1,6 +1,6 @@
 import type { GameId } from "@/lib/mock/types";
 
-type Locks = { request<T>(name: string, fn: () => Promise<T>): Promise<T> };
+export type Locks = { request<T>(name: string, fn: () => Promise<T>): Promise<T> };
 
 /** The lock one Account's Queue entry for one Game holds, across this browser's tabs and page instances. */
 export const queueLockName = (account: string, game: GameId) => `tesoro-queue-entry-${account}-${game}`;
@@ -36,4 +36,12 @@ export function recentQueueEntry(name: string, now = Date.now()): string | null 
   } catch {
     return null;
   }
+}
+
+/**
+ * Runs `fn` while holding every lock in `names`, taken in the order given. Callers pass the Games in one fixed order, so two
+ * Quick plays (or a Quick play and a single-Game entry) can never wait on each other.
+ */
+export function withEntryLocks<T>(names: string[], fn: () => Promise<T>, locks?: Locks): Promise<T> {
+  return names.reduceRight<() => Promise<T>>((inner, name) => () => withEntryLock(name, inner, locks), fn)();
 }

@@ -146,7 +146,7 @@ export class CoreSvm {
         settings: {
           purchase_fee_bps: 1_500,
           cashout_fee_bps: 500,
-          prize_rules: { grand_bps: 2_500, big_count: 10, big_bps: 250, small_bps: 5_000, small_prize: 100n * USDO, max_small: 4_096 },
+          prize_rules: { grand_bps: 2_500, big_count: 10, big_bps: 250, small_bps: 5_000, small_prize: 25n * USDO, max_small: 4_096 },
           max_payout_per_txp: s.maxPayoutPerTxp,
           tournament_secs: BigInt(s.tournamentSecs),
           seal_grace_secs: BigInt(s.sealGraceSecs),

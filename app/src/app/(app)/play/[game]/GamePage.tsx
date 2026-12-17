@@ -8,7 +8,7 @@ import { ArrowRight, Dumbbell, UserPlus, Users } from "lucide-react";
 import { AccountLink } from "@/components/account/AccountLink";
 import { HowToPlay, HowToPlayTab } from "@/components/how-to-play";
 import { MatchBanner, MatchBannerSkeleton } from "@/components/match/MatchBanner";
-import { AssetPicker, Button, EntryPicker } from "@/components/ui";
+import { Button, EntryPicker } from "@/components/ui";
 import { gameQuery, practiceHref } from "@/lib/game-params";
 import { useAccount } from "@/lib/account";
 import { art } from "@/lib/art";
@@ -39,7 +39,6 @@ export function GamePage({ game }: { game: GameId }) {
   const { error, refresh } = useChainData();
   const router = useRouter();
   const [entry, setEntry] = useState<EntrySize>(ENTRY_SIZES[1]);
-  const [asset, setAsset] = useState<0 | 1 | 2>(0);
   const [how, setHow] = useState(false);
   const top = useTopScoresToday(game === "block-puzzle");
   const queue = useQueue();
@@ -58,10 +57,10 @@ export function GamePage({ game }: { game: GameId }) {
   const me = snapshot?.accountKey.toBase58();
   const away = useAway();
   const awayText = away ? awayNotice(away) : null;
-  /** Other Players in the Queue at this entry (and asset): who Play now would meet. */
-  const waiting = queue?.[game].filter((w) => w.player !== me && w.entry === entry && (game !== "trading-duel" || w.asset === asset)).length ?? 0;
+  /** Other Players in the Queue at this entry: who Play now would meet. */
+  const waiting = queue?.[game].filter((w) => w.player !== me && w.entry === entry).length ?? 0;
 
-  const query = (kind: "queue" | "challenge") => `/play/${kind}?${gameQuery(game, asset)}entry=${entry}`;
+  const query = (kind: "queue" | "challenge") => `/play/${kind}?${gameQuery(game)}entry=${entry}`;
 
   return (
     <div className="gp">
@@ -86,7 +85,6 @@ export function GamePage({ game }: { game: GameId }) {
           <div className="gp-body-title">
             <h1 className="gp-title">{name}</h1>
           </div>
-          {game === "trading-duel" && <AssetPicker value={asset} onChange={setAsset} name="gp-asset" />}
           <EntryPicker value={entry} onChange={setEntry} name={`gp-entry-${game}`} />
           <div className="gp-cta">
             {awayText ? (
@@ -111,7 +109,7 @@ export function GamePage({ game }: { game: GameId }) {
                   Challenge a friend
                 </Button>
               )}
-              <Button href={practiceHref(game, asset)}>
+              <Button href={practiceHref(game)}>
                 <Dumbbell aria-hidden="true" />
                 Practice free
               </Button>
@@ -120,14 +118,14 @@ export function GamePage({ game }: { game: GameId }) {
         </div>
       </section>
 
-      <HowToPlay game={game} open={how} onClose={() => setHow(false)} end="game-page" practiceHref={practiceHref(game, asset)} />
+      <HowToPlay game={game} open={how} onClose={() => setHow(false)} end="game-page" practiceHref={practiceHref(game)} />
 
       <div className="gp-grid">
         <section className="cut cut-frame gp-panel" aria-labelledby="gp-recent">
           <header className="gp-head">
             <h2 id="gp-recent" className="h-section">Recent Matches</h2>
             {history.length > 0 && (
-              <Link href={`/matches?game=${game}`} className="gp-all">
+              <Link href={`/matches?game=${game}`} className="gp-all tap-area">
                 See all {history.length} <ArrowRight aria-hidden="true" />
               </Link>
             )}
@@ -178,7 +176,7 @@ export function GamePage({ game }: { game: GameId }) {
                 <div key={key} className="cut cut-card gp-top">
                   <b className="gp-rank">{i + 1}</b>
                   <PlayerAvatar className="gp-av" account={key} size={44} />
-                  <AccountLink account={key} className="gp-topname" />
+                  <AccountLink account={key} className="gp-topname tap-area" />
                   <b className="tnum gp-score">{score}</b>
                 </div>
               ))}

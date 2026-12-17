@@ -39,11 +39,13 @@ export interface AccountView {
   ready: boolean;
   /** Why the last chain read failed, while no snapshot is shown; null otherwise. */
   error: string | null;
+  /** The latest chain read failed, even if an earlier snapshot is still held: money screens must not offer that snapshot. */
+  readFailed: boolean;
   /** This Account's Matches that are not finished yet (Open or Active), newest first. Empty when mock. */
   openMatches: ChainMatch[];
   /** The raw chain snapshot (null while loading or when mock). */
   snapshot: AccountSnapshot | null;
-  /** The paid-entry wallet (Gemas, USDO, USDC, TXP, this Tournament, the Config): null while loading, signed out or before the first read. */
+  /** The paid-entry wallet (Gemas, USDO, USDC, TXP, this Tournament, the Config): null while loading, signed out or after a failed read. */
   wallet: WalletState | null;
   /** Re-read the Account from chain now. Resolves false when the read failed. */
   refresh: () => Promise<boolean>;
@@ -99,6 +101,8 @@ export function useAccount(): AccountView {
   const onChain = auth.status === "signed-in";
   // Mock data only where there is no session to read for: never while Privy is still deciding.
   const mock = auth.status === "signed-out" || auth.status === "unconfigured";
+  // Signed in, but creating the Account's wallet failed: there is nothing to read until a retry works.
+  const noWallet = onChain && !auth.addresses.solana && Boolean(auth.retryWallet);
 
   const real = chain.snapshot ? fromSnapshot(chain.snapshot) : null;
   const account: Account = {
@@ -112,13 +116,19 @@ export function useAccount(): AccountView {
     matches: mock ? mockMatches : (real?.matches ?? []),
     gemas: walletGemas(chain.snapshot?.wallet),
     onChain,
-    loading: auth.status === "loading" || (onChain && (chain.loading || !auth.addresses.solana)),
+    loading: auth.status === "loading" || (onChain && !noWallet && (chain.loading || !auth.addresses.solana)),
     ready: mock || (onChain && chain.snapshot !== null),
     error: onChain && !chain.snapshot ? chain.error : null,
+    readFailed: onChain && (chain.error !== null || noWallet),
     openMatches: real?.openMatches ?? [],
     snapshot: chain.snapshot,
-    wallet: onChain ? (chain.snapshot?.wallet ?? null) : null,
-    refresh: chain.refresh,
+    wallet: onChain && chain.error === null ? (chain.snapshot?.wallet ?? null) : null,
+    refresh: noWallet
+      ? async () => {
+          auth.retryWallet?.();
+          return false;
+        }
+      : chain.refresh,
     entryProblem: (entry) => {
       const snap = chain.snapshot;
       if (!onChain || !snap) return null;

@@ -50,7 +50,14 @@
 /* light fills: a pale edge would not show, so they take an ink ring set inside the shape */
 .btn.money:focus-visible::after,
 .entry input:checked:focus-visible + span::after { --t: 1px; --r: 2px; background: var(--em-ink); }
-.asset input:checked:focus-visible + span::after { --t: 1px; --r: 2px; background: var(--fg); }
+
+/* ——— Tap area ———
+   A control drawn smaller than a fingertip still takes taps on at least 44 × 44 px.
+   An invisible ::before centred on it widens the area; nothing drawn changes. The area sits over any
+   neighbour that is not positioned, so keep other controls out of it or it takes their taps. A .cut control cannot use it (its
+   clip-path clips taps as well), so a cut control is drawn at least 44 px tall instead. */
+:where(.tap-area) { position: relative; }
+.tap-area::before { content: ""; position: absolute; inset: min(0px, calc(50% - 22px)); }
 
 .label {
   font-size: var(--fs-11); font-weight: 700; letter-spacing: 0.08em;
@@ -282,7 +289,7 @@ a.row:hover, button.row:hover { --edge: var(--edge-2); }
 .meter i { display: block; height: 100%; background: linear-gradient(90deg, var(--em-deep), var(--em), var(--em-hi)); }
 .src-foot { display: flex; justify-content: space-between; font-size: var(--fs-12); color: var(--fg-2); font-variant-numeric: tabular-nums; }
 
-/* ——— Rail: one recessed track, a lit piece slides to the chosen option (entry and asset pickers) ——— */
+/* ——— Rail: one recessed track, a lit piece slides to the chosen option (entry, Game and segmented pickers) ——— */
 .pick-rail {
   --c: var(--cut-chip); --edge: var(--edge-1); --n: 3;
   display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); padding: 4px; margin: 0; border: 0; min-width: 0;
@@ -316,16 +323,7 @@ a.row:hover, button.row:hover { --edge: var(--edge-2); }
 .entries.off .pick-thumb { background: linear-gradient(180deg, #1c3a32, #10221e); }
 .entries.off .entry input:checked + span { color: rgba(234, 239, 236, 0.7); opacity: 1; }
 
-/* asset (Trading Duel): neutral, the piece is steel */
-.assets .pick-thumb { background: linear-gradient(180deg, rgba(255, 255, 255, 0.45), transparent 1px), linear-gradient(180deg, #34404a, #222b32); }
-.asset span { display: grid; grid-template-columns: auto auto; column-gap: 7px; row-gap: 1px; justify-content: center; align-content: center; align-items: center; min-height: 54px; }
-.asset b { font-size: var(--fs-16); font-weight: 800; line-height: 1.1; letter-spacing: 0.02em; }
-.asset small { grid-column: 1 / -1; justify-self: center; font-size: var(--fs-12); font-weight: 600; color: var(--fg-2); }
-.asset input:checked + span { color: var(--fg); }
-.asset input:checked + span small { color: var(--fg-2); }
-.asset input:not(:checked) + span .chain-glyph { filter: grayscale(1); opacity: 0.6; }
-.assets.compact .asset span { min-height: 44px; }
-/* game: neutral like assets */
+/* game: neutral, the piece is steel */
 .games .pick-thumb { background: linear-gradient(180deg, rgba(255, 255, 255, 0.45), transparent 1px), linear-gradient(180deg, #34404a, #222b32); }
 .segmented .pick-thumb { background: linear-gradient(180deg, rgba(255, 255, 255, 0.45), transparent 1px), linear-gradient(180deg, #34404a, #222b32); }
 .seg span { display: flex; justify-content: center; align-items: center; gap: 6px; text-align: center; min-height: 44px; padding: 4px 10px; font-weight: 700; font-size: var(--fs-15); line-height: 1.15; white-space: nowrap; }

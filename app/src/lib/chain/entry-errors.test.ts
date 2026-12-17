@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { plainError, RETRY } from "../errors";
 import { CORE, TESORO, entryError, errorNameOf } from "./entry-errors";
 
 describe("entryError", () => {
@@ -37,4 +38,36 @@ describe("errorNameOf", () => {
     expect(errorNameOf(new Error(`{"Custom":${6000 + TESORO.indexOf("NotEnoughGemas")}}`))).toBe("NotEnoughGemas");
     expect(errorNameOf(new Error("blockhash not found"))).toBeNull();
   });
+});
+
+describe("program-specific refusals", () => {
+  it("distinguishes Block Puzzle 6047 from core 6047, even with a log-less outer status", () => {
+    const e = Object.assign(new Error('{"Custom":6047}'), {
+      logs: ["Program 5WVV5k7ZrLP4LQ6mTpToLppF41cq2kasmW2bTnXVo7dj failed: custom program error: 0x179f"],
+    });
+    expect(errorNameOf(e)).toBe("NotUntabled");
+    expect(entryError(e)).toMatch(/waiting for a table/);
+    expect(entryError('{"Custom":6047}')).toMatch(/car/i);
+  });
+  it("uses the first failing program for nested calls and leaves unknown programs alone", () => {
+    const outer = "Program AR9c426k5531GhYNSvQAz3YhpBvCc5x22YaKCesTAckh failed: custom program error: 6027";
+    expect(entryError("Program ExpLHqvPEqbdEze5HaYWmnTsH9SXYa8jkXeuEvjRGzam failed: custom program error: 6027\n" + outer)).toMatch(/refund/);
+    expect(errorNameOf("Program 11111111111111111111111111111111 failed: custom program error: 6027")).toBeNull();
+  });
+});
+
+describe("deployed error messages", () => {
+  const firstAdded = { block_puzzle: 6047, holdem: 6042, railcar: 6027, tesoro_core: 6047, trading_duel: 6034, vanguard: 6027 };
+  for (const [program, first] of Object.entries(firstAdded)) {
+    it(`decodes every new ${program} error in shared and entry screens`, () => {
+      const idl = JSON.parse(readFileSync(new URL(`./idl/${program}.json`, import.meta.url), "utf8"));
+      for (const { code, name } of idl.errors) {
+        if (code < first) continue;
+        const log = `Program ${idl.address} failed: custom program error: 0x${code.toString(16)}`;
+        expect(errorNameOf(log)).toBe(name);
+        expect(plainError(log)).not.toBe(RETRY);
+        expect(entryError(log)).toBe(plainError(log));
+      }
+    });
+  }
 });

@@ -117,6 +117,8 @@ export interface ReceiveDeps {
   afterStore: () => Promise<unknown>;
   /** Runs first in the scheduled work, on the delivered transactions at once (confirmed is enough): the final boards must be read before a reset. Its failure never stops `afterStore`. */
   capture?: (txs: StoredTx[]) => Promise<unknown>;
+  /** Runs independently of history, as soon as a successful transaction is delivered. */
+  backstop?: (txs: RawTx[]) => Promise<void>;
   secret: string | undefined;
   /** Mark rows finalized when delivered (the webhook is set to finalized). */
   deliveredFinalized?: boolean;
@@ -148,6 +150,8 @@ export async function receiveWebhook(deps: ReceiveDeps, authorization: string | 
     delivered.push({ signature: signatureOf(tx), slot: tx.slot, blockTime: tx.blockTime ?? null, body: slim(tx) });
   }
   if (stored || duplicates) {
+    const backstop = deps.backstop;
+    if (backstop) deps.schedule(() => backstop(delivered.map((tx) => tx.body)));
     deps.schedule(async () => {
       await deps.capture?.(delivered).catch(() => undefined);
       return deps.afterStore();

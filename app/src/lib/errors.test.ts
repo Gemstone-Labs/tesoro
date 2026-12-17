@@ -30,3 +30,14 @@ describe("plainError", () => {
     expect(plainError(new Error("Your opponent is still playing."))).toBe("Your opponent is still playing.");
   });
 });
+
+describe("game and Tournament messages", () => {
+  it("translates named Anchor logs before passing through technical wording", () => {
+    expect(plainError("Error Code: NotUntabled. Error Message: That Match is not a joined Match without a table.")).toMatch(/waiting for a table/);
+    expect(plainError("Error Code: KycExpired.")).toMatch(/ID check/);
+  });
+  it("uses the program address for bare numbers and does not guess without one", () => {
+    expect(plainError("Program TS3iowavNFV2pMUrHcbmGNC9SW2Vv54i52DqjKebYKH failed: custom program error: 6027")).toMatch(/operator/);
+    expect(plainError("custom program error: 6027")).toBe(RETRY);
+  });
+});

@@ -6,6 +6,7 @@ import { CORE_ID, authorityPda, configPda, reservePda, rolloverPda, usdoMintPda 
 import { UPGRADEABLE_LOADER, programDataPda } from "../../app/src/lib/chain/game-record.ts";
 import { TOKEN_PROGRAM_ID, ataOf, createAtaIdempotentIx, tokenAmount } from "../../app/src/lib/chain/core/token.ts";
 import { compileTx } from "../../app/src/lib/chain/tx-fit.ts";
+import { decodeConfigAdmin } from "../../app/src/lib/chain/core/state.ts";
 
 /** Parse human units without floating-point rounding. */
 export function units(value: string, decimals: number) {
@@ -34,7 +35,7 @@ export function mintTestUsdc(admin: PublicKey, mint: PublicKey, to: PublicKey, a
 export const rehearsal = {
   purchase_fee_bps: 1_500,
   cashout_fee_bps: 500,
-  prize_rules: { grand_bps: 2_500, big_count: 10, big_bps: 250, small_bps: 5_000, small_prize: 100_000_000n, max_small: 4_096 },
+  prize_rules: { grand_bps: 2_500, big_count: 10, big_bps: 250, small_bps: 5_000, small_prize: 25_000_000n, max_small: 4_096 },
   max_payout_per_txp: 19_000n,
   tournament_secs: 3_600n,
   seal_grace_secs: 60n,
@@ -68,6 +69,25 @@ export function openFirstTournament(payer: PublicKey, blockhash: string) {
 
 type Info = AccountInfo<Buffer> | null;
 export const coreProgramData = () => programDataPda(CORE_ID);
+
+/** Config's admin, KYC key, fee account and settings, or an error when the account is missing or not core's. */
+export function readConfigAdmin(info: Info) {
+  if (!info || !info.owner.equals(CORE_ID)) throw new Error("Missing Config");
+  return decodeConfigAdmin(info.data);
+}
+
+/**
+ * `update_config` changing only the small prize (USDO millionths): every other setting, the KYC key and the fee account are
+ * Config's current ones. Tournaments opened after it use the new prize; an open Tournament keeps the rules it opened with.
+ */
+export function setSmallPrize(config: Info, admin: PublicKey, smallPrize: bigint, blockhash: string) {
+  const c = readConfigAdmin(config);
+  if (!c.admin.equals(admin)) throw new Error(`Sign with Config's admin ${c.admin.toBase58()}`);
+  const settings = { ...c.settings, prize_rules: { ...c.settings.prize_rules, small_prize: smallPrize } };
+  return compileTx(admin, blockhash, [
+    coreIx("update_config", { admin, config: configPda(), fee_account: c.feeAccount }, { settings, kyc_authority: c.kycAuthority }),
+  ], { units: 50_000 });
+}
 
 /** Only core's upgrade authority may create Config: refuse any other admin before a transaction is built. */
 export function checkSetupAdmin(programData: Info, admin: PublicKey) {

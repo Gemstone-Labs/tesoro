@@ -1,8 +1,10 @@
 [Unit]
-Description=Tesoro Tournament run, every 5 minutes
+Description=Tesoro Tournament run, every minute
 
 [Timer]
-OnCalendar=*:0/5
+# Each 150 s MagicBlock window accepts asks for its first 120 s.
+OnCalendar=*:0/1
+AccuracySec=1s
 Persistent=false
 Unit=tesoro-tournament-run.service
 

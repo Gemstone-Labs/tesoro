@@ -3,8 +3,10 @@ import { parseAccountKey, accountKeyOf } from "@/lib/chain/account-key";
 import type { GameId } from "@/lib/mock/types";
 import { parseMatchKey } from "@/server/history/match-key";
 import { DemoHttpError, NonceStore, envFromProcess, verifySignedRequest, type AuthEnv } from "../request-auth";
-import { LINK_REDEEMS_PER_DAY, SESSION_DAYS, isLinkCode, newLinkCode } from "./rules";
+import { CHALLENGE_CAP_LINE, LINK_REDEEMS_PER_DAY, MAX_CHALLENGES_PER_DAY, SESSION_DAYS, isLinkCode, newLinkCode } from "./rules";
 import type { FriendsList, FriendsSession, FriendsStore } from "./store";
+import type { FreeSummary } from "@/lib/friends/free";
+import { FREE_LAST_CHANGE_MS, freeAction, summaries } from "./free";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -67,8 +69,10 @@ export interface FriendsContext {
 
 export interface FriendsView extends FriendsList {
   me: string;
+  /** Free Challenges I sent or got, still open or finished. */
+  free: FreeSummary[];
   challenges: (FriendsList["challenges"][number] & { game: GameId; entry: number })[];
-  /** Waiting requests + open Challenges for me + new Friends I haven't seen. */
+  /** Waiting requests + open Challenges (paid and free) for me + new Friends I haven't seen. */
   badge: number;
 }
 
@@ -111,6 +115,13 @@ export async function handleFriends(deps: FriendsDeps, body: unknown, ctx: Frien
   const me = s.account;
   const newCode = deps.newCode ?? newLinkCode;
   switch (b.op) {
+    case "free-open":
+    case "free-read":
+    case "free-accept":
+    case "free-cancel":
+    case "free-start":
+    case "free-play":
+      return { result: await freeAction(deps.store, me, b.op === "free-open" ? { ...b, to: account(b.to) } : b, deps.now ?? Date.now) };
     case "list":
       return { result: await view(deps, me, now) };
     case "request": {
@@ -148,6 +159,9 @@ export async function handleFriends(deps: FriendsDeps, body: unknown, ctx: Frien
       const r = await deps.store.challenge(me, to, matchId, now);
       return { result: { status: r.status } };
     }
+    case "challenge-check":
+      if ((await deps.store.challengesToday(me, now)) >= MAX_CHALLENGES_PER_DAY) throw new DemoHttpError(409, "challenge-cap", CHALLENGE_CAP_LINE);
+      return { result: { status: "room" } };
     case "seen":
       await deps.store.markSeen(me);
       return { result: { status: "seen" } };
@@ -171,5 +185,8 @@ async function view(deps: FriendsDeps, me: string, now: number): Promise<Friends
       return open && open.opener === c.from ? { ...c, game: open.game, entry: open.entry } : null;
     })
     .filter((c): c is NonNullable<typeof c> => c !== null);
-  return { me, ...list, challenges, badge: list.incoming.length + challenges.length + list.friends.filter((f) => f.isNew).length };
+  // A result stays listed for a day after the last moment one can land.
+  const free = summaries(await deps.store.listFree(me, now - FREE_LAST_CHANGE_MS - DAY_MS), me, now);
+  const freeForMe = free.filter((f) => f.guest === me && f.phase === "waiting").length;
+  return { me, ...list, free, challenges, badge: list.incoming.length + challenges.length + freeForMe + list.friends.filter((f) => f.isNew).length };
 }

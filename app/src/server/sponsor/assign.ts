@@ -113,12 +113,13 @@ export interface Assignment {
   holder: string;
   /** The Player's own lock for this Game (one outstanding lease per Player per Game), freed with the lease. */
   lockKey?: string;
+  matchLock?: string;
   /** What the pool needs to claim the table once the join is sent (JSON-safe: it travels in the signed build meta). */
   claim?: { game: GameId; generation: number; index: number; epoch: string; matchKey: string };
 }
 
 /** What a lease needs to be extended or released, and the claim to make when the join is sent. */
-export type LeaseRef = Pick<Assignment, "leaseKey" | "holder" | "claim" | "lockKey">;
+export type LeaseRef = Pick<Assignment, "leaseKey" | "holder" | "claim" | "lockKey" | "matchLock">;
 
 /** The Player already holds a table lease for this Game: finish or drop that join first. */
 export class PlayerBusy extends Error {}
@@ -154,6 +155,19 @@ export class Assigner {
     return null;
   }
 
+  /** Serialize standalone table requests across both Players and webhook deliveries, even on different servers. */
+  async assignJoined(game: GameId, match: PublicKey, a: PublicKey, b: PublicKey, holder: string, matchKey: string, player?: string) {
+    const matchLock = `match/${match.toBase58()}`;
+    if (!(await this.d.leases.take(matchLock, holder, BUILD_LEASE_MS, this.d.now()))) throw new PlayerBusy();
+    let assignment: Assignment | null = null;
+    try {
+      assignment = await this.assign(game, match, a, b, holder, matchKey, player);
+      return assignment && { ...assignment, matchLock };
+    } finally {
+      if (!assignment) await this.d.leases.release(matchLock, holder);
+    }
+  }
+
   /** The join was sent: the pool holds the table until the Match settles; the lease covers the start window meanwhile. */
   async confirm(a: LeaseRef): Promise<void> {
     await this.d.leases.extend(a.leaseKey, a.holder, START_WINDOW_MS, this.d.now());
@@ -164,6 +178,7 @@ export class Assigner {
   /** The join will not be sent: free the table. */
   async release(a: LeaseRef): Promise<void> {
     await this.d.leases.release(a.leaseKey, a.holder);
+    if (a.matchLock) await this.d.leases.release(a.matchLock, a.holder);
     if (a.lockKey) await this.d.leases.release(a.lockKey, a.holder);
   }
 }

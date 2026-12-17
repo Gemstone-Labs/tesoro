@@ -85,16 +85,16 @@ it("rejects a second 16-Match rehearsal an hour later before buying", async () =
   const start = 1800000000;
   const data = await encodeWith("PairState", { opener, joiner, count: 16, window_start: new anchor.BN(start) });
   const read = async (key: typeof opener) => key.equals(pairPda(opener, joiner)) ? { owner: CORE_ID, data } : null;
-  await checkPairCapacity(read, opener, joiner, start, 16);
-  await assert.rejects(checkPairCapacity(read, opener, joiner, start + 3600, 0), /4.*16.*fresh wallets/);
-  await checkPairCapacity(read, opener, joiner, start + 3600, 12);
-  await checkPairCapacity(read, joiner, opener, start + 3600, 0);
-  await checkPairCapacity(read, opener, joiner, start + 86400, 0);
+  await checkPairCapacity(read, opener, joiner, start, 0);
+  await assert.rejects(checkPairCapacity(read, opener, joiner, start + 3600, 16), /4.*16.*fresh wallets/);
+  await checkPairCapacity(read, opener, joiner, start + 3600, 4);
+  await checkPairCapacity(read, joiner, opener, start + 3600, 16);
+  await checkPairCapacity(read, opener, joiner, start + 86400, 16);
 });
 
 it("guide creates and funds test USDC and pins every rehearsal action including the grand claim", async () => {
   const { readFileSync } = await import("node:fs");
-  const guide = readFileSync(new URL("../../docs/deployments.md", import.meta.url), "utf8").split("## Paid entry 05")[1].split("\n## ")[0];
+  const guide = readFileSync(new URL("../../docs/deployments.md", import.meta.url), "utf8").split("## Paid entry 05 · Devnet rehearsal")[1].split("\n## ")[0];
   const setup = guide.split("\n").find(line => line.includes("paid-devnet-cli.ts --send"));
   assert.match(setup ?? "", /--usdc-mint "\$USDC_MINT"/);
   for (const cmd of ["--create-test-usdc", "--mint-test-usdc", "sponsor-init-cli.ts --send", "--fund", "--claim-grand"]) assert.ok(guide.includes(cmd), cmd);
@@ -230,4 +230,136 @@ it("plans car 22 after Table 1 passed over car 21 without reading its orphaned M
   assert.deepEqual(await planRide(read, f.opener, 0n, 100), expected);
   await f.restoreCar();
   assert.deepEqual(await planRide(f, f.opener, 0n, 100), expected);
+});
+
+/** A stand-in for the rehearsal app's sponsor routes: builds relayer-paid messages, adds an operator-signed assignment to a join when it can. */
+async function fakeSponsor(o: { tableOnJoin: boolean; paused?: boolean }) {
+  const { createServer } = await import("node:http");
+  const { TransactionInstruction, TransactionMessage, VersionedMessage, VersionedTransaction } = await import("@solana/web3.js");
+  const { default: coreIdl } = await import("../../app/src/lib/chain/idl/tesoro_core.json", { with: { type: "json" } });
+  const relayer = Keypair.generate().publicKey;
+  const operator = Keypair.generate().publicKey;
+  const nameOf = (data: Buffer) => coreIdl.instructions.find(i => Buffer.from(i.discriminator).equals(data.subarray(0, 8)))?.name ?? "assign";
+  const calls: { route: string; step?: string; address?: string; names?: string[]; payers?: string[]; signed?: boolean }[] = [];
+  const landed: string[] = [];
+  const server = createServer(async (req, res) => {
+    let raw = "";
+    for await (const chunk of req) raw += chunk;
+    const body = raw ? JSON.parse(raw) : null;
+    const reply = (status: number, json: unknown) => res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(json));
+    if (req.url === "/api/sponsor") return reply(200, { relayer: relayer.toBase58(), paused: !!o.paused, low: false });
+    if (req.url === "/api/sponsor/build" && body.step === "table") {
+      calls.push({ route: "build", step: "table", address: body.address });
+      landed.push("assign");
+      return reply(200, { message: Buffer.from(new TransactionMessage({ payerKey: relayer, recentBlockhash: relayer.toBase58(), instructions: [] }).compileToV0Message().serialize()).toString("base64"), meta: "t", mac: "t" });
+    }
+    if (req.url === "/api/sponsor/build") {
+      const intent = JSON.parse(body.intent);
+      const ixs = intent.ixs.map((ix: { program: string; keys: { pubkey: string; signer: boolean; writable: boolean }[]; data: string }) => new TransactionInstruction({
+        programId: new PublicKey(ix.program), data: Buffer.from(ix.data, "base64"),
+        keys: ix.keys.map(k => ({ pubkey: new PublicKey(k.pubkey), isSigner: k.signer, isWritable: k.writable })),
+      }));
+      const names = ixs.map((ix: InstanceType<typeof TransactionInstruction>) => nameOf(ix.data));
+      calls.push({ route: "build", step: body.step, address: body.address, names, payers: ixs.map((ix: InstanceType<typeof TransactionInstruction>) => ix.keys[0].pubkey.toBase58()) });
+      const join = names.includes("join_match");
+      const assign = join && o.tableOnJoin;
+      if (assign) ixs.push(new TransactionInstruction({ programId: ixs[0].keys[0].pubkey, keys: [{ pubkey: operator, isSigner: true, isWritable: true }], data: Buffer.alloc(20) }));
+      const message = new TransactionMessage({ payerKey: relayer, recentBlockhash: relayer.toBase58(), instructions: ixs }).compileToV0Message();
+      return reply(200, { message: Buffer.from(message.serialize()).toString("base64"), meta: join ? (assign ? "join+assign" : "join") : "open", mac: "m", ...(join && !assign ? { table: true } : {}) });
+    }
+    if (req.url === "/api/sponsor/submit") {
+      const tx = VersionedTransaction.deserialize(Buffer.from(body.tx, "base64"));
+      const keys = tx.message.staticAccountKeys;
+      const required = tx.message.header.numRequiredSignatures;
+      // Only the Player's slots are signed: the relayer (and the operator) sign on the server.
+      const signed = keys.slice(0, required).every((k, i) => k.equals(relayer) || k.equals(operator) || tx.signatures[i].some(b => b !== 0));
+      calls.push({ route: "submit", step: body.meta, signed });
+      if (body.meta !== "t") landed.push(body.meta === "open" ? "open" : body.meta === "join+assign" ? "join+assign" : "join");
+      VersionedMessage.deserialize(tx.message.serialize());
+      return reply(200, { signature: `sig-${calls.length}` });
+    }
+    reply(404, { error: "not found", code: "error" });
+  });
+  await new Promise<void>(r => server.listen(0, "127.0.0.1", r));
+  const { port } = server.address() as { port: number };
+  return { origin: `http://127.0.0.1:${port}`, relayer, calls, landed, close: () => new Promise(r => server.close(r)) };
+}
+
+it("pairs through the app's sponsor routes: the opener's open, then the join carrying its table", async () => {
+  const { sponsoredPair, assignmentOf } = await import("./paid-bots.ts");
+  const { matchPda, accountPda } = await import("../../app/src/lib/chain/core/pdas.ts");
+  const bots: [Keypair, Keypair] = [Keypair.generate(), Keypair.generate()];
+  const s = await fakeSponsor({ tableOnJoin: true });
+  const match = matchPda(accountPda(bots[0].publicKey), 7n);
+  try {
+    const exists = async (key: PublicKey) =>
+      key.equals(match) ? s.landed.includes("open") : key.equals(assignmentOf("holdem", match)) ? s.landed.includes("join+assign") : false;
+    const r = await sponsoredPair({ origin: s.origin, bots, index: 4, n: 7n, from: "open", exists, waitMs: 1 });
+    assert.deepEqual(s.calls.map(c => [c.route, c.step, c.names?.join() ?? ""]), [
+      ["build", "build", "open_match"], ["submit", "open", ""], ["build", "build", "join_match"], ["submit", "join+assign", ""],
+    ]);
+    assert.equal(s.calls[0].address, bots[0].publicKey.toBase58());
+    assert.equal(s.calls[2].address, bots[1].publicKey.toBase58());
+    assert.deepEqual([s.calls[0].payers, s.calls[2].payers], [[s.relayer.toBase58()], [s.relayer.toBase58()]]);
+    assert.ok(s.calls.filter(c => c.route === "submit").every(c => c.signed));
+    assert.deepEqual(r, { match, open: "sig-2", join: "sig-4", table: assignmentOf("holdem", match) });
+  } finally {
+    await s.close();
+  }
+});
+
+it("asks for the table when the join travelled alone, resumes a landed open, and stops on a paused sponsor", async () => {
+  const { sponsoredPair, assignmentOf } = await import("./paid-bots.ts");
+  const { matchPda, accountPda } = await import("../../app/src/lib/chain/core/pdas.ts");
+  const bots: [Keypair, Keypair] = [Keypair.generate(), Keypair.generate()];
+  const match = matchPda(accountPda(bots[0].publicKey), 3n);
+  const s = await fakeSponsor({ tableOnJoin: false });
+  try {
+    const exists = async (key: PublicKey) => key.equals(match) || (key.equals(assignmentOf("block-puzzle", match)) && s.landed.includes("assign"));
+    const r = await sponsoredPair({ origin: s.origin, bots, index: 0, n: 3n, from: "join", exists, waitMs: 1 });
+    assert.deepEqual(s.calls.map(c => [c.route, c.step]), [["build", "build"], ["submit", "join"], ["build", "table"], ["submit", "t"]]);
+    assert.equal(s.calls[2].address, bots[1].publicKey.toBase58());
+    assert.equal(r.open, null);
+    // A join that landed untabled in an earlier run: only the table is asked for.
+    s.calls.length = 0;
+    s.landed.length = 0;
+    assert.equal((await sponsoredPair({ origin: s.origin, bots, index: 0, n: 3n, from: "table", exists, waitMs: 1 })).join, null);
+    assert.deepEqual(s.calls.map(c => [c.route, c.step]), [["build", "table"], ["submit", "t"]]);
+  } finally {
+    await s.close();
+  }
+  const untabled = await fakeSponsor({ tableOnJoin: false });
+  try {
+    const never = async (key: PublicKey) => key.equals(match);
+    await assert.rejects(sponsoredPair({ origin: untabled.origin, bots, index: 0, n: 3n, from: "join", exists: never, waitMs: 1, tries: 2 }), /no table/);
+  } finally {
+    await untabled.close();
+  }
+  const paused = await fakeSponsor({ tableOnJoin: true, paused: true });
+  try {
+    await assert.rejects(sponsoredPair({ origin: paused.origin, bots, index: 0, n: 3n, from: "open", exists: async () => false, waitMs: 1 }), /paused/);
+    assert.equal(paused.calls.length, 0);
+  } finally {
+    await paused.close();
+  }
+});
+
+it("counts only the rounds this rehearsal pairs", async () => {
+  const { checkPairCapacity, pairsNeeded } = await import("./paid-bots.ts");
+  const { encodeWith } = await import("../../app/src/lib/chain/core/idl-fixture.ts");
+  const { CORE_ID, pairPda } = await import("../../app/src/lib/chain/core/pdas.ts");
+  assert.equal(pairsNeeded(16, 0, false), 16);
+  assert.equal(pairsNeeded(4, 0, false), 4);
+  assert.equal(pairsNeeded(4, 2, false), 2);
+  assert.equal(pairsNeeded(4, 6, true), 1);
+  assert.equal(pairsNeeded(4, 6, false), 0);
+  assert.throws(() => pairsNeeded(17, 0, false), /1 to 16/);
+  assert.throws(() => pairsNeeded(0, 0, false), /1 to 16/);
+  const opener = Keypair.generate().publicKey;
+  const joiner = Keypair.generate().publicKey;
+  const start = 1800000000;
+  const data = await encodeWith("PairState", { opener, joiner, count: 16, window_start: new anchor.BN(start) });
+  const read = async (key: typeof opener) => key.equals(pairPda(opener, joiner)) ? { owner: CORE_ID, data } : null;
+  await checkPairCapacity(read, opener, joiner, start + 60, pairsNeeded(4, 0, false));
+  await assert.rejects(checkPairCapacity(read, opener, joiner, start + 60, pairsNeeded(5, 0, false)), /4.*need 5/);
 });

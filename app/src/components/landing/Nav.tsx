@@ -38,7 +38,7 @@ export function Nav() {
   return (
     <header className="lp-nav" data-scrolled={scrolled}>
       <div className="lp-nav-in">
-        <a href="#top" className="lp-logo" aria-label={`${BRAND.name}, back to top`}>
+        <a href="#top" className="lp-logo tap-area" aria-label={`${BRAND.name}, back to top`}>
           <TesoroLogo height={30} tone="dark" className="on-dark" />
           <TesoroLogo height={30} tone="light" className="on-light" />
         </a>

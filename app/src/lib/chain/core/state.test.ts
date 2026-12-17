@@ -3,7 +3,10 @@ import { Keypair } from "@solana/web3.js";
 import { describe, expect, it } from "vitest";
 import coreIdl from "../idl/tesoro_core.json";
 import { encodeWith } from "./idl-fixture";
-import { decodeAccount, decodeConfig, decodeMatch, decodeTournament, txpOf } from "./state";
+import { AWAY_BYTES } from "../away-plan";
+import { accountPda, configPda, protectionsPda } from "./pdas";
+import { configData } from "@/server/sponsor/fixtures";
+import { decodeAccount, decodeConfig, decodeConfigAdmin, decodeMatch, decodeTournament, readCore, readWallet, txpOf } from "./state";
 
 const coder = new BorshAccountsCoder(coreIdl as unknown as Idl);
 const k = () => Keypair.generate().publicKey;
@@ -49,6 +52,32 @@ describe("core account decoders", () => {
       tournamentSecs: 604_800,
       sealGraceSecs: 3_600,
       latestTournament: 7n,
+    });
+  });
+
+  it("read what update_config takes from Config: admin, KYC key, fee account and settings", async () => {
+    const [admin, kyc, fee] = [k(), k(), k()];
+    const prize_rules = { grand_bps: 2_500, big_count: 10, big_bps: 250, small_bps: 5_000, small_prize: new BN(25_000_000), max_small: 4_096 };
+    const data = await encodeWith("Config", {
+      bump: 1, admin, rules_version: 2, usdc_mint: k(), usdo_mint: k(), reserve: k(), rollover: k(), fee_account: fee, authority_bump: 255,
+      settings: { purchase_fee_bps: 1_500, cashout_fee_bps: 500, prize_rules, max_payout_per_txp: new BN(19_000), tournament_secs: new BN(604_800), seal_grace_secs: new BN(3_600), review_secs: new BN(86_400), claim_secs: new BN(2_592_000) },
+      kyc_authority: kyc,
+      latest_tournament: new BN(7),
+    });
+    expect(decodeConfigAdmin(data)).toEqual({
+      admin,
+      kycAuthority: kyc,
+      feeAccount: fee,
+      settings: {
+        purchase_fee_bps: 1_500,
+        cashout_fee_bps: 500,
+        prize_rules: { grand_bps: 2_500, big_count: 10, big_bps: 250, small_bps: 5_000, small_prize: 25_000_000n, max_small: 4_096 },
+        max_payout_per_txp: 19_000n,
+        tournament_secs: 604_800n,
+        seal_grace_secs: 3_600n,
+        review_secs: 86_400n,
+        claim_secs: 2_592_000n,
+      },
     });
   });
 
@@ -110,5 +139,33 @@ describe("core account decoders", () => {
     data.writeBigUInt64LE(500n, 49);
     expect(txpOf({ data })).toBe(500n);
     expect(txpOf(null)).toBe(0n);
+  });
+});
+
+describe("Wallet and public reads", () => {
+  const owner = k();
+  const conn = (byKey: Map<string, Buffer | null>) => ({
+    getMultipleAccountsInfo: async (keys: { toBase58(): string }[]) => keys.map((key) => {
+      const data = byKey.get(key.toBase58());
+      return data ? ({ data, owner: k(), lamports: 1, executable: false } as never) : null;
+    }),
+  });
+
+  it("readWallet reads the Player's Break and Self-Exclusion with the rest (buy_gemas refuses during either)", async () => {
+    const away = Buffer.alloc(AWAY_BYTES);
+    away.writeBigInt64LE(1_900_000_000n, AWAY_BYTES - 16);
+    away.writeBigInt64LE(0n, AWAY_BYTES - 8);
+    const w = await readWallet(conn(new Map([[configPda().toBase58(), null], [protectionsPda(accountPda(owner)).toBase58(), away]])) as never, owner);
+    expect(w.away).toEqual({ breakUntil: 1_900_000_000, selfExclusionUntil: 0 });
+  });
+
+  it("readWallet: no Protections account means neither", async () => {
+    const w = await readWallet(conn(new Map()) as never, owner);
+    expect(w.away).toEqual({ breakUntil: 0, selfExclusionUntil: 0 });
+  });
+
+  it("readCore fails, never answers 'no Tournament', when Config names one the read missed", async () => {
+    const data = await configData();
+    await expect(readCore(conn(new Map([[configPda().toBase58(), data]])) as never)).rejects.toThrow(/Tournament 7/);
   });
 });

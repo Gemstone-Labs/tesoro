@@ -32,8 +32,17 @@ export const setIdentityTokenGetter = (get: (() => Promise<string | null>) | nul
   identityTokenGetter = get;
 };
 
+/** The Privy identity token, or null without one (signed out, or no sign-in provider). */
+export const readIdentityToken = (): Promise<string | null> => (identityTokenGetter ? identityTokenGetter().catch(() => null) : Promise.resolve(null));
+
+/** The app the routes live on: empty in the browser (same origin); a script outside the page (the rehearsal bots) names it. */
+let origin = "";
+export const setSponsorOrigin = (value: string) => {
+  origin = value;
+};
+
 async function post<T>(path: string, body: unknown, token: string | null, identity: string | null = null): Promise<T> {
-  const res = await fetch(path, {
+  const res = await fetch(origin + path, {
     method: "POST",
     headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}), ...(identity ? { "privy-id-token": identity } : {}) },
     body: JSON.stringify(body),
@@ -52,7 +61,7 @@ export interface SponsorStatus {
 }
 
 export async function sponsorStatus(): Promise<SponsorStatus> {
-  const res = await fetch("/api/sponsor");
+  const res = await fetch(origin + "/api/sponsor");
   if (!res.ok) throw new SponsorError("Free transactions are unavailable.", "error", res.status);
   return (await res.json()) as SponsorStatus;
 }

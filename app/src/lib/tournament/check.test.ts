@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { encodeWith } from "../chain/core/idl-fixture";
 import { CORE_ID, tournamentPda, txpRecordPda } from "../chain/core/pdas";
 import type { TournamentState } from "../chain/core/tournament-state";
-import { checkDraw, runDrawCheck } from "./check";
+import { checkDraw, drawKey, runDrawCheck } from "./check";
 import { oraoRandomness, recordsDigest, recomputeDraw, type SealedRecord } from "./draw-check";
 import { prizePlan } from "./rules";
 import { pastTournament } from "./view";
@@ -167,5 +167,22 @@ describe("check the draw", () => {
     expect(await failing({ t: voided })).toEqual([]);
     // The page shows a different winner.
     expect(await failing({ listed: listed.map((p, i) => (i === 0 ? { ...p, account: key() } : p)) })).toEqual([expect.stringMatching(/prizes on this page match/)]);
+  });
+});
+
+describe("drawKey: what a draw check depends on", () => {
+  const listed = (state: "paid" | "to-claim", account = "Ana") => [
+    { kind: "grand" as const, index: 0, arg: 0, number: 0, amount: "42500", point: "17", account, state, signature: null },
+    { kind: "small" as const, index: 0, arg: 0, number: 1, amount: "100", point: "9", account: "Ben", state: "paid" as const, signature: null },
+  ];
+
+  it("stays the same across page polls, even when a prize is paid in between", () => {
+    expect(drawKey(7, listed("to-claim"))).toBe(drawKey(7, listed("to-claim")));
+    expect(drawKey(7, listed("paid"))).toBe(drawKey(7, listed("to-claim")));
+  });
+
+  it("changes with the Tournament or with a listed winner", () => {
+    expect(drawKey(8, listed("paid"))).not.toBe(drawKey(7, listed("paid")));
+    expect(drawKey(7, listed("paid", "Cy"))).not.toBe(drawKey(7, listed("paid")));
   });
 });

@@ -108,7 +108,7 @@ export function Chest({ size = 34, pop = 0 }: { size?: number; pop?: number }) {
 export function PoolChest() {
   const { auth, wallet } = useAccount();
   const { data, error } = useTournament();
-  const c = data?.current ?? null;
+  const c = error ? null : data?.current ?? null;
   const prizes = c ? Number(BigInt(c.promised) / USDO) : null;
   const myTxp = c && wallet?.tournament && Number(wallet.tournament.n) === c.n ? Number(wallet.txp) : null;
   const youPending = myTxp === null && !error && (auth.status === "loading" || (auth.status === "signed-in" && !wallet));

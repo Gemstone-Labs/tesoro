@@ -4,9 +4,12 @@ import { join } from "node:path";
 import { GAME_IDS } from "../../app/src/lib/chain/games.ts";
 import anchor, { type Idl } from "@coral-xyz/anchor";
 import coreIdl from "../../app/src/lib/chain/idl/tesoro_core.json" with { type: "json" };
-import type { PublicKey } from "@solana/web3.js";
+import { PublicKey, type Keypair } from "@solana/web3.js";
+import { keypairSigner, type ChainSigner } from "../../app/src/games/block-puzzle/chain.ts";
+import { requestTable, setSponsorOrigin, sponsorStatus, sponsoredSendBuilt } from "../../app/src/lib/chain/sponsor-client.ts";
+import { signInto } from "../../app/src/lib/seat/seat-key.ts";
 import { buyGemasIxs, cashOutIxs, createAccountIx, joinMatchIx, openMatchIx } from "../../app/src/lib/chain/core/ix.ts";
-import { CORE_ID, accountPda, pairPda, usdoMintPda } from "../../app/src/lib/chain/core/pdas.ts";
+import { CORE_ID, accountPda, matchPda, pairPda, usdoMintPda } from "../../app/src/lib/chain/core/pdas.ts";
 import type { WalletState } from "../../app/src/lib/chain/core/state.ts";
 import { GEMA, publicWinTxp, railcarTxp } from "../../app/src/lib/tournament/rules.ts";
 import { rehearsal } from "./paid-devnet.ts";
@@ -52,10 +55,16 @@ const coder = new anchor.BorshAccountsCoder(coreIdl as unknown as Idl);
 const PAIR_LIMIT = 20;
 const PAIR_WINDOW = 86400;
 
+/** Matches this rehearsal still pairs: `total` rounds from the first, less those already paired; a `--pair` always needs its own. */
+export function pairsNeeded(total: number, paired: number, pairing: boolean) {
+  if (!Number.isInteger(total) || total < 1 || total > rounds.length) throw new Error(`Rounds must be 1 to ${rounds.length}`);
+  return Math.max(total - paired, pairing ? 1 : 0);
+}
+
 // PairState spans Tournaments, including the four private Matches.
 export async function checkPairCapacity(
   read: (key: PublicKey) => Promise<{ owner: PublicKey; data: Buffer } | null>,
-  opener: PublicKey, joiner: PublicKey, now: number, paired: number,
+  opener: PublicKey, joiner: PublicKey, now: number, needed: number,
 ) {
   const info = await read(pairPda(opener, joiner));
   if (!info) return;
@@ -63,20 +72,75 @@ export async function checkPairCapacity(
   const pair = coder.decode("PairState", info.data);
   if (!pair.opener.equals(opener) || !pair.joiner.equals(joiner)) throw new Error("Unexpected PairState");
   const used = now < Number(pair.window_start) + PAIR_WINDOW ? pair.count : 0;
-  const needed = rounds.length - paired;
   if (PAIR_LIMIT - used < needed) {
     throw new Error(`Only ${PAIR_LIMIT - used} Matches left for this pair, need ${needed}. Use fresh wallets or wait for the 24-hour window to end.`);
   }
 }
 
-export function botPair(players: [PublicKey, PublicKey], index: number, n = BigInt(index)) {
+/** The wallet is its own seat: a play page with no seat key plays with the wallet. `payer` is the relayer when sponsored. */
+export function botPair(players: [PublicKey, PublicKey], index: number, n = BigInt(index), payer?: PublicKey) {
   const round = rounds[index];
   const game = GAME_IDS[round.game];
-  const args = (wallet: PublicKey) => ({ game, entry: round.entry * GEMA, private: round.privateMatch, wallet, payer: wallet, seat: wallet });
+  const args = (wallet: PublicKey) => ({ game, entry: round.entry * GEMA, private: round.privateMatch, wallet, payer: payer ?? wallet, seat: wallet });
   return [
     openMatchIx({ ...args(players[0]), n }),
     joinMatchIx({ ...args(players[1]), opener: accountPda(players[0]), n }),
   ];
+}
+
+export const assignmentOf = (game: keyof typeof GAME_IDS, match: PublicKey) =>
+  PublicKey.findProgramAddressSync([Buffer.from("assign"), match.toBuffer()], GAME_IDS[game])[0];
+
+export function localApp(value: string) {
+  const url = new URL(value);
+  if (url.protocol !== "http:" || !["127.0.0.1", "localhost"].includes(url.hostname) || url.href !== url.origin + "/") {
+    throw new Error("Use a local development server on loopback");
+  }
+  return url.origin;
+}
+
+const botSigner = (kp: Keypair): ChainSigner => {
+  const signer = keypairSigner(kp);
+  return { ...signer, signSerialized: raw => signInto(raw, kp.publicKey, m => signer.signMessage(m)) };
+};
+
+async function waitFor(exists: (key: PublicKey) => Promise<boolean>, key: PublicKey, tries: number, waitMs: number) {
+  for (let i = 0; i < tries; i++) {
+    if (await exists(key)) return true;
+    await new Promise(r => setTimeout(r, waitMs));
+  }
+  return false;
+}
+
+/**
+ * Pairs one round the way the app enters: the opener's open, then the joiner's join, each built and paid by the app's sponsor
+ * (`/api/sponsor/build`, `/api/sponsor/submit`), which adds the table assignment to the join. A join that went out without one
+ * asks for its table (the `table` step). `from` resumes after a crash: at the join once the open landed, at the table once the
+ * join landed. Throws unless the Match has its Assignment: an untabled Match is only ever refunded.
+ */
+export async function sponsoredPair(o: {
+  origin: string; bots: [Keypair, Keypair]; index: number; n: bigint; from: "open" | "join" | "table";
+  exists: (key: PublicKey) => Promise<boolean>; tries?: number; waitMs?: number;
+}) {
+  const { origin, bots, index, n, exists, tries = 30, waitMs = 2_000 } = o;
+  setSponsorOrigin(origin);
+  const { relayer, paused } = await sponsorStatus();
+  if (paused) throw new Error("The app's sponsor is paused: no sponsored join, no table. Unpause or fund the relayer first.");
+  const [opener, joiner] = bots.map(botSigner);
+  const getToken = async () => null;
+  const [openIx, joinIx] = botPair([bots[0].publicKey, bots[1].publicKey], index, n, new PublicKey(relayer));
+  const match = matchPda(accountPda(bots[0].publicKey), n);
+  const table = assignmentOf(rounds[index].game, match);
+  const open = o.from === "open" ? (await sponsoredSendBuilt(opener, getToken, [openIx], { entry: false })).sig : null;
+  let join: { sig: string; table: boolean } | null = null;
+  if (o.from !== "table") {
+    // The sponsor reads the Match before it builds the join.
+    if (!(await waitFor(exists, match, tries, waitMs))) throw new Error(`Open Match ${match} not visible yet. Rerun the same --pair.`);
+    join = await sponsoredSendBuilt(joiner, getToken, [joinIx], { entry: false });
+  }
+  if (!join || join.table) await requestTable(joiner, getToken, match, 10, waitMs);
+  if (!(await waitFor(exists, table, tries, waitMs))) throw new Error(`Joined Match ${match} has no table: it will be refunded untabled. Check the app's table operator and pool.`);
+  return { match, open, join: join?.sig ?? null, table };
 }
 
 export function botCashOut(state: WalletState, wallet: PublicKey) {
