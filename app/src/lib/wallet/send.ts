@@ -4,14 +4,17 @@ import type { CoreConfig, WalletState } from "@/lib/chain/core/state";
 import type { GetToken } from "@/lib/chain/demo-client";
 import { sendSponsoredOrOwn } from "@/lib/chain/sponsored-or-own";
 import type { BuyPlan, CashOutPlan } from "./plan";
+import { topUpForPurchase } from "./test-usdc";
 
 /**
  * Buys Gemas as the plan says: `[create_account if the wallet has none, open_tournament if the latest has ended, buy_gemas]`,
- * sponsored by the relayer when it will, the wallet paying otherwise. Returns the signature.
+ * sponsored by the relayer when it will, the wallet paying otherwise. On the test network the server first adds the free
+ * test USDC the wallet is short (`plan.freeUsdc`). Returns the signature.
  */
 export async function buyGemas(signer: ChainSigner, getToken: GetToken, core: Pick<WalletState, "config" | "tournament" | "account">, plan: BuyPlan, now = Math.floor(Date.now() / 1000)): Promise<string> {
   if (plan.problem || !plan.quote) throw new Error(plan.problem?.kind === "short" ? `Not enough ${plan.problem.coin} for that.` : "That purchase can't be made yet.");
   const wallet = signer.publicKey;
+  if (plan.freeUsdc > 0n) await topUpForPurchase(wallet, plan.quote.amount);
   return sendSponsoredOrOwn(signer, getToken, async (payer, sponsored) => [
     ...(core.account ? [] : [createAccountIx(wallet, payer, sponsored)]),
     ...buyGemasIxs(core, { wallet, payer, amount: plan.quote!.amount, payWith: plan.payWith, maxFeeBps: plan.maxFeeBps, now }),

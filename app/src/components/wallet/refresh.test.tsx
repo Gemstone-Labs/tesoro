@@ -15,6 +15,14 @@ vi.mock("@/lib/auth/context", () => ({
       ? { status: "signed-in", signer: null, addresses: { solana: null }, retryWallet: chain.retryWallet }
       : { status: chain.auth, signer: chain.auth === "signed-in" ? {} : null, addresses: chain.auth === "signed-in" ? { solana: "Ana" } : {}, retryWallet: null },
 }));
+// Mainnet by default: USDC is real, so a short wallet is refused. The last test turns on the test network's free USDC.
+const net = vi.hoisted(() => ({ free: false }));
+vi.mock("@/lib/wallet/test-usdc", () => ({
+  get FREE_TEST_USDC() {
+    return net.free;
+  },
+  topUpForPurchase: vi.fn(),
+}));
 vi.mock("next/navigation", () => ({ useRouter: () => ({}), useSearchParams: () => new URLSearchParams() }));
 // The public Tournament read can be older than the Wallet read.
 vi.mock("@/lib/tournament/useTournament", () => ({
@@ -133,4 +141,15 @@ it("when creating the Account's wallet failed: Wallet, Buy Gemas, Cash out and t
     expect(html).not.toContain("first Gemas purchase");
   }
   chain.walletFailed = false;
+});
+
+it("on the test network a wallet short of USDC can still buy: the sheet says the difference is added free", () => {
+  net.free = true;
+  chain.error = null;
+  chain.snapshot = snapshot({ usdc: 2_000_000n, usdo: 0n });
+  const { sheet } = render();
+  expect(sheet).not.toContain("You have $2.00 USDC");
+  expect(sheet).toContain("we add the $8.00 you need when you buy");
+  expect(sheet).toMatch(/<button type="submit"(?![^>]*disabled)[^>]*>Buy 10 Gemas for \$10.00/);
+  net.free = false;
 });

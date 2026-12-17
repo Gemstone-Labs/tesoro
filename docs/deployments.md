@@ -26,6 +26,12 @@ Run `python3 scripts/test-predeploy-size-check.py` to exercise the manifest and 
 
 A Railcar upgrade is not done until `pnpm --filter @tesoro/keeper exec tsx scripts/railcar-setup.ts --check` passes (exit 0, every setup step done). tesoro_core lists a Game by the deploy slot and hash of the build it approved, so every upgrade leaves `list-game` to do until the admin re-lists the new build (`railcar-setup.ts --send`, the founder's word on devnet); the upgrades of 2026-11-11 and 2026-11-24 skipped it and Railcar earned no Points, sponsored nothing and took no Backing for 13 days (ticket 38). The check sends nothing; a nonzero exit names the steps left.
 
+## Free test USDC · devnet 2026-12-17
+
+- The test USDC mint `a6gJynmJugpi276gvwq9ZWfwwVQV9u5UV5eidiKAnkN` now has the single-purpose minter `3B8JzgjfSoMeCndmWi3G3BxTs4FxRNPrM4RkzxhiDLV3` as mint authority (was the deployer; tx `4gwKXWiS…`). The minter key is `~/.config/tesoro/test-usdc-minter.json`; Vercel holds it as `TESORO_TEST_USDC_MINTER_SECRET_KEY`.
+- On the test cluster, Buy Gemas mints the USDC a wallet is short before the purchase (`/api/test-usdc`, app/src/server/test-usdc.ts). The relayer pays the fee and any new token account (at most 2 SOL of rent a day). It refuses unless the Config's USDC mint has the minter as authority, so it can never mint on mainnet.
+- `paid-devnet-cli --mint-test-usdc` now takes `--keypair ~/.config/tesoro/test-usdc-minter.json`. To take the mint back: `spl-token authorize a6gJ… mint <deployer> --owner <minter key>`.
+
 ## Product backlog 11 · trading_duel SOL only, devnet 2026-12-16
 
 Built from main `5da3b17f` with the deployment keys on the VPS (`scripts/build-programs.sh`, SBPFv3): `trading_duel.so` 710,888 B, sha256 `d7d74512bd574b53…`, e_flags 3; `check-sbf-deployable.sh` OK against devnet. The other five programs rebuilt equal to the live cutover files (`9707d867`, `183f024b`, `9d71244d`, `c31aa8c5`, `e3a61eb4`). No Trading Duel Match was open or active (the 5 Match accounts left are old-core layout), so nothing refunded.
