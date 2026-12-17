@@ -13,6 +13,13 @@ vi.mock("@/lib/chain/sponsored-or-own", () => ({
   },
 }));
 
+const topUps = vi.hoisted(() => ({ calls: [] as [string, bigint][] }));
+vi.mock("./test-usdc", () => ({
+  topUpForPurchase: async (w: { toBase58(): string }, need: bigint) => {
+    topUps.calls.push([w.toBase58(), need]);
+  },
+}));
+
 import { buyGemas, cashOut } from "./send";
 
 const coder = new BorshInstructionCoder(coreIdl as unknown as Idl);
@@ -35,6 +42,7 @@ const state = (over: Partial<WalletState> = {}): WalletState => ({
 });
 beforeEach(() => {
   sent.build = null;
+  topUps.calls = [];
 });
 
 describe("buyGemas", () => {
@@ -52,6 +60,17 @@ describe("buyGemas", () => {
     await buyGemas(signer, async () => null, s, buyPlan(config, s, { gemas: 5n, payWith: "usdc" }), END + 1);
     const ixs = (await sent.build!(wallet, false)) as TransactionInstruction[];
     expect(ixs.map((i) => decode(i).name)).toEqual(["create_account", "open_tournament", "buy_gemas"]);
+  });
+
+  it("asks for free test USDC up to the price before sending, only when the plan says the wallet is short", async () => {
+    const short = state({ usdc: 4n * M });
+    await buyGemas(signer, async () => null, short, buyPlan(config, short, { gemas: 10n, payWith: "usdc", freeUsdc: true }), END - 60);
+    expect(topUps.calls).toEqual([[wallet.toBase58(), 10n * M]]);
+    expect(sent.build).not.toBeNull();
+    topUps.calls = [];
+    const s = state();
+    await buyGemas(signer, async () => null, s, buyPlan(config, s, { gemas: 10n, payWith: "usdc", freeUsdc: true }), END - 60);
+    expect(topUps.calls).toEqual([]);
   });
 
   it("refuses a purchase the plan says cannot be made", async () => {

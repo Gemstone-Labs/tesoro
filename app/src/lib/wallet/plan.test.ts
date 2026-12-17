@@ -35,6 +35,18 @@ describe("buyPlan", () => {
     expect(p.problem).toEqual({ kind: "short", coin: "USDC", need: 10n * M, have: 4n * M });
   });
 
+  it("on the test network a wallet short of USDC is topped up for the difference instead of refused", () => {
+    const p = buyPlan(config, { usdc: 4n * M, usdo: 0n }, { gemas: 10n, payWith: "usdc", freeUsdc: true });
+    expect([p.problem, p.freeUsdc, p.quote?.amount]).toEqual([null, 6n * M, 10n * M]);
+    expect(buyPlan(config, { usdc: 0n, usdo: 0n }, { gemas: 10n, payWith: "usdc", freeUsdc: true }).freeUsdc).toBe(10n * M);
+  });
+
+  it("free test USDC adds nothing when the wallet has enough, and never covers USDO", () => {
+    expect(buyPlan(config, { usdc: 50n * M, usdo: 0n }, { gemas: 10n, payWith: "usdc", freeUsdc: true }).freeUsdc).toBe(0n);
+    const usdo = buyPlan(config, { usdc: 0n, usdo: 3n * M }, { gemas: 10n, payWith: "usdo", freeUsdc: true });
+    expect([usdo.problem?.kind, usdo.freeUsdc]).toEqual(["short", 0n]);
+  });
+
   it("checks the USDO balance when paying with USDO", () => {
     const p = buyPlan(config, { usdc: 50n * M, usdo: 3n * M }, { gemas: 10n, payWith: "usdo" });
     expect(p.problem).toMatchObject({ kind: "short", coin: "USDO" });

@@ -17,18 +17,26 @@ export interface BuyPlan {
   /** The Purchase Fee the Player saw: the transaction fails if the fee in force is higher. */
   maxFeeBps: number;
   payWith: PayWith;
+  /** Test USDC the server adds before the purchase (the test network gives it free); 0n when the wallet has enough. */
+  freeUsdc: bigint;
 }
 
-/** `gemas`: whole Gemas to buy (a count, not base units). The Player pays that many dollars and the fee comes out of it. */
-export function buyPlan(config: CoreConfig | null, balances: { usdc: bigint; usdo: bigint }, input: { gemas: bigint; payWith: PayWith }): BuyPlan {
+/**
+ * `gemas`: whole Gemas to buy (a count, not base units). The Player pays that many dollars and the fee comes out of it.
+ * `freeUsdc`: this network's USDC is free test USDC, so a wallet short of it is topped up instead of refused.
+ */
+export function buyPlan(config: CoreConfig | null, balances: { usdc: bigint; usdo: bigint }, input: { gemas: bigint; payWith: PayWith; freeUsdc?: boolean }): BuyPlan {
   const { payWith } = input;
-  if (!config) return { quote: null, problem: { kind: "not-set-up" }, maxFeeBps: 0, payWith };
+  const none = { maxFeeBps: 0, payWith, freeUsdc: 0n };
+  if (!config) return { ...none, quote: null, problem: { kind: "not-set-up" } };
   const maxFeeBps = config.purchaseFeeBps;
-  if (input.gemas < 1n) return { quote: null, problem: { kind: "amount" }, maxFeeBps, payWith };
+  if (input.gemas < 1n) return { ...none, quote: null, problem: { kind: "amount" }, maxFeeBps };
   const quote = purchaseQuote(input.gemas * GEMA, maxFeeBps);
   const have = payWith === "usdc" ? balances.usdc : balances.usdo;
-  const problem: BuyProblem | null = have < quote.amount ? { kind: "short", coin: payWith === "usdc" ? "USDC" : "USDO", need: quote.amount, have } : null;
-  return { quote, problem, maxFeeBps, payWith };
+  const short = have < quote.amount;
+  if (short && payWith === "usdc" && input.freeUsdc) return { quote, problem: null, maxFeeBps, payWith, freeUsdc: quote.amount - have };
+  const problem: BuyProblem | null = short ? { kind: "short", coin: payWith === "usdc" ? "USDC" : "USDO", need: quote.amount, have } : null;
+  return { quote, problem, maxFeeBps, payWith, freeUsdc: 0n };
 }
 
 export type CashOutProblem = { kind: "under-minimum" } | { kind: "short"; have: bigint };

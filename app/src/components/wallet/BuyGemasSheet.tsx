@@ -9,6 +9,7 @@ import type { PayWith } from "@/lib/chain/core/ix";
 import { walletError } from "@/lib/wallet/errors";
 import { buyPlan, fmtGemasBase, fmtPct, fmtUsd6, parseGemaCount, type BuyPlan } from "@/lib/wallet/plan";
 import { buyGemas } from "@/lib/wallet/send";
+import { FREE_TEST_USDC } from "@/lib/wallet/test-usdc";
 import { buyingFor, canBuy, NOT_SET_UP, purchaseLine, sameBuying, UNAVAILABLE, unreadLine, type Buying } from "@/lib/wallet/buying";
 import { nowSecs, useNowSecs } from "@/lib/chain/useNowSecs";
 import "./wallet.css";
@@ -134,6 +135,7 @@ export function BuyGemasView(p: BuyViewProps) {
           You have {fmtUsd6(problem.have)} {problem.coin} and this needs {fmtUsd6(problem.need)}. Add {problem.coin} to your wallet, or pick fewer Gemas.
         </p>
       )}
+      {plan.freeUsdc > 0n && <p className="pw-fine">USDC is free on the test network: we add the {fmtUsd6(plan.freeUsdc)} you need when you buy.</p>}
       {problem?.kind === "amount" && <p className="pw-problem">Pick at least 1 Gema.</p>}
       {p.changed && <p className="pw-problem" role="alert">This changed while the sheet was open. Check it and buy again.</p>}
       {!problem && purchaseLine(p.buying) && <p className="pw-fine">{purchaseLine(p.buying)}</p>}
@@ -169,7 +171,7 @@ function BuyGemasForm({ onClose, intent }: { onClose: () => void; intent: Deposi
   const balances = useMemo(() => ({ usdc: wallet?.usdc ?? 0n, usdo: wallet?.usdo ?? 0n }), [wallet]);
   const hasUsdo = balances.usdo > 0n;
   const coin: PayWith = payWith === "usdo" && !hasUsdo ? "usdc" : payWith;
-  const plan = buyPlan(wallet?.config ?? null, balances, { gemas: parseGemaCount(gemasText) ?? 0n, payWith: coin });
+  const plan = buyPlan(wallet?.config ?? null, balances, { gemas: parseGemaCount(gemasText) ?? 0n, payWith: coin, freeUsdc: FREE_TEST_USDC });
   // The sheet's clock ticks every 15 s; a press checks the answer again at that moment (`checkedAt`) and shows it if it moved.
   const clock = useNowSecs();
   const [checkedAt, setCheckedAt] = useState(0);
