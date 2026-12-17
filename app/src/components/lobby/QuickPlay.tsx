@@ -15,11 +15,12 @@ import { useQuickPlaySetting } from "@/lib/quick-play-client";
 import type { QuickPlaySetting } from "@/lib/quick-play-setting";
 import type { QuickPlayRead } from "@/lib/quick-play-store";
 import { useMyAccountKey } from "@/components/account/EditProfileSheet";
+import { winTxp } from "@/lib/tournament/win";
 import { quickPlayHref } from "./quick-play-link";
 import "./quick-play.css";
 
 /**
- * The Play page's one Quick play button and the entry picked beside it on each tap. It enters the Player's Games once they are
+ * The Play page's Quick play panel: the entry picked on each tap and one button that says what the winner earns. It enters the Player's Games once they are
  * read; a failed read offers Try again and never enters.
  */
 export function QuickPlayButtonView({
@@ -36,28 +37,34 @@ export function QuickPlayButtonView({
   changeHref: string | null;
 }) {
   return (
-    <div className="quick-play">
-      <EntryPicker value={entry} onChange={onEntry} legend="Quick play entry" />
-      {read.status === "failed" ? (
-        <>
-          <div className="status err" role="alert">
-            <AlertIcon /> Your Quick play Games couldn’t be loaded.
+    <section className="cut cut-frame quick-play" aria-labelledby="quick-play-h">
+      <div className="quick-head">
+        <h2 id="quick-play-h" className="quick-title">Quick play</h2>
+        {changeHref && (
+          <Link href={changeHref} className="quick-change">
+            Change Games
+          </Link>
+        )}
+      </div>
+      <div className="quick-row">
+        <EntryPicker value={entry} onChange={onEntry} legend="Quick play entry" />
+        {read.status === "failed" ? (
+          <div className="quick-failed">
+            <div className="status err" role="alert">
+              <AlertIcon /> Your Quick play Games couldn’t be loaded.
+            </div>
+            <Button variant="money" block onClick={onRetry}>
+              Try again
+            </Button>
           </div>
-          <Button variant="money" block onClick={onRetry}>
-            Try again
+        ) : (
+          <Button variant="money" size="lg" block href={read.status === "ready" ? quickPlayHref(read.setting.games, entry) : undefined} disabled={read.status !== "ready"}>
+            <span className="quick-label">{`Quick play · ${fmtEntryUsd(entry)}`}</span>
+            <span className="quick-sub">win {winTxp(entry).toLocaleString("en-US")} TXP</span>
           </Button>
-        </>
-      ) : (
-        <Button variant="money" block href={read.status === "ready" ? quickPlayHref(read.setting.games, entry) : undefined} disabled={read.status !== "ready"}>
-          {`Quick play · ${fmtEntryUsd(entry)}`}
-        </Button>
-      )}
-      {changeHref && (
-        <Link href={changeHref} className="quick-change">
-          Change Games
-        </Link>
-      )}
-    </div>
+        )}
+      </div>
+    </section>
   );
 }
 

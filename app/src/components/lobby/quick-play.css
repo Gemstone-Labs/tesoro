@@ -1,6 +1,21 @@
-.quick-play { display: grid; gap: 0.5rem; justify-items: center; }
-.quick-play > .status { justify-self: stretch; }
-.quick-change { font-size: var(--fs-14); color: var(--fg-2); text-decoration: underline; text-underline-offset: 3px; }
+/* One panel: the heading and Change Games on a row, then the entry rail and the money button (side by side from 860px). */
+.quick-play { display: grid; gap: 14px; padding: 16px; background: var(--surface); --edge: var(--edge-2); }
+.quick-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.quick-title { margin: 0; font-family: var(--f-display); font-size: var(--fs-24); font-weight: 800; line-height: 1; text-transform: uppercase; color: #fff; }
+.quick-row { display: grid; gap: 12px; }
+.quick-play .entries { width: 100%; }
+.quick-play .entry span { min-height: 56px; font-size: var(--fs-18); }
+.quick-play .btn.money.lg { display: grid; justify-items: center; align-content: center; gap: 2px; min-height: 64px; line-height: 1.1; }
+.quick-label { font-size: var(--fs-20); font-weight: 900; }
+.quick-sub { font-size: var(--fs-14); font-weight: 700; opacity: 0.82; }
+.quick-failed { display: grid; gap: 8px; }
+@media (min-width: 860px) {
+  .quick-play { padding: 20px 24px; }
+  .quick-row { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); align-items: stretch; }
+  .quick-play .btn.money.lg { height: 100%; }
+}
+/* a 44px tap area around the one-line link, without pushing the heading row taller */
+.quick-change { display: inline-flex; align-items: center; min-height: 44px; margin-block: -12px; padding-inline: 4px; margin-inline-end: -4px; font-size: var(--fs-14); color: var(--fg-2); text-decoration: underline; text-underline-offset: 3px; white-space: nowrap; }
 .quick-change:hover { color: var(--fg); }
 .quick-settings { display: grid; gap: 0.75rem; padding: 1rem; }
 .quick-settings > .status .btn { margin-left: auto; flex: none; white-space: nowrap; }
