@@ -35,6 +35,13 @@ describe("QuickPlayButtonView", () => {
     expect(out).toContain("Quick play · $1");
   });
 
+  it("is one panel headed Quick play, its button saying what the winner earns at the picked entry", () => {
+    const html = view(ready(["holdem"]), 5);
+    expect(html).toMatch(/<section[^>]*class="[^"]*quick-play[^"]*"[^>]*aria-labelledby="quick-play-h"/);
+    expect(html).toMatch(/<h2 id="quick-play-h"[^>]*>Quick play<\/h2>/);
+    expect(html).toContain("win 500 TXP");
+  });
+
   it("holds the button back while the Games are read", () => {
     const html = view({ status: "loading" });
     expect(html).not.toContain("/play/queue");
