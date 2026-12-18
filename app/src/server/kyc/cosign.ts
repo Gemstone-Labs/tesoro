@@ -21,15 +21,27 @@ export interface CosignDeps {
   /** The secret new nullifiers are keyed with. */
   nullifierSecret: Uint8Array;
   store: KycStore;
+  /**
+   * No ID check (the test network): every wallet counts as its own person, so a winner claims without a check. Set from the
+   * cluster, never from env: on mainnet the check always runs.
+   */
+  skipIdCheck?: boolean;
   /** The KYC key's balance in lamports: a warning when it holds any. */
   kycBalance(): Promise<number>;
   now(): number;
 }
 
-type NullifierDeps = Pick<CosignDeps, "provider" | "nullifierSecret" | "store">;
+type NullifierDeps = Pick<CosignDeps, "provider" | "nullifierSecret" | "store" | "skipIdCheck">;
+
+/** The provider name the nullifiers of unchecked wallets are kept under (the test network). */
+export const NO_ID_CHECK = "no-id-check";
 
 /** The nullifier (hex) of the person verified for `wallet` in Tournament `n`, as first issued. */
 async function personNullifier(deps: NullifierDeps, wallet: string, n: bigint): Promise<string> {
+  if (deps.skipIdCheck) {
+    const person = `wallet:${wallet}`;
+    return deps.store.nullifier(NO_ID_CHECK, person, n, Buffer.from(nullifierOf(deps.nullifierSecret, person, n)).toString("hex"));
+  }
   if (!deps.provider) throw new DemoHttpError(503, "kyc-off", "The ID check is not available yet.");
   const person = await deps.store.identity(wallet, deps.provider.name);
   if (!person) throw new DemoHttpError(403, "not-verified", "Pass the ID check first.");

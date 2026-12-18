@@ -135,7 +135,6 @@ export function BuyGemasView(p: BuyViewProps) {
           You have {fmtUsd6(problem.have)} {problem.coin} and this needs {fmtUsd6(problem.need)}. Add {problem.coin} to your wallet, or pick fewer Gemas.
         </p>
       )}
-      {plan.freeUsdc > 0n && <p className="pw-fine">USDC is free on the test network: we add the {fmtUsd6(plan.freeUsdc)} you need when you buy.</p>}
       {problem?.kind === "amount" && <p className="pw-problem">Pick at least 1 Gema.</p>}
       {p.changed && <p className="pw-problem" role="alert">This changed while the sheet was open. Check it and buy again.</p>}
       {!problem && purchaseLine(p.buying) && <p className="pw-fine">{purchaseLine(p.buying)}</p>}
