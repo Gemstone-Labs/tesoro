@@ -152,3 +152,27 @@ describe("the identity nullifier", () => {
     expect(await c.store.identity(c.ana.publicKey.toBase58(), "test")).toBe("person-ana");
   });
 });
+
+describe("no ID check (the test network)", () => {
+  it("signs a claim for a wallet that never did a check, with the wallet as its own person, even with no provider", async () => {
+    const c = await setUp();
+    const deps = { ...c.deps, provider: null, skipIdCheck: true };
+    const zoe = Keypair.generate();
+    const prep = await prepareClaim(deps, zoe.publicKey.toBase58(), 4n);
+    const nullifier = nullifierOf(SECRET, `wallet:${zoe.publicKey.toBase58()}`, 4n);
+    expect(prep.nullifier).toBe(Buffer.from(nullifier).toString("hex"));
+    const out = await cosignClaim(deps, tx(zoe.publicKey, claim(c, { wallet: zoe.publicKey, nullifier })));
+    expect(out.claim.wallet.equals(zoe.publicKey)).toBe(true);
+  });
+
+  it("still refuses another wallet's nullifier, and two wallets are two people", async () => {
+    const c = await setUp();
+    const deps = { ...c.deps, provider: null, skipIdCheck: true };
+    const [zoe, yan] = [Keypair.generate().publicKey, Keypair.generate().publicKey];
+    const theirs = nullifierOf(SECRET, `wallet:${yan.toBase58()}`, 4n);
+    expect(await refusal({ ...c, deps }, tx(zoe, claim(c, { wallet: zoe, nullifier: theirs })))).toBe("nullifier");
+    const [a, b] = await Promise.all([prepareClaim(deps, zoe.toBase58(), 4n), prepareClaim(deps, yan.toBase58(), 4n)]);
+    expect(a.nullifier).not.toBe(b.nullifier);
+  });
+});
+

@@ -9,7 +9,7 @@ import type { KycDeps } from "./routes";
 import { MemoryKycStore, rpcKycStore, type KycStore } from "./store";
 
 /**
- * The ID check from the server's env:
+ * The ID check from the server's env. On the test network there is none (`skipIdCheck`): a winner claims straight away.
  * - `KYC_PROVIDER` and the provider's settings: see `kycProviderFromEnv` (`didit`, the test double `test`, or unset = off).
  * - `KYC_NULLIFIER_SECRET`: 64 hex characters, keying nullifiers. Changing it is safe: a person keeps the nullifier first
  *   issued to them for a Tournament.
@@ -62,6 +62,7 @@ export function kycDeps(origin: string): KycDeps {
       return hexSecret("KYC_NULLIFIER_SECRET");
     },
     store: store(),
+    skipIdCheck: activeCluster().id === "test",
     kycBalance: async () => connection().getBalance(kycKey().publicKey, "confirmed"),
     now: () => Math.floor(Date.now() / 1000),
   };

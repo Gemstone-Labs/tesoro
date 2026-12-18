@@ -6,6 +6,7 @@ import { plainError } from "@/lib/errors";
 import { useAccount } from "@/lib/account";
 import { accountKeyOf } from "@/lib/chain/account-key";
 import { claimBigPrize, idCheckStatus, startIdCheck, type IdCheckStatus } from "@/lib/tournament/claim-client";
+import { ID_CHECK } from "@/lib/tournament/id-check";
 import { useTournament } from "@/lib/tournament/useTournament";
 import type { PastPrize, PastTournament } from "@/lib/tournament/view";
 import { txLink } from "@/lib/tournament/links";
@@ -15,7 +16,7 @@ import "./tournament.css";
 const POLL_MS = 5_000;
 
 /** The big-prize claim: an ID check with the provider, then one transaction the ID-check key co-signs and the wallet signs. */
-export function ClaimScreen() {
+export function ClaimScreen({ idCheck = ID_CHECK }: { idCheck?: boolean } = {}) {
   const { auth, snapshot, refresh } = useAccount();
   const wallet = auth.addresses.solana ?? null;
   const me = snapshot?.accountKey.toBase58() ?? (wallet ? accountKeyOf(wallet) : null);
@@ -26,9 +27,9 @@ export function ClaimScreen() {
   const [paid, setPaid] = useState<Record<string, string>>({});
 
   const readStatus = useCallback(async () => {
-    if (!wallet) return;
+    if (!wallet || !idCheck) return;
     setStatus(await idCheckStatus(wallet).catch(() => "none" as const));
-  }, [wallet]);
+  }, [wallet, idCheck]);
 
   useEffect(() => {
     const first = setTimeout(() => void readStatus(), 0);
@@ -97,7 +98,7 @@ export function ClaimScreen() {
         </div>
       ) : (
         <>
-          <div className="cut cut-card tn-claim-card">
+          {idCheck && <div className="cut cut-card tn-claim-card">
             <ol>
               <li className={status === "verified" ? "done" : undefined}>Prove who you are with a quick ID check. It’s needed once, only for the grand and big prizes.</li>
               <li>Claim: your wallet signs one transaction and the USDO lands in it. One person can claim one big prize per Tournament.</li>
@@ -112,7 +113,7 @@ export function ClaimScreen() {
                 <Button variant="money" onClick={startCheck} disabled={!auth.signer || busy !== null}>{busy === "check" ? "Opening the ID check…" : "Start the ID check"}</Button>
               </>
             )}
-          </div>
+          </div>}
           {mine.map(({ t, p }) => {
             const key = `${t.n}:${p.arg}`;
             const sig = paid[key];
@@ -128,7 +129,7 @@ export function ClaimScreen() {
                 ) : (
                   <>
                     <p className="meta">Claim before {when(t.claimUntil)}. After that it rolls into the next Tournament.</p>
-                    <Button variant="money" onClick={() => claim(t, p)} disabled={status !== "verified" || !auth.signer || busy !== null}>{busy === key ? "Claiming…" : `Claim ${usd(p.amount)}`}</Button>
+                    <Button variant="money" onClick={() => claim(t, p)} disabled={(idCheck && status !== "verified") || !auth.signer || busy !== null}>{busy === key ? "Claiming…" : `Claim ${usd(p.amount)}`}</Button>
                   </>
                 )}
               </div>
