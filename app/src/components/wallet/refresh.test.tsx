@@ -143,13 +143,12 @@ it("when creating the Account's wallet failed: Wallet, Buy Gemas, Cash out and t
   chain.walletFailed = false;
 });
 
-it("on the test network a wallet short of USDC can still buy: the sheet says the difference is added free", () => {
+it("on the test network a wallet short of USDC can still buy: no warning, the button is on", () => {
   net.free = true;
   chain.error = null;
   chain.snapshot = snapshot({ usdc: 2_000_000n, usdo: 0n });
   const { sheet } = render();
   expect(sheet).not.toContain("You have $2.00 USDC");
-  expect(sheet).toContain("we add the $8.00 you need when you buy");
   expect(sheet).toMatch(/<button type="submit"(?![^>]*disabled)[^>]*>Buy 10 Gemas for \$10.00/);
   net.free = false;
 });

@@ -1,6 +1,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { RAILCAR_SHOWN } from "@/lib/games";
+import { ID_CHECK } from "@/lib/tournament/id-check";
 
 export const STEPS = [
   { title: "Buy Gemas", text: "Spend USDC or USDO on Solana. Each Gema costs $1.", href: "/wallet", cta: "Wallet" },
@@ -95,7 +96,7 @@ export const TOPICS: { id: string; title: string; qs: { q: string; a: ReactNode 
   ] },
   { id: "tournament", title: "Tournament and prizes", qs: [
     { q: "How does the draw work?", a: <p>Each TXP is one chance per prize. Your Tournament page shows the planned prizes and your estimated chances. <Link href="/docs/tournament">Read the draw rules</Link>.</p> },
-    { q: "How do I get paid?", a: <p>Small prizes arrive automatically in USDO. For a big prize, complete the ID check and claim before the deadline. Cash out from 1 USDO to USDC in Wallet.</p> },
+    { q: "How do I get paid?", a: <p>Small prizes arrive automatically in USDO. For a big prize, {ID_CHECK ? "complete the ID check and claim" : "claim it"} before the deadline. Cash out from 1 USDO to USDC in Wallet.</p> },
   ] },
   { id: "account", title: "Account", qs: [
     { q: "How do I sign in?", a: <p>Use your email or Solana wallet. Use the same method each time to reach your Account.</p> },

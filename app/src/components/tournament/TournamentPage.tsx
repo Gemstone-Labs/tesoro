@@ -10,6 +10,7 @@ import { accountKeyOf } from "@/lib/chain/account-key";
 import { useDrawCheck } from "@/lib/tournament/useDrawCheck";
 import { chances, formatChance } from "@/lib/tournament/odds";
 import { useServerNow, useTournament } from "@/lib/tournament/useTournament";
+import { ID_CHECK } from "@/lib/tournament/id-check";
 import { planOf, type CurrentTournament, type PastPrize, type PastTournament } from "@/lib/tournament/view";
 import { addressLink, txLink } from "@/lib/tournament/links";
 import { STATE_WORDS, left, prizeName, short, stageLine, txp, usd, when, day } from "@/lib/tournament/words";
@@ -99,7 +100,7 @@ function ClaimBanner({ t, p }: { t: PastTournament; p: PastPrize }) {
   return (
     <div className="cut cut-card tn-claim" role="status">
       <p>
-        <b>You won the {prizeName(p).toLowerCase()} of Tournament {t.n}: {usd(p.amount)}.</b> Claim it after a quick ID check, before {when(t.claimUntil)}.
+        <b>You won the {prizeName(p).toLowerCase()} of Tournament {t.n}: {usd(p.amount)}.</b> Claim it{ID_CHECK ? " after a quick ID check," : ""} before {when(t.claimUntil)}.
       </p>
       <Button variant="money" href={`/tournament/claim?n=${t.n}&prize=${p.arg}`}>Claim</Button>
     </div>
@@ -133,8 +134,8 @@ function Current({ c, now, myTxp, signedIn }: { c: CurrentTournament; now: numbe
         <section className="cut cut-card tn-plan" aria-labelledby="tn-plan-h">
           <h2 id="tn-plan-h" className="tn-h2">The prizes</h2>
           <ul>
-            {plan.grand > 0n && <PlanRow count={1} name="Grand prize" amount={plan.grand} note="ID check to claim" />}
-            {plan.bigEach > 0n && plan.bigCount > 0 && <PlanRow count={plan.bigCount} name="Big prizes" amount={plan.bigEach} note="ID check to claim" />}
+            {plan.grand > 0n && <PlanRow count={1} name="Grand prize" amount={plan.grand} note={ID_CHECK ? "ID check to claim" : "claim to your wallet"} />}
+            {plan.bigEach > 0n && plan.bigCount > 0 && <PlanRow count={plan.bigCount} name="Big prizes" amount={plan.bigEach} note={ID_CHECK ? "ID check to claim" : "claim to your wallet"} />}
             {plan.smallCount > 0 && <PlanRow count={plan.smallCount} name="Prizes" amount={plan.smallPrize} note="paid to your wallet" />}
           </ul>
           {BigInt(c.totalTxp) === 0n ? (
