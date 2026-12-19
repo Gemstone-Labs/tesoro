@@ -514,6 +514,25 @@ describe("round trips of a sponsored join (runtime-perf 02)", () => {
     const join = joinMatchIx(s.r, s.p, s.game, { opener, n: 2n, seat: seat.publicKey });
     return { ...s, chain, db, seat, join };
   }
+  it("answers a sent join before its completion check and the low-balance check, which run after the response", async () => {
+    const s = await joinRig();
+    const built = await build(s, [s.join]);
+    // Under the low-balance mark (1 SOL), still room for the entry above the floor.
+    s.setBalance(900_000_000n);
+    let alerted = 0;
+    s.deps.alertLowBalance = async () => void alerted++;
+    s.chain.clear();
+    const later: (() => Promise<void>)[] = [];
+    const { signature } = await s.sponsor.submit(signed(built, s.player, s.seat), built.meta, built.mac, (work) => void later.push(work));
+    expect(signature).toBe("sig1");
+    expect(later).toHaveLength(1);
+    expect(s.chain.get("getTransaction")).toBeUndefined();
+    expect(alerted).toBe(0);
+    await later[0]();
+    expect(s.chain.get("getTransaction")).toBe(1);
+    expect(alerted).toBe(1);
+    expect((await s.deps.store.pendingCompletions()).length).toBe(0);
+  });
   const snapshot = (m: Map<string, number>) => Object.fromEntries([...m].sort(([a], [b]) => a.localeCompare(b)));
 
   it("a join's build and submit read the chain and the counters this many times", async () => {
@@ -538,19 +557,17 @@ describe("round trips of a sponsored join (runtime-perf 02)", () => {
     `);
     s.chain.clear();
     s.db.clear();
-    await s.sponsor.submit(signed(built, s.player, s.seat), built.meta, built.mac);
+    const later: (() => Promise<void>)[] = [];
+    await s.sponsor.submit(signed(built, s.player, s.seat), built.meta, built.mac, (work) => void later.push(work));
     expect({ chain: snapshot(s.chain), db: snapshot(s.db) }).toMatchInlineSnapshot(`
       {
         "chain": {
-          "balance": 2,
-          "getTransaction": 1,
+          "balance": 1,
           "send": 1,
         },
         "db": {
           "extend": 1,
-          "finishCompletion": 1,
           "held": 1,
-          "pendingCompletions": 1,
           "prepareCompletion": 1,
           "release": 1,
         },

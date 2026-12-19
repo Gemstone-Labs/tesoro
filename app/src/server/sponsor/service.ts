@@ -86,6 +86,13 @@ export const SEAT_STEP_NAMES: ReadonlySet<string> = new Set([
 ]);
 const JOIN_SEAT_AT = (coreIdl as unknown as { instructions: { name: string; accounts: { name: string }[] }[] }).instructions.find((i) => i.name === "join_match")!.accounts.findIndex((a) => a.name === "seat_signer");
 
+/**
+ * Runs work that does not change a sponsor answer: a route hands it `after` so it runs once the response is sent; without one
+ * it runs before the answer.
+ */
+export type Schedule = (work: () => Promise<void>) => void | Promise<void>;
+const inline: Schedule = (work) => work();
+
 /** Compute budget `assign_match` adds to a join (LiteSVM 2026-12-14: median 26k to 30k CU, max 44.6k; each missed PDA bump adds 1.5k). */
 const ASSIGN_CU = 60_000;
 
@@ -892,7 +899,7 @@ export class Sponsor {
   }
 
   /** Signs as fee payer and sends the message we built, once the Player's signature is on it. */
-  async submit(txBase64: string, metaText: string, given: string): Promise<{ signature: string }> {
+  async submit(txBase64: string, metaText: string, given: string, schedule: Schedule = inline): Promise<{ signature: string }> {
     const now = this.d.now();
     let tx: VersionedTransaction;
     try {
@@ -974,14 +981,17 @@ export class Sponsor {
     }
     // The table stays held through the Match's start window; the keeper's pool snapshot drops it soon after.
     if (meta.assign) await this.d.assigner?.confirm(meta.assign).catch((e) => console.error("[sponsor] lease extend failed", e));
-    // Accounting failures after a successful send leave durable work for the keeper, without refunding admission holds.
-    if (input) await recoverCompletions(this.d.store, this.d.chain, 1).catch((e) => console.error("[sponsor] completion recovery pending", e));
     if (meta.cycle && fresh) await recordCycle(this.d.store, meta.player, now);
     if (meta.onboard && this.d.alertOnboarding) {
       const used = await onboardingAlertDue(this.d.store, this.d.limits, now);
       if (used !== null) await this.d.alertOnboarding(used, this.d.limits.onboardPerDay).catch((e) => console.error("[sponsor] onboarding alert failed", e));
     }
-    await this.checkLow(await this.d.chain.balance(this.relayer));
+    // Neither changes the answer. A sent transaction is rarely final yet, so its journal is mostly the keeper's to reconcile;
+    // accounting failures here leave durable work for it, without refunding admission holds.
+    await schedule(async () => {
+      if (input) await recoverCompletions(this.d.store, this.d.chain, 1).catch((e) => console.error("[sponsor] completion recovery pending", e));
+      await this.checkLow(await this.d.chain.balance(this.relayer)).catch((e) => console.error("[sponsor] low-balance check failed", e));
+    });
     return { signature };
   }
 }
