@@ -327,7 +327,8 @@ export class Sponsor {
   }
 
   private async balance(): Promise<Balance> {
-    return { lamports: await this.d.chain.balance(this.relayer), held: await this.d.store.held() };
+    const [lamports, held] = await Promise.all([this.d.chain.balance(this.relayer), this.d.store.held()]);
+    return { lamports, held };
   }
 
   private async checkLow(lamports: bigint) {
@@ -918,10 +919,11 @@ export class Sponsor {
       const sig = tx.signatures[i];
       if (!sig || !nacl.sign.detached.verify(bytes, sig, keys[i].toBytes())) throw new DemoHttpError(400, "unsigned", "The transaction is not signed by the Player.");
     }
-    if (!exitFits(await this.balance(), BigInt(meta.cost ?? meta.fee))) throw new DemoHttpError(503, "sponsor-empty", "Free transactions are unavailable. Pay the network fee from your own SOL.");
+    const balance = await this.balance();
+    if (!exitFits(balance, BigInt(meta.cost ?? meta.fee))) throw new DemoHttpError(503, "sponsor-empty", "Free transactions are unavailable. Pay the network fee from your own SOL.");
     // The completion reserve is held only for transactions that are really sent, so an unsent build holds nothing.
     if (meta.admission) {
-      if (!(await this.admissionFitsAfterRelease(await this.balance(), BigInt(meta.fronted), BigInt(meta.reserve)))) {
+      if (!(await this.admissionFitsAfterRelease(balance, BigInt(meta.fronted), BigInt(meta.reserve)))) {
         throw new DemoHttpError(503, "sponsor-paused", "Free transactions are used up for now. You can still play: pay the network fee from your own SOL.");
       }
     }

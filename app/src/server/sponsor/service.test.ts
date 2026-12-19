@@ -542,14 +542,14 @@ describe("round trips of a sponsored join (runtime-perf 02)", () => {
     expect({ chain: snapshot(s.chain), db: snapshot(s.db) }).toMatchInlineSnapshot(`
       {
         "chain": {
-          "balance": 3,
+          "balance": 2,
           "getTransaction": 1,
           "send": 1,
         },
         "db": {
           "extend": 1,
           "finishCompletion": 1,
-          "held": 2,
+          "held": 1,
           "pendingCompletions": 1,
           "prepareCompletion": 1,
           "release": 1,
