@@ -44,8 +44,8 @@ export const supabaseUsageStore: UsageStore = {
     return take(key, 0, null, windowMs);
   },
   async held() {
-    const { data, error } = await db().from("sponsor_hold").select("lamports");
+    const { data, error } = await db().rpc("sponsor_held");
     fail("held", error);
-    return (data ?? []).reduce((sum, r) => sum + BigInt(r.lamports), 0n);
+    return BigInt(data as number | string);
   },
 };
