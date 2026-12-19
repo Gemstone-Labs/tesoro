@@ -6,6 +6,18 @@
 import { randomUUID } from "node:crypto";
 import type { ClosureRef, ClosureStore, CompletionInput, CompletionJournal, CompletionStore, HoldSeed, ReservationRef } from "./completion.ts";
 
+/** A limit an admission must be under: refused with `code` when the window's count of `key` has reached `max`. */
+export interface AdmitCheck {
+  key: string;
+  max: number;
+  windowMs: number;
+  code: string;
+}
+/** A limit an admission takes `cost` of: refused with `code` when the window would pass `max`. */
+export interface AdmitTake extends AdmitCheck {
+  cost: number;
+}
+
 export interface UsageStore extends CompletionStore, ClosureStore {
   /** Adds `cost` to the window of `key` when that stays within `max`; false (and nothing added) otherwise. */
   take(key: string, cost: number, max: number, windowMs: number, now: number): Promise<boolean>;
@@ -17,6 +29,11 @@ export interface UsageStore extends CompletionStore, ClosureStore {
   used(key: string, windowMs: number, now: number): Promise<number>;
   /** Everything held for exits right now. */
   held(): Promise<bigint>;
+  /**
+   * An admission's limits in one step: every check, then every take in order. Returns null when all fit, else the code of the
+   * first that did not, and then nothing is taken. Rows are locked in the order given.
+   */
+  admit(checks: AdmitCheck[], takes: AdmitTake[], now: number): Promise<string | null>;
 }
 
 export class MemoryUsageStore implements UsageStore {
@@ -58,6 +75,18 @@ export class MemoryUsageStore implements UsageStore {
   async used(key: string, windowMs: number, now: number) {
     const w = this.windows.get(key);
     return w && now - w.start < windowMs ? w.used : 0;
+  }
+  async admit(checks: AdmitCheck[], takes: AdmitTake[], now: number) {
+    for (const c of checks) if ((await this.used(c.key, c.windowMs, now)) >= c.max) return c.code;
+    const before = new Map<string, { start: number; used: number } | undefined>();
+    for (const t of takes) {
+      if (!before.has(t.key)) before.set(t.key, this.windows.has(t.key) ? { ...this.windows.get(t.key)! } : undefined);
+      if (!(await this.take(t.key, t.cost, t.max, t.windowMs, now))) {
+        for (const [key, w] of before) if (w) this.windows.set(key, w); else this.windows.delete(key);
+        return t.code;
+      }
+    }
+    return null;
   }
   async hold(key: string, lamports: bigint) {
     if (this.holds.has(key)) return false;

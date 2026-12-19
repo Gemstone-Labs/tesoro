@@ -24,7 +24,7 @@ async function take(key: string, cost: number, max: number | null, windowMs: num
   return Number(data);
 }
 
-/** Postgres through the service role (migration 0011_sponsor.sql). */
+/** Postgres through the service role (migrations 0011_sponsor.sql, 0036_sponsor_held.sql, 0037_sponsor_admit.sql). */
 export const supabaseUsageStore: UsageStore = {
   ...completionStore(async (name, args) => {
     const { data, error } = await db().rpc(name, args);
@@ -42,6 +42,14 @@ export const supabaseUsageStore: UsageStore = {
   },
   async used(key, windowMs) {
     return take(key, 0, null, windowMs);
+  },
+  async admit(checks, takes) {
+    const { data, error } = await db().rpc("sponsor_admit", {
+      p_checks: checks.map((c) => ({ key: c.key, max: c.max, window_ms: c.windowMs, code: c.code })),
+      p_takes: takes.map((t) => ({ key: t.key, cost: t.cost, max: t.max, window_ms: t.windowMs, code: t.code })),
+    });
+    fail("admission", error);
+    return (data as string | null) ?? null;
   },
   async held() {
     const { data, error } = await db().rpc("sponsor_held");

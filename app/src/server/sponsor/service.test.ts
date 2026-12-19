@@ -548,10 +548,10 @@ describe("round trips of a sponsored join (runtime-perf 02)", () => {
           "latestBlockhash": 1,
         },
         "db": {
+          "admit": 1,
           "held": 1,
           "tables": 1,
-          "take": 7,
-          "used": 2,
+          "take": 3,
         },
       }
     `);
