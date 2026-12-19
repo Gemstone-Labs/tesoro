@@ -446,3 +446,86 @@ describe("confirmed join backstop", () => {
     expect(s.elapsed()).toBeLessThanOrEqual(TABLE_WAIT_SECS);
   });
 });
+
+describe("round trips of a sponsored join (runtime-perf 02)", () => {
+  /** Wraps every method of `target` so each call is counted under its name in `into`. */
+  function counting<T extends object>(target: T, into: Map<string, number>): T {
+    return new Proxy(target, {
+      get(t, p, r) {
+        const v = Reflect.get(t, p, r);
+        if (typeof v !== "function" || typeof p !== "string") return v;
+        return (...a: unknown[]) => {
+          into.set(p, (into.get(p) ?? 0) + 1);
+          return (v as (...a: unknown[]) => unknown).apply(t, a);
+        };
+      },
+    });
+  }
+
+  async function joinRig() {
+    const s = await setup({ game: GAME_IDS.holdem });
+    const opener = accountPda(key());
+    s.put(matchPda(opener, 2n), await matchData({ opener, n: 2n, game: s.game }));
+    const pool = new MemoryTablePool(s.deps.now);
+    pool.publish("holdem", [{ generation: 1, index: 0, epoch: 3n }]);
+    const chain = new Map<string, number>();
+    const db = new Map<string, number>();
+    s.deps.chain = counting(s.deps.chain, chain);
+    s.deps.store = counting(s.deps.store, db);
+    const listed = s.deps.isListed;
+    s.deps.isListed = async (p) => (chain.set("isListed", (chain.get("isListed") ?? 0) + 1), listed(p));
+    s.deps.assigner = new Assigner({
+      operator: Keypair.generate(), leases: counting(new MemoryLeaseStore(), db), now: s.deps.now,
+      tables: async (g) => (db.set("tables", (db.get("tables") ?? 0) + 1), pool.tables(g)),
+      claim: (g, pick, id) => pool.claim(g, pick, id),
+    });
+    const seat = Keypair.generate();
+    const join = joinMatchIx(s.r, s.p, s.game, { opener, n: 2n, seat: seat.publicKey });
+    return { ...s, chain, db, seat, join };
+  }
+  const snapshot = (m: Map<string, number>) => Object.fromEntries([...m].sort(([a], [b]) => a.localeCompare(b)));
+
+  it("a join's build and submit read the chain and the counters this many times", async () => {
+    const s = await joinRig();
+    const built = await build(s, [s.join]);
+    expect(built.table).toBeUndefined();
+    expect({ chain: snapshot(s.chain), db: snapshot(s.db) }).toMatchInlineSnapshot(`
+      {
+        "chain": {
+          "account": 5,
+          "balance": 1,
+          "isListed": 1,
+          "latestBlockhash": 1,
+        },
+        "db": {
+          "closureCandidates": 1,
+          "held": 1,
+          "tables": 1,
+          "take": 7,
+          "used": 2,
+        },
+      }
+    `);
+    s.chain.clear();
+    s.db.clear();
+    await s.sponsor.submit(signed(built, s.player, s.seat), built.meta, built.mac);
+    expect({ chain: snapshot(s.chain), db: snapshot(s.db) }).toMatchInlineSnapshot(`
+      {
+        "chain": {
+          "balance": 3,
+          "getTransaction": 1,
+          "send": 1,
+        },
+        "db": {
+          "closureCandidates": 1,
+          "extend": 1,
+          "finishCompletion": 1,
+          "held": 2,
+          "pendingCompletions": 1,
+          "prepareCompletion": 1,
+          "release": 1,
+        },
+      }
+    `);
+  });
+});
