@@ -4,7 +4,7 @@ import { atNextEpoch, startNote } from "@/lib/chain/table-clean";
 import { useAuth } from "@/lib/auth/context";
 import { finalizeFree, refundUntabledFree, refundWhenUntabled } from "@/lib/chain/game-finalize";
 import { finalizeAndFinishFree, finishMatchFree } from "@/lib/chain/finish-match-client";
-import { createFinisher } from "@/lib/chain/finish-match";
+import { createFinisher, type Finisher } from "@/lib/chain/finish-match";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { accountOfSigner, type ChainSigner } from "@/games/block-puzzle/chain";
 import { getTradingDuel } from "@/lib/chain/client";
@@ -129,7 +129,7 @@ export function useDuelMatch(id: string | null, signer: ChainSigner | null, onSe
 
   const mk = useMemo(() => (id === null ? null : matchAddressOf(id)), [id]);
   // Chunks and close_match for a Match whose result is committed; any Player's page may send them, the safety sweep covers the rest.
-  const finisher = useRef<{ key: string; run: () => Promise<unknown> } | null>(null);
+  const finisher = useRef<{ key: string; run: Finisher } | null>(null);
   const p = useMemo(() => (signer ? (signer as unknown as PlayerSigner) : null), [signer]);
 
   // Every stage goes through the tracker: a late or missing read never moves the screen back.
@@ -352,15 +352,25 @@ export function useDuelMatch(id: string | null, signer: ChainSigner | null, onSe
     }
   }, [step, patch]);
 
+  /** The settled result is shown and the Match is closed away (or left to the keeper's sweep): the driver has nothing left to read. */
+  const finishedHere = useCallback(
+    () => stage.current === "settled" && finalRead.current && settledSeen.current && !!mk && finisher.current?.key === mk.toBase58() && finisher.current.run.finished,
+    [mk],
+  );
+
   useEffect(() => {
-    if (!p || id === null) return;
-    const first = setTimeout(() => void tick(), 0);
-    const t = setInterval(() => void tick(), 1500);
+    if (!p || id === null || finishedHere()) return;
+    const t = setInterval(() => void drive(), 1500);
+    const first = setTimeout(() => void drive(), 0);
+    async function drive() {
+      await tick();
+      if (finishedHere()) clearInterval(t);
+    }
     return () => {
       clearTimeout(first);
       clearInterval(t);
     };
-  }, [p, id, tick]);
+  }, [p, id, tick, finishedHere]);
 
   // -- the reader (fast, independent of the driver) -------------------------------------------
 
