@@ -88,7 +88,10 @@ describe("releasing holds whose address was closed", () => {
   }
 
   it("checks every hold, page by page, however many there are", async () => {
-    const { store, accounts } = await many(1_001n, [1_001n]);
+    const { store, accounts } = await many(1_001n, []);
+    // The closed one is the Match whose address sorts last, so only the last page can find it.
+    const last = Array.from({ length: 1_001 }, (_, i) => matchPda(anaAccount, BigInt(i + 1)).toBase58()).sort().at(-1)!;
+    accounts.delete(last);
     const chain = chainOf(accounts);
     expect(await releaseClosedHolds(store, chain)).toBe(1);
     expect(chain.calls).toBe(21);
