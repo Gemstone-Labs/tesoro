@@ -35,6 +35,7 @@ import { DemoHttpError } from "../request-auth";
 import { carNamesSeatKey, isManySeat, matchNamesSeatKey } from "../seat-keys";
 import { TxTooLarge, checkedV0 } from "@/lib/chain/tx-size";
 import { admissionFits, admit, checkOnboarding, exitFits, exitsBlocked, rentExitFits, onboardingAlertDue, onboardUserOf, recordCycle, recordFailure, takeOnboarding, type Balance, type Limits } from "./policy";
+import { listingKeys } from "./listed";
 import { CORE_ID, PRIORITY_MICROLAMPORTS, RECEIPT_RENT, SETTLEMENT_RECEIPT_BYTES, TOKEN_ACCOUNT_RENT, RuleError, SIGNATURE_LAMPORTS, coreName, planTransaction, type Ix, type Plan } from "./rules";
 import { decodeSeatMark, joinPage, seatMarkPda } from "@/lib/chain/many-seat";
 import { loadCar } from "@/lib/chain/many-seat-plan";
@@ -99,6 +100,8 @@ const ASSIGN_CU = 60_000;
 export interface ChainReads extends CompletionChain, Partial<ClosureReads> {
   balance(key: PublicKey): Promise<bigint>;
   account(key: PublicKey): Promise<{ owner: PublicKey; data: Uint8Array } | null>;
+  /** Many accounts in one call, at the same commitment as `account`. */
+  accounts?(keys: PublicKey[]): Promise<({ owner: PublicKey; data: Uint8Array } | null)[]>;
   rent?(bytes: number): Promise<bigint>;
   latestBlockhash(): Promise<string>;
   /**
@@ -114,6 +117,8 @@ export interface ChainReads extends CompletionChain, Partial<ClosureReads> {
 export interface Reads {
   account: ChainReads["account"];
   isListed(program: PublicKey): Promise<boolean>;
+  /** Starts one read of all `keys` the checks will ask for; each check still reads through `account`. */
+  prefetch(keys: PublicKey[]): void;
 }
 
 export interface SponsorDeps {
@@ -122,8 +127,8 @@ export interface SponsorDeps {
   store: UsageStore;
   limits: Limits;
   chain: ChainReads;
-  /** Whether `program` is a Game in the registry, listed now. */
-  isListed(program: PublicKey): Promise<boolean>;
+  /** Whether `program` is a Game in the registry, listed now; its records (`listingKeys`) are read through `read` when given. */
+  isListed(program: PublicKey, read?: ChainReads["account"]): Promise<boolean>;
   /** Lookup tables the server trusts for big chunk transactions. */
   lookupTables(): Promise<AddressLookupTableAccount[]>;
   /** The admission switch (env and the on-chain sponsor account). Exits ignore it. */
@@ -355,9 +360,17 @@ export class Sponsor {
       }
       return got;
     };
+    const account: Reads["account"] = (k) => once(accounts, k.toBase58(), () => this.d.chain.account(k));
     return {
-      account: (k) => once(accounts, k.toBase58(), () => this.d.chain.account(k)),
-      isListed: (p) => once(listed, p.toBase58(), () => this.d.isListed(p)),
+      account,
+      isListed: (p) => once(listed, p.toBase58(), () => this.d.isListed(p, account)),
+      prefetch: (keys) => {
+        const fresh = [...new Map(keys.map((k) => [k.toBase58(), k])).values()].filter((k) => !accounts.has(k.toBase58()));
+        if (!this.d.chain.accounts || fresh.length < 2) return;
+        const batch = this.d.chain.accounts(fresh);
+        // A failed batch falls back to reading each account on its own.
+        fresh.forEach((k, i) => once(accounts, k.toBase58(), () => batch.then((got) => got[i], () => this.d.chain.account(k))));
+      },
     };
   }
 
@@ -633,6 +646,19 @@ export class Sponsor {
     }
   }
 
+  /** The accounts a build's checks read, known once the request is planned (`Reads.prefetch`). */
+  private accountsToCheck(plan: Plan, player: PublicKey, auth: BuildAuth): PublicKey[] {
+    const keys = [accountPda(player), ...plan.obligations];
+    for (const e of plan.entries) {
+      keys.push(e.account, ...listingKeys(e.game));
+      if (e.name === "join_match") keys.push(e.matchState);
+    }
+    if (plan.opens.length > 0 || plan.buy || plan.cashOut || plan.closes) keys.push(configPda());
+    if (plan.closes) keys.push(plan.closes.match);
+    if (auth.kind === "seat") keys.push(auth.match);
+    return keys;
+  }
+
   /** `sub` is the Privy user id the request came with (null only off production), the key of the one-Account-per-user gate. */
   async build(player: PublicKey, raw: unknown, sub: string | null = null, auth: BuildAuth = { kind: "wallet" }): Promise<Built> {
     // A Game step spends the Match's tries and the day's cap when it is admitted; any failure after that gives them back.
@@ -652,6 +678,7 @@ export class Sponsor {
     const r = this.reads();
     const ixs = parseIntent(raw);
     const plan = await this.plan(r, ixs, player);
+    r.prefetch(this.accountsToCheck(plan, player, auth));
     await this.checkAuth(r, auth, plan, ixs, player);
     if (plan.kind === "game" && plan.spend.refundable > 0n) plan.spend.refundable += (await this.receiptRent()) - RECEIPT_RENT;
     const facts = await this.requireChainFacts(r, plan, player);
@@ -722,12 +749,15 @@ export class Sponsor {
       if (!(gameStep && plan.spend.refundable > 0n ? rentExitFits(balance, cost) : exitFits(balance, cost))) throw new DemoHttpError(503, "sponsor-empty", "Free transactions are unavailable. Pay the network fee from your own SOL to finish this.");
     }
 
+    // The blockhash is asked for alongside the last check, not before the checks: its life is what the build window is spent from.
+    const recent = this.d.chain.latestBlockhash();
+    recent.catch(() => undefined);
     if (joining) {
       const got = await this.assignJoin(r, joining, randomUUID(), who);
       if (typeof got === "object" && got) held.assignment = got;
     }
     const lookupTables = await this.d.lookupTables();
-    const blockhash = await this.d.chain.latestBlockhash();
+    const blockhash = await recent;
     const refused: { last?: TxTooLarge } = {};
     const compile = (assignment: Assignment | null) => {
       const instructions = sponsoredInstructions({ cu: plan.cu, ixs, assignment: assignment?.ix ?? null });

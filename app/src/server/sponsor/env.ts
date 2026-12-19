@@ -3,16 +3,14 @@ import { createHash } from "node:crypto";
 import { BorshAccountsCoder, type Idl } from "@coral-xyz/anchor";
 import { AddressLookupTableAccount, Connection, Keypair, PublicKey } from "@solana/web3.js";
 import coreIdl from "@/lib/chain/idl/tesoro_core.json";
-import { gameRecordPda, programDataPda } from "@/lib/chain/game-record";
 import { BRAND } from "@/lib/brand";
 import { BASE_RPC, relayerKey } from "../demo-advance";
 import { alertRecipients } from "../notify/alert";
 import { senderFromEnv } from "../notify/sender";
 import { DemoHttpError } from "../request-auth";
 import { DEFAULT_LIMITS, type Limits } from "./policy";
-import { gameIsListed } from "./listed";
+import { readListed } from "./listed";
 import { sponsorPda } from "@/lib/chain/core/pdas";
-import { CORE_ID } from "./rules";
 import { Sponsor, type ChainReads } from "./service";
 import { inviteKeypair } from "../invite/key";
 import { supabaseInviteStore } from "../invite/supabase-store";
@@ -37,6 +35,11 @@ function chainReads(conn: Connection): ChainReads {
     account: async (k) => {
       const a = await conn.getAccountInfo(k, "confirmed");
       return a ? { owner: a.owner, data: a.data } : null;
+    },
+    accounts: async (keys) => {
+      const got: Awaited<ReturnType<NonNullable<ChainReads["accounts"]>>> = [];
+      for (let i = 0; i < keys.length; i += 100) got.push(...(await conn.getMultipleAccountsInfo(keys.slice(i, i + 100), "confirmed")).map((a) => (a ? { owner: a.owner, data: a.data } : null)));
+      return got;
     },
     // One call, so the address of a Match and its opener Account come from the same slot.
     accountsTogether: async (keys) => (await conn.getMultipleAccountsInfo(keys, "finalized")).map((a) => (a ? { owner: a.owner, data: a.data } : null)),
@@ -103,11 +106,7 @@ export function sponsor(): Sponsor {
     store,
     limits: limitsFromEnv(),
     chain,
-    isListed: async (program) => {
-      const [record, data] = await Promise.all([chain.account(gameRecordPda(program)), chain.account(programDataPda(program))]);
-      if (!record || !data || !record.owner.equals(CORE_ID)) return false;
-      return gameIsListed(record.data, data.data, Math.floor(Date.now() / 1000));
-    },
+    isListed: (program, read = chain.account) => readListed(read, program, Math.floor(Date.now() / 1000)),
     lookupTables,
     paused: async () => process.env.TESORO_SPONSOR_PAUSED === "1" || (await onChainPaused()),
     lowBalance: BigInt(Math.round(Number(process.env.TESORO_SPONSOR_LOW_SOL ?? "2") * 1e9)),

@@ -42,6 +42,7 @@ async function setup(over: { balance?: bigint; limits?: Partial<Limits>; paused?
     rent: async (bytes) => BigInt(bytes + 128) * 6960n,
     account: async (k) => accounts.get(k.toBase58()) ?? null,
     accountsTogether: async (keys) => keys.map((k) => accounts.get(k.toBase58()) ?? null),
+    accounts: async (keys) => keys.map((k) => accounts.get(k.toBase58()) ?? null),
     latestBlockhash: async () => "11111111111111111111111111111111",
     // The relayer pays the fee and the receipt's rent, which is what a Game step is meant to cost.
     simulate: async () => ({ err: null, lamports: balance - 5_000n - 400n - BigInt(123 + 128) * 6960n }),
@@ -480,13 +481,14 @@ describe("confirmed join backstop", () => {
 
 describe("round trips of a sponsored join (runtime-perf 02)", () => {
   /** Wraps every method of `target` so each call is counted under its name in `into`. */
-  function counting<T extends object>(target: T, into: Map<string, number>): T {
+  function counting<T extends object>(target: T, into: Map<string, number>, order: string[] = []): T {
     return new Proxy(target, {
       get(t, p, r) {
         const v = Reflect.get(t, p, r);
         if (typeof v !== "function" || typeof p !== "string") return v;
         return (...a: unknown[]) => {
           into.set(p, (into.get(p) ?? 0) + 1);
+          order.push(p);
           return (v as (...a: unknown[]) => unknown).apply(t, a);
         };
       },
@@ -501,8 +503,9 @@ describe("round trips of a sponsored join (runtime-perf 02)", () => {
     pool.publish("holdem", [{ generation: 1, index: 0, epoch: 3n }]);
     const chain = new Map<string, number>();
     const db = new Map<string, number>();
-    s.deps.chain = counting(s.deps.chain, chain);
-    s.deps.store = counting(s.deps.store, db);
+    const order: string[] = [];
+    s.deps.chain = counting(s.deps.chain, chain, order);
+    s.deps.store = counting(s.deps.store, db, order);
     const listed = s.deps.isListed;
     s.deps.isListed = async (p) => (chain.set("isListed", (chain.get("isListed") ?? 0) + 1), listed(p));
     s.deps.assigner = new Assigner({
@@ -512,8 +515,24 @@ describe("round trips of a sponsored join (runtime-perf 02)", () => {
     });
     const seat = Keypair.generate();
     const join = joinMatchIx(s.r, s.p, s.game, { opener, n: 2n, seat: seat.publicKey });
-    return { ...s, chain, db, seat, join };
+    return { ...s, chain, db, order, seat, join };
   }
+  it("reads a join's accounts in one batch, and asks for the blockhash once its limits are taken", async () => {
+    const s = await joinRig();
+    await build(s, [s.join]);
+    expect(s.chain.get("accounts")).toBe(1);
+    expect(s.chain.get("account")).toBeUndefined();
+    expect(s.order.indexOf("latestBlockhash")).toBeGreaterThan(s.order.indexOf("admit"));
+  });
+  it("reads each account on its own when the batch read fails", async () => {
+    const s = await joinRig();
+    s.deps.chain.accounts = async () => {
+      throw new Error("429");
+    };
+    await expect(build(s, [s.join])).resolves.toMatchObject({ class: "admission" });
+    // the four it meant to batch: the Account, the Match and the Game's two listing records
+    expect(s.chain.get("account")).toBe(4);
+  });
   it("answers a sent join before its completion check and the low-balance check, which run after the response", async () => {
     const s = await joinRig();
     const built = await build(s, [s.join]);
@@ -542,7 +561,7 @@ describe("round trips of a sponsored join (runtime-perf 02)", () => {
     expect({ chain: snapshot(s.chain), db: snapshot(s.db) }).toMatchInlineSnapshot(`
       {
         "chain": {
-          "account": 2,
+          "accounts": 1,
           "balance": 1,
           "isListed": 1,
           "latestBlockhash": 1,
