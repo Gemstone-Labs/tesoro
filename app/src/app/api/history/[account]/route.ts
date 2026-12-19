@@ -8,8 +8,7 @@ export const dynamic = "force-dynamic";
 const ACCOUNT = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 const GAMES = { has: isGameId };
 
-const ALL_PAGE = 200;
-const ALL_MAX_PAGES = 10;
+const ALL_ROWS = 2000;
 
 /**
  * One page of an Account's finished Matches (played and funded), newest first: `?page=` (1-based) and `?game=` (a Game id).
@@ -24,12 +23,8 @@ export async function GET(req: Request, { params }: { params: Promise<{ account:
   if (game && !GAMES.has(game)) return Response.json({ error: "Unknown Game." }, { status: 400 });
   try {
     if (q.get("all") === "1") {
-      const first = await accountHistory(supabaseRpc, account, 1, ALL_PAGE, game);
-      const rows = [...first.rows];
-      const last = Math.min(first.pages, ALL_MAX_PAGES);
-      const rest = await Promise.all(Array.from({ length: Math.max(0, last - 1) }, (_, i) => accountHistory(supabaseRpc, account, i + 2, ALL_PAGE, game)));
-      for (const r of rest) rows.push(...r.rows);
-      return Response.json({ rows, page: 1, pages: 1, total: first.total }, { headers: { "cache-control": "public, s-maxage=10, stale-while-revalidate=60" } });
+      const { rows, total } = await accountHistory(supabaseRpc, account, 1, ALL_ROWS, game);
+      return Response.json({ rows, page: 1, pages: 1, total }, { headers: { "cache-control": "public, s-maxage=10, stale-while-revalidate=60" } });
     }
     return Response.json(await accountHistory(supabaseRpc, account, page, HISTORY_PAGE_SIZE, game), { headers: { "cache-control": "public, s-maxage=10, stale-while-revalidate=60" } });
   } catch (e) {
