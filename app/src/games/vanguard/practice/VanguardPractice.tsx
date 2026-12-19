@@ -1,13 +1,15 @@
 "use client";
 
 import Image from "next/image";
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Button } from "@/components/ui";
 import { art } from "@/lib/art";
+import { useStableHandler } from "@/lib/use-stable-handler";
 import { Arena, Callout, Countdown, prefersReducedMotion, sfx, type CalloutTone } from "../../fx";
 import { CAP_MS, NAMES, TURN_MS, act, move, newGame, rankOf, seeded, startTwoStep, targets, timeout, type Army, type Depot, type Game, type GameEvent, type Rank, type Refusal, type Result, type Rng, type Square } from "../rules";
 import { PRACTICE_COUNTDOWN, missedLabel } from "../clock";
 import { ArmyCount, VanguardScreen, VgBar, vanguardMenuItems, type TurnInfo } from "../VanguardScreen";
+import { TurnRing } from "../TurnRing";
 import { VanguardBoard, type HitSide, type Mark, type Preview, type ShownFx, type ShownPiece, type ShownStorm } from "../VanguardBoard";
 import { RulesSheet } from "../RulesSheet";
 import { blastSquares, canSwitch, isJump, observe, powerBlockedLine, powerFor, rosterView, type Ledger } from "../powers-ui";
@@ -117,7 +119,6 @@ function PracticeMatch({ seed, instant = false, clock = true, stormAt, twoStep =
   const [say, setSay] = useState("Your move. Tap a piece.");
   const [started, setStarted] = useState(instant);
   const [busy, setBusy] = useState(false);
-  const [now, setNow] = useState(() => practiceNow());
   const fxKey = useRef(1);
   const [call, setCall] = useState<{ key: number; text: string; tone: CalloutTone } | null>(null);
   const shout = useCallback((text: string, tone: CalloutTone = "plain") => setCall({ key: fxKey.current++, text, tone }), []);
@@ -363,14 +364,13 @@ function PracticeMatch({ seed, instant = false, clock = true, stormAt, twoStep =
     return () => clearTimeout(id);
   }, [paused, started, busy, game, clock, apply, rng, stamp, policy, practiceNow]);
 
-  // tick the ring
+  // the ring draws itself (TurnRing); this loop only ticks the last seconds of your turn
   useEffect(() => {
     if (paused || !started || busy || game.winner || !clock) return;
     let raf = 0;
     let lastSec = -1;
     const loop = () => {
       const t = practiceNow();
-      setNow(t);
       const left = Math.ceil((gameRef.current.deadline - t) / 1000);
       if (gameRef.current.turn === "us" && left <= 2 && left > 0 && left !== lastSec) sfx("tick");
       lastSec = left;
@@ -382,16 +382,20 @@ function PracticeMatch({ seed, instant = false, clock = true, stormAt, twoStep =
 
   const yourTurn = started && !paused && !busy && !game.winner && game.turn === "us";
   const sel = selected === null ? null : game.pieces.find((p) => p.id === selected) ?? null;
-  const power = yourTurn && sel ? powerFor(game, sel) : null;
-  const marks: Mark[] = yourTurn && sel ? targets(game, sel).map((m) => ({ ...m, jump: isJump(rankOf(game, sel), sel, m) })) : [];
+  const power = useMemo(() => (yourTurn && sel ? powerFor(game, sel) : null), [yourTurn, sel, game]);
+  const marks: Mark[] = useMemo(() => (yourTurn && sel ? targets(game, sel).map((m) => ({ ...m, jump: isJump(rankOf(game, sel), sel, m) })) : []), [yourTurn, sel, game]);
   // what a power will do is drawn while its piece is selected: no extra tap
-  const truck = sel && power?.kind === "rescue" ? game.pieces.find((p) => p.army === "us" && p.rank === "F") : undefined;
-  const preview: Preview | null = !sel || !power?.preview ? null : power.kind === "blast" ? { kind: "blast", squares: blastSquares(sel) } : truck ? { kind: "rescue", from: truck, to: sel } : null;
+  const preview: Preview | null = useMemo(() => {
+    if (!sel || !power?.preview) return null;
+    if (power.kind === "blast") return { kind: "blast", squares: blastSquares(sel) };
+    const truck = power.kind === "rescue" ? game.pieces.find((p) => p.army === "us" && p.rank === "F") : undefined;
+    return truck ? { kind: "rescue", from: truck, to: sel } : null;
+  }, [sel, power, game]);
   /** The General of the Army that Become a Spy would switch: shown as a Spy as soon as the button is tapped. */
   const tenId = spyOn ? game.pieces.find((p) => p.army === "us" && canSwitch(game, p))?.id : undefined;
 
   const choose = (id: number | null) => setSelected(id);
-  const onPiece = (id: number) => {
+  const onPiece = useStableHandler((id: number) => {
     if (!yourTurn) return;
     const p = game.pieces.find((x) => x.id === id);
     if (!p || p.army !== "us") return;
@@ -401,11 +405,11 @@ function PracticeMatch({ seed, instant = false, clock = true, stormAt, twoStep =
     const rank = rankOf(game, p);
     if (!t.length && !powerFor(game, p)) setSay(rank === "B" ? "Landmines never move." : rank === "F" && p.fuel >= 3 ? "Truck out of fuel." : rank === "F" ? "Truck can't move twice running." : "Nowhere to go.");
     else setSay(powerBlockedLine(game, p) || (powerFor(game, p) ? "Move it, or use its power." : canSwitch(game, p) ? "Move it, or Become a Spy first." : "Pick a marked square."));
-  };
-  const onMark = (sq: Square) => {
+  });
+  const onMark = useStableHandler((sq: Square) => {
     if (!yourTurn || selected === null) return;
     apply(move(game, { id: selected, to: sq, at: stamp(game), switch: spyOn }));
-  };
+  });
   const pressPower = () => {
     if (!yourTurn || !sel || !power) return;
     apply(act(game, { kind: power.kind, id: sel.id, at: stamp(game), switch: spyOn }));
@@ -435,20 +439,15 @@ function PracticeMatch({ seed, instant = false, clock = true, stormAt, twoStep =
     setSay("New setup.");
   };
 
-  const left = clock ? Math.max(0, Math.min(1, (game.deadline - now) / TURN_MS)) : 1;
+  const ringAt = (t: number) => (clock ? Math.max(0, Math.min(1, (game.deadline - t) / TURN_MS)) : 1);
   const count = (a: "us" | "it") => game.pieces.filter((p) => p.army === a).length;
   const plate = (a: "us" | "it") => {
     const active = started && !game.winner && game.turn === a;
-    const low = active && clock && left < 0.4;
     return (
       <div className={`vg-plate ${a}${active ? " active" : ""}`}>
-        <span className={`vg-ava${low ? " low" : ""}`}>
-          <svg className="vg-ring" viewBox="0 0 64 64" aria-hidden="true">
-            <circle className="vg-ring-track" cx="32" cy="32" r="29" />
-            <circle className="vg-ring-arc" cx="32" cy="32" r="29" pathLength={1} strokeDasharray="1" strokeDashoffset={active ? 1 - (busy ? 1 : left) : 1} />
-          </svg>
+        <TurnRing active={active} running={clock && !paused && !busy} pinned={busy} left={ringAt} clock={practiceNow}>
           <Image className="vg-ava-img" src={art.avatars[a === "us" ? 0 : 4]} alt="" width={44} height={44} />
-        </span>
+        </TurnRing>
         <span className="vg-who">
           <b>{a === "us" ? "You" : "Bot"}</b>
           <ArmyCount army={a} left={count(a)} />
@@ -487,6 +486,7 @@ function PracticeMatch({ seed, instant = false, clock = true, stormAt, twoStep =
       ))}
     </div>
   );
+  const shownOnBoard = useMemo(() => (tenId === undefined ? pieces : pieces.map((p) => (p.id === tenId ? { ...p, rank: "1" as Rank, changed: "spy" as const } : p))), [pieces, tenId]);
   return (
     <Arena game="vanguard" autoFull={!game.winner}>
       <VanguardScreen
@@ -500,7 +500,7 @@ function PracticeMatch({ seed, instant = false, clock = true, stormAt, twoStep =
         <div className="vg-stage">
           {paused && <PracticePauseOverlay onResume={togglePause} items={[...vanguardMenuItems(() => setRulesOpen(true)), howTo.item]} leaveHref="/play" />}
           {howTo.dialog}
-          <VanguardBoard pieces={tenId === undefined ? pieces : pieces.map((p) => (p.id === tenId ? { ...p, rank: "1", changed: "spy" } : p))} depots={depots} selected={selected} marks={marks} preview={preview} fx={fx} storm={storm} locked={!yourTurn} onPiece={onPiece} onMark={onMark} />
+          <VanguardBoard pieces={shownOnBoard} depots={depots} selected={selected} marks={marks} preview={preview} fx={fx} storm={storm} locked={!yourTurn} onPiece={onPiece} onMark={onMark} />
           {!started && (
             <Countdown
               {...PRACTICE_COUNTDOWN}
