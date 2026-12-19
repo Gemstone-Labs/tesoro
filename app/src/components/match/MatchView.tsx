@@ -1,13 +1,13 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { createContext, memo, useContext, useEffect, useState } from "react";
 import { Notice } from "@/components/ui";
 import { BlockPuzzleGame } from "@/games/block-puzzle/BlockPuzzleGame";
 import { ELSEWHERE_LINE, afterRunLine, needTableLine, resultLine } from "@/games/block-puzzle/burst-copy";
 import { CHECKIN_SECS, REASON, TABLE_PHASE, phaseAt } from "@/games/block-puzzle/live-chain";
 import { getReadySecs, slotNow } from "@/games/block-puzzle/live-clock";
 import { stripOf } from "@/games/block-puzzle/opponent";
-import { useBurstMatch } from "@/games/block-puzzle/useBurstMatch";
+import { useBurstMatch, type BurstView } from "@/games/block-puzzle/useBurstMatch";
 import { useAccount } from "@/lib/account";
 import { useMatchSigner } from "@/lib/seat/useMatchSigner";
 import { matchDelta, seatResult, settledOutcome } from "@/lib/chain/ledger";
@@ -35,6 +35,41 @@ function useTicker(ms: number, on: boolean): number {
   return t;
 }
 
+/** What the live run's time-driven parts read: the view and whether the table is closing. */
+const LiveRun = createContext<{ view: BurstView; closing: boolean } | null>(null);
+
+function useLiveSlot(): { view: BurstView; closing: boolean; slot: number } {
+  const live = useContext(LiveRun);
+  if (!live) throw new Error("outside a live Block Burst run");
+  const perf = useTicker(250, true);
+  return { ...live, slot: live.view.clock ? slotNow(live.view.clock, perf) : 0 };
+}
+
+/** Under the board: the opponent strip, following the table's clock 4 times a second. */
+function RunPanel() {
+  const { view, slot } = useLiveSlot();
+  const strip = stripOf({ table: view.table, assigned: !!view.assignment, slot, seat: view.seat ?? 0, ownOver: view.ownOver });
+  return (
+    <div className="bpx-status">
+      <BurstOpponentStrip account={view.match?.opponent ?? null} state={strip} />
+      {view.reconnecting && <p className="note">Reconnecting…</p>}
+      {view.error && <p className="status err" role="alert">{view.error}</p>}
+    </div>
+  );
+}
+
+/** Under your final score until the result is in: whether your opponent still has time. */
+function RunOverNote() {
+  const { view, closing, slot } = useLiveSlot();
+  const { table, clock, commit } = view;
+  return afterRunLine({ phase: table && clock ? phaseAt(table, slot) : null, tableClosed: closing || table?.phase === TABLE_PHASE.closed, commit });
+}
+
+// Built once: the board gets the same props on every page render, so the clock never re-renders it.
+const RUN_PANEL = <RunPanel />;
+const RUN_OVER_NOTE = <RunOverNote />;
+const LiveBoard = memo(BlockPuzzleGame);
+
 /**
  * One Block Burst Match, driven by the table it runs on: waiting for an opponent, waiting for a table, check-in, the
  * Seed, the get-ready count, the 90 s run (both Players at once, the timer from the table's start slot), then the result.
@@ -49,11 +84,13 @@ export function MatchView({ matchId }: { matchId: string }) {
   const { signer } = useMatchSigner(id);
   const me = snapshot?.accountKey.toBase58() ?? null;
   const { view } = useBurstMatch(id, signer, me, refresh);
-  const { stage, match: m, seat, table, clock, assignment } = view;
+  const { stage, match: m, seat, table, clock } = view;
   const [busy, setBusy] = useState<string | null>(null);
   const [refundError, setRefundError] = useState<string | null>(null);
   const [refundSig, setRefundSig] = useState<{ label: string; sig: string; layer: "base" | "tee" }[]>([]);
-  const perf = useTicker(250, stage === "setup" || stage === "getReady" || stage === "playing" || stage === "closing");
+  const live = !!view.run && (stage === "playing" || stage === "closing");
+  // The live run keeps its clock below the board (RunPanel, RunOverNote); the stages before it show it here.
+  const perf = useTicker(250, !live && (stage === "setup" || stage === "getReady" || stage === "playing" || stage === "closing"));
 
   // The Queue lease: while you sit alone in the Queue the page tells the Queue it is here.
   useQueuePresence(m?.id ?? null, !!m && m.status === "open" && !m.challenge && m.seat === 0);
@@ -65,26 +102,17 @@ export function MatchView({ matchId }: { matchId: string }) {
   if (stage === "notfound") return <Notice title="Match not found" body="This Match doesn’t exist, or the link is incomplete." />;
   if (stage === "spectator") return <MatchSpectate matchId={matchId} />;
 
-  const slot = clock ? slotNow(clock, perf) : 0;
-  const strip = stripOf({ table, assigned: !!assignment, slot, seat: seat ?? 0, ownOver: view.ownOver });
-
-  if (view.run && (stage === "playing" || stage === "closing") && m) {
+  if (live && view.run && m) {
     return (
       <div className="stack">
-        <BlockPuzzleGame
-          run={view.run}
-          overNote={afterRunLine({ phase: table && clock ? phaseAt(table, slot) : null, tableClosed: stage === "closing" || table?.phase === TABLE_PHASE.closed, commit: view.commit })}
-          matchPanel={
-            <div className="bpx-status">
-              <BurstOpponentStrip account={m.opponent} state={strip} />
-              {view.reconnecting && <p className="note">Reconnecting…</p>}
-              {view.error && <p className="status err" role="alert">{view.error}</p>}
-            </div>
-          }
-        />
+        <LiveRun.Provider value={{ view, closing: stage === "closing" }}>
+          <LiveBoard run={view.run} overNote={RUN_OVER_NOTE} matchPanel={RUN_PANEL} />
+        </LiveRun.Provider>
       </div>
     );
   }
+
+  const slot = clock ? slotNow(clock, perf) : 0;
 
   const mineIdx = (m?.seat ?? 0) as 0 | 1;
   const result = view.result ?? m?.session ?? null;
