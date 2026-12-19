@@ -57,11 +57,14 @@ export class MemoryUsageStore implements UsageStore {
     }
     return w;
   }
-  async take(key: string, cost: number, max: number, windowMs: number, now: number) {
+  private takeNow(key: string, cost: number, max: number, windowMs: number, now: number) {
     const w = this.current(key, windowMs, now);
     if (w.used + cost > max) return false;
     w.used += cost;
     return true;
+  }
+  async take(key: string, cost: number, max: number, windowMs: number, now: number) {
+    return this.takeNow(key, cost, max, windowMs, now);
   }
   async refund(key: string, cost: number) {
     const w = this.windows.get(key);
@@ -72,16 +75,20 @@ export class MemoryUsageStore implements UsageStore {
     w.used += cost;
     return w.used;
   }
-  async used(key: string, windowMs: number, now: number) {
+  private usedNow(key: string, windowMs: number, now: number) {
     const w = this.windows.get(key);
     return w && now - w.start < windowMs ? w.used : 0;
   }
+  async used(key: string, windowMs: number, now: number) {
+    return this.usedNow(key, windowMs, now);
+  }
+  /** With no await inside, like the one transaction of the Postgres store: another admission cannot run in between. */
   async admit(checks: AdmitCheck[], takes: AdmitTake[], now: number) {
-    for (const c of checks) if ((await this.used(c.key, c.windowMs, now)) >= c.max) return c.code;
+    for (const c of checks) if (this.usedNow(c.key, c.windowMs, now) >= c.max) return c.code;
     const before = new Map<string, { start: number; used: number } | undefined>();
     for (const t of takes) {
       if (!before.has(t.key)) before.set(t.key, this.windows.has(t.key) ? { ...this.windows.get(t.key)! } : undefined);
-      if (!(await this.take(t.key, t.cost, t.max, t.windowMs, now))) {
+      if (!this.takeNow(t.key, t.cost, t.max, t.windowMs, now)) {
         for (const [key, w] of before) if (w) this.windows.set(key, w); else this.windows.delete(key);
         return t.code;
       }

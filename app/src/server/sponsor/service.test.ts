@@ -191,6 +191,26 @@ describe("an entry", () => {
     expect(s.sent).toHaveLength(3);
     expect(await s.deps.store.held()).toBe(reserve);
   });
+  it("weighs the admission again on a fresh balance after releasing: a spend during the release still refuses", async () => {
+    const s = await setup();
+    const seat = Keypair.generate();
+    const entry = (n: bigint) => build(s, [openMatchIx(s.r, s.p, s.game, { n, seat: seat.publicKey })]);
+    const first = await entry(1n);
+    await s.sponsor.submit(signed(first, s.player, seat), first.meta, first.mac);
+    const reserve = DEFAULT_LIMITS.completionReserve;
+    const { fronted } = JSON.parse(first.meta) as { fronted: string };
+    const tight = DEFAULT_LIMITS.floor + BigInt(fronted) + reserve + reserve / 2n;
+    s.put(accountPda(s.p), await accountData(50n * GEMA, s.p, 2n));
+    s.setBalance(tight);
+    const read = s.deps.chain.accountsTogether!;
+    // Another Player's transaction spends while the closed Match is being proved.
+    s.deps.chain.accountsTogether = async (keys) => {
+      s.setBalance(tight - reserve);
+      return read(keys);
+    };
+    await refusedWith(entry(2n), "sponsor-paused");
+    expect(await s.deps.store.held()).toBe(0n);
+  });
   it("the Gemas are read from the chain at build time: a spent Account stops a second entry", async () => {
     const s = await setup();
     await expect(build(s, [openMatchIx(s.r, s.p, s.game)])).resolves.toBeTruthy();
@@ -377,6 +397,24 @@ describe("closing", () => {
     const match = matchPda(accountPda(key()), 1n);
     s.put(match, await matchData({ opener: accountPda(key()), game: s.game }));
     await refusedWith(build(s, [closeIx("close_match", s.r, match)]), "not-your-match");
+  });
+  it("a Game step that fronts a receipt frees the holds of closed Matches before it is refused on a tight float", async () => {
+    const s = await setup();
+    const seat = Keypair.generate();
+    const open = await build(s, [openMatchIx(s.r, s.p, s.game, { n: 5n, seat: seat.publicKey })]);
+    await s.sponsor.submit(signed(open, s.player, seat), open.meta, open.mac);
+    const reserve = DEFAULT_LIMITS.completionReserve;
+    expect(await s.deps.store.held()).toBe(reserve);
+    const { opener, other, match } = await twoPlayers(s);
+    const extras = [opener, other, protectionsPda(opener), protectionsPda(other)].map((pubkey) => ({ pubkey, isWritable: true }));
+    const fin = gameStepIx(s.game, "finalize", match, s.r, extras);
+    // The float covers the finalize (its fee and receipt) only without Match 5's reserve.
+    const { cost } = JSON.parse((await build(s, [fin])).meta) as { cost: string };
+    s.setBalance(BigInt(cost) + reserve / 2n);
+    await refusedWith(build(s, [fin]), "sponsor-empty");
+    s.put(accountPda(s.p), await accountData(50n * GEMA, s.p, 6n));
+    await expect(build(s, [fin])).resolves.toMatchObject({ class: "exit" });
+    expect(await s.deps.store.held()).toBe(0n);
   });
   it("a Match that is not there has nothing to close", async () => {
     const s = await setup();

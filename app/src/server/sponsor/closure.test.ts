@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
 import { Keypair, PublicKey, TransactionInstruction, TransactionMessage, VersionedTransaction } from "@solana/web3.js";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { releaseClosedHolds, type ClosureReads } from "./closure";
+import { releaseAllClosedHolds, releaseClosedHolds, type ClosureReads } from "./closure";
 import { completionEffects, completionInput, completionStore, holdSeeds, type HoldSeed } from "./completion";
 import { accountData, accountPda, joinMatchIx, key, openMatchIx } from "./fixtures";
 import { CORE_ID, type Ix } from "./rules";
@@ -76,6 +76,19 @@ describe("releasing holds whose address was closed", () => {
     await admit(store, openMatchIx(payer.publicKey, ana, key(), { n: 4n }), { [match.toBase58()]: { ...seed, n: "9" } });
     expect(await store.releaseClosed({ key: old.key, generation: old.generation })).toBe(false);
     expect(await store.held()).toBe(300_000n);
+  });
+
+  it("a full scan reaches a closed hold past the first pass of 50", async () => {
+    const store = new MemoryUsageStore();
+    for (let n = 1n; n <= 51n; n++) await admit(store, openMatchIx(payer.publicKey, ana, key(), { n }), { [matchPda(anaAccount, n).toBase58()]: { ...seed, n: String(n) } });
+    // Matches 1-50 are still there; 51 was closed (Ana's counter is past it).
+    const accounts = new Map<string, { owner: PublicKey; data: Uint8Array } | null>([[anaAccount.toBase58(), await accountWith(52n)]]);
+    for (let n = 1n; n <= 50n; n++) accounts.set(matchPda(anaAccount, n).toBase58(), present);
+    expect(await releaseClosedHolds(store, chainOf(accounts))).toBe(0);
+    const chain = chainOf(accounts);
+    expect(await releaseAllClosedHolds(store, chain)).toBe(1);
+    expect(chain.calls).toBe(2);
+    expect(await store.held()).toBe(50n * 300_000n);
   });
 
   it("checks the oldest-checked holds first, so every hold gets a turn", async () => {

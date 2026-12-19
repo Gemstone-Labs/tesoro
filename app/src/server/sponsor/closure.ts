@@ -25,8 +25,13 @@ function nextMatchOf(account: { owner: PublicKey; data: Uint8Array } | null): bi
  * in one call, so a creation that lands between two reads cannot look like a close.
  */
 export async function releaseClosedHolds(store: ClosureStore, chain: ClosureReads, limit = 50): Promise<number> {
+  return (await releasePass(store, chain, limit)).released;
+}
+
+/** One pass over the `limit` holds checked longest ago: the keys it checked and how many it released. */
+async function releasePass(store: ClosureStore, chain: ClosureReads, limit: number): Promise<{ checked: string[]; released: number }> {
   const candidates = await store.closureCandidates(limit);
-  if (!candidates.length) return 0;
+  if (!candidates.length) return { checked: [], released: 0 };
   const keys = candidates.flatMap((c) => [new PublicKey(c.key), new PublicKey(c.seed.account)]);
   const read = await chain.accountsTogether(keys);
   let released = 0;
@@ -35,6 +40,23 @@ export async function releaseClosedHolds(store: ClosureStore, chain: ClosureRead
     if (address && address.owner.equals(CORE_ID)) continue;
     if (next === null || next <= BigInt(ref.seed.n)) continue;
     released += Number(await store.releaseClosed({ key: ref.key, generation: ref.generation }));
+  }
+  return { checked: candidates.map((c) => c.key), released };
+}
+
+/**
+ * Passes of `releaseClosedHolds` until every hold was checked once (a pass comes back short, or with a hold it already saw), at most
+ * `maxPasses` of 50: what runs before a refusal, so no closed Match's hold is left behind however many holds there are.
+ */
+export async function releaseAllClosedHolds(store: ClosureStore, chain: ClosureReads, maxPasses = 20): Promise<number> {
+  const LIMIT = 50;
+  const seen = new Set<string>();
+  let released = 0;
+  for (let pass = 0; pass < maxPasses; pass++) {
+    const got = await releasePass(store, chain, LIMIT);
+    released += got.released;
+    if (got.checked.length < LIMIT || got.checked.some((k) => seen.has(k))) break;
+    for (const k of got.checked) seen.add(k);
   }
   return released;
 }

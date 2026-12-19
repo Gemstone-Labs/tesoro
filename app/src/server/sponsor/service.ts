@@ -43,7 +43,7 @@ import type { Reader } from "@/lib/chain/tx-fit";
 import type { UsageStore } from "./store";
 import { ChainTransactionFailed } from "./chain-send";
 import { completionEffects, completionInput, holdSeeds, recoverCompletions, type CompletionChain, type HoldSeed } from "./completion";
-import { releaseClosedHolds, type ClosureReads } from "./closure";
+import { releaseAllClosedHolds, type ClosureReads } from "./closure";
 import { TRADING_DUEL_PROGRAM_ID, assignableAsset } from "@/games/trading-duel/chain";
 import { enterable } from "@/lib/chain/queue";
 import { canAssign } from "./assign-ix";
@@ -418,20 +418,24 @@ export class Sponsor {
   }
 
   /**
-   * Whether an admission fits the float. When it does not, the float of every sponsored Match, Ticket or Pot that has since been
-   * closed (by whoever closed it) is given back first and the admission weighed again, so a hold is always released before a
+   * Whether `fits` holds for the float. When it does not, the float of every sponsored Match, Ticket or Pot that has since been
+   * closed (by whoever closed it) is given back first and the float read and weighed again, so a hold is always released before a
    * refusal. Only a tight float pays for the release: it takes the closure lock and reads the chain at finalized commitment.
    */
-  private async admissionFitsAfterRelease(balance: Balance, fronted: bigint, reserve: bigint): Promise<boolean> {
-    if (admissionFits(this.d.limits, balance, fronted, reserve)) return true;
+  private async fitsAfterRelease(balance: Balance, fits: (b: Balance) => boolean): Promise<boolean> {
+    if (fits(balance)) return true;
     if (!this.d.chain.accountsTogether) return false;
     try {
-      if (!(await releaseClosedHolds(this.d.store, { accountsTogether: this.d.chain.accountsTogether.bind(this.d.chain) }))) return false;
+      await releaseAllClosedHolds(this.d.store, { accountsTogether: this.d.chain.accountsTogether.bind(this.d.chain) });
     } catch (e) {
       console.error("[sponsor] releasing closed holds failed", e);
-      return false;
     }
-    return admissionFits(this.d.limits, { ...balance, held: await this.d.store.held() }, fronted, reserve);
+    // Weighed on a fresh read even when nothing was released here: the balance moved meanwhile, and another request may have released.
+    return fits(await this.balance());
+  }
+
+  private admissionFitsAfterRelease(balance: Balance, fronted: bigint, reserve: bigint): Promise<boolean> {
+    return this.fitsAfterRelease(balance, (b) => admissionFits(this.d.limits, b, fronted, reserve));
   }
 
   private async admitGameStep(r: Reads, plan: Plan, player: PublicKey, now: number): Promise<() => Promise<void>> {
@@ -746,10 +750,11 @@ export class Sponsor {
       const gameStep = plan.kind === "game" && plan.obligations.length > 0;
       if (gameStep) held.undo = await this.admitGameStep(r, plan, player, now);
       const cost = fee + plan.spend.sunk + plan.spend.refundable;
-      if (!(gameStep && plan.spend.refundable > 0n ? rentExitFits(balance, cost) : exitFits(balance, cost))) throw new DemoHttpError(503, "sponsor-empty", "Free transactions are unavailable. Pay the network fee from your own SOL to finish this.");
+      const fits = gameStep && plan.spend.refundable > 0n ? await this.fitsAfterRelease(balance, (b) => rentExitFits(b, cost)) : exitFits(balance, cost);
+      if (!fits) throw new DemoHttpError(503, "sponsor-empty", "Free transactions are unavailable. Pay the network fee from your own SOL to finish this.");
     }
 
-    // The blockhash is asked for alongside the last check, not before the checks: its life is what the build window is spent from.
+    // The blockhash is read alongside the table assignment, the last step before compiling, so it is no older than that step.
     const recent = this.d.chain.latestBlockhash();
     recent.catch(() => undefined);
     if (joining) {

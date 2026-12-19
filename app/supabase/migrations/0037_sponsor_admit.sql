@@ -6,6 +6,8 @@
 -- p_takes:  [{key, cost, max, window_ms, code}] taken in array order; the first that does not fit refuses with its code.
 -- Rows are locked in array order and held to the end of the call, so the caller puts the row every admission shares ("global") last.
 -- Returns null when admitted, else the refusing code. Additive: sponsor_take stays as it is.
+-- A refusal leaves no window behind either: the old refund kept a zero-count window started at the refused attempt, so a later window
+-- now starts at the next admission that is taken instead.
 create function public.sponsor_admit(p_checks jsonb, p_takes jsonb)
 returns text language plpgsql security definer set search_path = public as $$
 declare
