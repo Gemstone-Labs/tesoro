@@ -42,6 +42,7 @@ async function setup(over: { balance?: bigint; limits?: Partial<Limits>; paused?
     rent: async (bytes) => BigInt(bytes + 128) * 6960n,
     account: async (k) => accounts.get(k.toBase58()) ?? null,
     accountsTogether: async (keys) => keys.map((k) => accounts.get(k.toBase58()) ?? null),
+    accounts: async (keys) => keys.map((k) => accounts.get(k.toBase58()) ?? null),
     latestBlockhash: async () => "11111111111111111111111111111111",
     // The relayer pays the fee and the receipt's rent, which is what a Game step is meant to cost.
     simulate: async () => ({ err: null, lamports: balance - 5_000n - 400n - BigInt(123 + 128) * 6960n }),
@@ -158,6 +159,57 @@ describe("an entry", () => {
     const built = await build(s, [open]);
     await s.sponsor.submit(signed(built, s.player, seat), built.meta, built.mac);
     expect(await s.deps.store.held()).toBe(DEFAULT_LIMITS.completionReserve);
+  });
+  it("frees the hold of a closed Match before it refuses a tight float, at build and at submit", async () => {
+    const s = await setup();
+    const seat = Keypair.generate();
+    const entry = (n: bigint) => build(s, [openMatchIx(s.r, s.p, s.game, { n, seat: seat.publicKey })]);
+    const close = async (nextMatch: bigint) => s.put(accountPda(s.p), await accountData(50n * GEMA, s.p, nextMatch));
+    const first = await entry(1n);
+    await s.sponsor.submit(signed(first, s.player, seat), first.meta, first.mac);
+    const reserve = DEFAULT_LIMITS.completionReserve;
+    expect(await s.deps.store.held()).toBe(reserve);
+    const { fronted } = JSON.parse(first.meta) as { fronted: string };
+    // Room for one more entry only once Match 1's reserve is given back.
+    const tight = DEFAULT_LIMITS.floor + BigInt(fronted) + reserve + reserve / 2n;
+
+    // Build: Match 1 still open, so the entry does not fit; once it is closed its reserve is freed and the entry fits.
+    s.setBalance(tight);
+    await refusedWith(entry(2n), "sponsor-paused");
+    await close(2n);
+    const second = await entry(2n);
+    expect(await s.deps.store.held()).toBe(0n);
+    await s.sponsor.submit(signed(second, s.player, seat), second.meta, second.mac);
+    expect(await s.deps.store.held()).toBe(reserve);
+
+    // Submit: built while the float was wide, sent once Match 2 closed and the float is tight.
+    s.setBalance(10n * SOL);
+    const third = await entry(3n);
+    s.setBalance(tight);
+    await close(3n);
+    await s.sponsor.submit(signed(third, s.player, seat), third.meta, third.mac);
+    expect(s.sent).toHaveLength(3);
+    expect(await s.deps.store.held()).toBe(reserve);
+  });
+  it("weighs the admission again on a fresh balance after releasing: a spend during the release still refuses", async () => {
+    const s = await setup();
+    const seat = Keypair.generate();
+    const entry = (n: bigint) => build(s, [openMatchIx(s.r, s.p, s.game, { n, seat: seat.publicKey })]);
+    const first = await entry(1n);
+    await s.sponsor.submit(signed(first, s.player, seat), first.meta, first.mac);
+    const reserve = DEFAULT_LIMITS.completionReserve;
+    const { fronted } = JSON.parse(first.meta) as { fronted: string };
+    const tight = DEFAULT_LIMITS.floor + BigInt(fronted) + reserve + reserve / 2n;
+    s.put(accountPda(s.p), await accountData(50n * GEMA, s.p, 2n));
+    s.setBalance(tight);
+    const read = s.deps.chain.accountsTogether!;
+    // Another Player's transaction spends while the closed Match is being proved.
+    s.deps.chain.accountsTogether = async (keys) => {
+      s.setBalance(tight - reserve);
+      return read(keys);
+    };
+    await refusedWith(entry(2n), "sponsor-paused");
+    expect(await s.deps.store.held()).toBe(0n);
   });
   it("the Gemas are read from the chain at build time: a spent Account stops a second entry", async () => {
     const s = await setup();
@@ -346,6 +398,24 @@ describe("closing", () => {
     s.put(match, await matchData({ opener: accountPda(key()), game: s.game }));
     await refusedWith(build(s, [closeIx("close_match", s.r, match)]), "not-your-match");
   });
+  it("a Game step that fronts a receipt frees the holds of closed Matches before it is refused on a tight float", async () => {
+    const s = await setup();
+    const seat = Keypair.generate();
+    const open = await build(s, [openMatchIx(s.r, s.p, s.game, { n: 5n, seat: seat.publicKey })]);
+    await s.sponsor.submit(signed(open, s.player, seat), open.meta, open.mac);
+    const reserve = DEFAULT_LIMITS.completionReserve;
+    expect(await s.deps.store.held()).toBe(reserve);
+    const { opener, other, match } = await twoPlayers(s);
+    const extras = [opener, other, protectionsPda(opener), protectionsPda(other)].map((pubkey) => ({ pubkey, isWritable: true }));
+    const fin = gameStepIx(s.game, "finalize", match, s.r, extras);
+    // The float covers the finalize (its fee and receipt) only without Match 5's reserve.
+    const { cost } = JSON.parse((await build(s, [fin])).meta) as { cost: string };
+    s.setBalance(BigInt(cost) + reserve / 2n);
+    await refusedWith(build(s, [fin]), "sponsor-empty");
+    s.put(accountPda(s.p), await accountData(50n * GEMA, s.p, 6n));
+    await expect(build(s, [fin])).resolves.toMatchObject({ class: "exit" });
+    expect(await s.deps.store.held()).toBe(0n);
+  });
   it("a Match that is not there has nothing to close", async () => {
     const s = await setup();
     await expect(build(s, [closeIx("close_match", s.r, matchPda(accountPda(s.p), 9n))])).rejects.toBeTruthy();
@@ -444,5 +514,121 @@ describe("confirmed join backstop", () => {
     await s.run();
     expect(s.sent).toHaveLength(0);
     expect(s.elapsed()).toBeLessThanOrEqual(TABLE_WAIT_SECS);
+  });
+});
+
+describe("round trips of a sponsored join (runtime-perf 02)", () => {
+  /** Wraps every method of `target` so each call is counted under its name in `into`. */
+  function counting<T extends object>(target: T, into: Map<string, number>, order: string[] = []): T {
+    return new Proxy(target, {
+      get(t, p, r) {
+        const v = Reflect.get(t, p, r);
+        if (typeof v !== "function" || typeof p !== "string") return v;
+        return (...a: unknown[]) => {
+          into.set(p, (into.get(p) ?? 0) + 1);
+          order.push(p);
+          return (v as (...a: unknown[]) => unknown).apply(t, a);
+        };
+      },
+    });
+  }
+
+  async function joinRig() {
+    const s = await setup({ game: GAME_IDS.holdem });
+    const opener = accountPda(key());
+    s.put(matchPda(opener, 2n), await matchData({ opener, n: 2n, game: s.game }));
+    const pool = new MemoryTablePool(s.deps.now);
+    pool.publish("holdem", [{ generation: 1, index: 0, epoch: 3n }]);
+    const chain = new Map<string, number>();
+    const db = new Map<string, number>();
+    const order: string[] = [];
+    s.deps.chain = counting(s.deps.chain, chain, order);
+    s.deps.store = counting(s.deps.store, db, order);
+    const listed = s.deps.isListed;
+    s.deps.isListed = async (p) => (chain.set("isListed", (chain.get("isListed") ?? 0) + 1), listed(p));
+    s.deps.assigner = new Assigner({
+      operator: Keypair.generate(), leases: counting(new MemoryLeaseStore(), db), now: s.deps.now,
+      tables: async (g) => (db.set("tables", (db.get("tables") ?? 0) + 1), pool.tables(g)),
+      claim: (g, pick, id) => pool.claim(g, pick, id),
+    });
+    const seat = Keypair.generate();
+    const join = joinMatchIx(s.r, s.p, s.game, { opener, n: 2n, seat: seat.publicKey });
+    return { ...s, chain, db, order, seat, join };
+  }
+  it("reads a join's accounts in one batch, and asks for the blockhash once its limits are taken", async () => {
+    const s = await joinRig();
+    await build(s, [s.join]);
+    expect(s.chain.get("accounts")).toBe(1);
+    expect(s.chain.get("account")).toBeUndefined();
+    expect(s.order.indexOf("latestBlockhash")).toBeGreaterThan(s.order.indexOf("admit"));
+  });
+  it("reads each account on its own when the batch read fails", async () => {
+    const s = await joinRig();
+    s.deps.chain.accounts = async () => {
+      throw new Error("429");
+    };
+    await expect(build(s, [s.join])).resolves.toMatchObject({ class: "admission" });
+    // the four it meant to batch: the Account, the Match and the Game's two listing records
+    expect(s.chain.get("account")).toBe(4);
+  });
+  it("answers a sent join before its completion check and the low-balance check, which run after the response", async () => {
+    const s = await joinRig();
+    const built = await build(s, [s.join]);
+    // Under the low-balance mark (1 SOL), still room for the entry above the floor.
+    s.setBalance(900_000_000n);
+    let alerted = 0;
+    s.deps.alertLowBalance = async () => void alerted++;
+    s.chain.clear();
+    const later: (() => Promise<void>)[] = [];
+    const { signature } = await s.sponsor.submit(signed(built, s.player, s.seat), built.meta, built.mac, (work) => void later.push(work));
+    expect(signature).toBe("sig1");
+    expect(later).toHaveLength(1);
+    expect(s.chain.get("getTransaction")).toBeUndefined();
+    expect(alerted).toBe(0);
+    await later[0]();
+    expect(s.chain.get("getTransaction")).toBe(1);
+    expect(alerted).toBe(1);
+    expect((await s.deps.store.pendingCompletions()).length).toBe(0);
+  });
+  const snapshot = (m: Map<string, number>) => Object.fromEntries([...m].sort(([a], [b]) => a.localeCompare(b)));
+
+  it("a join's build and submit read the chain and the counters this many times", async () => {
+    const s = await joinRig();
+    const built = await build(s, [s.join]);
+    expect(built.table).toBeUndefined();
+    expect({ chain: snapshot(s.chain), db: snapshot(s.db) }).toMatchInlineSnapshot(`
+      {
+        "chain": {
+          "accounts": 1,
+          "balance": 1,
+          "isListed": 1,
+          "latestBlockhash": 1,
+        },
+        "db": {
+          "admit": 1,
+          "held": 1,
+          "tables": 1,
+          "take": 3,
+        },
+      }
+    `);
+    s.chain.clear();
+    s.db.clear();
+    const later: (() => Promise<void>)[] = [];
+    await s.sponsor.submit(signed(built, s.player, s.seat), built.meta, built.mac, (work) => void later.push(work));
+    expect({ chain: snapshot(s.chain), db: snapshot(s.db) }).toMatchInlineSnapshot(`
+      {
+        "chain": {
+          "balance": 1,
+          "send": 1,
+        },
+        "db": {
+          "extend": 1,
+          "held": 1,
+          "prepareCompletion": 1,
+          "release": 1,
+        },
+      }
+    `);
   });
 });

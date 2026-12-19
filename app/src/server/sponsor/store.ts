@@ -6,6 +6,18 @@
 import { randomUUID } from "node:crypto";
 import type { ClosureRef, ClosureStore, CompletionInput, CompletionJournal, CompletionStore, HoldSeed, ReservationRef } from "./completion.ts";
 
+/** A limit an admission must be under: refused with `code` when the window's count of `key` has reached `max`. */
+export interface AdmitCheck {
+  key: string;
+  max: number;
+  windowMs: number;
+  code: string;
+}
+/** A limit an admission takes `cost` of: refused with `code` when the window would pass `max`. */
+export interface AdmitTake extends AdmitCheck {
+  cost: number;
+}
+
 export interface UsageStore extends CompletionStore, ClosureStore {
   /** Adds `cost` to the window of `key` when that stays within `max`; false (and nothing added) otherwise. */
   take(key: string, cost: number, max: number, windowMs: number, now: number): Promise<boolean>;
@@ -17,6 +29,11 @@ export interface UsageStore extends CompletionStore, ClosureStore {
   used(key: string, windowMs: number, now: number): Promise<number>;
   /** Everything held for exits right now. */
   held(): Promise<bigint>;
+  /**
+   * An admission's limits in one step: every check, then every take in order. Returns null when all fit, else the code of the
+   * first that did not, and then nothing is taken. Rows are locked in the order given.
+   */
+  admit(checks: AdmitCheck[], takes: AdmitTake[], now: number): Promise<string | null>;
 }
 
 export class MemoryUsageStore implements UsageStore {
@@ -24,8 +41,6 @@ export class MemoryUsageStore implements UsageStore {
   private readonly holds = new Map<string, bigint>();
   private readonly generations = new Map<string, string>();
   private readonly seeds = new Map<string, HoldSeed>();
-  private checked = 0;
-  private readonly checkedAt = new Map<string, number>();
   private readonly inputs = new Map<string, string>();
   private readonly retried = new Set<string>();
   private readonly origins = new Map<string, string>();
@@ -40,11 +55,14 @@ export class MemoryUsageStore implements UsageStore {
     }
     return w;
   }
-  async take(key: string, cost: number, max: number, windowMs: number, now: number) {
+  private takeNow(key: string, cost: number, max: number, windowMs: number, now: number) {
     const w = this.current(key, windowMs, now);
     if (w.used + cost > max) return false;
     w.used += cost;
     return true;
+  }
+  async take(key: string, cost: number, max: number, windowMs: number, now: number) {
+    return this.takeNow(key, cost, max, windowMs, now);
   }
   async refund(key: string, cost: number) {
     const w = this.windows.get(key);
@@ -55,9 +73,25 @@ export class MemoryUsageStore implements UsageStore {
     w.used += cost;
     return w.used;
   }
-  async used(key: string, windowMs: number, now: number) {
+  private usedNow(key: string, windowMs: number, now: number) {
     const w = this.windows.get(key);
     return w && now - w.start < windowMs ? w.used : 0;
+  }
+  async used(key: string, windowMs: number, now: number) {
+    return this.usedNow(key, windowMs, now);
+  }
+  /** With no await inside, like the one transaction of the Postgres store: another admission cannot run in between. */
+  async admit(checks: AdmitCheck[], takes: AdmitTake[], now: number) {
+    for (const c of checks) if (this.usedNow(c.key, c.windowMs, now) >= c.max) return c.code;
+    const before = new Map<string, { start: number; used: number } | undefined>();
+    for (const t of takes) {
+      if (!before.has(t.key)) before.set(t.key, this.windows.has(t.key) ? { ...this.windows.get(t.key)! } : undefined);
+      if (!this.takeNow(t.key, t.cost, t.max, t.windowMs, now)) {
+        for (const [key, w] of before) if (w) this.windows.set(key, w); else this.windows.delete(key);
+        return t.code;
+      }
+    }
+    return null;
   }
   async hold(key: string, lamports: bigint) {
     if (this.holds.has(key)) return false;
@@ -69,7 +103,6 @@ export class MemoryUsageStore implements UsageStore {
     this.holds.delete(key);
     this.generations.delete(key);
     this.seeds.delete(key);
-    this.checkedAt.delete(key);
   }
   async release(key: string) {
     const v = this.holds.get(key) ?? 0n;
@@ -77,10 +110,9 @@ export class MemoryUsageStore implements UsageStore {
     return v;
   }
 
-  async closureCandidates(limit = 50): Promise<ClosureRef[]> {
-    const live = [...this.seeds.keys()].filter((k) => this.holds.has(k)).sort((a, b) => (this.checkedAt.get(a) ?? 0) - (this.checkedAt.get(b) ?? 0)).slice(0, limit);
-    for (const k of live) this.checkedAt.set(k, ++this.checked);
-    return live.map((key) => ({ key, generation: this.generations.get(key)!, seed: this.seeds.get(key)! }));
+  async closurePage(after: string | null, limit = 50): Promise<ClosureRef[]> {
+    const page = [...this.seeds.keys()].filter((k) => this.holds.has(k) && (after === null || k > after)).sort().slice(0, limit);
+    return page.map((key) => ({ key, generation: this.generations.get(key)!, seed: this.seeds.get(key)! }));
   }
 
   async releaseClosed(ref: ReservationRef) {

@@ -2,7 +2,8 @@ import { BN, BorshAccountsCoder, type Idl } from "@coral-xyz/anchor";
 import { PublicKey } from "@solana/web3.js";
 import { describe, expect, it } from "vitest";
 import coreIdl from "@/lib/chain/idl/tesoro_core.json";
-import { gameIsListed } from "./listed";
+import { gameIsListed, listingKeys, readListed } from "./listed";
+import { CORE_ID } from "./rules";
 
 const coder = new BorshAccountsCoder(coreIdl as unknown as Idl);
 const key = () => PublicKey.unique();
@@ -33,5 +34,19 @@ describe("a Game counts as listed for the sponsor", () => {
   });
   it("not when the program data is too short to hold a slot", async () => {
     expect(gameIsListed(await record(), Buffer.alloc(8), NOW)).toBe(false);
+  });
+  it("is read through the reader it is given, and only from a record core owns", async () => {
+    const game = key();
+    const [recordKey, dataKey] = listingKeys(game);
+    const asked: string[] = [];
+    const chain = (owner: PublicKey) => async (k: PublicKey) => {
+      asked.push(k.toBase58());
+      if (k.equals(recordKey)) return { owner, data: await record() };
+      return k.equals(dataKey) ? { owner: key(), data: programData(77) } : null;
+    };
+    expect(await readListed(chain(CORE_ID), game, NOW)).toBe(true);
+    expect(asked.sort()).toEqual([recordKey.toBase58(), dataKey.toBase58()].sort());
+    expect(await readListed(chain(key()), game, NOW)).toBe(false);
+    expect(await readListed(async () => null, game, NOW)).toBe(false);
   });
 });
