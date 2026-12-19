@@ -542,7 +542,7 @@ describe("round trips of a sponsored join (runtime-perf 02)", () => {
     expect({ chain: snapshot(s.chain), db: snapshot(s.db) }).toMatchInlineSnapshot(`
       {
         "chain": {
-          "account": 5,
+          "account": 2,
           "balance": 1,
           "isListed": 1,
           "latestBlockhash": 1,
