@@ -26,8 +26,8 @@ const SEEDS = [
 const id = (n: number) => matchKeyOf({ opener: ALICE, n: BigInt(n) });
 
 let rpc: Rpc;
-let calls: string[] = [];
-const counted: Rpc = (fn, a) => (calls.push(fn), rpc(fn, a));
+let calls: [string, Record<string, unknown>][] = [];
+const counted: Rpc = (fn, a) => (calls.push([fn, a]), rpc(fn, a));
 
 beforeAll(async () => {
   ({ rpc } = await testDb());
@@ -58,7 +58,8 @@ describe("the Lobby ticker (/api/recent-wins)", () => {
   it("lists the newest 8 wins of the Games shown here, past hidden Games and unknown programs", async () => {
     const { status, ids, calls } = await lobbyTicker("vanguard");
     expect(status).toBe(200);
-    expect(calls).toEqual(["recent_wins"]);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toEqual(["recent_wins", expect.objectContaining({ p_limit: 8 })]);
     expect(ids).toEqual([10, 9, 8, 7, 6, 5, 4, 3].map(id));
   });
 

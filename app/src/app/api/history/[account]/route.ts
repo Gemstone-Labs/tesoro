@@ -19,7 +19,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ account:
   if (!ACCOUNT.test(account)) return Response.json({ error: "Not an Account key." }, { status: 400 });
   const q = new URL(req.url).searchParams;
   const page = Math.max(1, Math.floor(Number(q.get("page"))) || 1);
-  const game = q.get("game");
+  const game = q.get("game") || null;
   if (game && !GAMES.has(game)) return Response.json({ error: "Unknown Game." }, { status: 400 });
   try {
     if (q.get("all") === "1") {

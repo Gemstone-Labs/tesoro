@@ -1,13 +1,13 @@
 -- History reads leave out the Games a build does not show in SQL, so an Account's history is one read (runtime-perf 01).
 -- Each function gains one trailing argument with a null default, so a call without it reads as before. Postgres cannot
--- pick between the old signature and the new one, so the old one is dropped in the same transaction.
+-- pick between the old signature and the new one, so the old one is dropped in the same transaction. Safe to run twice.
 -- Apply this before the app that passes the new arguments.
 
-drop function public.history_page(text, integer, integer, text);
+drop function if exists public.history_page(text, integer, integer, text);
 
 -- One page of an Account's finished Matches (played and funded), newest first, optionally one Game. Page is 1-based and clamped.
 -- p_hidden: Games left out of the rows, the total and the page count. A row with no Game stays.
-create function public.history_page(p_account text, p_page integer, p_size integer, p_game text default null, p_hidden text[] default null) returns jsonb
+create or replace function public.history_page(p_account text, p_page integer, p_size integer, p_game text default null, p_hidden text[] default null) returns jsonb
 language plpgsql stable as $$
 declare
   total integer;
@@ -33,11 +33,11 @@ begin
   return jsonb_build_object('rows', rows_json, 'page', pg, 'pages', pages, 'total', total);
 end $$;
 
-drop function public.recent_wins(text, bigint, integer);
+drop function if exists public.recent_wins(text, bigint, integer);
 
 -- The newest settled Matches with a winner (0029's body). p_games: only these Games, so a row of a program the build does not
 -- know is left out too; null reads every Game.
-create function public.recent_wins(p_game text, p_since bigint, p_limit integer, p_games text[] default null) returns jsonb
+create or replace function public.recent_wins(p_game text, p_since bigint, p_limit integer, p_games text[] default null) returns jsonb
 language sql stable as $$
   select coalesce(jsonb_agg(w order by oa desc, n desc), '[]'::jsonb) from (
     select m.opened_at as oa, m.n, jsonb_build_object(

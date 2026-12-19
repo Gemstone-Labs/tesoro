@@ -45,13 +45,13 @@ afterEach(() => {
 });
 
 /** The route as a build with these Games hidden serves it, reading the seeded history through the counting rpc. */
-async function allHistory(hidden: string) {
+async function allHistory(hidden: string, query = "") {
   vi.resetModules();
   vi.stubEnv("NEXT_PUBLIC_HIDDEN_GAMES", hidden);
   vi.doMock("@/server/history/db", () => ({ supabaseRpc: counted }));
   const { GET } = await import("./route");
   calls = [];
-  const res = await GET(new Request(`http://localhost/api/history/${ALICE}?all=1`), { params: Promise.resolve({ account: ALICE }) });
+  const res = await GET(new Request(`http://localhost/api/history/${ALICE}?all=1${query}`), { params: Promise.resolve({ account: ALICE }) });
   return { status: res.status, body: (await res.json()) as { rows: { id: string; game: string }[]; page: number; pages: number; total: number }, historyCalls: calls.filter((c) => c === "history_page").length };
 }
 
@@ -62,6 +62,11 @@ describe("an Account's whole history (?all=1)", () => {
     expect(historyCalls).toBe(1);
     expect(body.rows.map((r) => r.id)).toEqual(newestFirst(SEEDS.filter((s) => !s.vanguard)));
     expect(body).toMatchObject({ page: 1, pages: 1, total: 360 });
+  });
+
+  it("reads every shown Game for an empty ?game=", async () => {
+    const { body } = await allHistory("vanguard", "&game=");
+    expect(body.total).toBe(360);
   });
 
   it("reads it with one history_page call where nothing is hidden, every Match newest first", async () => {
