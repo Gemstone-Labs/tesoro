@@ -369,16 +369,20 @@ export class Sponsor {
   }
 
   /**
-   * Gives back the float of every sponsored Match, Ticket or Pot that has since been closed, by whoever closed it. Runs before
-   * an admission is weighed, so a full float frees up the moment closes are visible on chain.
+   * Whether an admission fits the float. When it does not, the float of every sponsored Match, Ticket or Pot that has since been
+   * closed (by whoever closed it) is given back first and the admission weighed again, so a hold is always released before a
+   * refusal. Only a tight float pays for the release: it takes the closure lock and reads the chain at finalized commitment.
    */
-  private async releaseClosed(): Promise<void> {
-    if (!this.d.chain.accountsTogether) return;
+  private async admissionFitsAfterRelease(balance: Balance, fronted: bigint, reserve: bigint): Promise<boolean> {
+    if (admissionFits(this.d.limits, balance, fronted, reserve)) return true;
+    if (!this.d.chain.accountsTogether) return false;
     try {
-      await releaseClosedHolds(this.d.store, { accountsTogether: this.d.chain.accountsTogether.bind(this.d.chain) });
+      if (!(await releaseClosedHolds(this.d.store, { accountsTogether: this.d.chain.accountsTogether.bind(this.d.chain) }))) return false;
     } catch (e) {
       console.error("[sponsor] releasing closed holds failed", e);
+      return false;
     }
+    return admissionFits(this.d.limits, { ...balance, held: await this.d.store.held() }, fronted, reserve);
   }
 
   private async admitGameStep(plan: Plan, player: PublicKey, now: number): Promise<() => Promise<void>> {
@@ -633,7 +637,6 @@ export class Sponsor {
     if (!(await this.d.store.take(`${bucket}:${counted}`, 1, this.d.limits.buildsPerDay, DAY, now))) throw new DemoHttpError(429, "account-limit", "Too many requests today.");
 
     const fee = SIGNATURE_LAMPORTS * BigInt(1 + plan.signers.length + (joining ? 1 : 0)) + (BigInt(plan.cu) * BigInt(PRIORITY_MICROLAMPORTS)) / 1_000_000n;
-    if (plan.class === "admission") await this.releaseClosed();
     const balance = await this.balance();
     await this.checkLow(balance.lamports);
     let reserve = 0n;
@@ -661,7 +664,7 @@ export class Sponsor {
       await this.requireOtherSigners(plan, player, auth);
       await this.requireObligations(plan);
       reserve = plan.names.some((n) => n === "open_match" || n === "join_match") ? this.d.limits.completionReserve : 0n;
-      if (!admissionFits(this.d.limits, balance, plan.spend.refundable + plan.spend.sunk + fee, reserve)) {
+      if (!(await this.admissionFitsAfterRelease(balance, plan.spend.refundable + plan.spend.sunk + fee, reserve))) {
         throw new DemoHttpError(503, "sponsor-paused", "Free transactions are used up for now. You can still play: pay the network fee from your own SOL.");
       }
       try {
@@ -915,11 +918,10 @@ export class Sponsor {
       const sig = tx.signatures[i];
       if (!sig || !nacl.sign.detached.verify(bytes, sig, keys[i].toBytes())) throw new DemoHttpError(400, "unsigned", "The transaction is not signed by the Player.");
     }
-    if (meta.admission) await this.releaseClosed();
     if (!exitFits(await this.balance(), BigInt(meta.cost ?? meta.fee))) throw new DemoHttpError(503, "sponsor-empty", "Free transactions are unavailable. Pay the network fee from your own SOL.");
     // The completion reserve is held only for transactions that are really sent, so an unsent build holds nothing.
     if (meta.admission) {
-      if (!admissionFits(this.d.limits, await this.balance(), BigInt(meta.fronted), BigInt(meta.reserve))) {
+      if (!(await this.admissionFitsAfterRelease(await this.balance(), BigInt(meta.fronted), BigInt(meta.reserve)))) {
         throw new DemoHttpError(503, "sponsor-paused", "Free transactions are used up for now. You can still play: pay the network fee from your own SOL.");
       }
     }

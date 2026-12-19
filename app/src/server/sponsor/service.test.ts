@@ -159,6 +159,37 @@ describe("an entry", () => {
     await s.sponsor.submit(signed(built, s.player, seat), built.meta, built.mac);
     expect(await s.deps.store.held()).toBe(DEFAULT_LIMITS.completionReserve);
   });
+  it("frees the hold of a closed Match before it refuses a tight float, at build and at submit", async () => {
+    const s = await setup();
+    const seat = Keypair.generate();
+    const entry = (n: bigint) => build(s, [openMatchIx(s.r, s.p, s.game, { n, seat: seat.publicKey })]);
+    const close = async (nextMatch: bigint) => s.put(accountPda(s.p), await accountData(50n * GEMA, s.p, nextMatch));
+    const first = await entry(1n);
+    await s.sponsor.submit(signed(first, s.player, seat), first.meta, first.mac);
+    const reserve = DEFAULT_LIMITS.completionReserve;
+    expect(await s.deps.store.held()).toBe(reserve);
+    const { fronted } = JSON.parse(first.meta) as { fronted: string };
+    // Room for one more entry only once Match 1's reserve is given back.
+    const tight = DEFAULT_LIMITS.floor + BigInt(fronted) + reserve + reserve / 2n;
+
+    // Build: Match 1 still open, so the entry does not fit; once it is closed its reserve is freed and the entry fits.
+    s.setBalance(tight);
+    await refusedWith(entry(2n), "sponsor-paused");
+    await close(2n);
+    const second = await entry(2n);
+    expect(await s.deps.store.held()).toBe(0n);
+    await s.sponsor.submit(signed(second, s.player, seat), second.meta, second.mac);
+    expect(await s.deps.store.held()).toBe(reserve);
+
+    // Submit: built while the float was wide, sent once Match 2 closed and the float is tight.
+    s.setBalance(10n * SOL);
+    const third = await entry(3n);
+    s.setBalance(tight);
+    await close(3n);
+    await s.sponsor.submit(signed(third, s.player, seat), third.meta, third.mac);
+    expect(s.sent).toHaveLength(3);
+    expect(await s.deps.store.held()).toBe(reserve);
+  });
   it("the Gemas are read from the chain at build time: a spent Account stops a second entry", async () => {
     const s = await setup();
     await expect(build(s, [openMatchIx(s.r, s.p, s.game)])).resolves.toBeTruthy();
@@ -498,7 +529,6 @@ describe("round trips of a sponsored join (runtime-perf 02)", () => {
           "latestBlockhash": 1,
         },
         "db": {
-          "closureCandidates": 1,
           "held": 1,
           "tables": 1,
           "take": 7,
@@ -517,7 +547,6 @@ describe("round trips of a sponsored join (runtime-perf 02)", () => {
           "send": 1,
         },
         "db": {
-          "closureCandidates": 1,
           "extend": 1,
           "finishCompletion": 1,
           "held": 2,
