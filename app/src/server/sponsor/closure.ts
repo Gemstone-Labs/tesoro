@@ -19,44 +19,30 @@ function nextMatchOf(account: { owner: PublicKey; data: Uint8Array } | null): bi
 }
 
 /**
- * Gives back the float of sponsored Matches that were closed, whoever closed them (the keeper, the winner's page, a Player
- * paying their own fee). A hold goes only when its address holds no Core account and the opener Account's `next_match` is past
- * the number in the address: the program made the address once and cannot make it again. The address and the Account are read
- * in one call, so a creation that lands between two reads cannot look like a close.
+ * Gives back the float of sponsored Matches that were closed, whoever closed them (the keeper, the winner's page, a Player paying
+ * their own fee): every hold is checked, page by page, until the last page or until `enough` says the float now fits. A hold goes
+ * only when its address holds no Core account and the opener Account's `next_match` is past the number in the address: the program
+ * made the address once and cannot make it again. The address and the Account are read in one call, so a creation that lands
+ * between two reads cannot look like a close.
  */
-export async function releaseClosedHolds(store: ClosureStore, chain: ClosureReads, limit = 50): Promise<number> {
-  return (await releasePass(store, chain, limit)).released;
-}
-
-/** One pass over the `limit` holds checked longest ago: the keys it checked and how many it released. */
-async function releasePass(store: ClosureStore, chain: ClosureReads, limit: number): Promise<{ checked: string[]; released: number }> {
-  const candidates = await store.closureCandidates(limit);
-  if (!candidates.length) return { checked: [], released: 0 };
-  const keys = candidates.flatMap((c) => [new PublicKey(c.key), new PublicKey(c.seed.account)]);
-  const read = await chain.accountsTogether(keys);
+export async function releaseClosedHolds(store: ClosureStore, chain: ClosureReads, enough: () => Promise<boolean> = async () => false, limit = 50): Promise<number> {
+  // Each walk pages through every hold with its own cursor, so walks running at the same time cannot skip holds for each other.
+  let after: string | null = null;
   let released = 0;
-  for (const [i, ref] of candidates.entries()) {
-    const address = read[2 * i], next = nextMatchOf(read[2 * i + 1]);
-    if (address && address.owner.equals(CORE_ID)) continue;
-    if (next === null || next <= BigInt(ref.seed.n)) continue;
-    released += Number(await store.releaseClosed({ key: ref.key, generation: ref.generation }));
+  for (;;) {
+    const page = await store.closurePage(after, limit);
+    if (!page.length) return released;
+    const keys = page.flatMap((c) => [new PublicKey(c.key), new PublicKey(c.seed.account)]);
+    const read = await chain.accountsTogether(keys);
+    let now = 0;
+    for (const [i, ref] of page.entries()) {
+      const address = read[2 * i], next = nextMatchOf(read[2 * i + 1]);
+      if (address && address.owner.equals(CORE_ID)) continue;
+      if (next === null || next <= BigInt(ref.seed.n)) continue;
+      now += Number(await store.releaseClosed({ key: ref.key, generation: ref.generation }));
+    }
+    released += now;
+    if (page.length < limit || (now > 0 && (await enough()))) return released;
+    after = page[page.length - 1].key;
   }
-  return { checked: candidates.map((c) => c.key), released };
-}
-
-/**
- * Passes of `releaseClosedHolds` until every hold was checked once (a pass comes back short, or with a hold it already saw), at most
- * `maxPasses` of 50: what runs before a refusal, so no closed Match's hold is left behind however many holds there are.
- */
-export async function releaseAllClosedHolds(store: ClosureStore, chain: ClosureReads, maxPasses = 20): Promise<number> {
-  const LIMIT = 50;
-  const seen = new Set<string>();
-  let released = 0;
-  for (let pass = 0; pass < maxPasses; pass++) {
-    const got = await releasePass(store, chain, LIMIT);
-    released += got.released;
-    if (got.checked.length < LIMIT || got.checked.some((k) => seen.has(k))) break;
-    for (const k of got.checked) seen.add(k);
-  }
-  return released;
 }

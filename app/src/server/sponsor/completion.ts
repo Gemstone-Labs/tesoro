@@ -101,8 +101,8 @@ export async function holdSeeds(
 export interface ClosureRef extends ReservationRef { seed: HoldSeed }
 /** Holds whose address can show they were closed: absent while the Account's counter is past `seed.n`. */
 export interface ClosureStore {
-  /** The next holds to check, oldest check first; marks them as checked. */
-  closureCandidates(limit?: number): Promise<ClosureRef[]>;
+  /** The seeded holds in key order after `after` (null: from the start), at most `limit`. A read: each walk keeps its own cursor. */
+  closurePage(after: string | null, limit?: number): Promise<ClosureRef[]>;
   /** Compare-and-delete by generation under the journal lock. False when the hold is gone or is a newer generation. */
   releaseClosed(ref: ReservationRef): Promise<boolean>;
 }
@@ -160,7 +160,7 @@ export function completionStore(rpc: (name: string, args: Record<string, unknown
     pendingCompletions: async (limit = 50) => await rpc("sponsor_pending_completions", { p_limit: limit }) as CompletionJournal[],
     claimReservations: async (limit = 3) => await rpc("sponsor_claim_reservations", { p_limit: limit }) as Awaited<ReturnType<ObservationStore["claimReservations"]>>,
     advanceReservation: async (ref, before) => { await rpc("sponsor_advance_reservation", { p_ref: ref, p_before: before }); },
-    closureCandidates: async (limit = 50) => await rpc("sponsor_closure_candidates", { p_limit: limit }) as ClosureRef[],
+    closurePage: async (after, limit = 50) => await rpc("sponsor_closure_page", { p_after: after, p_limit: limit }) as ClosureRef[],
     releaseClosed: async (ref) => Boolean(await rpc("sponsor_release_closed", { p_ref: ref })),
     releaseObservedCompletion: async (ref, signature) => Boolean(await rpc("sponsor_release_observed", { p_ref: ref, p_signature: signature })),
   };

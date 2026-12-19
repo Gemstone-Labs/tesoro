@@ -41,8 +41,6 @@ export class MemoryUsageStore implements UsageStore {
   private readonly holds = new Map<string, bigint>();
   private readonly generations = new Map<string, string>();
   private readonly seeds = new Map<string, HoldSeed>();
-  private checked = 0;
-  private readonly checkedAt = new Map<string, number>();
   private readonly inputs = new Map<string, string>();
   private readonly retried = new Set<string>();
   private readonly origins = new Map<string, string>();
@@ -105,7 +103,6 @@ export class MemoryUsageStore implements UsageStore {
     this.holds.delete(key);
     this.generations.delete(key);
     this.seeds.delete(key);
-    this.checkedAt.delete(key);
   }
   async release(key: string) {
     const v = this.holds.get(key) ?? 0n;
@@ -113,10 +110,9 @@ export class MemoryUsageStore implements UsageStore {
     return v;
   }
 
-  async closureCandidates(limit = 50): Promise<ClosureRef[]> {
-    const live = [...this.seeds.keys()].filter((k) => this.holds.has(k)).sort((a, b) => (this.checkedAt.get(a) ?? 0) - (this.checkedAt.get(b) ?? 0)).slice(0, limit);
-    for (const k of live) this.checkedAt.set(k, ++this.checked);
-    return live.map((key) => ({ key, generation: this.generations.get(key)!, seed: this.seeds.get(key)! }));
+  async closurePage(after: string | null, limit = 50): Promise<ClosureRef[]> {
+    const page = [...this.seeds.keys()].filter((k) => this.holds.has(k) && (after === null || k > after)).sort().slice(0, limit);
+    return page.map((key) => ({ key, generation: this.generations.get(key)!, seed: this.seeds.get(key)! }));
   }
 
   async releaseClosed(ref: ReservationRef) {

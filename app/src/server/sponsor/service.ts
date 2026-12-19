@@ -43,7 +43,7 @@ import type { Reader } from "@/lib/chain/tx-fit";
 import type { UsageStore } from "./store";
 import { ChainTransactionFailed } from "./chain-send";
 import { completionEffects, completionInput, holdSeeds, recoverCompletions, type CompletionChain, type HoldSeed } from "./completion";
-import { releaseAllClosedHolds, type ClosureReads } from "./closure";
+import { releaseClosedHolds, type ClosureReads } from "./closure";
 import { TRADING_DUEL_PROGRAM_ID, assignableAsset } from "@/games/trading-duel/chain";
 import { enterable } from "@/lib/chain/queue";
 import { canAssign } from "./assign-ix";
@@ -425,13 +425,14 @@ export class Sponsor {
   private async fitsAfterRelease(balance: Balance, fits: (b: Balance) => boolean): Promise<boolean> {
     if (fits(balance)) return true;
     if (!this.d.chain.accountsTogether) return false;
+    let fitted = false;
     try {
-      await releaseAllClosedHolds(this.d.store, { accountsTogether: this.d.chain.accountsTogether.bind(this.d.chain) });
+      await releaseClosedHolds(this.d.store, { accountsTogether: this.d.chain.accountsTogether.bind(this.d.chain) }, async () => (fitted = fits(await this.balance())));
     } catch (e) {
       console.error("[sponsor] releasing closed holds failed", e);
     }
     // Weighed on a fresh read even when nothing was released here: the balance moved meanwhile, and another request may have released.
-    return fits(await this.balance());
+    return fitted || fits(await this.balance());
   }
 
   private admissionFitsAfterRelease(balance: Balance, fronted: bigint, reserve: bigint): Promise<boolean> {
