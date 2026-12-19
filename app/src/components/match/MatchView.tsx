@@ -2,7 +2,7 @@
 
 import { createContext, memo, useContext, useEffect, useState } from "react";
 import { Notice } from "@/components/ui";
-import { BlockPuzzleGame } from "@/games/block-puzzle/BlockPuzzleGame";
+import { BlockPuzzleGame, type MatchRun } from "@/games/block-puzzle/BlockPuzzleGame";
 import { ELSEWHERE_LINE, afterRunLine, needTableLine, resultLine } from "@/games/block-puzzle/burst-copy";
 import { CHECKIN_SECS, REASON, TABLE_PHASE, phaseAt } from "@/games/block-puzzle/live-chain";
 import { getReadySecs, slotNow } from "@/games/block-puzzle/live-clock";
@@ -35,14 +35,18 @@ function useTicker(ms: number, on: boolean): number {
   return t;
 }
 
-/** What the live run's time-driven parts read: the view and whether the table is closing. */
-const LiveRun = createContext<{ view: BurstView; closing: boolean } | null>(null);
+interface LiveSlot {
+  view: BurstView;
+  closing: boolean;
+  /** The table's slot now, 4 times a second. */
+  slot: number;
+}
+const LiveRun = createContext<LiveSlot | null>(null);
 
-function useLiveSlot(): { view: BurstView; closing: boolean; slot: number } {
+function useLiveSlot(): LiveSlot {
   const live = useContext(LiveRun);
   if (!live) throw new Error("outside a live Block Burst run");
-  const perf = useTicker(250, true);
-  return { ...live, slot: live.view.clock ? slotNow(live.view.clock, perf) : 0 };
+  return live;
 }
 
 /** Under the board: the opponent strip, following the table's clock 4 times a second. */
@@ -71,6 +75,20 @@ const RUN_OVER_NOTE = <RunOverNote />;
 const LiveBoard = memo(BlockPuzzleGame);
 
 /**
+ * The live run: one clock for the parts under the board. This re-renders every tick; the memoized board does not, only
+ * the context's readers do.
+ */
+function LiveRunView({ view, run, closing }: { view: BurstView; run: MatchRun; closing: boolean }) {
+  const perf = useTicker(250, true);
+  const slot = view.clock ? slotNow(view.clock, perf) : 0;
+  return (
+    <LiveRun.Provider value={{ view, closing, slot }}>
+      <LiveBoard run={run} overNote={RUN_OVER_NOTE} matchPanel={RUN_PANEL} />
+    </LiveRun.Provider>
+  );
+}
+
+/**
  * One Block Burst Match, driven by the table it runs on: waiting for an opponent, waiting for a table, check-in, the
  * Seed, the get-ready count, the 90 s run (both Players at once, the timer from the table's start slot), then the result.
  * Every step re-reads the chain, so a reload resumes where you were.
@@ -88,7 +106,7 @@ export function MatchView({ matchId }: { matchId: string }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [refundError, setRefundError] = useState<string | null>(null);
   const [refundSig, setRefundSig] = useState<{ label: string; sig: string; layer: "base" | "tee" }[]>([]);
-  const live = !!view.run && (stage === "playing" || stage === "closing");
+  const live = !!view.run && !!m && (stage === "playing" || stage === "closing");
   // The live run keeps its clock below the board (RunPanel, RunOverNote); the stages before it show it here.
   const perf = useTicker(250, !live && (stage === "setup" || stage === "getReady" || stage === "playing" || stage === "closing"));
 
@@ -102,12 +120,10 @@ export function MatchView({ matchId }: { matchId: string }) {
   if (stage === "notfound") return <Notice title="Match not found" body="This Match doesn’t exist, or the link is incomplete." />;
   if (stage === "spectator") return <MatchSpectate matchId={matchId} />;
 
-  if (live && view.run && m) {
+  if (live && view.run) {
     return (
       <div className="stack">
-        <LiveRun.Provider value={{ view, closing: stage === "closing" }}>
-          <LiveBoard run={view.run} overNote={RUN_OVER_NOTE} matchPanel={RUN_PANEL} />
-        </LiveRun.Provider>
+        <LiveRunView view={view} run={view.run} closing={stage === "closing"} />
       </div>
     );
   }
