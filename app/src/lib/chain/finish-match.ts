@@ -93,13 +93,20 @@ export async function finalizeAndFinish(deps: FinishDeps, address: PublicKey, fi
   return { ...rest, signatures: [...signatures, ...rest.signatures] };
 }
 
+/** A page's finisher: call it on every poll. */
+export interface Finisher {
+  (): Promise<FinishResult | null>;
+  /** Nothing more will run: the Match is closed away, or the tries ran out and the keeper's safety sweep has it. */
+  readonly finished: boolean;
+}
+
 /**
  * Makes a page's "finish this Match" call safe to repeat on every poll: one run at a time, a finished Match is not run again.
  * A thrown failure or a stall (the planner could not plan this time: a read that lagged, a simulation that failed) is retried
  * after a growing wait (2 s, 4 s ... up to 30 s) for `maxAttempts` tries, with the reason logged; after that the keeper's
  * safety sweep finishes the Match. A step limit is not a failure: the next poll goes on at once.
  */
-export function createFinisher(run: () => Promise<FinishResult>, o: { maxAttempts?: number; now?: () => number } = {}): () => Promise<FinishResult | null> {
+export function createFinisher(run: () => Promise<FinishResult>, o: { maxAttempts?: number; now?: () => number } = {}): Finisher {
   const maxAttempts = o.maxAttempts ?? 10;
   const now = o.now ?? Date.now;
   let settled = false;
@@ -110,7 +117,7 @@ export function createFinisher(run: () => Promise<FinishResult>, o: { maxAttempt
     attempts += 1;
     notBefore = now() + Math.min(2_000 * 2 ** (attempts - 1), 30_000);
   };
-  return async () => {
+  const finish = async () => {
     if (settled || busy || attempts >= maxAttempts || now() < notBefore) return null;
     busy = true;
     try {
@@ -129,4 +136,5 @@ export function createFinisher(run: () => Promise<FinishResult>, o: { maxAttempt
       busy = false;
     }
   };
+  return Object.defineProperty(finish, "finished", { get: () => settled || attempts >= maxAttempts }) as Finisher;
 }

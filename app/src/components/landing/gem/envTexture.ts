@@ -10,7 +10,9 @@ const TONES: Record<"emerald" | "neutral", { sky: [number, string][]; band: stri
   neutral: { sky: [[0, "#ffffff"], [0.56, "#f1f4f5"], [0.78, "#727d83"], [1, "#e4e9eb"]], band: "#f4f7f8", pool: "#ffffff" },
 };
 
-export function studioEnvironment(tone: keyof typeof TONES = "emerald"): THREE.Texture {
+export type EnvironmentTone = keyof typeof TONES;
+
+export function studioEnvironment(tone: EnvironmentTone = "emerald"): THREE.Texture {
   const { sky: stops, band, pool } = TONES[tone];
   const w = 1024;
   const h = 512;

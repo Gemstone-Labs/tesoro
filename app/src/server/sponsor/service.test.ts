@@ -3,7 +3,7 @@ import { GAME_IDS } from "@/lib/chain/games";
 import { CORE_WINDOW_SECS, TABLE_WAIT_SECS } from "@/lib/chain/match-status";
 import { coreIx, rawTx } from "../open-match/test-tx";
 import { Keypair, PublicKey, VersionedMessage, VersionedTransaction } from "@solana/web3.js";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import nacl from "tweetnacl";
 import bs58 from "bs58";
 import { accountData, accountPda, buyIxs, cashOutIx, closeIx, config, configData, createAccountIx, ENTRY, GEMA, gameStepIx, joinMatchIx, key, matchData, openMatchIx, openTournament, T7_END } from "./fixtures";
@@ -164,6 +164,9 @@ describe("an entry", () => {
     const s = await setup();
     const seat = Keypair.generate();
     const entry = (n: bigint) => build(s, [openMatchIx(s.r, s.p, s.game, { n, seat: seat.publicKey })]);
+    let now = s.deps.now();
+    s.deps.now = () => now;
+    const pages = vi.spyOn(s.deps.store, "closurePage");
     const close = async (nextMatch: bigint) => s.put(accountPda(s.p), await accountData(50n * GEMA, s.p, nextMatch));
     const first = await entry(1n);
     await s.sponsor.submit(signed(first, s.player, seat), first.meta, first.mac);
@@ -177,8 +180,16 @@ describe("an entry", () => {
     s.setBalance(tight);
     await refusedWith(entry(2n), "sponsor-paused");
     await close(2n);
+    await refusedWith(entry(2n), "sponsor-paused");
+    expect(pages).toHaveBeenCalledTimes(1);
+    now += 10_000;
     const second = await entry(2n);
     expect(await s.deps.store.held()).toBe(0n);
+    // A fruitless walk over the empty store must not mask the new hold from submit.
+    s.setBalance(0n);
+    await refusedWith(entry(3n), "sponsor-paused");
+    expect(pages).toHaveBeenCalledTimes(3);
+    s.setBalance(tight);
     await s.sponsor.submit(signed(second, s.player, seat), second.meta, second.mac);
     expect(await s.deps.store.held()).toBe(reserve);
 
@@ -188,6 +199,7 @@ describe("an entry", () => {
     s.setBalance(tight);
     await close(3n);
     await s.sponsor.submit(signed(third, s.player, seat), third.meta, third.mac);
+    expect(pages).toHaveBeenCalledTimes(4);
     expect(s.sent).toHaveLength(3);
     expect(await s.deps.store.held()).toBe(reserve);
   });
@@ -413,6 +425,9 @@ describe("closing", () => {
     s.setBalance(BigInt(cost) + reserve / 2n);
     await refusedWith(build(s, [fin]), "sponsor-empty");
     s.put(accountPda(s.p), await accountData(50n * GEMA, s.p, 6n));
+    await refusedWith(build(s, [fin]), "sponsor-empty");
+    const retryAt = s.deps.now() + 10_000;
+    s.deps.now = () => retryAt;
     await expect(build(s, [fin])).resolves.toMatchObject({ class: "exit" });
     expect(await s.deps.store.held()).toBe(0n);
   });

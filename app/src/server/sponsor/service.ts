@@ -43,7 +43,7 @@ import type { Reader } from "@/lib/chain/tx-fit";
 import type { UsageStore } from "./store";
 import { ChainTransactionFailed } from "./chain-send";
 import { completionEffects, completionInput, holdSeeds, recoverCompletions, type CompletionChain, type HoldSeed } from "./completion";
-import { releaseClosedHolds, type ClosureReads } from "./closure";
+import { holdAdded, releaseClosedHolds, type ClosureReads } from "./closure";
 import { TRADING_DUEL_PROGRAM_ID, assignableAsset } from "@/games/trading-duel/chain";
 import { enterable } from "@/lib/chain/queue";
 import { canAssign } from "./assign-ix";
@@ -417,22 +417,18 @@ export class Sponsor {
     return this.receiptRentCache;
   }
 
-  /**
-   * Whether `fits` holds for the float. When it does not, the float of every sponsored Match, Ticket or Pot that has since been
-   * closed (by whoever closed it) is given back first and the float read and weighed again, so a hold is always released before a
-   * refusal. Only a tight float pays for the release: it takes the closure lock and reads the chain at finalized commitment.
-   */
+  /** Only a tight float needs a finalized closure walk. A fruitless walk can be reused for ten seconds. */
   private async fitsAfterRelease(balance: Balance, fits: (b: Balance) => boolean): Promise<boolean> {
     if (fits(balance)) return true;
     if (!this.d.chain.accountsTogether) return false;
-    let fitted = false;
     try {
-      await releaseClosedHolds(this.d.store, { accountsTogether: this.d.chain.accountsTogether.bind(this.d.chain) }, async () => (fitted = fits(await this.balance())));
+      const chain = { accountsTogether: this.d.chain.accountsTogether.bind(this.d.chain) };
+      await releaseClosedHolds(this.d.store, chain, async () => fits(await this.balance()), undefined, () => this.d.now());
     } catch (e) {
       console.error("[sponsor] releasing closed holds failed", e);
     }
-    // Weighed on a fresh read even when nothing was released here: the balance moved meanwhile, and another request may have released.
-    return fitted || fits(await this.balance());
+    // A shared walk can continue after this caller had enough. Recheck against the latest balance.
+    return fits(await this.balance());
   }
 
   private admissionFitsAfterRelease(balance: Balance, fronted: bigint, reserve: bigint): Promise<boolean> {
@@ -1022,6 +1018,8 @@ export class Sponsor {
     let fresh: boolean;
     try {
       fresh = input ? await this.d.store.prepareCompletion(input) : true;
+      // A fresh ensure may acquire a hold too. The RPC only reports journal freshness.
+      if (fresh && input && (input.creates.length || input.ensures.length)) holdAdded(this.d.store);
     } catch (e) {
       await giveBack?.();
       if (meta.ataGrant) await this.d.store.refund(meta.ataGrant, 1, now);

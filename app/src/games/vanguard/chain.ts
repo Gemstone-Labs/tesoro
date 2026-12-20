@@ -13,6 +13,7 @@
  * see returns `null`, indistinguishable from "does not exist".
  */
 import { openTeeConnection } from "../../lib/chain/tee-auth";
+import { TeeSender, withRetry } from "../../lib/chain/tee-sender";
 import type { Vanguard } from "../../lib/chain/idl/vanguard.types";
 import * as anchor from "@coral-xyz/anchor";
 import { ComputeBudgetProgram, Connection, Keypair, PublicKey, Transaction, TransactionInstruction } from "@solana/web3.js";
@@ -46,11 +47,12 @@ const EPHEMERAL_VAULT = new PublicKey("MagicVau1t9999999999999999999999999999999
 const MAGIC_CONTEXT = new PublicKey("MagicContext1111111111111111111111111111111");
 
 /**
- * Compute limits. A declare (a move, a timeout claim) checks public state only: about 4-6k CU in LiteSVM. The resolve
+ * Compute limits. A declare checks public state only: 8-9k CU in LiteSVM (a timeout claim about 30k). The resolve
  * does the rank rules, the fight, the turn pass and the "any action left?" scan over every shape a rank could make
- * (rules version 6): 135-145k in LiteSVM on compiled SBF whatever the board (a lost turn the same; endings that skip
- * the scan are cheaper). 200k leaves 30% over the worst reading (see ticket vgp 05). The seat and commit steps make
- * permission and MagicBlock calls: Hold'em's 400k. `finalize` pays out.
+ * (rules version 6), for each piece on the board of the army it checks: 64k with a few pieces to 125k on a full
+ * board in LiteSVM on compiled SBF. A Two-Step first step with no second step checks both armies: 137k measured,
+ * 187k if both had twenty pieces (docs/games/vanguard.md, Compute). The seat and commit steps make permission and
+ * MagicBlock calls: Hold'em's 400k. `finalize` pays out.
  */
 export const CU = { declare: 40_000, resolve: 600_000, conclude: 600_000, finalize: 400_000, assign: 300_000, seats: 400_000, commit: 400_000 } as const;
 
@@ -217,30 +219,13 @@ export interface VanguardChainOptions {
   onTx?: (step: string, layer: "base" | "tee", signature: string) => void;
 }
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
-async function withRetry<T>(fn: () => Promise<T>, tries = 4): Promise<T> {
-  for (let i = 0; ; i++) {
-    try {
-      return await fn();
-    } catch (e) {
-      if (i >= tries - 1) throw e;
-      await sleep(750 * (i + 1));
-    }
-  }
-}
-
-/** A rollup blockhash is reused for this long, so a short turn does not spend a round trip on one. */
-const BLOCKHASH_TTL_MS = 20_000;
-
 export class VanguardChain {
   readonly base: Connection;
   readonly program: anchor.Program<Vanguard>;
   readonly tesoro: anchor.Program<any>;
   private readonly teeRpc: string;
   private readonly teeWs: string;
-  /** The cached rollup blockhash per connection, with every message already sent under it. */
-  private readonly hashes = new Map<Connection, { hash: string; at: number; sent: Set<string> }>();
+  private readonly tee = new TeeSender(() => this.onTx);
   /** Step logger; a UI may replace it while it is mounted. */
   onTx?: VanguardChainOptions["onTx"];
 
@@ -312,64 +297,9 @@ export class VanguardChain {
     }
   }
 
-  private async blockhash(conn: Connection, fresh = false): Promise<{ hash: string; sent: Set<string> }> {
-    const seen = this.hashes.get(conn);
-    if (seen && !fresh && Date.now() - seen.at < BLOCKHASH_TTL_MS) return seen;
-    const hash = (await withRetry(() => conn.getLatestBlockhash())).blockhash;
-    // the rollup may hand the same hash out again: what was sent under it still counts
-    const entry = { hash, at: Date.now(), sent: seen?.hash === hash ? seen.sent : new Set<string>() };
-    this.hashes.set(conn, entry);
-    return entry;
-  }
-
-  /**
-   * Sets a blockhash under which these exact bytes were never sent. `resolve` and `claim_timeout` take no arguments, so the
-   * same Player sending one twice under one hash would send the same transaction: it carries the first one's signature, the
-   * rollup answers with the first one's result, and nothing runs.
-   */
-  private async setBlockhash(conn: Connection, tx: Transaction): Promise<void> {
-    for (let i = 0; i < 20; i++) {
-      const entry = await this.blockhash(conn, i > 0);
-      tx.recentBlockhash = entry.hash;
-      const message = tx.serializeMessage().toString("base64");
-      if (!entry.sent.has(message)) {
-        entry.sent.add(message);
-        return;
-      }
-      if (i > 0) await sleep(100);
-    }
-    throw new Error("The rollup kept the same blockhash: try again");
-  }
-
   private async sendTee(step: string, ixs: TransactionInstruction[], signer: PlayerSigner): Promise<string> {
     const conn = await this.teeConnection(signer);
-    const tx = new Transaction().add(...ixs);
-    tx.feePayer = signer.publicKey;
-    await this.setBlockhash(conn, tx);
-    const signed = await signer.signTransaction(tx);
-    const sig = await conn.sendRawTransaction(signed.serialize(), { skipPreflight: true });
-    for (let i = 0; i < 120; i++) {
-      const st = (await conn.getSignatureStatuses([sig])).value[0];
-      if (st) {
-        if (st.err) {
-          const t = await conn.getTransaction(sig, { maxSupportedTransactionVersion: 0, commitment: "confirmed" }).catch(() => null);
-          // an expired cached hash is the one failure worth a fresh hash next time
-          this.expireHash(conn);
-          throw new Error(`${step} failed ${sig}: ${JSON.stringify(st.err)}\n${t?.meta?.logMessages?.join("\n") ?? ""}`);
-        }
-        this.onTx?.(step, "tee", sig);
-        return sig;
-      }
-      await sleep(250);
-    }
-    this.expireHash(conn);
-    throw new Error(`${step} not confirmed ${sig}`);
-  }
-
-  /** The next send fetches a new hash; what was sent under the old one is kept in case the rollup hands it out again. */
-  private expireHash(conn: Connection): void {
-    const seen = this.hashes.get(conn);
-    if (seen) seen.at = 0;
+    return this.tee.send(conn, step, ixs, signer);
   }
 
   // -- reads: the Assignment (base) and the table (rollup, or base once committed) ----------------

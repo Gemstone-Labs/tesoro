@@ -42,6 +42,25 @@ describe("credit meter", () => {
     assert.equal(lines.at(-1), "credits run total=12 calls=3");
   });
 
+  it("reports calls across jobs by descending count then method name, before the total", async () => {
+    const meter = new CreditMeter();
+    await meter.inJob("match", async () => {
+      meter.record("getProgramAccounts");
+      meter.record("getSlot");
+    });
+    meter.record("getBalance");
+    meter.record("getSlot");
+
+    assert.deepEqual(meter.report(), [
+      "credits match 11",
+      "credits (pass) 2",
+      "credits method=getSlot n=2",
+      "credits method=getBalance n=1",
+      "credits method=getProgramAccounts n=1",
+      "credits run total=13 calls=4",
+    ]);
+  });
+
   it("resets after a run", async () => {
     const meter = new CreditMeter();
     const f = meteredFetch(ok as typeof fetch, meter, { mainnet: () => false });

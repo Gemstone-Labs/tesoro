@@ -1,30 +1,42 @@
 "use client";
 
 import { MeshRefractionMaterial } from "@react-three/drei";
-import { useEffect, useMemo } from "react";
+import { useCallback, useState } from "react";
 import * as THREE from "three";
 import { buildEmeraldCut } from "./emeraldCut";
 import { studioEnvironment } from "./envTexture";
+import { createGemAssetCache } from "./gemAssets";
+
+const acquireGem = createGemAssetCache(() => {
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.BufferAttribute(buildEmeraldCut(), 3));
+  geometry.computeVertexNormals();
+  return { geometry, edges: new THREE.EdgesGeometry(geometry, 1) };
+}, studioEnvironment);
 
 /** The cut Gema: refraction over the studio environment plus faint facet edges. Long axis x, table +y, width 1. */
 export function GemMesh({ color = "#62f9d4" }: { color?: string }) {
-  const geometry = useMemo(() => {
-    const g = new THREE.BufferGeometry();
-    g.setAttribute("position", new THREE.BufferAttribute(buildEmeraldCut(), 3));
-    g.computeVertexNormals();
-    return g;
+  const [assets, setAssets] = useState<ReturnType<typeof acquireGem> | null>(null);
+  // React 19 runs the ref cleanup on detach, including StrictMode's mount replay.
+  const mount = useCallback((group: THREE.Group | null) => {
+    if (!group) return;
+    const gem = acquireGem("emerald");
+    setAssets(gem);
+    return gem.release;
   }, []);
-  const edges = useMemo(() => new THREE.EdgesGeometry(geometry, 1), [geometry]);
-  const env = useMemo(() => studioEnvironment(), []);
-  useEffect(() => () => (geometry.dispose(), edges.dispose(), env.dispose()), [geometry, edges, env]);
+
   return (
-    <group>
-      <mesh geometry={geometry}>
-        <MeshRefractionMaterial envMap={env} color={color} ior={2.0} bounces={3} fresnel={0.9} aberrationStrength={0} toneMapped={false} />
-      </mesh>
-      <lineSegments geometry={edges} scale={1.003}>
-        <lineBasicMaterial color="#c8fdee" transparent opacity={0.35} depthWrite={false} toneMapped={false} />
-      </lineSegments>
+    <group ref={mount}>
+      {assets && (
+        <>
+          <mesh geometry={assets.geometry}>
+            <MeshRefractionMaterial envMap={assets.env} color={color} ior={2.0} bounces={3} fresnel={0.9} aberrationStrength={0} toneMapped={false} />
+          </mesh>
+          <lineSegments geometry={assets.edges} scale={1.003}>
+            <lineBasicMaterial color="#c8fdee" transparent opacity={0.35} depthWrite={false} toneMapped={false} />
+          </lineSegments>
+        </>
+      )}
     </group>
   );
 }

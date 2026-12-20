@@ -6,7 +6,7 @@ import idl from "@/lib/chain/idl/holdem.json";
 import { decodeAssignment, decodeTable } from "./chain";
 import { useHoldemMatch } from "./useHoldemMatch";
 
-const mocks = vi.hoisted(() => ({ effects: [] as (() => void | (() => void))[], fetchMatch: vi.fn(), getHoldem: vi.fn() }));
+const mocks = vi.hoisted(() => ({ effects: [] as (() => void | (() => void))[], fetchMatch: vi.fn(), getHoldem: vi.fn(), finishMatchFree: vi.fn() }));
 // Drive the real hook's first polling step without a browser or a network connection.
 vi.mock("react", () => ({
   useCallback: (fn: unknown) => fn,
@@ -18,6 +18,7 @@ vi.mock("react", () => ({
 vi.mock("@/lib/auth/context", () => ({ useAuth: () => ({ getAccessToken: async () => null }) }));
 vi.mock("@/lib/chain/client", () => ({ getHoldem: mocks.getHoldem }));
 vi.mock("@/lib/chain/read", () => ({ fetchMatch: mocks.fetchMatch }));
+vi.mock("@/lib/chain/finish-match-client", async (original) => ({ ...(await original<object>()), finishMatchFree: mocks.finishMatchFree }));
 
 const fixture = JSON.parse(readFileSync(new URL("../../../../keeper/fixtures/holdem-layouts.json", import.meta.url), "utf8"));
 const coder = new Program(idl as unknown as Idl, new AnchorProvider(new Connection("http://127.0.0.1:1"), {} as never, {})).coder.accounts;
@@ -147,5 +148,47 @@ describe("Hold'em, the settled page after finalize closed the Assignment (ticket
     }
     await vi.advanceTimersByTimeAsync(4_000);
     expect(readTableOnBase).toHaveBeenCalledWith(assignment);
+  });
+});
+
+describe("Hold'em, a settled Match left open (runtime-perf 05)", () => {
+  function useSettledMatch() {
+    vi.useFakeTimers();
+    const idle = decodeTable(key, coder.decode("table", Buffer.from(fixture.idle_table, "hex")));
+    const table = { ...idle, status: 1, tablePhase: 2, phase: 2, toAct: 1, deadline: Date.now() / 1000 + 600 };
+    const assignment = { ...decodeAssignment(key, coder.decode("assignment", Buffer.from(fixture.assignment, "hex"))), generation: table.generation, index: table.index, epoch: table.epoch, tesoroMatch: table.tesoroMatch };
+    const readTableOnBase = vi.fn().mockResolvedValue(table);
+    mocks.getHoldem.mockReturnValue({ readAssignment: vi.fn().mockResolvedValue(assignment), readTable: vi.fn().mockResolvedValue(table), readTableOnBase });
+    mocks.fetchMatch.mockResolvedValue({ status: "settled", seat: 1, deadline: Date.now() / 1000 + 600, winner: "joiner" });
+    const onSettled = vi.fn();
+    useHoldemMatch(`${key.toBase58()}-0`, { publicKey: key } as never, onSettled);
+    for (const effect of mocks.effects) {
+      const cleanup = effect();
+      if (cleanup) cleanups.push(cleanup);
+    }
+    return { readTableOnBase, onSettled };
+  }
+
+  it("shows the result once, then reads nothing more once the Match is finished", async () => {
+    mocks.finishMatchFree.mockResolvedValue({ done: true, signatures: [] });
+    const { readTableOnBase, onSettled } = useSettledMatch();
+    await vi.advanceTimersByTimeAsync(3_000);
+    const reads = mocks.fetchMatch.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(mocks.fetchMatch).toHaveBeenCalledTimes(reads);
+    expect(readTableOnBase).toHaveBeenCalledTimes(1);
+    expect(onSettled).toHaveBeenCalledTimes(1);
+    expect(mocks.finishMatchFree).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps driving while the Match still has to be closed, so the finisher is retried", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    mocks.finishMatchFree.mockResolvedValue({ done: false, stalled: "step-limit", signatures: [] });
+    useSettledMatch();
+    await vi.advanceTimersByTimeAsync(3_000);
+    const reads = mocks.fetchMatch.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(mocks.fetchMatch.mock.calls.length).toBeGreaterThan(reads + 5);
+    expect(mocks.finishMatchFree.mock.calls.length).toBeGreaterThan(5);
   });
 });

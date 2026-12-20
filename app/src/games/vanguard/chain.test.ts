@@ -1,9 +1,10 @@
+import { TeeSender } from "../../lib/chain/tee-sender";
 import { world } from "../../lib/chain/core/match-fixture";
 import { matchPda } from "../../lib/chain/core/pdas";
 import type { Vanguard } from "../../lib/chain/idl/vanguard.types";
-import { ComputeBudgetProgram, Keypair, Message, PublicKey, Transaction, type TransactionInstruction } from "@solana/web3.js";
+import { ComputeBudgetProgram, Keypair, PublicKey, type TransactionInstruction } from "@solana/web3.js";
 import { DELEGATION_PROGRAM_ID, permissionPdaFromAccount } from "@magicblock-labs/ephemeral-rollups-sdk";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import coreIdl from "../../lib/chain/idl/tesoro_core.json";
 import vanguardIdl from "../../lib/chain/idl/vanguard.json";
 import { CU, TABLE_PHASE, SLOT, VANGUARD_PROGRAM_ID, VanguardChain, addresses, armyPda, assignmentPda, battlePda, canFinalizeTable, decodeAssignment, keypairSigner, slotOf, sponsorPda, tableOf, tablePda, type Assignment, type TableRef, type TableState } from "./chain";
@@ -290,48 +291,16 @@ describe("tables and Assignments", () => {
   });
 });
 
-describe("rollup sending", () => {
-  /** A fake rollup that hands out `hashes` in turn (the last one repeats) and records each transaction it is sent. */
-  function rollup(hashes: string[]) {
-    const chain = new VanguardChain(vanguardIdl as unknown as Vanguard, coreIdl);
-    const messages: string[] = [];
-    let n = 0;
-    const conn = {
-      getLatestBlockhash: async () => ({ blockhash: hashes[Math.min(n++, hashes.length - 1)], lastValidBlockHeight: 1 }),
-      sendRawTransaction: async (raw: Buffer) => {
-        messages.push(Transaction.from(raw).serializeMessage().toString("base64"));
-        return `sig${messages.length}`;
-      },
-      getSignatureStatuses: async () => ({ value: [{ err: null }] }),
-    };
-    Object.assign(chain as unknown as Record<string, unknown>, { teeConnection: async () => conn });
-    return { chain, messages, player: keypairSigner(Keypair.generate()) };
+it("sends a rollup step through TeeSender", async () => {
+  const chain = new VanguardChain(vanguardIdl as unknown as Vanguard, coreIdl, { onTx: vi.fn() });
+  const player = keypairSigner(Keypair.generate());
+  stubConfig(chain);
+  vi.spyOn(chain, "teeConnection").mockResolvedValue(chain.base);
+  const send = vi.spyOn(TeeSender.prototype, "send").mockResolvedValue("sig");
+  try {
+    expect(await chain.claimTimeout(player, ID)).toBe("sig");
+    expect(send).toHaveBeenCalledWith(chain.base, "claim_timeout", expect.any(Array), player);
+  } finally {
+    send.mockRestore();
   }
-  const hash = () => Keypair.generate().publicKey.toBase58();
-  const hashOf = (m: string) => Message.from(Buffer.from(m, "base64")).recentBlockhash;
-
-  it("never sends the same bytes twice: a second resolve gets a fresh blockhash (identical bytes would reuse the first signature and do nothing)", async () => {
-    const [a, b] = [hash(), hash()];
-    const { chain, messages, player } = rollup([a, b]);
-    await chain.resolve(player, ID);
-    await chain.resolve(player, ID);
-    expect(messages).toHaveLength(2);
-    expect(new Set(messages).size).toBe(2);
-  });
-
-  it("keeps asking while the rollup still hands out the blockhash the same bytes were sent with", async () => {
-    const [a, b] = [hash(), hash()];
-    const { chain, messages, player } = rollup([a, a, a, b]);
-    await chain.claimTimeout(player, ID);
-    await chain.claimTimeout(player, ID);
-    expect(messages.map(hashOf)).toEqual([a, b]);
-  });
-
-  it("different actions still share one cached blockhash (no extra round trip in a turn)", async () => {
-    const [a, b] = [hash(), hash()];
-    const { chain, messages, player } = rollup([a, b]);
-    await chain.resolve(player, ID);
-    await chain.claimTimeout(player, ID);
-    expect(messages.map(hashOf)).toEqual([a, a]);
-  });
 });
