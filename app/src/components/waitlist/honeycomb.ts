@@ -43,6 +43,18 @@ export function buildHoneycomb(viewWidth: number, viewHeight: number) {
   return { width, height, columns, rows, columnStep, rowStep, period, rise, riseRows, duration, tiles, loopTiles };
 }
 
+type Honeycomb = ReturnType<typeof buildHoneycomb>;
+
+// Tile positions and clips are deterministic for a given layout.
+export function sameHoneycomb(a: Honeycomb, b: Honeycomb) {
+  return a.width === b.width && a.height === b.height &&
+    a.columns === b.columns && a.rows === b.rows &&
+    a.columnStep === b.columnStep && a.rowStep === b.rowStep &&
+    a.period === b.period && a.rise === b.rise && a.riseRows === b.riseRows &&
+    a.duration === b.duration && a.tiles.length === b.tiles.length &&
+    a.loopTiles.length === b.loopTiles.length;
+}
+
 export function chooseHighlight(ids: string[], previous: string | null, random = Math.random): string | null {
   const choices = ids.filter((id) => id !== previous);
   const pool = choices.length ? choices : ids;

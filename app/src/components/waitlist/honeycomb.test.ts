@@ -1,8 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { CLIP_IDS } from "./clips";
-import { DRIFT_SPEED, buildHoneycomb, chooseHighlight, isHighlightCandidate } from "./honeycomb";
+import { DRIFT_SPEED, buildHoneycomb, chooseHighlight, isHighlightCandidate, sameHoneycomb } from "./honeycomb";
 
 describe("diagonal honeycomb", () => {
+  it("recognizes equal layouts across viewport changes and detects row or width changes", () => {
+    const grid = buildHoneycomb(390, 844);
+    expect(sameHoneycomb(grid, buildHoneycomb(390, 844.4))).toBe(true);
+    expect(sameHoneycomb(grid, buildHoneycomb(390, 780))).toBe(false);
+    expect(sameHoneycomb(grid, buildHoneycomb(1440, 844))).toBe(false);
+  });
+
   it.each([[390, 844], [1440, 900], [2560, 1440], [320, 1000]])(
     "covers %i × %i through the complete diagonal loop",
     (width, height) => {
