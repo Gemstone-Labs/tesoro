@@ -86,8 +86,10 @@ async function walk(store: ClosureStore, chain: ClosureReads, checks: Enough[], 
     if (now > 0) {
       // Callers can need different amounts. Include callers joining during a balance read.
       let fits = true;
-      for (const enough of checks) {
-        if (!(await enough())) {
+      // Callers joining during these reads are weighed from the next page, so a steady stream of callers cannot hold the walk here.
+      for (const enough of checks.slice()) {
+        // A caller whose balance read failed does not end the walk for the others: it counts as not fitting.
+        if (!(await enough().catch(() => false))) {
           fits = false;
           break;
         }

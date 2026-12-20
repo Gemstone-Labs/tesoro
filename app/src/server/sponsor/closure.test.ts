@@ -155,6 +155,14 @@ describe("releasing holds whose address was closed", () => {
     expect(chain.calls).toBe(2);
   });
 
+  it("keeps paging for the others when one caller's balance read fails", async () => {
+    const { store, accounts } = await many(3n, [1n, 2n, 3n]);
+    const chain = chainOf(accounts);
+    const failing = async () => { throw new Error("rpc down"); };
+    expect(await Promise.all([releaseClosedHolds(store, chain, failing, 2), releaseClosedHolds(store, chain, async () => true, 2)])).toEqual([3, 3]);
+    expect(chain.calls).toBe(2);
+  });
+
   it("stops once the float fits, after a page that released something", async () => {
     const { store, accounts } = await many(120n, Array.from({ length: 120 }, (_, i) => BigInt(i + 1)));
     const chain = chainOf(accounts);
