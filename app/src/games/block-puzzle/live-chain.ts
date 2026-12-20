@@ -24,6 +24,7 @@
 import * as coreV2 from "../../lib/chain/core/pdas";
 import { closingAccounts, sendLegacyFinalize, type FinalizeInstructions } from "../../lib/chain/core/closing";
 import { decodeMatch, type CoreMatch } from "../../lib/chain/core/state";
+import { TeeSender, withRetry } from "../../lib/chain/tee-sender";
 import { openTeeConnection } from "../../lib/chain/tee-auth";
 import { CORE_ID as TESORO_CORE, receiptPda as settledPda } from "../../lib/chain/core/pdas";
 import { u64 } from "../../lib/chain/bytes";
@@ -491,25 +492,12 @@ export const hiddenMoves = (moves: MoveArg[]): MoveArg[] => {
   return Array.from({ length: MAX_PLAY_BATCH }, (_, i) => moves[i] ?? { piece: 0, x: 0, y: 0 });
 };
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
-/** Transient RPC failures (rate limits, dropped sockets) are common on public devnet. */
-async function withRetry<T>(fn: () => Promise<T>, tries = 4): Promise<T> {
-  for (let i = 0; ; i++) {
-    try {
-      return await fn();
-    } catch (e) {
-      if (i >= tries - 1) throw e;
-      await sleep(750 * (i + 1));
-    }
-  }
-}
-
 export class BlockBurstChain {
   readonly base: Connection;
   /** Typed from the generated IDL: a call to an instruction the program no longer has is a compile error. */
   readonly program: anchor.Program<BlockPuzzle>;
   readonly tesoro: anchor.Program<any>;
+  private readonly tee = new TeeSender(() => this.onTx);
   private readonly teeRpc: string;
   private readonly teeWs: string;
   /** Step logger; a UI may replace it while it is mounted. */
@@ -574,24 +562,7 @@ export class BlockBurstChain {
 
   private async sendTee(step: string, ixs: TransactionInstruction[], signer: PlayerSigner): Promise<string> {
     const conn = await this.teeConnection(signer);
-    const tx = new Transaction().add(...ixs);
-    tx.feePayer = signer.publicKey;
-    tx.recentBlockhash = (await withRetry(() => conn.getLatestBlockhash())).blockhash;
-    const signed = await signer.signTransaction(tx);
-    const sig = await conn.sendRawTransaction(signed.serialize(), { skipPreflight: true });
-    for (let i = 0; i < 60; i++) {
-      const st = (await conn.getSignatureStatuses([sig])).value[0];
-      if (st) {
-        if (st.err) {
-          const t = await conn.getTransaction(sig, { maxSupportedTransactionVersion: 0, commitment: "confirmed" }).catch(() => null);
-          throw new Error(`${step} failed ${sig}: ${JSON.stringify(st.err)}\n${t?.meta?.logMessages?.join("\n") ?? ""}`);
-        }
-        this.onTx?.(step, "tee", sig);
-        return sig;
-      }
-      await sleep(250);
-    }
-    throw new Error(`${step} not confirmed ${sig}`);
+    return this.tee.send(conn, step, ixs, signer);
   }
 
   // -- reads: the Assignment (base) and the table (rollup, or base once committed) ----------------

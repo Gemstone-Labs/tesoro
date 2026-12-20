@@ -51,8 +51,8 @@ use table_kit::{
     match_state_gone, may_skip, move_lamports, read_table, receipt_aged, receipt_at,
     require_acting_seat, retire_legacy_record, sponsor_can_commit, sponsor_commit,
     swap_seat_members_keyed, table_wait_over, KitError, LegacyError, SeatAccounts, SeatKeys,
-    SeatPrograms, SeatRecord, TableSeats, OUTCOME_DRAW, OUTCOME_NO_SHOW, OUTCOME_WIN0,
-    OUTCOME_WIN1, SLOT_DONE, SLOT_RESERVED,
+    SeatPrograms, SeatRecord, OUTCOME_DRAW, OUTCOME_NO_SHOW, OUTCOME_WIN0, OUTCOME_WIN1, SLOT_DONE,
+    SLOT_RESERVED,
 };
 use tesoro_core::{
     instructions::MatchResult,
@@ -262,15 +262,6 @@ pub fn vault_address(table: &Pubkey) -> (Pubkey, u8) {
     Pubkey::find_program_address(&[VAULT_SEED, table.as_ref()], &ID)
 }
 
-fn table_seats(table: &Table) -> TableSeats<'_> {
-    TableSeats {
-        players: &table.players,
-        tesoro_match: table.tesoro_match,
-        epoch: table.epoch,
-        seats_open: table.seats_open,
-    }
-}
-
 fn seat_record(seat: usize, keys: SeatKeys, tesoro_match: Pubkey, epoch: u64) -> SeatRecord {
     SeatRecord {
         seat,
@@ -294,18 +285,18 @@ fn acting_seat(table: &Table, signer: &Pubkey) -> Result<usize> {
             table.epoch,
         )
     });
-    acting_seat_among(&table_seats(table), &records, signer)
+    acting_seat_among(&table.seats(), &records, signer)
         .map_err(|_| error!(BlockPuzzleError::NotAPlayer))
 }
 
-fn require_binding(table: &Table, binding: &Binding) -> Result<()> {
+fn require_binding(table: &impl Seating, binding: &Binding) -> Result<()> {
     require!(*binding == table.binding(), BlockPuzzleError::StaleBinding);
     Ok(())
 }
 
 /// `signer` is the wallet or the seat key of this Board's Player, and the Board is that seat's
 /// in this Match and epoch.
-fn require_board(table: &Table, board: &Board, signer: &Pubkey) -> Result<usize> {
+fn require_board(table: &impl Seating, board: &Board, signer: &Pubkey) -> Result<usize> {
     let record = seat_record(
         usize::from(board.seat),
         SeatKeys {
@@ -315,10 +306,10 @@ fn require_board(table: &Table, board: &Board, signer: &Pubkey) -> Result<usize>
         board.tesoro_match,
         board.epoch,
     );
-    let seat = require_acting_seat(&table_seats(table), &record, signer)
+    let seat = require_acting_seat(&table.seats(), &record, signer)
         .map_err(|_| error!(BlockPuzzleError::NotAPlayer))?;
     require!(
-        table.signers.get(seat) == Some(&board.signer),
+        table.signers().get(seat) == Some(&board.signer),
         BlockPuzzleError::NotAPlayer
     );
     Ok(seat)
@@ -335,7 +326,7 @@ struct Batch<'a> {
 /// The run's moves, applied to the Player's own Board. Never touches the public table: both
 /// `play` and `play_hidden` use it, and `play` copies the result to the table afterwards.
 fn run_moves(
-    table: &Table,
+    table: &TableHead,
     board: &mut Board,
     player: &Pubkey,
     binding: &Binding,
@@ -1241,7 +1232,7 @@ pub mod block_puzzle {
     /// window.
     pub fn check_in(ctx: Context<CheckIn>, binding: Binding) -> Result<()> {
         let slot = Clock::get()?.slot;
-        let table = &mut ctx.accounts.table;
+        let table: &mut Table = &mut ctx.accounts.table;
         require_binding(table, &binding)?;
         require!(table.phase == TABLE_ASSIGNED, BlockPuzzleError::WrongPhase);
         require!(table.seats_open, BlockPuzzleError::SeatsNotOpen);
@@ -1377,7 +1368,7 @@ pub mod block_puzzle {
     /// the Vault into the Player's own Board. Writes nothing public.
     pub fn begin(ctx: Context<Begin>, binding: Binding) -> Result<()> {
         let clock = Clock::get()?;
-        let table = &ctx.accounts.table;
+        let table: &Table = &ctx.accounts.table;
         require_binding(table, &binding)?;
         require!(table.phase == TABLE_GET_READY, BlockPuzzleError::WrongPhase);
         let player = ctx.accounts.player.key();
@@ -1410,7 +1401,7 @@ pub mod block_puzzle {
         moves: Vec<MoveArg>,
     ) -> Result<()> {
         let clock = Clock::get()?;
-        let table = &mut ctx.accounts.table;
+        let table = &ctx.accounts.table;
         require!(
             clock.slot < ov(table.freeze_slot())?,
             BlockPuzzleError::Frozen
@@ -1429,13 +1420,12 @@ pub mod block_puzzle {
             },
             &clock,
         )?;
-        if let Some(s) = table.shown_score.get_mut(seat) {
-            *s = board.score;
-        }
-        if let Some(m) = table.shown_moves.get_mut(seat) {
-            *m = board.moves;
-        }
-        Ok(())
+        ov(TableHead::show(
+            &table.to_account_info(),
+            seat,
+            board.score,
+            board.moves,
+        ))
     }
 
     /// Rollup, the Player. The hidden beat. From the freeze every Player sends exactly one of
@@ -2266,6 +2256,12 @@ pub struct Begin<'info> {
     pub board: Box<Account<'info, Board>>,
 }
 
+/// The IDL names the account of a seed by the last word of its type, and `play` and
+/// `play_hidden` must keep naming `Table` there while they decode only its head.
+mod head {
+    pub use crate::state::TableHead as Table;
+}
+
 #[derive(Accounts)]
 pub struct Play<'info> {
     pub player: Signer<'info>,
@@ -2274,7 +2270,7 @@ pub struct Play<'info> {
         seeds = [TABLE_SEED, &table.generation.to_le_bytes(), &table.index.to_le_bytes()],
         bump = table.bump
     )]
-    pub table: Box<Account<'info, Table>>,
+    pub table: Box<Account<'info, head::Table>>,
     #[account(
         mut,
         seeds = [BOARD_SEED, table.key().as_ref(), &[board.seat]],
@@ -2293,7 +2289,7 @@ pub struct PlayHidden<'info> {
         seeds = [TABLE_SEED, &table.generation.to_le_bytes(), &table.index.to_le_bytes()],
         bump = table.bump
     )]
-    pub table: Box<Account<'info, Table>>,
+    pub table: Box<Account<'info, head::Table>>,
     #[account(
         mut,
         seeds = [BOARD_SEED, table.key().as_ref(), &[board.seat]],
