@@ -4432,6 +4432,97 @@ fn a_two_step_turn_costs_the_same_compute_whatever_rank_moves() {
     println!("CU of a Two-Step Turn (spend, first step, second step): {base:?}");
 }
 
+/// The "any legal move?" scan runs inside every resolve, over the whole army of the side to move next (and over the
+/// mover's own army on a Two-Step Turn). The squares stay where they are and the ranks under them change place, in
+/// both armies: the resolve costs the same compute each time. Only the piece that moves keeps its rank, so the move
+/// stays legal. On the thinned board six pieces of each army are off the board (public), and the ranks they held go
+/// to pieces still on it.
+#[test]
+fn a_resolve_costs_the_same_compute_whichever_rank_stands_on_which_square() {
+    #[derive(Clone, Copy, PartialEq, Debug)]
+    enum Board {
+        Dense,
+        TwoStep,
+        Thinned,
+    }
+    let measure = |board: Board, rotate: usize| -> u64 {
+        let mut env = ready();
+        env.start_in_rollup(7);
+        env.deal().expect("deal");
+        let seat = if env.battle().side_of_seat(0) == Some(Side::Us) {
+            0
+        } else {
+            1
+        };
+        // The same piece and square on every run: they are picked before any rank changes place.
+        let ranks = env.army(seat).ranks;
+        let (piece, to) = legal_moves(&env)
+            .into_iter()
+            .find(|(id, _)| {
+                (engine::LIEUTENANT..=engine::GENERAL).contains(&ranks[*id as usize % 30])
+            })
+            .expect("a plain piece with a step");
+        let mover = (seat, piece as usize % 30);
+        if board == Board::Thinned {
+            env.patch_battle(|b| {
+                for base in [0, 30] {
+                    let on_board: Vec<usize> = (base..base + 30)
+                        .filter(|id| b.sq[*id] != vanguard::NO_SQ && *id != piece as usize)
+                        .collect();
+                    for id in on_board.into_iter().step_by(3).take(6) {
+                        b.sq[id] = vanguard::NO_SQ;
+                    }
+                }
+            });
+        }
+        for s in 0..2 {
+            env.patch_army(s, |v| {
+                let slots: Vec<usize> = (0..30)
+                    .filter(|i| v.ranks[*i] != 0 && (s, *i) != mover)
+                    .collect();
+                let ranks: Vec<u8> = slots.iter().map(|i| v.ranks[*i]).collect();
+                for (n, slot) in slots.iter().enumerate() {
+                    v.ranks[*slot] = ranks[(n + rotate * 3) % ranks.len()];
+                }
+            });
+        }
+        env.set_time(env.now + 1);
+        if board == Board::TwoStep {
+            env.patch_battle(|b| b.two_step[b.turn as usize] = 1);
+            env.two_step(seat).expect("spend it");
+        }
+        let before = env.battle();
+        env.mv(seat, piece, to).expect("move");
+        let after = env.battle();
+        // The published outcome is the same on every run: the move was made, nothing fell, the Match goes on.
+        assert_eq!(after.moves, before.moves + 1, "{board:?} rotate {rotate}");
+        assert_eq!(
+            after.status,
+            vanguard::STATUS_LIVE,
+            "{board:?} rotate {rotate}"
+        );
+        assert_eq!(
+            after.sq.iter().filter(|q| **q != vanguard::NO_SQ).count(),
+            before.sq.iter().filter(|q| **q != vanguard::NO_SQ).count(),
+            "{board:?} rotate {rotate}"
+        );
+        assert_eq!(
+            after.turn == before.turn,
+            board == Board::TwoStep,
+            "{board:?} rotate {rotate}: a Two-Step Turn goes on, any other turn passes"
+        );
+        env.resolve_cu
+    };
+    for board in [Board::Dense, Board::TwoStep, Board::Thinned] {
+        let readings: Vec<u64> = (0..6).map(|rotate| measure(board, rotate)).collect();
+        println!("CU resolve across rank permutations, {board:?}: {readings:?}");
+        assert!(
+            readings.iter().all(|c| *c == readings[0]),
+            "{board:?}: the compute of a resolve depends on the ranks: {readings:?}"
+        );
+    }
+}
+
 /// A fight is the one place where the work may depend on the pieces, and then on the published outcome only: the
 /// winning attacker stays hidden, so a Spy that beats the General must cost what any other winner costs. The declare
 /// of an attack costs what any declare costs.
@@ -5189,6 +5280,20 @@ fn compute_of_resolving_moves_under_the_new_rules() {
     let env = play(
         "ends: Italy has no action left (stuck)",
         stuck,
+        none,
+        70,
+        60,
+    );
+    assert_eq!(env.battle().reason, vanguard::reason_code(EndReason::Stuck));
+    // the same ending with the most pieces the stuck side can have on the board: the scan visits every one of them
+    let mut stuck_full = vec![
+        lp(Side::Us, RECON, 70),
+        lp(Side::Us, GENERAL_OF_THE_ARMY, 95),
+    ];
+    stuck_full.extend((0..20).map(|sq| lp(Side::It, BOMB, sq)));
+    let env = play(
+        "ends: Italy is stuck with twenty pieces",
+        stuck_full,
         none,
         70,
         60,
