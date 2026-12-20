@@ -4432,11 +4432,12 @@ fn a_two_step_turn_costs_the_same_compute_whatever_rank_moves() {
     println!("CU of a Two-Step Turn (spend, first step, second step): {base:?}");
 }
 
-/// The "any legal move?" scan runs inside every resolve, over the whole army of the side to move next (and over the
-/// mover's own army on a Two-Step Turn). The squares stay where they are and the ranks under them change place, in
-/// both armies: the resolve costs the same compute each time. Only the piece that moves keeps its rank, so the move
-/// stays legal. On the thinned board six pieces of each army are off the board (public), and the ranks they held go
-/// to pieces still on it.
+/// The "any legal move?" scan runs inside every resolve, over the army of the side to move next (and over the
+/// mover's own army on a Two-Step Turn). The squares stay where they are and the ranks under them change, in both
+/// armies: first they change place, then all of them become one rank, for every rank and private rank code there is.
+/// The resolve costs the same compute each time. Only the piece that moves and one Italian piece with a free step
+/// keep their ranks, so the move stays legal and Italy always has an action. On the thinned board six pieces of each
+/// army are off the board (public), and the ranks they held go to pieces still on it.
 #[test]
 fn a_resolve_costs_the_same_compute_whichever_rank_stands_on_which_square() {
     #[derive(Clone, Copy, PartialEq, Debug)]
@@ -4445,29 +4446,46 @@ fn a_resolve_costs_the_same_compute_whichever_rank_stands_on_which_square() {
         TwoStep,
         Thinned,
     }
-    let measure = |board: Board, rotate: usize| -> u64 {
+    #[derive(Clone, Copy, Debug)]
+    enum Ranks {
+        Rotated(usize),
+        All(u8),
+    }
+    let measure = |board: Board, change: Ranks| -> u64 {
+        let what = format!("{board:?} {change:?}");
         let mut env = ready();
         env.start_in_rollup(7);
         env.deal().expect("deal");
-        let seat = if env.battle().side_of_seat(0) == Some(Side::Us) {
+        let us_seat = if env.battle().side_of_seat(0) == Some(Side::Us) {
             0
         } else {
             1
         };
-        // The same piece and square on every run: they are picked before any rank changes place.
-        let ranks = env.army(seat).ranks;
+        // The same pieces and square on every run: they are picked before any rank changes.
+        let plain = engine::LIEUTENANT..=engine::GENERAL;
+        let us_ranks = env.army(us_seat).ranks;
         let (piece, to) = legal_moves(&env)
             .into_iter()
-            .find(|(id, _)| {
-                (engine::LIEUTENANT..=engine::GENERAL).contains(&ranks[*id as usize % 30])
+            .find(|(id, _)| plain.contains(&us_ranks[*id as usize % 30]))
+            .expect("a plain US piece with a step");
+        let b = env.battle();
+        let it_ranks = env.army(1 - us_seat).ranks;
+        let anchor = (0..30usize)
+            .find(|id| {
+                let sq = b.sq[*id];
+                plain.contains(&it_ranks[*id])
+                    && (20..30).contains(&sq)
+                    && !b.sq.contains(&(sq + 10))
             })
-            .expect("a plain piece with a step");
-        let mover = (seat, piece as usize % 30);
+            .expect("a plain Italian piece with a free step");
+        let kept = [(us_seat, piece as usize % 30), (1 - us_seat, anchor)];
         if board == Board::Thinned {
             env.patch_battle(|b| {
                 for base in [0, 30] {
                     let on_board: Vec<usize> = (base..base + 30)
-                        .filter(|id| b.sq[*id] != vanguard::NO_SQ && *id != piece as usize)
+                        .filter(|id| {
+                            b.sq[*id] != vanguard::NO_SQ && *id != piece as usize && *id != anchor
+                        })
                         .collect();
                     for id in on_board.into_iter().step_by(3).take(6) {
                         b.sq[id] = vanguard::NO_SQ;
@@ -4475,50 +4493,55 @@ fn a_resolve_costs_the_same_compute_whichever_rank_stands_on_which_square() {
                 }
             });
         }
-        for s in 0..2 {
-            env.patch_army(s, |v| {
+        for seat in 0..2 {
+            env.patch_army(seat, |v| {
                 let slots: Vec<usize> = (0..30)
-                    .filter(|i| v.ranks[*i] != 0 && (s, *i) != mover)
+                    .filter(|i| v.ranks[*i] != 0 && !kept.contains(&(seat, *i)))
                     .collect();
                 let ranks: Vec<u8> = slots.iter().map(|i| v.ranks[*i]).collect();
                 for (n, slot) in slots.iter().enumerate() {
-                    v.ranks[*slot] = ranks[(n + rotate * 3) % ranks.len()];
+                    v.ranks[*slot] = match change {
+                        Ranks::Rotated(by) => ranks[(n + by) % ranks.len()],
+                        Ranks::All(rank) => rank,
+                    };
                 }
             });
         }
         env.set_time(env.now + 1);
         if board == Board::TwoStep {
-            env.patch_battle(|b| b.two_step[b.turn as usize] = 1);
-            env.two_step(seat).expect("spend it");
+            env.patch_battle(|b| b.two_step[0] = 1);
+            env.two_step(us_seat).expect("spend it");
         }
+        let on_board = |b: &Battle| b.sq.iter().filter(|q| **q != vanguard::NO_SQ).count();
         let before = env.battle();
-        env.mv(seat, piece, to).expect("move");
+        env.mv(us_seat, piece, to).expect("move");
         let after = env.battle();
         // The published outcome is the same on every run: the move was made, nothing fell, the Match goes on.
-        assert_eq!(after.moves, before.moves + 1, "{board:?} rotate {rotate}");
-        assert_eq!(
-            after.status,
-            vanguard::STATUS_LIVE,
-            "{board:?} rotate {rotate}"
-        );
-        assert_eq!(
-            after.sq.iter().filter(|q| **q != vanguard::NO_SQ).count(),
-            before.sq.iter().filter(|q| **q != vanguard::NO_SQ).count(),
-            "{board:?} rotate {rotate}"
-        );
+        assert_eq!(after.moves, before.moves + 1, "{what}");
+        assert_eq!(after.status, vanguard::STATUS_LIVE, "{what}");
+        assert_eq!(on_board(&after), on_board(&before), "{what}");
         assert_eq!(
             after.turn == before.turn,
             board == Board::TwoStep,
-            "{board:?} rotate {rotate}: a Two-Step Turn goes on, any other turn passes"
+            "{what}: a Two-Step Turn goes on, any other turn passes"
         );
         env.resolve_cu
     };
+    let changes: Vec<Ranks> = (0..6)
+        .map(Ranks::Rotated)
+        .chain((1..=engine::MAX_CODE).map(Ranks::All))
+        .collect();
     for board in [Board::Dense, Board::TwoStep, Board::Thinned] {
-        let readings: Vec<u64> = (0..6).map(|rotate| measure(board, rotate)).collect();
-        println!("CU resolve across rank permutations, {board:?}: {readings:?}");
+        let readings: Vec<u64> = changes.iter().map(|c| measure(board, *c)).collect();
+        println!(
+            "CU resolve, {board:?} board, {} rank changes: {}",
+            readings.len(),
+            readings[0]
+        );
         assert!(
-            readings.iter().all(|c| *c == readings[0]),
-            "{board:?}: the compute of a resolve depends on the ranks: {readings:?}"
+            readings.iter().all(|cu| *cu == readings[0]),
+            "{board:?}: the compute of a resolve depends on the ranks: {:?}",
+            changes.iter().zip(&readings).collect::<Vec<_>>()
         );
     }
 }
