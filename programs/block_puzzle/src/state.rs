@@ -1,5 +1,7 @@
 use crate::engine;
+use anchor_lang::error::ErrorCode;
 use anchor_lang::prelude::*;
+use table_kit::TableSeats;
 pub use table_kit::{CommitGuard, Ring, Slot, RING_LEN};
 
 pub const CONFIG_SEED: &[u8] = b"config";
@@ -379,11 +381,7 @@ impl Table {
     }
 
     pub fn binding(&self) -> Binding {
-        Binding {
-            tesoro_match: self.tesoro_match,
-            generation: self.generation,
-            epoch: self.epoch,
-        }
+        Seating::binding(self)
     }
 
     /// Last slot at which a check-in is accepted.
@@ -406,6 +404,168 @@ impl Table {
         self.start_slot.checked_add(END_OFFSET_SLOTS)
     }
 }
+
+/// Bytes of a table's head after the discriminator: every field before `ring`.
+pub const TABLE_HEAD_LEN: usize = 305;
+/// Where `shown_score` and `shown_moves` start in a table account.
+pub const SHOWN_SCORE_AT: usize = 279;
+pub const SHOWN_MOVES_AT: usize = 287;
+
+/// The head of a `Table`: its fields before `ring`, in the same order and encoding. `play` and
+/// `play_hidden` decode a table through this, so they never pay for the ring and the run logs
+/// they do not read. Anchor loads it and checks it as it does a `Table` (owner, discriminator,
+/// seeds) and writes nothing back: `show` is the one write, and a change made to a decoded head
+/// is lost.
+#[derive(AnchorDeserialize, Clone, Debug)]
+pub struct TableHead {
+    pub bump: u8,
+    pub generation: u16,
+    pub index: u16,
+    pub epoch: u64,
+    pub phase: u8,
+    pub seats_created: bool,
+    pub seats_open: bool,
+    pub dirty: bool,
+    pub tesoro_match: Pubkey,
+    pub slot: u8,
+    pub start_deadline: i64,
+    pub players: [Pubkey; 2],
+    pub signers: [Pubkey; 2],
+    pub checked_in: [bool; 2],
+    pub assigned_slot: u64,
+    pub assigned_ts: i64,
+    pub seeding_slot: u64,
+    pub vrf_nonce: u64,
+    pub req_nonce: u64,
+    pub req_pending: bool,
+    pub req_epoch: u64,
+    pub req_slot: u64,
+    pub req_count: u8,
+    pub seed_ready: bool,
+    pub ready_slot: u64,
+    pub ready_ts: i64,
+    pub start_slot: u64,
+    pub shown_score: [u32; 2],
+    pub shown_moves: [u16; 2],
+    pub over_at: i64,
+    pub reason: u8,
+    pub outcome: u8,
+    pub final_scores: [u32; 2],
+    pub final_moves: [u16; 2],
+}
+
+impl TableHead {
+    /// From this slot `play` writes no public byte.
+    pub fn freeze_slot(&self) -> Option<u64> {
+        self.start_slot.checked_add(FREEZE_OFFSET_SLOTS)
+    }
+
+    /// Last slot at which a move counts.
+    pub fn play_end(&self) -> Option<u64> {
+        self.start_slot.checked_add(END_OFFSET_SLOTS)
+    }
+
+    /// Shows a seat's score and move count on the public table: the only table bytes `play`
+    /// writes.
+    pub fn show(table: &AccountInfo, seat: usize, score: u32, moves: u16) -> Option<()> {
+        (seat < 2).then_some(())?;
+        let mut data = table.try_borrow_mut_data().ok()?;
+        let score_at = SHOWN_SCORE_AT.checked_add(seat.checked_mul(4)?)?;
+        let moves_at = SHOWN_MOVES_AT.checked_add(seat.checked_mul(2)?)?;
+        data.get_mut(score_at..score_at.checked_add(4)?)?
+            .copy_from_slice(&score.to_le_bytes());
+        data.get_mut(moves_at..moves_at.checked_add(2)?)?
+            .copy_from_slice(&moves.to_le_bytes());
+        Some(())
+    }
+}
+
+impl anchor_lang::Owner for TableHead {
+    fn owner() -> Pubkey {
+        crate::ID
+    }
+}
+
+impl anchor_lang::Discriminator for TableHead {
+    const DISCRIMINATOR: &'static [u8] = Table::DISCRIMINATOR;
+}
+
+impl AccountSerialize for TableHead {}
+
+impl AccountDeserialize for TableHead {
+    fn try_deserialize(buf: &mut &[u8]) -> Result<Self> {
+        let given = buf
+            .get(..Table::DISCRIMINATOR.len())
+            .ok_or(ErrorCode::AccountDiscriminatorNotFound)?;
+        if given != Table::DISCRIMINATOR {
+            return Err(error!(ErrorCode::AccountDiscriminatorMismatch).with_account_name("Table"));
+        }
+        Self::try_deserialize_unchecked(buf)
+    }
+
+    fn try_deserialize_unchecked(buf: &mut &[u8]) -> Result<Self> {
+        let mut data = buf
+            .get(Table::DISCRIMINATOR.len()..)
+            .ok_or(ErrorCode::AccountDidNotDeserialize)?;
+        AnchorDeserialize::deserialize(&mut data)
+            .map_err(|_| ErrorCode::AccountDidNotDeserialize.into())
+    }
+}
+
+/// In the IDL an instruction that takes a table through its head names the `Table` account,
+/// which is what a client reads there.
+#[cfg(feature = "idl-build")]
+impl anchor_lang::IdlBuild for TableHead {
+    fn create_type() -> Option<anchor_lang::idl::types::IdlTypeDef> {
+        <Table as anchor_lang::IdlBuild>::create_type()
+    }
+
+    fn insert_types(
+        types: &mut std::collections::BTreeMap<String, anchor_lang::idl::types::IdlTypeDef>,
+    ) {
+        <Table as anchor_lang::IdlBuild>::insert_types(types)
+    }
+
+    fn get_full_path() -> String {
+        <Table as anchor_lang::IdlBuild>::get_full_path()
+    }
+}
+
+/// What the binding and seat checks read from a table: the whole `Table`, or its head.
+pub trait Seating {
+    fn binding(&self) -> Binding;
+    fn seats(&self) -> TableSeats<'_>;
+    fn signers(&self) -> &[Pubkey; 2];
+}
+
+macro_rules! seating {
+    ($table:ty) => {
+        impl Seating for $table {
+            fn binding(&self) -> Binding {
+                Binding {
+                    tesoro_match: self.tesoro_match,
+                    generation: self.generation,
+                    epoch: self.epoch,
+                }
+            }
+
+            fn seats(&self) -> TableSeats<'_> {
+                TableSeats {
+                    players: &self.players,
+                    tesoro_match: self.tesoro_match,
+                    epoch: self.epoch,
+                    seats_open: self.seats_open,
+                }
+            }
+
+            fn signers(&self) -> &[Pubkey; 2] {
+                &self.signers
+            }
+        }
+    };
+}
+seating!(Table);
+seating!(TableHead);
 
 /// The Seed of a Match, drawn from the VRF output at the callback. It is computed inside the
 /// rollup, kept in the Vault and copied to a Board at `begin`; the output itself is never stored.
@@ -609,3 +769,180 @@ const _: () = {
         i += 1;
     }
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A table with a different value in every head field.
+    fn marked_table() -> Table {
+        let key = |n: u8| Pubkey::new_from_array([n; 32]);
+        let mut t = Table::new(201, 0x0203, 0x0405);
+        t.epoch = 6;
+        t.phase = 7;
+        t.seats_created = true;
+        t.seats_open = true;
+        t.dirty = true;
+        t.tesoro_match = key(8);
+        t.slot = 9;
+        t.start_deadline = 10;
+        t.players = [key(11), key(12)];
+        t.signers = [key(13), key(14)];
+        t.checked_in = [true, false];
+        t.assigned_slot = 15;
+        t.assigned_ts = 16;
+        t.seeding_slot = 17;
+        t.vrf_nonce = 18;
+        t.req_nonce = 19;
+        t.req_pending = true;
+        t.req_epoch = 20;
+        t.req_slot = 21;
+        t.req_count = 22;
+        t.seed_ready = true;
+        t.ready_slot = 23;
+        t.ready_ts = 24;
+        t.start_slot = 25;
+        t.shown_score = [0x2626_2626, 0x2727_2727];
+        t.shown_moves = [0x2828, 0x2929];
+        t.over_at = 30;
+        t.reason = 31;
+        t.outcome = 32;
+        t.final_scores = [33, 34];
+        t.final_moves = [35, 36];
+        t
+    }
+
+    fn account_bytes(t: &Table) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        t.try_serialize(&mut bytes).unwrap();
+        bytes
+    }
+
+    #[test]
+    fn the_head_is_the_tables_fields_before_the_ring_and_stops_there() {
+        let table = marked_table();
+        let bytes = account_bytes(&table);
+        let mut rest = &bytes[8..];
+        let head = <TableHead as AnchorDeserialize>::deserialize(&mut rest).unwrap();
+        assert_eq!(bytes.len() - 8 - rest.len(), TABLE_HEAD_LEN);
+        let ring = Table::INIT_SPACE - TABLE_HEAD_LEN - (4 + RING_LEN * RunLog::INIT_SPACE) - 9;
+        assert_eq!(
+            ring,
+            Ring::INIT_SPACE,
+            "nothing sits between the head and the ring"
+        );
+        // Naming every field of both: a field added to one and not the other does not compile.
+        let Table {
+            bump,
+            generation,
+            index,
+            epoch,
+            phase,
+            seats_created,
+            seats_open,
+            dirty,
+            tesoro_match,
+            slot,
+            start_deadline,
+            players,
+            signers,
+            checked_in,
+            assigned_slot,
+            assigned_ts,
+            seeding_slot,
+            vrf_nonce,
+            req_nonce,
+            req_pending,
+            req_epoch,
+            req_slot,
+            req_count,
+            seed_ready,
+            ready_slot,
+            ready_ts,
+            start_slot,
+            shown_score,
+            shown_moves,
+            over_at,
+            reason,
+            outcome,
+            final_scores,
+            final_moves,
+            ring: _,
+            logs: _,
+            commit: _,
+        } = table;
+        let h = head;
+        assert_eq!(
+            (h.bump, h.generation, h.index, h.epoch, h.phase),
+            (bump, generation, index, epoch, phase)
+        );
+        assert_eq!(
+            (h.seats_created, h.seats_open, h.dirty, h.tesoro_match),
+            (seats_created, seats_open, dirty, tesoro_match)
+        );
+        assert_eq!(
+            (h.slot, h.start_deadline, h.players, h.signers, h.checked_in),
+            (slot, start_deadline, players, signers, checked_in)
+        );
+        assert_eq!(
+            (h.assigned_slot, h.assigned_ts, h.seeding_slot, h.vrf_nonce),
+            (assigned_slot, assigned_ts, seeding_slot, vrf_nonce)
+        );
+        assert_eq!(
+            (h.req_nonce, h.req_pending, h.req_epoch, h.req_slot),
+            (req_nonce, req_pending, req_epoch, req_slot)
+        );
+        assert_eq!(
+            (h.req_count, h.seed_ready, h.ready_slot, h.ready_ts),
+            (req_count, seed_ready, ready_slot, ready_ts)
+        );
+        assert_eq!(
+            (h.start_slot, h.shown_score, h.shown_moves, h.over_at),
+            (start_slot, shown_score, shown_moves, over_at)
+        );
+        assert_eq!(
+            (h.reason, h.outcome, h.final_scores, h.final_moves),
+            (reason, outcome, final_scores, final_moves)
+        );
+    }
+
+    #[test]
+    fn the_shown_score_and_move_count_sit_where_show_writes_them() {
+        let bytes = account_bytes(&marked_table());
+        assert_eq!(
+            bytes[SHOWN_SCORE_AT..SHOWN_SCORE_AT + 8],
+            [0x26, 0x26, 0x26, 0x26, 0x27, 0x27, 0x27, 0x27]
+        );
+        assert_eq!(
+            bytes[SHOWN_MOVES_AT..SHOWN_MOVES_AT + 4],
+            [0x28, 0x28, 0x29, 0x29]
+        );
+    }
+
+    #[test]
+    fn a_head_is_decoded_only_from_a_table_account() {
+        let bytes = account_bytes(&marked_table());
+        assert!(TableHead::try_deserialize(&mut bytes.as_slice()).is_ok());
+        let mut other = bytes.clone();
+        other[0] ^= 0xff;
+        let code = |r: Result<TableHead>| match r.unwrap_err() {
+            Error::AnchorError(e) => e.error_code_number,
+            Error::ProgramError(e) => panic!("{e:?}"),
+        };
+        assert_eq!(
+            code(TableHead::try_deserialize(&mut other.as_slice())),
+            ErrorCode::AccountDiscriminatorMismatch as u32
+        );
+        assert_eq!(
+            code(TableHead::try_deserialize(&mut &bytes[..7])),
+            ErrorCode::AccountDiscriminatorNotFound as u32
+        );
+        assert_eq!(
+            code(TableHead::try_deserialize(
+                &mut &bytes[..8 + TABLE_HEAD_LEN - 1]
+            )),
+            ErrorCode::AccountDidNotDeserialize as u32
+        );
+        assert!(TableHead::try_deserialize(&mut &bytes[..8 + TABLE_HEAD_LEN]).is_ok());
+    }
+}

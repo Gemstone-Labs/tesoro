@@ -31,6 +31,9 @@ mod flow;
 #[path = "tables/seat_keys.rs"]
 mod seat_keys;
 
+#[path = "tables/table_head.rs"]
+mod table_head;
+
 const SOL: u64 = 1_000_000_000;
 const T0: i64 = 1_000_000;
 /// The rollup slot at `T0`.
