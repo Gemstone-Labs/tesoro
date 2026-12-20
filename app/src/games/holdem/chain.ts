@@ -20,6 +20,7 @@
  * Privacy: `readOwnHole` works only for the Player's own Hole account; every other read of a
  * hidden account returns `null` (indistinguishable from "does not exist"), never an RPC error.
  */
+import { TeeSender, withRetry } from "../../lib/chain/tee-sender";
 import { openTeeConnection } from "../../lib/chain/tee-auth";
 import type { Holdem } from "../../lib/chain/idl/holdem.types";
 import { CORE_ID as TESORO_CORE, receiptPda as settledPda } from "../../lib/chain/core/pdas";
@@ -351,28 +352,13 @@ export interface HoldemChainOptions {
   onTx?: (step: string, layer: "base" | "tee", signature: string) => void;
 }
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-export const TEE_POLL_MS = 250;
-export const TEE_POLL_TRIES = 120;
-
-/** Transient RPC failures (rate limits, dropped sockets) are common on public devnet. */
-async function withRetry<T>(fn: () => Promise<T>, tries = 4): Promise<T> {
-  for (let i = 0; ; i++) {
-    try {
-      return await fn();
-    } catch (e) {
-      if (i >= tries - 1) throw e;
-      await sleep(750 * (i + 1));
-    }
-  }
-}
-
 export class HoldemChain {
   readonly base: Connection;
   readonly program: anchor.Program<Holdem>;
   readonly tesoro: anchor.Program<any>;
   private readonly teeRpc: string;
   private readonly teeWs: string;
+  private readonly tee = new TeeSender();
   /** Step logger; a UI may replace it while it is mounted. */
   onTx?: HoldemChainOptions["onTx"];
 
@@ -430,24 +416,7 @@ export class HoldemChain {
 
   private async sendTee(step: string, ixs: TransactionInstruction[], signer: PlayerSigner): Promise<string> {
     const conn = await this.teeConnection(signer);
-    const tx = new Transaction().add(...ixs);
-    tx.feePayer = signer.publicKey;
-    tx.recentBlockhash = (await withRetry(() => conn.getLatestBlockhash())).blockhash;
-    const signed = await signer.signTransaction(tx);
-    const sig = await conn.sendRawTransaction(signed.serialize(), { skipPreflight: true });
-    for (let i = 0; i < TEE_POLL_TRIES; i++) {
-      const st = (await conn.getSignatureStatuses([sig])).value[0];
-      if (st) {
-        if (st.err) {
-          const t = await conn.getTransaction(sig, { maxSupportedTransactionVersion: 0, commitment: "confirmed" }).catch(() => null);
-          throw new Error(`${step} failed ${sig}: ${JSON.stringify(st.err)}\n${t?.meta?.logMessages?.join("\n") ?? ""}`);
-        }
-        this.onTx?.(step, "tee", sig);
-        return sig;
-      }
-      await sleep(TEE_POLL_MS);
-    }
-    throw new Error(`${step} not confirmed ${sig}`);
+    return this.tee.send(conn, step, ixs, signer, this.onTx);
   }
 
   // -- reads: the Assignment (base) and the table (rollup, or base once committed) ----------------
