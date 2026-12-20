@@ -58,3 +58,10 @@ it("cancels the pending frame on disposal", () => {
   flush();
   expect(apply).not.toHaveBeenCalled();
 });
+
+it("applies the rounded size so a fractional width cannot straddle a breakpoint", () => {
+  const { observe, flush, apply } = setup();
+  observe(640.25, 844.4);
+  flush();
+  expect(apply).toHaveBeenCalledWith(640, 844);
+});

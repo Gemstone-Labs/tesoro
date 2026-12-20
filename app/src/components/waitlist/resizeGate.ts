@@ -17,7 +17,7 @@ export function createResizeGate(
     if (unchanged()) return;
     lastWidth = Math.round(width);
     lastHeight = Math.round(height);
-    apply(width, height);
+    apply(lastWidth, lastHeight);
   }
 
   return {
