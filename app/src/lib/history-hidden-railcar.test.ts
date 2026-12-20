@@ -18,7 +18,8 @@ const rows = [
   // A row whose program this build does not know keeps the program id as its game (ingest.ts: gameOf(...) ?? game).
   { id: "car-17", game: "ExpLHqvPEqbdEze5HaYWmnTsH9SXYa8jkXeuEvjRGzam" },
 ];
-const rpc = (async () => rows) as never;
+// recent_wins as migration 0035 defines it: only the Games the build asks for by name.
+const rpc = (async (_fn: string, a: { p_games: string[] | null }) => rows.filter((r) => !a.p_games || a.p_games.includes(r.game))) as never;
 
 describe("history rows of a Game this environment does not show", () => {
   it("leaves Railcar rides and unknown programs out of recent wins where Railcar is not shown", async () => {

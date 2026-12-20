@@ -1,6 +1,6 @@
 import { HISTORY_PAGE, type HistoryRow } from "@/lib/chain/history";
 import type { StoredRide } from "@/lib/chain/ride-record";
-import { HIDDEN_GAMES, historyGameShown } from "@/lib/games";
+import { HIDDEN_GAMES, HISTORY_GAMES } from "@/lib/games";
 import type { Win } from "@/lib/review/flags";
 import { matchKeyOf, type MatchKey } from "./match-key";
 import type { Rpc } from "./rpc";
@@ -8,9 +8,12 @@ import type { Rpc } from "./rpc";
 /** Banners per page: the same as the pages the app cuts from the full history. */
 export const HISTORY_PAGE_SIZE = HISTORY_PAGE;
 
-/** One page of an Account's finished Matches, played and funded, newest first (page 1-based, clamped), optionally of one Game id. */
-export async function accountHistory(rpc: Rpc, account: string, page = 1, size = HISTORY_PAGE_SIZE, game: string | null = null) {
-  return (await rpc("history_page", { p_account: account, p_page: page, p_size: size, p_game: game })) as { rows: HistoryRow[]; page: number; pages: number; total: number };
+/**
+ * One page of an Account's finished Matches, played and funded, newest first (page 1-based, clamped), optionally of one Game id.
+ * `hidden` Games are left out of the rows, the total and the page count.
+ */
+export async function accountHistory(rpc: Rpc, account: string, page = 1, size = HISTORY_PAGE_SIZE, game: string | null = null, hidden: readonly string[] | null = null) {
+  return (await rpc("history_page", { p_account: account, p_page: page, p_size: size, p_game: game, p_hidden: hidden })) as { rows: HistoryRow[]; page: number; pages: number; total: number };
 }
 
 export interface MatchPage {
@@ -76,31 +79,19 @@ export interface RecentWin {
   at: number;
 }
 
-const VISIBLE_PAGE = 200;
-const VISIBLE_MAX_PAGES = 10;
-
-/**
- * `accountHistory` with the Games this environment hides taken out of the rows, the total and the page count.
- * A request for one visible Game passes straight through; otherwise it reads up to 2,000 of the newest rows and cuts the page itself.
- */
+/** `accountHistory` with the Games this environment hides left out of the rows, the total and the page count. */
 export async function visibleAccountHistory(rpc: Rpc, account: string, page: number, size: number, game: string | null, hidden: ReadonlySet<string> = HIDDEN_GAMES) {
-  if (hidden.size === 0 || game) return accountHistory(rpc, account, page, size, game);
-  const first = await accountHistory(rpc, account, 1, VISIBLE_PAGE, null);
-  const rest = await Promise.all(Array.from({ length: Math.max(0, Math.min(first.pages, VISIBLE_MAX_PAGES) - 1) }, (_, i) => accountHistory(rpc, account, i + 2, VISIBLE_PAGE, null)));
-  const rows = [first, ...rest].flatMap((r) => r.rows).filter((r) => !hidden.has(r.game));
-  const pages = Math.max(1, Math.ceil(rows.length / size));
-  const at = Math.min(Math.max(1, page), pages);
-  return { rows: rows.slice((at - 1) * size, at * size), page: at, pages, total: rows.length };
+  return accountHistory(rpc, account, page, size, game, hidden.size ? [...hidden] : null);
 }
 
 /** `recentWins` of the Games shown here only (the history is shared with environments that show more). */
-export async function visibleRecentWins(rpc: Rpc, q: { game?: string; since?: number; limit: number }, shown: (game: string) => boolean = historyGameShown): Promise<RecentWin[]> {
-  return (await recentWins(rpc, { ...q, limit: 200 })).filter((w) => shown(w.game)).slice(0, q.limit);
+export async function visibleRecentWins(rpc: Rpc, q: { game?: string; since?: number; limit: number }, games: readonly string[] = HISTORY_GAMES): Promise<RecentWin[]> {
+  return recentWins(rpc, { ...q, games });
 }
 
-/** The newest settled Matches with a winner, optionally of one game and created at or after `since` (ms). */
-export async function recentWins(rpc: Rpc, q: { game?: string; since?: number; limit: number }): Promise<RecentWin[]> {
-  return (await rpc("recent_wins", { p_game: q.game ?? null, p_since: q.since ?? null, p_limit: q.limit })) as RecentWin[];
+/** The newest settled Matches with a winner, optionally of one game, of only `games`, and created at or after `since` (ms). */
+export async function recentWins(rpc: Rpc, q: { game?: string; since?: number; limit: number; games?: readonly string[] }): Promise<RecentWin[]> {
+  return (await rpc("recent_wins", { p_game: q.game ?? null, p_since: q.since ?? null, p_limit: q.limit, p_games: q.games ?? null })) as RecentWin[];
 }
 
 export interface PlayerForm {
