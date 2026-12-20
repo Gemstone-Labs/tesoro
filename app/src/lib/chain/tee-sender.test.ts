@@ -148,12 +148,34 @@ describe("TeeSender under failure and concurrency", () => {
     expect(new Set(raws).size).toBe(2);
   });
 
+  it("re-signs a refused step with a fresh hash, skipping repeated bytes", async () => {
+    const [a, b] = [hash(), hash()];
+    const conn = connection({}, [a, a, b]);
+    conn.sendRawTransaction.mockRejectedValueOnce(new Error("Simulation failed: Blockhash not found"));
+    const sender = new TeeSender();
+    await sender.send(conn as unknown as Connection, "resolve", [resolve], signer);
+    const txs = conn.sendRawTransaction.mock.calls.map(([raw]) => Transaction.from(raw));
+    expect(txs.map(tx => tx.recentBlockhash)).toEqual([a, b]);
+    expect(txs.every(tx => tx.verifySignatures())).toBe(true);
+    expect(conn.getSignatureStatuses).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops after two blockhash refusals", async () => {
+    const conn = connection({}, [hash(), hash(), hash()]);
+    const error = Object.assign(new Error("Preflight failed"), { data: { err: "BlockhashNotFound" } });
+    conn.sendRawTransaction.mockRejectedValue(error);
+    await expect(new TeeSender().send(conn as unknown as Connection, "resolve", [resolve], signer)).rejects.toBe(error);
+    expect(conn.sendRawTransaction).toHaveBeenCalledTimes(2);
+    expect(conn.getSignatureStatuses).not.toHaveBeenCalled();
+  });
+
   it("a refused send does not leave its blockhash cached for the next step", async () => {
     const [a, b] = [hash(), hash()];
     const conn = connection({}, [a, b]);
-    conn.sendRawTransaction.mockRejectedValueOnce(new Error("Blockhash not found"));
+    conn.sendRawTransaction.mockRejectedValueOnce(new Error("socket closed"));
     const sender = new TeeSender();
-    await expect(sender.send(conn as unknown as Connection, "resolve", [resolve], signer)).rejects.toThrow("Blockhash not found");
+    await expect(sender.send(conn as unknown as Connection, "resolve", [resolve], signer)).rejects.toThrow("socket closed");
+    expect(conn.sendRawTransaction).toHaveBeenCalledTimes(1);
     await sender.send(conn as unknown as Connection, "claim_timeout", [claim], signer);
     expect(conn.getLatestBlockhash).toHaveBeenCalledTimes(2);
   });

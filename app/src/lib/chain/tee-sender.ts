@@ -26,6 +26,11 @@ export async function withRetry<T>(fn: () => Promise<T>, tries = 4): Promise<T> 
 /** A rollup blockhash is reused for this long, so a short turn does not spend a round trip on one. */
 export const BLOCKHASH_TTL_MS = 20_000;
 
+function blockhashRefused(error: unknown): boolean {
+  const rpc = error as { message?: string; data?: { err?: unknown } } | null;
+  return rpc?.data?.err === "BlockhashNotFound" || /\bblockhash\s*(?:not\s*found|expired)\b/i.test(rpc?.message ?? String(error));
+}
+
 export class TeeSender {
   /** The cached rollup blockhash per connection, with every message already sent under it. */
   private readonly hashes = new Map<Connection, { hash: string; at: number; sent: Set<string> }>();
@@ -66,15 +71,17 @@ export class TeeSender {
   async send(conn: Connection, step: string, ixs: TransactionInstruction[], signer: TeeSigner): Promise<string> {
     const tx = new Transaction().add(...ixs);
     tx.feePayer = signer.publicKey;
-    await this.setBlockhash(conn, tx);
-    const signed = await signer.signTransaction(tx);
     let sig: string;
-    try {
-      sig = await conn.sendRawTransaction(signed.serialize(), { skipPreflight: true });
-    } catch (e) {
-      // a refused send ("Blockhash not found") must not leave its hash cached for the next step
-      this.expireHash(conn);
-      throw e;
+    for (let attempt = 0; ; attempt++) {
+      await this.setBlockhash(conn, tx);
+      const raw = (await signer.signTransaction(tx)).serialize();
+      try {
+        sig = await conn.sendRawTransaction(raw, { skipPreflight: true });
+        break;
+      } catch (e) {
+        this.expireHash(conn);
+        if (attempt > 0 || !blockhashRefused(e)) throw e;
+      }
     }
     for (let i = 0; i < TEE_POLL_TRIES; i++) {
       let st;
@@ -103,6 +110,6 @@ export class TeeSender {
   /** The next send fetches a new hash; what was sent under the old one is kept in case the rollup hands it out again. */
   private expireHash(conn: Connection): void {
     const seen = this.hashes.get(conn);
-    if (seen) seen.at = 0;
+    if (seen) seen.at = -Infinity;
   }
 }

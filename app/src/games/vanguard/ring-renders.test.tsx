@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { chainState, freshGame } from "./fixture";
 import { botMove } from "./practice/bot";
 import { move, seeded, targets, type Result } from "./rules";
+import { TurnRing } from "./TurnRing";
 import { VanguardTable } from "./VanguardTable";
 import { VanguardPractice } from "./practice/VanguardPractice";
 
@@ -56,6 +57,23 @@ const table = (s: ReturnType<typeof chainState>, seenAt: number) => (
 );
 
 describe("Vanguard turn ring", () => {
+  it("uses the new turn clock before the first animation frame", () => {
+    let time = 0;
+    const clock = () => time;
+    const left = vi.fn((t: number) => t / 100);
+    const render = (running: boolean) => act(() => root.render(
+      <TurnRing active running={running} pinned={false} clock={clock} left={left}>{null}</TurnRing>
+    ));
+    render(true);
+    render(false);
+    time = 90;
+    left.mockClear();
+    render(true);
+    expect(left.mock.calls[0]).toEqual([90]);
+    expect(host.querySelector(".vg-ava")?.classList.contains("low")).toBe(false);
+    expect(Number(host.querySelector(".vg-ring-arc")?.getAttribute("stroke-dashoffset"))).toBeCloseTo(0.1);
+  });
+
   it("in a Match, moves for a second without re-rendering any piece", () => {
     act(() => root.render(table(midMatch(), Date.now())));
     frames(100);

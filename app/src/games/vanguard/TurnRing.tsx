@@ -8,6 +8,12 @@ import { useEffect, useState, type ReactNode } from "react";
  */
 export function useFrameNow(on: boolean, clock: () => number = Date.now, until?: (now: number) => boolean): number {
   const [now, setNow] = useState(clock);
+  const [wasOn, setWasOn] = useState(on);
+  const current = on && !wasOn ? clock() : now;
+  if (on !== wasOn) {
+    setWasOn(on);
+    if (on) setNow(current);
+  }
   useEffect(() => {
     if (!on) return;
     let raf = 0;
@@ -19,7 +25,7 @@ export function useFrameNow(on: boolean, clock: () => number = Date.now, until?:
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
   }, [on, clock, until]);
-  return now;
+  return current;
 }
 
 /**
