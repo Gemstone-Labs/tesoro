@@ -112,3 +112,70 @@ describe("TeeSender", () => {
     expect(Date.now() - start).toBe(30_000);
   });
 });
+
+describe("TeeSender under failure and concurrency", () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  const player = Keypair.generate();
+  const signer = {
+    publicKey: player.publicKey,
+    async signTransaction<T extends Transaction>(tx: T) {
+      tx.partialSign(player);
+      return tx;
+    },
+  };
+  const connection = (over: Record<string, unknown>, hashes: string[]) => {
+    let n = 0;
+    return {
+      getLatestBlockhash: vi.fn(async () => ({ blockhash: hashes[Math.min(n++, hashes.length - 1)] })),
+      sendRawTransaction: vi.fn(async (raw: Buffer) => `sig-${Transaction.from(raw).signature?.toString("hex").slice(0, 8)}`),
+      getSignatureStatuses: vi.fn(async () => ({ value: [{ err: null }] })),
+      getTransaction: async () => null,
+      ...over,
+    };
+  };
+
+  it("two concurrent identical steps on a cold cache still send distinct bytes", async () => {
+    const [a, b] = [hash(), hash()];
+    const conn = connection({}, [a, a, b]);
+    const sender = new TeeSender();
+    const both = Promise.all([0, 1].map(() => sender.send(conn as unknown as Connection, "claim_timeout", [claim], signer)));
+    await vi.runAllTimersAsync();
+    const sigs = await both;
+    expect(new Set(sigs).size).toBe(2);
+    const raws = conn.sendRawTransaction.mock.calls.map((c) => (c[0] as Buffer).toString("base64"));
+    expect(new Set(raws).size).toBe(2);
+  });
+
+  it("a refused send does not leave its blockhash cached for the next step", async () => {
+    const [a, b] = [hash(), hash()];
+    const conn = connection({}, [a, b]);
+    conn.sendRawTransaction.mockRejectedValueOnce(new Error("Blockhash not found"));
+    const sender = new TeeSender();
+    await expect(sender.send(conn as unknown as Connection, "resolve", [resolve], signer)).rejects.toThrow("Blockhash not found");
+    await sender.send(conn as unknown as Connection, "claim_timeout", [claim], signer);
+    expect(conn.getLatestBlockhash).toHaveBeenCalledTimes(2);
+  });
+
+  it("a rejected status poll does not leave its blockhash cached", async () => {
+    const [a, b] = [hash(), hash()];
+    const conn = connection({}, [a, b]);
+    conn.getSignatureStatuses.mockRejectedValueOnce(new Error("socket closed"));
+    const sender = new TeeSender();
+    await expect(sender.send(conn as unknown as Connection, "resolve", [resolve], signer)).rejects.toThrow("socket closed");
+    await sender.send(conn as unknown as Connection, "claim_timeout", [claim], signer);
+    expect(conn.getLatestBlockhash).toHaveBeenCalledTimes(2);
+  });
+
+  it("reads the step logger when a step confirms, so a cleared logger stays silent", async () => {
+    let log: ((step: string, layer: "tee", sig: string) => void) | undefined = vi.fn();
+    const fn = log as ReturnType<typeof vi.fn>;
+    const conn = connection({}, [hash()]);
+    const sender = new TeeSender(() => log);
+    const sent = sender.send(conn as unknown as Connection, "resolve", [resolve], signer);
+    log = undefined;
+    await sent;
+    expect(fn).not.toHaveBeenCalled();
+  });
+});

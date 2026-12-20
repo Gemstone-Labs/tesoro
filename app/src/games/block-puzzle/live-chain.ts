@@ -497,7 +497,7 @@ export class BlockBurstChain {
   /** Typed from the generated IDL: a call to an instruction the program no longer has is a compile error. */
   readonly program: anchor.Program<BlockPuzzle>;
   readonly tesoro: anchor.Program<any>;
-  private readonly tee = new TeeSender();
+  private readonly tee = new TeeSender(() => this.onTx);
   private readonly teeRpc: string;
   private readonly teeWs: string;
   /** Step logger; a UI may replace it while it is mounted. */
@@ -562,7 +562,7 @@ export class BlockBurstChain {
 
   private async sendTee(step: string, ixs: TransactionInstruction[], signer: PlayerSigner): Promise<string> {
     const conn = await this.teeConnection(signer);
-    return this.tee.send(conn, step, ixs, signer, this.onTx);
+    return this.tee.send(conn, step, ixs, signer);
   }
 
   // -- reads: the Assignment (base) and the table (rollup, or base once committed) ----------------

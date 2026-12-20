@@ -224,7 +224,7 @@ export class VanguardChain {
   readonly tesoro: anchor.Program<any>;
   private readonly teeRpc: string;
   private readonly teeWs: string;
-  private readonly tee = new TeeSender();
+  private readonly tee = new TeeSender(() => this.onTx);
   /** Step logger; a UI may replace it while it is mounted. */
   onTx?: VanguardChainOptions["onTx"];
 
@@ -298,7 +298,7 @@ export class VanguardChain {
 
   private async sendTee(step: string, ixs: TransactionInstruction[], signer: PlayerSigner): Promise<string> {
     const conn = await this.teeConnection(signer);
-    return this.tee.send(conn, step, ixs, signer, this.onTx);
+    return this.tee.send(conn, step, ixs, signer);
   }
 
   // -- reads: the Assignment (base) and the table (rollup, or base once committed) ----------------
