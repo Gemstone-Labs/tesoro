@@ -7,7 +7,7 @@
  * The numbers are starting values; the founder sets the final ones before mainnet (spec "Open", sponsor limits).
  */
 import { RuleError, type Plan } from "./rules";
-import type { UsageStore } from "./store";
+import type { AdmitTake, UsageStore } from "./store";
 
 const DAY = 24 * 60 * 60 * 1000;
 const LIFETIME = 100 * 365 * DAY;
@@ -89,28 +89,38 @@ export interface Admission {
   undo(): Promise<void>;
 }
 
-/** Takes the quota for an admission or throws a RuleError that says which limit stopped it. */
+/** What an admission's refusal says, by the code of the limit that stopped it. */
+const ADMIT_REFUSALS: Record<string, string> = {
+  "too-many-failures": "Too many failed transactions today. Try again tomorrow.",
+  "too-many-cycles": "Too many cancelled entries today. Try again tomorrow.",
+  "account-limit": "Today's limit for free transactions is used up for this Account.",
+  "pair-limit": "These two Accounts have played enough Matches today.",
+  "cost-limit": "This Account's free transactions for today are used up. Try again tomorrow.",
+  "global-limit": "Free transactions are paused for today.",
+};
+
+/**
+ * Takes the quota for an admission or throws a RuleError that says which limit stopped it. All limits are checked and taken in one
+ * store call, so a refusal takes nothing. The day's shared counter comes last: it is the row every admission locks.
+ */
 export async function admit(store: UsageStore, limits: Limits, plan: Plan, player: string, now: number): Promise<Admission> {
-  const taken: [string, number][] = [];
-  const undo = async () => {
-    for (const [key, cost] of taken) await store.refund(key, cost, now);
+  const checks = [
+    { key: k.fail(player), max: limits.failuresPerDay, windowMs: DAY, code: "too-many-failures" },
+    { key: k.cycle(player), max: limits.cyclesPerDay, windowMs: DAY, code: "too-many-cycles" },
+  ];
+  const takes: AdmitTake[] = [
+    { key: k.account(player), cost: 1, max: limits.accountPerDay, windowMs: DAY, code: "account-limit" },
+    ...(plan.pair ? [{ key: k.pair(plan.pair.toBase58()), cost: 1, max: limits.pairPerDay, windowMs: DAY, code: "pair-limit" }] : []),
+    { key: k.sunk(player), cost: Number(plan.spend.sunk), max: limits.accountSunkPerDay, windowMs: DAY, code: "cost-limit" },
+    { key: k.global(), cost: 1, max: limits.globalPerDay, windowMs: DAY, code: "global-limit" },
+  ].filter((t) => t.cost !== 0);
+  const refused = await store.admit(checks, takes, now);
+  if (refused) throw new RuleError(refused, ADMIT_REFUSALS[refused]);
+  return {
+    undo: async () => {
+      for (const t of takes) await store.refund(t.key, t.cost, now);
+    },
   };
-  const take = async (key: string, cost: number, max: number, window: number, code: string, msg: string) => {
-    if (cost === 0) return;
-    if (!(await store.take(key, cost, max, window, now))) {
-      await undo();
-      throw new RuleError(code, msg);
-    }
-    taken.push([key, cost]);
-  };
-  if ((await store.used(k.fail(player), DAY, now)) >= limits.failuresPerDay) throw new RuleError("too-many-failures", "Too many failed transactions today. Try again tomorrow.");
-  if ((await store.used(k.cycle(player), DAY, now)) >= limits.cyclesPerDay) throw new RuleError("too-many-cycles", "Too many cancelled entries today. Try again tomorrow.");
-  await take(k.account(player), 1, limits.accountPerDay, DAY, "account-limit", "Today's limit for free transactions is used up for this Account.");
-  if (plan.pair) await take(k.pair(plan.pair.toBase58()), 1, limits.pairPerDay, DAY, "pair-limit", "These two Accounts have played enough Matches today.");
-  await take(k.global(), 1, limits.globalPerDay, DAY, "global-limit", "Free transactions are paused for today.");
-  const sunk = Number(plan.spend.sunk);
-  await take(k.sunk(player), sunk, limits.accountSunkPerDay, DAY, "cost-limit", "This Account's free transactions for today are used up. Try again tomorrow.");
-  return { undo };
 }
 
 export const onboardUserOf = (sub: string | null, address: string) => k.onboardUser(sub ?? `addr:${address}`);

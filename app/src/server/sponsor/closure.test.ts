@@ -71,19 +71,55 @@ describe("releasing holds whose address was closed", () => {
 
   it("never deletes a newer hold on a reused address", async () => {
     const store = await held();
-    const [old] = await store.closureCandidates();
+    const [old] = await store.closurePage(null);
     await store.release(match.toBase58());
     await admit(store, openMatchIx(payer.publicKey, ana, key(), { n: 4n }), { [match.toBase58()]: { ...seed, n: "9" } });
     expect(await store.releaseClosed({ key: old.key, generation: old.generation })).toBe(false);
     expect(await store.held()).toBe(300_000n);
   });
 
-  it("checks the oldest-checked holds first, so every hold gets a turn", async () => {
+  /** Ana's Matches 1..count, all still there but `closed`: those are gone and her counter is past them. */
+  async function many(count: bigint, closed: bigint[]) {
     const store = new MemoryUsageStore();
-    for (const n of [1n, 2n, 3n]) await admit(store, openMatchIx(payer.publicKey, ana, key(), { n }), { [matchPda(anaAccount, n).toBase58()]: { ...seed, n: String(n) } });
-    const first = (await store.closureCandidates(2)).map((r) => r.key);
-    const second = (await store.closureCandidates(2)).map((r) => r.key);
-    expect(new Set([...first, ...second]).size).toBe(3);
+    for (let n = 1n; n <= count; n++) await admit(store, openMatchIx(payer.publicKey, ana, key(), { n }), { [matchPda(anaAccount, n).toBase58()]: { ...seed, n: String(n) } });
+    const accounts = new Map<string, { owner: PublicKey; data: Uint8Array } | null>([[anaAccount.toBase58(), await accountWith(count + 1n)]]);
+    for (let n = 1n; n <= count; n++) if (!closed.includes(n)) accounts.set(matchPda(anaAccount, n).toBase58(), present);
+    return { store, accounts };
+  }
+
+  it("checks every hold, page by page, however many there are", async () => {
+    const { store, accounts } = await many(1_001n, []);
+    // The closed one is the Match whose address sorts last, so only the last page can find it.
+    const last = Array.from({ length: 1_001 }, (_, i) => matchPda(anaAccount, BigInt(i + 1)).toBase58()).sort().at(-1)!;
+    accounts.delete(last);
+    const chain = chainOf(accounts);
+    expect(await releaseClosedHolds(store, chain)).toBe(1);
+    expect(chain.calls).toBe(21);
+    expect(await store.held()).toBe(1_000n * 300_000n);
+  });
+
+  it("two walks at the same time each check every hold", async () => {
+    const { store, accounts } = await many(100n, [100n]);
+    const read = new Map<string, number>();
+    const counted = (who: string): ClosureReads => ({
+      accountsTogether: async (keys) => {
+        read.set(who, (read.get(who) ?? 0) + keys.length / 2);
+        await new Promise((r) => setTimeout(r, 1));
+        return keys.map((k) => accounts.get(k.toBase58()) ?? null);
+      },
+    });
+    const [a, b] = await Promise.all([releaseClosedHolds(store, counted("ana")), releaseClosedHolds(store, counted("ben"))]);
+    expect(a + b).toBe(1);
+    expect(read.get("ana")).toBe(100);
+    expect(read.get("ben")).toBe(100);
+    expect(await store.held()).toBe(99n * 300_000n);
+  });
+
+  it("stops once the float fits, after a page that released something", async () => {
+    const { store, accounts } = await many(120n, Array.from({ length: 120 }, (_, i) => BigInt(i + 1)));
+    const chain = chainOf(accounts);
+    expect(await releaseClosedHolds(store, chain, async () => true)).toBe(50);
+    expect(chain.calls).toBe(1);
   });
 });
 
@@ -122,7 +158,7 @@ describe("the persistent store (migration 0019)", () => {
   beforeAll(async () => {
     db = new PGlite();
     await db.exec("create role anon; create role authenticated; create role service_role;");
-    for (const f of ["0011_sponsor", "0017_sponsor_completion", "0019_sponsor_closure_seeds"]) await db.exec(readFileSync(new URL(`../../../supabase/migrations/${f}.sql`, import.meta.url), "utf8"));
+    for (const f of ["0011_sponsor", "0017_sponsor_completion", "0019_sponsor_closure_seeds", "0038_sponsor_closure_page"]) await db.exec(readFileSync(new URL(`../../../supabase/migrations/${f}.sql`, import.meta.url), "utf8"));
     sql = completionStore(async (fn, args) => {
       const values = Object.values(args);
       return (await db.query<{ value: unknown }>(`select ${fn}(${values.map((_, i) => `$${i + 1}`).join(",")}) as value`, values)).rows[0].value;
@@ -130,16 +166,17 @@ describe("the persistent store (migration 0019)", () => {
   });
   afterAll(async () => { await db?.close(); });
 
-  it("keeps a seed with each reservation it acquires, hands them out oldest-checked first, and releases by generation", async () => {
+  it("keeps a seed with each reservation it acquires, pages them in key order, and releases by generation", async () => {
     const ana = Keypair.generate().publicKey;
     const [a, b] = [matchPda(accountPda(ana), 0n), matchPda(accountPda(ana), 1n)];
     for (const [address, n] of [[a, "0"], [b, "1"]] as const) {
       const ix = openMatchIx(payer.publicKey, ana, key(), { n: BigInt(n) });
       expect(await sql.prepareCompletion(completionInput(txOf(ix), completionEffects([ix]), 300_000n, { [address.toBase58()]: { kind: "match", account: accountPda(ana).toBase58(), n } }))).toBe(true);
     }
-    const [first] = await sql.closureCandidates(1);
-    const [second] = await sql.closureCandidates(1);
-    expect(first.key).not.toBe(second.key);
+    const [first] = await sql.closurePage(null, 1);
+    const [second] = await sql.closurePage(first.key, 1);
+    expect(first.key < second.key).toBe(true);
+    expect(await sql.closurePage(second.key, 1)).toEqual([]);
     expect(first.seed.kind).toBe("match");
     expect(first.seed.account).toBe(accountPda(ana).toBase58());
     expect(await sql.releaseClosed({ key: first.key, generation: "00000000-0000-4000-8000-000000000000" })).toBe(false);
@@ -149,9 +186,17 @@ describe("the persistent store (migration 0019)", () => {
     expect(left.rows.map((r) => r.key)).toEqual([second.key]);
   });
 
+  it("pages are for the server role only", async () => {
+    for (const role of ["anon", "authenticated"]) {
+      await db.exec(`set role ${role}`);
+      await expect(db.query("select public.sponsor_closure_page(null, 1)")).rejects.toThrow();
+      await db.exec("reset role");
+    }
+  });
+
   it("never offers a hold made without a seed, and refuses a half seed", async () => {
     await db.query("insert into sponsor_hold(key,lamports) values ('legacy',300000)");
-    expect((await sql.closureCandidates(50)).map((r) => r.key)).not.toContain("legacy");
+    expect((await sql.closurePage(null, 50)).map((r) => r.key)).not.toContain("legacy");
     expect(await sql.releaseClosed({ key: "legacy", generation: (await db.query<{ generation: string }>("select generation from sponsor_hold where key='legacy'")).rows[0].generation })).toBe(false);
     await expect(db.query("insert into sponsor_hold(key,lamports,seed_kind) values ('half',1,'match')")).rejects.toThrow();
   });

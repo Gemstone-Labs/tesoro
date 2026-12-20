@@ -55,6 +55,16 @@ describe("admission limits", () => {
     await refusal(admit(s, l, plan(), "b", 1), "global-limit");
     expect(await s.used("acct:b", DAY, 1)).toBe(0);
   });
+  it("two admissions of one Account at once: a refusal never gives back what the other took", async () => {
+    const s = new MemoryUsageStore();
+    const l = limits({ pairPerDay: 1 });
+    const [ben, carol] = [key(), key()];
+    await admit(s, l, plan({ pair: ben }), "b", 0);
+    const results = await Promise.allSettled([admit(s, l, plan({ pair: ben }), "a", 1), admit(s, l, plan({ pair: carol }), "a", 1)]);
+    expect(results.map((r) => r.status)).toEqual(["rejected", "fulfilled"]);
+    expect(await s.used("acct:a", DAY, 1)).toBe(1);
+    expect(await s.used("global", DAY, 1)).toBe(2);
+  });
   it("undo gives the quota back when the transaction was never sent", async () => {
     const s = new MemoryUsageStore();
     const l = limits({ accountPerDay: 1 });
