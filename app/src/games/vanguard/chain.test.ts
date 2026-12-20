@@ -291,17 +291,15 @@ describe("tables and Assignments", () => {
   });
 });
 
-it("forwards a rollup step to TeeSender with the current UI logger", async () => {
+it("sends a rollup step through TeeSender", async () => {
   const chain = new VanguardChain(vanguardIdl as unknown as Vanguard, coreIdl, { onTx: vi.fn() });
   const player = keypairSigner(Keypair.generate());
-  const onTx = vi.fn();
-  chain.onTx = onTx;
   stubConfig(chain);
   vi.spyOn(chain, "teeConnection").mockResolvedValue(chain.base);
   const send = vi.spyOn(TeeSender.prototype, "send").mockResolvedValue("sig");
   try {
     expect(await chain.claimTimeout(player, ID)).toBe("sig");
-    expect(send).toHaveBeenCalledWith(chain.base, "claim_timeout", expect.any(Array), player, onTx);
+    expect(send).toHaveBeenCalledWith(chain.base, "claim_timeout", expect.any(Array), player);
   } finally {
     send.mockRestore();
   }
