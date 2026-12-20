@@ -49,9 +49,10 @@ const MAGIC_CONTEXT = new PublicKey("MagicContext1111111111111111111111111111111
 /**
  * Compute limits. A declare checks public state only: 8-9k CU in LiteSVM (a timeout claim about 30k). The resolve
  * does the rank rules, the fight, the turn pass and the "any action left?" scan over every shape a rank could make
- * (rules version 6), for each piece the side to move has on the board: 64k with a few pieces to 125k on a full
- * board in LiteSVM on compiled SBF, 148k for the worst ending (docs/games/vanguard.md, Compute). The seat and commit
- * steps make permission and MagicBlock calls: Hold'em's 400k. `finalize` pays out.
+ * (rules version 6), for each piece on the board of the army it checks: 64k with a few pieces to 125k on a full
+ * board in LiteSVM on compiled SBF. A Two-Step first step with no second step checks both armies: 137k measured,
+ * 187k if both had twenty pieces (docs/games/vanguard.md, Compute). The seat and commit steps make permission and
+ * MagicBlock calls: Hold'em's 400k. `finalize` pays out.
  */
 export const CU = { declare: 40_000, resolve: 600_000, conclude: 600_000, finalize: 400_000, assign: 300_000, seats: 400_000, commit: 400_000 } as const;
 

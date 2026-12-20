@@ -9,10 +9,10 @@
 //! Times are whole rollup seconds.
 //!
 //! Compute: nothing on the path of the declares and resolves branches on a hidden rank. The legality check probes
-//! the one piece asked about and the "any legal action?" check visits the pieces the side to move has on the board,
-//! each with a fixed number of steps for every shape a rank could make (straight lines, diagonal lines, jumps, wadi
-//! crossings), so the cost follows how many pieces a Player has on the board, which everyone sees, and never which
-//! ranks they are. Ranks are only compared with arithmetic, never with `if` or `&&`; the one exception is rank 0,
+//! the one piece asked about and the "any legal move?" check visits the pieces an army has on the board (the side
+//! to move next; the mover's own on a Two-Step Turn), each with a fixed number of steps for every shape a rank could
+//! make (straight lines, diagonal lines, jumps, wadi crossings), so the cost follows how many pieces an army has on
+//! the board, which everyone sees, and never which ranks they are. Ranks are only compared with arithmetic, never with `if` or `&&`; the one exception is rank 0,
 //! the mark of a piece that is off the board. A fight, a Blast and a Rescue are the places where the work depends
 //! on the pieces, and it depends on their published outcome only.
 //!

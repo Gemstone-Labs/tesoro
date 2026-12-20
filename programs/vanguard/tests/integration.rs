@@ -5308,20 +5308,74 @@ fn compute_of_resolving_moves_under_the_new_rules() {
         60,
     );
     assert_eq!(env.battle().reason, vanguard::reason_code(EndReason::Stuck));
-    // the same ending with the most pieces the stuck side can have on the board: the scan visits every one of them
+    // A bound, not a Match: twenty Landmines (the roster has two, and a full army always has an Engineer's Blast
+    // left). It shows what the stuck ending would cost if the scan had to visit twenty pieces.
     let mut stuck_full = vec![
         lp(Side::Us, RECON, 70),
         lp(Side::Us, GENERAL_OF_THE_ARMY, 95),
     ];
     stuck_full.extend((0..20).map(|sq| lp(Side::It, BOMB, sq)));
     let env = play(
-        "ends: Italy is stuck with twenty pieces",
+        "bound, no real Match: stuck with twenty pieces",
         stuck_full,
         none,
         70,
         60,
     );
     assert_eq!(env.battle().reason, vanguard::reason_code(EndReason::Stuck));
+    // The one resolve that scans twice: a first step of a Two-Step Turn that leaves no second step scans the mover's
+    // army, ends the turn and scans the other army. Italy has its full roster on the board.
+    let full_italy = || {
+        engine::ROSTER
+            .iter()
+            .flat_map(|(rank, count)| std::iter::repeat_n(*rank, *count as usize))
+            .zip(0u8..)
+            .map(|(rank, sq)| lp(Side::It, rank, sq))
+    };
+    assert_eq!(full_italy().count(), 20);
+    let dead_end = |name: &str, us: Vec<LayoutPiece>, from: u8, to: u8| {
+        let mut layout = us;
+        layout.extend(full_italy());
+        let mut env = ready();
+        env.start_in_rollup(1);
+        env.stage(&layout, 0);
+        env.set_time(T0 + 2);
+        env.patch_battle(|b| b.two_step[0] = 1);
+        env.two_step(0).expect("spend it");
+        env.mv(0, id_of(from), to).expect(name);
+        let b = env.battle();
+        assert_eq!(
+            (b.moves, b.turn),
+            (1, 1),
+            "{name}: one step, then Italy's turn"
+        );
+        assert_eq!(b.status, vanguard::STATUS_LIVE, "{name}");
+        rows.borrow_mut()
+            .push((name.to_string(), env.declare_cu, env.resolve_cu));
+    };
+    // What a real roster allows: the Truck steps beside its own pieces and may not move twice in a turn, the two
+    // Landmines never move, and they wall two pieces into the corner.
+    dead_end(
+        "Two-Step first step, no second step (five US pieces)",
+        vec![
+            lp(Side::Us, TRUCK, 96),
+            lp(Side::Us, BOMB, 88),
+            lp(Side::Us, BOMB, 89),
+            lp(Side::Us, 5, 98),
+            lp(Side::Us, GENERAL_OF_THE_ARMY, 99),
+        ],
+        96,
+        97,
+    );
+    // A bound, not a Match: nineteen Landmines behind the Truck, so both scans visit twenty pieces.
+    let mut mines = vec![lp(Side::Us, TRUCK, 70)];
+    mines.extend((80..99).map(|sq| lp(Side::Us, BOMB, sq)));
+    dead_end(
+        "bound, no real Match: that step, twenty pieces a side",
+        mines,
+        70,
+        60,
+    );
     // a third missed turn, and the time cap, through claim_timeout
     {
         let mut env = ready();
@@ -5388,10 +5442,17 @@ fn compute_of_resolving_moves_under_the_new_rules() {
     let rows = rows.into_inner();
     println!("\nCU of whole instructions, rules version 6 (client budget: declare 40,000, resolve {BUDGET})");
     for (name, declare, resolve) in &rows {
-        println!("  {name:<52} declare {declare:>6}   resolve {resolve:>7}");
+        println!("  {name:<54} declare {declare:>6}   resolve {resolve:>7}");
     }
     let worst = rows.iter().map(|r| r.2).max().unwrap();
     println!("  worst resolve {worst}");
+    let real = rows
+        .iter()
+        .filter(|r| !r.0.starts_with("bound"))
+        .map(|r| r.2)
+        .max()
+        .unwrap();
+    println!("  worst resolve of a position a Match can reach {real}");
     assert!(worst < 600_000, "above 600k: back to the orchestrator");
     assert!(
         rows.iter().all(|r| r.1 <= 40_000 && r.2 <= BUDGET),
