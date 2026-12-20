@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { CLIP_SIZE, MAX_PLAYING } from "./clips";
-import { HIGHLIGHT_MS, buildHoneycomb, chooseHighlight, isHighlightCandidate } from "./honeycomb";
+import { HIGHLIGHT_MS, buildHoneycomb, chooseHighlight, isHighlightCandidate, sameHoneycomb } from "./honeycomb";
 import { createResizeGate } from "./resizeGate";
 
 type Connection = EventTarget & { saveData?: boolean };
@@ -20,7 +20,12 @@ export function VideoWall() {
   useEffect(() => {
     const el = root.current;
     if (!el) return;
-    const gate = createResizeGate(INITIAL_SIZE, (width, height) => setGrid(buildHoneycomb(width, height)));
+    const gate = createResizeGate(INITIAL_SIZE, (width, height) => {
+      setGrid((prev) => {
+        const next = buildHoneycomb(width, height);
+        return sameHoneycomb(prev, next) ? prev : next;
+      });
+    });
     const observer = new ResizeObserver(([entry]) => {
       const { width, height } = entry.contentRect;
       gate.observe(width, height);
