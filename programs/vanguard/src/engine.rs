@@ -460,11 +460,24 @@ pub const fn col(sq: u8) -> u8 {
     sq % 10
 }
 
-/// The two wadis (impassable): rows 4-5, columns 2-3 and 6-7.
+/// One bit per square, set on the squares of the two wadis: 42, 43, 46, 47, 52, 53, 56 and 57. They all sit below
+/// 64, so one machine word holds them.
+const WADI_MASK: u64 = {
+    let mut mask = 0u64;
+    let mut sq = 0;
+    while sq < u64::BITS as usize {
+        let (r, c) = (sq / 10, sq % 10);
+        if (r == 4 || r == 5) && (c == 2 || c == 3 || c == 6 || c == 7) {
+            mask |= 1 << sq;
+        }
+        sq += 1;
+    }
+    mask
+};
+
+/// The two wadis (impassable): rows 4-5, columns 2-3 and 6-7. False for any number that is not a square.
 pub const fn is_wadi(sq: u8) -> bool {
-    let r = row(sq);
-    let c = col(sq);
-    (r == 4 || r == 5) && (c == 2 || c == 3 || c == 6 || c == 7)
+    (sq as u32) < u64::BITS && (WADI_MASK >> sq) & 1 != 0
 }
 
 /// The piece number of a start square, or `None` outside the two start zones.
@@ -2641,6 +2654,12 @@ mod tests {
         g.version = 5;
         assert!(g.probe(Army::Us, 0, false, 30, 81) && !g.probe(Army::Us, 0, false, 30, 82));
         assert!(!g.probe(Army::Us, 0, false, 31, 83));
+    }
+
+    #[test]
+    fn the_wadis_are_eight_squares_and_no_other_number() {
+        let wadis: Vec<u8> = (0..=u8::MAX).filter(|&sq| is_wadi(sq)).collect();
+        assert_eq!(wadis, [42, 43, 46, 47, 52, 53, 56, 57]);
     }
 
     #[test]
