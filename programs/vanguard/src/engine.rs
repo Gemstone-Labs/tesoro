@@ -9,11 +9,12 @@
 //! Times are whole rollup seconds.
 //!
 //! Compute: nothing on the path of the declares and resolves branches on a hidden rank. The legality check probes
-//! the one piece asked about and the "any legal action?" check visits the side to move's thirty slots, each with a
-//! fixed number of steps for every shape a rank could make (straight lines, diagonal lines, jumps, wadi crossings),
-//! whatever the layout, so what a Player has on the board does not change the cost. Ranks are only compared with
-//! arithmetic, never with `if` or `&&`. A fight, a Blast and a Rescue are the places where the work depends on the
-//! pieces, and it depends on their published outcome only.
+//! the one piece asked about and the "any legal action?" check visits the pieces the side to move has on the board,
+//! each with a fixed number of steps for every shape a rank could make (straight lines, diagonal lines, jumps, wadi
+//! crossings), so the cost follows how many pieces a Player has on the board, which everyone sees, and never which
+//! ranks they are. Ranks are only compared with arithmetic, never with `if` or `&&`; the one exception is rank 0,
+//! the mark of a piece that is off the board. A fight, a Blast and a Rescue are the places where the work depends
+//! on the pieces, and it depends on their published outcome only.
 //!
 //! Powers (rules version 6): the Sergeant moves like a bishop, the Captain like a king, the Lieutenant jumps, the
 //! General crosses a wadi, the Engineer Blasts, the Colonel Rescues the Truck, the Major digs in and the General of
@@ -581,9 +582,9 @@ pub fn fight(a: u8, d: u8, version: u8) -> Outcome {
 
 /// Inner steps of the legality check: one piece, eight lines of nine squares, four jumps, four wadi crossings.
 pub const PROBE_WORK: u32 = 8 * RUN as u32 + 8;
-/// Inner steps of the "any legal move?" check: the side's thirty slots, eight lines of two squares, four jumps, four
-/// wadi crossings.
-pub const ANY_MOVE_WORK: u32 = (30 * (8 * EXISTS_DEPTH + 8)) as u32;
+/// Inner steps the "any legal move?" check spends on each piece on the board: eight lines of two squares, four jumps,
+/// four wadi crossings.
+pub const ANY_MOVE_PIECE_WORK: u32 = (8 * EXISTS_DEPTH + 8) as u32;
 
 /// `shuttle_ban` of a piece that may go anywhere. No square has this number.
 const NO_BAN: u8 = u8::MAX;
@@ -1071,7 +1072,7 @@ impl Game {
     }
 
     /// Whether `army` has any legal move. Only the army's own thirty slots can move, and two squares per line
-    /// decide it. Same work whatever the layout, no early exit.
+    /// decide it. Same work for every piece on the board whatever its rank, no early exit.
     pub fn any_move(&self, army: Army, moved: u64, two_step_active: bool) -> bool {
         self.any_move_mask(army, moved, two_step_active) != 0
     }
@@ -1079,14 +1080,26 @@ impl Game {
     /// `any_move` as a 0/1 byte built from arithmetic only, so a caller that combines it with other hidden predicates
     /// (`has_action`) never turns a hidden count into a branch before the public result is known.
     pub fn any_move_mask(&self, army: Army, moved: u64, two_step_active: bool) -> u8 {
+        nonzero(self.any_move_scan(army, moved, two_step_active).0 as u64)
+    }
+
+    /// How many legal targets `army` has two squares deep, and the inner steps taken to count them. A slot whose
+    /// piece is off the board is skipped: everyone sees which pieces are on the board, so the work says how many
+    /// pieces the army has left and nothing about their ranks. Rank 0 is the only rank this may branch on.
+    #[inline(always)]
+    fn any_move_scan(&self, army: Army, moved: u64, two_step_active: bool) -> (u16, u32) {
         let base = if army == Army::Us { 30 } else { 0 };
-        let mut count: u16 = 0;
+        let (mut count, mut work) = (0u16, 0u32);
         for id in base..base + 30 {
-            count += self
-                .piece_scan::<EXISTS_DEPTH>(id, army, moved, two_step_active, NO_PIECE)
-                .0;
+            if self.pieces[id].rank == 0 {
+                continue;
+            }
+            let (targets, _, steps) =
+                self.piece_scan::<EXISTS_DEPTH>(id, army, moved, two_step_active, NO_PIECE);
+            count += targets;
+            work += steps;
         }
-        nonzero(count as u64)
+        (count, work)
     }
 
     /// Whether `army` has any legal move at the start of its turn.
@@ -2351,6 +2364,58 @@ mod tests {
         }
     }
 
+    /// The squares stay and the ranks on them change place: the "any legal move?" check does the same work, though
+    /// its answer may differ.
+    #[test]
+    fn the_any_move_check_does_the_same_work_when_the_ranks_change_place() {
+        let mut rng = Lcg(0x5EED_0009);
+        for seed in 0..40u64 {
+            let mut g = Game::from_setup(
+                &setup(&seed_of(seed + 300), STORM_FROM, STORM_TO),
+                0,
+                CHAIN_CLOCK,
+            )
+            .unwrap();
+            // a middle game: some pieces of each army are gone
+            for id in 0..PIECE_SLOTS {
+                if g.pieces[id].rank != 0 && rng.below(3) == 0 {
+                    g.remove(id);
+                }
+            }
+            let work = |g: &Game| {
+                [Army::Us, Army::It].map(|army| {
+                    (
+                        g.any_move_scan(army, 0, false).1,
+                        g.any_move_scan(army, 1 << 31 | 1 << 2, true).1,
+                    )
+                })
+            };
+            let before = work(&g);
+            let mut answers = std::collections::BTreeSet::new();
+            for _ in 0..20 {
+                for base in [0, 30] {
+                    let on_board: Vec<usize> = (base..base + 30)
+                        .filter(|id| g.pieces[*id].rank != 0)
+                        .collect();
+                    for i in (1..on_board.len()).rev() {
+                        let j = rng.below(i as u64 + 1) as usize;
+                        let (a, b) = (on_board[i], on_board[j]);
+                        let rank = g.pieces[a].rank;
+                        g.pieces[a].rank = g.pieces[b].rank;
+                        g.pieces[b].rank = rank;
+                    }
+                }
+                assert_eq!(work(&g), before, "seed {seed}");
+                answers.insert(g.any_move_scan(Army::Us, 0, false).0);
+            }
+            assert!(before[0].0 > 0 && before[1].0 > 0, "seed {seed}");
+            assert!(
+                answers.len() > 1,
+                "seed {seed}: the ranks did change what the check counts"
+            );
+        }
+    }
+
     #[test]
     fn the_setup_streams_are_separate_and_the_sides_random() {
         let seed = seed_of(5);
@@ -2369,8 +2434,10 @@ mod tests {
         );
     }
 
+    /// The probe of one piece does the same work on any board. The "any legal move?" check does the same work for
+    /// each piece on the board and none for a slot whose piece is off it, which everyone sees.
     #[test]
-    fn the_cheap_checks_do_the_same_work_whatever_the_layout() {
+    fn the_cheap_checks_work_per_piece_on_the_board_whatever_the_ranks() {
         let full =
             Game::from_setup(&setup(&seed_of(1), STORM_FROM, STORM_TO), 0, CHAIN_CLOCK).unwrap();
         let empty = Game::start(&[], Army::Us, 99, 0, 0, CHAIN_CLOCK).unwrap();
@@ -2415,14 +2482,22 @@ mod tests {
                     PROBE_WORK
                 );
             }
-            let total: u32 = (30..60)
-                .map(|id| {
-                    g.piece_scan::<EXISTS_DEPTH>(id, Army::Us, 0, false, NO_PIECE)
-                        .2
-                })
-                .sum();
-            assert_eq!(total, ANY_MOVE_WORK);
+            for army in [Army::Us, Army::It] {
+                let on_board = g
+                    .pieces
+                    .iter()
+                    .filter(|p| p.rank != 0 && p.army == army)
+                    .count() as u32;
+                for (moved, two_step_active) in [(0, false), (u64::MAX, true)] {
+                    assert_eq!(
+                        g.any_move_scan(army, moved, two_step_active).1,
+                        on_board * ANY_MOVE_PIECE_WORK
+                    );
+                }
+            }
         }
+        assert_eq!(full.any_move_scan(Army::Us, 0, false).1, 20 * 24);
+        assert_eq!(empty.any_move_scan(Army::Us, 0, false).1, 0);
         assert!(!stuck.has_moves(Army::Us));
         assert!(stuck.has_moves(Army::It));
         assert!(!empty.has_moves(Army::Us));

@@ -46,11 +46,11 @@ const EPHEMERAL_VAULT = new PublicKey("MagicVau1t9999999999999999999999999999999
 const MAGIC_CONTEXT = new PublicKey("MagicContext1111111111111111111111111111111");
 
 /**
- * Compute limits. A declare (a move, a timeout claim) checks public state only: about 4-6k CU in LiteSVM. The resolve
+ * Compute limits. A declare checks public state only: 8-9k CU in LiteSVM (a timeout claim about 30k). The resolve
  * does the rank rules, the fight, the turn pass and the "any action left?" scan over every shape a rank could make
- * (rules version 6): 135-145k in LiteSVM on compiled SBF whatever the board (a lost turn the same; endings that skip
- * the scan are cheaper). 200k leaves 30% over the worst reading (see ticket vgp 05). The seat and commit steps make
- * permission and MagicBlock calls: Hold'em's 400k. `finalize` pays out.
+ * (rules version 6), for each piece the side to move has on the board: 64k with a few pieces to 125k on a full
+ * board in LiteSVM on compiled SBF, 148k for the worst ending (docs/games/vanguard.md, Compute). The seat and commit
+ * steps make permission and MagicBlock calls: Hold'em's 400k. `finalize` pays out.
  */
 export const CU = { declare: 40_000, resolve: 600_000, conclude: 600_000, finalize: 400_000, assign: 300_000, seats: 400_000, commit: 400_000 } as const;
 
