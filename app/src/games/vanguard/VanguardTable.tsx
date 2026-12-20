@@ -538,11 +538,21 @@ export function VanguardTable({ battle, army, seat, turnSeenAt, onMove, onPower,
  * The get-ready countdown over the opening grace. It stays up through "Go!" and picks up after a reload. It keeps
  * its own per-frame clock so the Table does not re-render with it.
  */
-function GetReady({ battle, turnSeenAt, onEnd }: { battle: Battle; turnSeenAt: number; onEnd: () => void }) {
+export function GetReady({ battle, turnSeenAt, onEnd }: { battle: Battle; turnSeenAt: number; onEnd: () => void }) {
   // once hidden it stays hidden for this turn, so the clock stops there
   const hiddenAt = useCallback((t: number) => getReadyLeft(battle, turnSeenAt, t) === null && t - ringStart(battle, turnSeenAt) >= 800, [battle, turnSeenAt]);
   const now = useFrameNow(true, Date.now, hiddenAt);
-  if (hiddenAt(now)) return null;
+  const hidden = hiddenAt(now);
+  const ended = useRef(false);
+  const finish = useCallback(() => {
+    if (ended.current) return;
+    ended.current = true;
+    onEnd();
+  }, [onEnd]);
+  useEffect(() => {
+    if (hidden) finish();
+  }, [hidden, finish]);
+  if (hidden) return null;
   const readyLeft = getReadyLeft(battle, turnSeenAt, now);
-  return <Countdown {...START_COUNTDOWN} from={readyLeft ?? 0} className="vg-count" onEnd={onEnd} />;
+  return <Countdown {...START_COUNTDOWN} from={readyLeft ?? 0} className="vg-count" onEnd={finish} />;
 }
