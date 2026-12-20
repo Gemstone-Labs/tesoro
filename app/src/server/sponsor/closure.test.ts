@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
 import { Keypair, PublicKey, TransactionInstruction, TransactionMessage, VersionedTransaction } from "@solana/web3.js";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { releaseClosedHolds, type ClosureReads } from "./closure";
+import { holdAdded, releaseClosedHolds, type ClosureReads } from "./closure";
 import { completionEffects, completionInput, completionStore, holdSeeds, type HoldSeed } from "./completion";
 import { accountData, accountPda, joinMatchIx, key, openMatchIx } from "./fixtures";
 import { CORE_ID, type Ix } from "./rules";
@@ -56,17 +56,20 @@ describe("releasing holds whose address was closed", () => {
 
   it("keeps it while the Match exists, or its creation has not landed, or the Account cannot be read", async () => {
     const store = await held();
+    // Each scenario needs a fresh read even if the preceding one found nothing.
+    let time = 0;
+    const check = (chain: ClosureReads) => releaseClosedHolds(store, chain, undefined, 50, () => (time += 10_000));
     const a = anaAccount.toBase58();
-    expect(await releaseClosedHolds(store, chainOf(new Map([[a, await accountWith(5n)], [match.toBase58(), present]])))).toBe(0);
+    expect(await check(chainOf(new Map([[a, await accountWith(5n)], [match.toBase58(), present]])))).toBe(0);
     // next_match still at n: the creating transaction has not landed
-    expect(await releaseClosedHolds(store, chainOf(new Map([[a, await accountWith(4n)]])))).toBe(0);
+    expect(await check(chainOf(new Map([[a, await accountWith(4n)]])))).toBe(0);
     // no Account, or one that is not a Core account: nothing is proved
-    expect(await releaseClosedHolds(store, chainOf(new Map()))).toBe(0);
-    expect(await releaseClosedHolds(store, chainOf(new Map([[a, { owner: PublicKey.default, data: (await accountWith(9n)).data }]])))).toBe(0);
-    expect(await releaseClosedHolds(store, chainOf(new Map([[a, { owner: CORE_ID, data: new Uint8Array(10) }]])))).toBe(0);
+    expect(await check(chainOf(new Map()))).toBe(0);
+    expect(await check(chainOf(new Map([[a, { owner: PublicKey.default, data: (await accountWith(9n)).data }]])))).toBe(0);
+    expect(await check(chainOf(new Map([[a, { owner: CORE_ID, data: new Uint8Array(10) }]])))).toBe(0);
     // lamports sent to the empty address do not make it a Core account
     expect(await store.held()).toBe(300_000n);
-    expect(await releaseClosedHolds(store, chainOf(new Map([[a, await accountWith(5n)], [match.toBase58(), { owner: PublicKey.default, data: new Uint8Array() }]])))).toBe(1);
+    expect(await check(chainOf(new Map([[a, await accountWith(5n)], [match.toBase58(), { owner: PublicKey.default, data: new Uint8Array() }]])))).toBe(1);
   });
 
   it("never deletes a newer hold on a reused address", async () => {
@@ -98,7 +101,7 @@ describe("releasing holds whose address was closed", () => {
     expect(await store.held()).toBe(1_000n * 300_000n);
   });
 
-  it("two walks at the same time each check every hold", async () => {
+  it("two callers share one complete walk", async () => {
     const { store, accounts } = await many(100n, [100n]);
     const read = new Map<string, number>();
     const counted = (who: string): ClosureReads => ({
@@ -109,10 +112,47 @@ describe("releasing holds whose address was closed", () => {
       },
     });
     const [a, b] = await Promise.all([releaseClosedHolds(store, counted("ana")), releaseClosedHolds(store, counted("ben"))]);
-    expect(a + b).toBe(1);
+    expect([a, b]).toEqual([1, 1]);
     expect(read.get("ana")).toBe(100);
-    expect(read.get("ben")).toBe(100);
+    expect(read.has("ben")).toBe(false);
     expect(await store.held()).toBe(99n * 300_000n);
+  });
+
+  it("cools down only after a complete fruitless walk, measured from completion", async () => {
+    const { store, accounts } = await many(3n, []);
+    const chain = chainOf(accounts);
+    let time = 0;
+    const walk = () => releaseClosedHolds(store, chain, undefined, 2, () => time);
+    vi.spyOn(chain, "accountsTogether").mockRejectedValueOnce(new Error("offline"));
+    await expect(walk()).rejects.toThrow("offline");
+    const first = walk();
+    time = 5000;
+    expect(await first).toBe(0);
+    expect(chain.calls).toBe(2);
+    time = 14_999;
+    expect(await walk()).toBe(0);
+    expect(chain.calls).toBe(2);
+    time++;
+    await walk();
+    expect(chain.calls).toBe(4);
+  });
+
+  it("does not cool down if a hold arrives while a page is being read", async () => {
+    const { store, accounts } = await many(1n, []);
+    const chain = chainOf(accounts);
+    const first = releaseClosedHolds(store, chain);
+    holdAdded(store);
+    await first;
+    await releaseClosedHolds(store, chain);
+    expect(chain.calls).toBe(2);
+  });
+
+  it("keeps paging when only the first caller has enough", async () => {
+    const { store, accounts } = await many(3n, [1n, 2n, 3n]);
+    const chain = chainOf(accounts);
+    const walk = (fits: boolean) => releaseClosedHolds(store, chain, async () => fits, 2);
+    expect(await Promise.all([walk(true), walk(false)])).toEqual([3, 3]);
+    expect(chain.calls).toBe(2);
   });
 
   it("stops once the float fits, after a page that released something", async () => {
@@ -120,6 +160,7 @@ describe("releasing holds whose address was closed", () => {
     const chain = chainOf(accounts);
     expect(await releaseClosedHolds(store, chain, async () => true)).toBe(50);
     expect(chain.calls).toBe(1);
+    expect(await releaseClosedHolds(store, chain)).toBe(70);
   });
 });
 
