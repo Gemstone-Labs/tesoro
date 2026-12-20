@@ -352,6 +352,8 @@ export interface HoldemChainOptions {
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+export const TEE_POLL_MS = 250;
+export const TEE_POLL_TRIES = 120;
 
 /** Transient RPC failures (rate limits, dropped sockets) are common on public devnet. */
 async function withRetry<T>(fn: () => Promise<T>, tries = 4): Promise<T> {
@@ -433,7 +435,7 @@ export class HoldemChain {
     tx.recentBlockhash = (await withRetry(() => conn.getLatestBlockhash())).blockhash;
     const signed = await signer.signTransaction(tx);
     const sig = await conn.sendRawTransaction(signed.serialize(), { skipPreflight: true });
-    for (let i = 0; i < 60; i++) {
+    for (let i = 0; i < TEE_POLL_TRIES; i++) {
       const st = (await conn.getSignatureStatuses([sig])).value[0];
       if (st) {
         if (st.err) {
@@ -443,7 +445,7 @@ export class HoldemChain {
         this.onTx?.(step, "tee", sig);
         return sig;
       }
-      await sleep(500);
+      await sleep(TEE_POLL_MS);
     }
     throw new Error(`${step} not confirmed ${sig}`);
   }

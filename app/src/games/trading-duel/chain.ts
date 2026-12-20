@@ -362,6 +362,8 @@ export interface DuelChainOptions {
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+export const TEE_POLL_MS = 250;
+export const TEE_POLL_TRIES = 120;
 
 async function withRetry<T>(fn: () => Promise<T>, tries = 4): Promise<T> {
   for (let i = 0; ; i++) {
@@ -434,7 +436,7 @@ export class TradingDuelChain {
     tx.recentBlockhash = (await withRetry(() => conn.getLatestBlockhash())).blockhash;
     const signed = await signer.signTransaction(tx);
     const sig = await conn.sendRawTransaction(signed.serialize(), { skipPreflight: true });
-    for (let i = 0; i < 60; i++) {
+    for (let i = 0; i < TEE_POLL_TRIES; i++) {
       const st = (await conn.getSignatureStatuses([sig])).value[0];
       if (st) {
         if (st.err) {
@@ -444,7 +446,7 @@ export class TradingDuelChain {
         this.onTx?.(step, "tee", sig);
         return sig;
       }
-      await sleep(400);
+      await sleep(TEE_POLL_MS);
     }
     throw new Error(`${step} not confirmed ${sig}`);
   }
