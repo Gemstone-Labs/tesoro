@@ -4432,6 +4432,120 @@ fn a_two_step_turn_costs_the_same_compute_whatever_rank_moves() {
     println!("CU of a Two-Step Turn (spend, first step, second step): {base:?}");
 }
 
+/// The "any legal move?" scan runs inside every resolve, over the army of the side to move next (and over the
+/// mover's own army on a Two-Step Turn). The squares stay where they are and the ranks under them change, in both
+/// armies: first they change place, then all of them become one rank, for every rank and private rank code there is.
+/// The resolve costs the same compute each time. Only the piece that moves and one Italian piece with a free step
+/// keep their ranks, so the move stays legal and Italy always has an action. On the thinned board six pieces of each
+/// army are off the board (public), and the ranks they held go to pieces still on it.
+#[test]
+fn a_resolve_costs_the_same_compute_whichever_rank_stands_on_which_square() {
+    #[derive(Clone, Copy, PartialEq, Debug)]
+    enum Board {
+        Dense,
+        TwoStep,
+        Thinned,
+    }
+    #[derive(Clone, Copy, Debug)]
+    enum Ranks {
+        Rotated(usize),
+        All(u8),
+    }
+    let measure = |board: Board, change: Ranks| -> u64 {
+        let what = format!("{board:?} {change:?}");
+        let mut env = ready();
+        env.start_in_rollup(7);
+        env.deal().expect("deal");
+        let us_seat = if env.battle().side_of_seat(0) == Some(Side::Us) {
+            0
+        } else {
+            1
+        };
+        // The same pieces and square on every run: they are picked before any rank changes.
+        let plain = engine::LIEUTENANT..=engine::GENERAL;
+        let us_ranks = env.army(us_seat).ranks;
+        let (piece, to) = legal_moves(&env)
+            .into_iter()
+            .find(|(id, _)| plain.contains(&us_ranks[*id as usize % 30]))
+            .expect("a plain US piece with a step");
+        let b = env.battle();
+        let it_ranks = env.army(1 - us_seat).ranks;
+        let anchor = (0..30usize)
+            .find(|id| {
+                let sq = b.sq[*id];
+                plain.contains(&it_ranks[*id])
+                    && (20..30).contains(&sq)
+                    && !b.sq.contains(&(sq + 10))
+            })
+            .expect("a plain Italian piece with a free step");
+        let kept = [(us_seat, piece as usize % 30), (1 - us_seat, anchor)];
+        if board == Board::Thinned {
+            env.patch_battle(|b| {
+                for base in [0, 30] {
+                    let on_board: Vec<usize> = (base..base + 30)
+                        .filter(|id| {
+                            b.sq[*id] != vanguard::NO_SQ && *id != piece as usize && *id != anchor
+                        })
+                        .collect();
+                    for id in on_board.into_iter().step_by(3).take(6) {
+                        b.sq[id] = vanguard::NO_SQ;
+                    }
+                }
+            });
+        }
+        for seat in 0..2 {
+            env.patch_army(seat, |v| {
+                let slots: Vec<usize> = (0..30)
+                    .filter(|i| v.ranks[*i] != 0 && !kept.contains(&(seat, *i)))
+                    .collect();
+                let ranks: Vec<u8> = slots.iter().map(|i| v.ranks[*i]).collect();
+                for (n, slot) in slots.iter().enumerate() {
+                    v.ranks[*slot] = match change {
+                        Ranks::Rotated(by) => ranks[(n + by) % ranks.len()],
+                        Ranks::All(rank) => rank,
+                    };
+                }
+            });
+        }
+        env.set_time(env.now + 1);
+        if board == Board::TwoStep {
+            env.patch_battle(|b| b.two_step[0] = 1);
+            env.two_step(us_seat).expect("spend it");
+        }
+        let on_board = |b: &Battle| b.sq.iter().filter(|q| **q != vanguard::NO_SQ).count();
+        let before = env.battle();
+        env.mv(us_seat, piece, to).expect("move");
+        let after = env.battle();
+        // The published outcome is the same on every run: the move was made, nothing fell, the Match goes on.
+        assert_eq!(after.moves, before.moves + 1, "{what}");
+        assert_eq!(after.status, vanguard::STATUS_LIVE, "{what}");
+        assert_eq!(on_board(&after), on_board(&before), "{what}");
+        assert_eq!(
+            after.turn == before.turn,
+            board == Board::TwoStep,
+            "{what}: a Two-Step Turn goes on, any other turn passes"
+        );
+        env.resolve_cu
+    };
+    let changes: Vec<Ranks> = (0..6)
+        .map(Ranks::Rotated)
+        .chain((1..=engine::MAX_CODE).map(Ranks::All))
+        .collect();
+    for board in [Board::Dense, Board::TwoStep, Board::Thinned] {
+        let readings: Vec<u64> = changes.iter().map(|c| measure(board, *c)).collect();
+        println!(
+            "CU resolve, {board:?} board, {} rank changes: {}",
+            readings.len(),
+            readings[0]
+        );
+        assert!(
+            readings.iter().all(|cu| *cu == readings[0]),
+            "{board:?}: the compute of a resolve depends on the ranks: {:?}",
+            changes.iter().zip(&readings).collect::<Vec<_>>()
+        );
+    }
+}
+
 /// A fight is the one place where the work may depend on the pieces, and then on the published outcome only: the
 /// winning attacker stays hidden, so a Spy that beats the General must cost what any other winner costs. The declare
 /// of an attack costs what any declare costs.
@@ -5194,6 +5308,74 @@ fn compute_of_resolving_moves_under_the_new_rules() {
         60,
     );
     assert_eq!(env.battle().reason, vanguard::reason_code(EndReason::Stuck));
+    // A bound, not a Match: twenty Landmines (the roster has two, and a full army always has an Engineer's Blast
+    // left). It shows what the stuck ending would cost if the scan had to visit twenty pieces.
+    let mut stuck_full = vec![
+        lp(Side::Us, RECON, 70),
+        lp(Side::Us, GENERAL_OF_THE_ARMY, 95),
+    ];
+    stuck_full.extend((0..20).map(|sq| lp(Side::It, BOMB, sq)));
+    let env = play(
+        "bound, no real Match: stuck with twenty pieces",
+        stuck_full,
+        none,
+        70,
+        60,
+    );
+    assert_eq!(env.battle().reason, vanguard::reason_code(EndReason::Stuck));
+    // The one resolve that scans twice: a first step of a Two-Step Turn that leaves no second step scans the mover's
+    // army, ends the turn and scans the other army. Italy has its full roster on the board.
+    let full_italy = || {
+        engine::ROSTER
+            .iter()
+            .flat_map(|(rank, count)| std::iter::repeat_n(*rank, *count as usize))
+            .zip(0u8..)
+            .map(|(rank, sq)| lp(Side::It, rank, sq))
+    };
+    assert_eq!(full_italy().count(), 20);
+    let dead_end = |name: &str, us: Vec<LayoutPiece>, from: u8, to: u8| {
+        let mut layout = us;
+        layout.extend(full_italy());
+        let mut env = ready();
+        env.start_in_rollup(1);
+        env.stage(&layout, 0);
+        env.set_time(T0 + 2);
+        env.patch_battle(|b| b.two_step[0] = 1);
+        env.two_step(0).expect("spend it");
+        env.mv(0, id_of(from), to).expect(name);
+        let b = env.battle();
+        assert_eq!(
+            (b.moves, b.turn),
+            (1, 1),
+            "{name}: one step, then Italy's turn"
+        );
+        assert_eq!(b.status, vanguard::STATUS_LIVE, "{name}");
+        rows.borrow_mut()
+            .push((name.to_string(), env.declare_cu, env.resolve_cu));
+    };
+    // What a real roster allows: the Truck steps beside its own pieces and may not move twice in a turn, the two
+    // Landmines never move, and they wall two pieces into the corner.
+    dead_end(
+        "Two-Step first step, no second step (five US pieces)",
+        vec![
+            lp(Side::Us, TRUCK, 96),
+            lp(Side::Us, BOMB, 88),
+            lp(Side::Us, BOMB, 89),
+            lp(Side::Us, 5, 98),
+            lp(Side::Us, GENERAL_OF_THE_ARMY, 99),
+        ],
+        96,
+        97,
+    );
+    // A bound, not a Match: nineteen Landmines behind the Truck, so both scans visit twenty pieces.
+    let mut mines = vec![lp(Side::Us, TRUCK, 70)];
+    mines.extend((80..99).map(|sq| lp(Side::Us, BOMB, sq)));
+    dead_end(
+        "bound, no real Match: that step, twenty pieces a side",
+        mines,
+        70,
+        60,
+    );
     // a third missed turn, and the time cap, through claim_timeout
     {
         let mut env = ready();
@@ -5260,10 +5442,17 @@ fn compute_of_resolving_moves_under_the_new_rules() {
     let rows = rows.into_inner();
     println!("\nCU of whole instructions, rules version 6 (client budget: declare 40,000, resolve {BUDGET})");
     for (name, declare, resolve) in &rows {
-        println!("  {name:<52} declare {declare:>6}   resolve {resolve:>7}");
+        println!("  {name:<54} declare {declare:>6}   resolve {resolve:>7}");
     }
     let worst = rows.iter().map(|r| r.2).max().unwrap();
     println!("  worst resolve {worst}");
+    let real = rows
+        .iter()
+        .filter(|r| !r.0.starts_with("bound"))
+        .map(|r| r.2)
+        .max()
+        .unwrap();
+    println!("  worst resolve of a position a Match can reach {real}");
     assert!(worst < 600_000, "above 600k: back to the orchestrator");
     assert!(
         rows.iter().all(|r| r.1 <= 40_000 && r.2 <= BUDGET),
