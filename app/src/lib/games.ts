@@ -36,6 +36,9 @@ export const isGameId = (v: unknown): v is GameId => known(v) && !HIDDEN_GAMES.h
  */
 export const historyGameShown = (game: string): boolean => isGameId(game) || (RAILCAR_SHOWN && game === "railcar");
 
+/** The history's Game ids shown here: what a history read asks for by name. */
+export const HISTORY_GAMES: readonly string[] = [...Object.keys(KNOWN), "railcar"].filter(historyGameShown);
+
 /** Every head-to-head Game ranked in the one fixed order every Player's entry uses: a new `GameId` fails type checking here until it is ranked. */
 const QUICK_PLAY_RANK = { vanguard: 0, holdem: 1, "trading-duel": 2, "block-puzzle": 3 } satisfies Record<GameId, number>;
 

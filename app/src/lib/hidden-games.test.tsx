@@ -118,10 +118,11 @@ describe("NEXT_PUBLIC_HIDDEN_GAMES", () => {
     const { visibleAccountHistory, visibleRecentWins } = await import("@/server/history/reads");
     const row = (id: string, game: string) => ({ id, game });
     const all = [row("a", "holdem"), row("b", "vanguard"), row("c", "block-puzzle"), row("d", "vanguard"), row("e", "trading-duel")];
-    const rpc = (async (fn: string, a: { p_page?: number; p_size?: number; p_game?: string | null }) => {
-      if (fn === "recent_wins") return all;
+    // Both functions as migration 0035 defines them: history_page leaves p_hidden out, recent_wins keeps only p_games.
+    const rpc = (async (fn: string, a: { p_page?: number; p_size?: number; p_game?: string | null; p_hidden?: string[] | null; p_games?: string[] | null }) => {
+      if (fn === "recent_wins") return all.filter((r) => !a.p_games || a.p_games.includes(r.game));
       const size = a.p_size ?? 10;
-      const pageRows = all.filter((r) => !a.p_game || r.game === a.p_game);
+      const pageRows = all.filter((r) => (!a.p_game || r.game === a.p_game) && !a.p_hidden?.includes(r.game));
       const page = a.p_page ?? 1;
       return { rows: pageRows.slice((page - 1) * size, page * size), page, pages: Math.max(1, Math.ceil(pageRows.length / size)), total: pageRows.length };
     }) as never;
@@ -131,6 +132,6 @@ describe("NEXT_PUBLIC_HIDDEN_GAMES", () => {
     expect(h).toMatchObject({ total: 3, pages: 2 });
     expect((await visibleAccountHistory(rpc, "acct", 2, 2, null, hidden)).rows.map((r) => r.id)).toEqual(["e"]);
     expect((await visibleAccountHistory(rpc, "acct", 1, 10, null, new Set())).total).toBe(5);
-    expect((await visibleRecentWins(rpc, { limit: 10 }, (g) => !hidden.has(g as GameId))).map((w) => w.id)).toEqual(["a", "c", "e"]);
+    expect((await visibleRecentWins(rpc, { limit: 10 }, ["holdem", "block-puzzle", "trading-duel"])).map((w) => w.id)).toEqual(["a", "c", "e"]);
   });
 });
