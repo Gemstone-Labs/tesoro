@@ -12,6 +12,8 @@ const h = vi.hoisted(() => ({
   effects: [] as (() => void | (() => void))[],
   cleanups: [] as (() => void)[],
   game: vi.fn(),
+  connections: 0,
+  tableReads: 0,
 }));
 vi.mock("react", async (original) => {
   const slot = <T,>(make: () => T): T => {
@@ -37,7 +39,10 @@ vi.mock("@/lib/chain/client", () => ({ getTradingDuel: h.game, getVanguard: h.ga
 vi.mock("@solana/web3.js", async (original) => ({
   ...(await original<typeof import("@solana/web3.js")>()),
   Connection: class {
-    getAccountInfo = async () => null;
+    constructor() {
+      h.connections++;
+    }
+    getAccountInfo = async () => (h.tableReads++, null);
   },
 }));
 vi.mock("@/games/vanguard/spectate", async (original) => ({
@@ -65,6 +70,8 @@ async function render(page: () => unknown) {
 afterEach(() => {
   for (const cleanup of h.cleanups.splice(0)) cleanup();
   h.slots.length = 0;
+  h.connections = 0;
+  h.tableReads = 0;
   vi.useRealTimers();
   vi.clearAllMocks();
 });
@@ -86,5 +93,18 @@ describe("a spectator who watched the Match, once finalize closed its Assignment
     await render(() => VanguardSpectate({ m: match("active") }));
     await render(() => VanguardSpectate({ m: match("settled") }));
     expect(readBattleOnBase).toHaveBeenCalledWith(assignment);
+  });
+});
+
+describe("a spectator watching a live Trading Duel (runtime-perf 05)", () => {
+  it("reads the public table every 3 s through one rollup connection, and the Assignment once", async () => {
+    vi.useFakeTimers();
+    const readAssignment = vi.fn().mockResolvedValue(assignment);
+    h.game.mockReturnValue({ readAssignment });
+    await render(() => DuelSpectate({ m: match("active") }));
+    await vi.advanceTimersByTimeAsync(9_000);
+    expect(h.tableReads).toBe(4);
+    expect(h.connections).toBe(1);
+    expect(readAssignment).toHaveBeenCalledTimes(1);
   });
 });

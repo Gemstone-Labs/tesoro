@@ -207,6 +207,22 @@ describe("createFinisher", () => {
     }
     expect(calls).toBe(4);
   });
+
+  it("says it is finished once the Match is closed away, or once the tries ran out, and not while a stall waits to be retried", async () => {
+    let t = 0;
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const closed = createFinisher(async () => ok);
+    expect(closed.finished).toBe(false);
+    await closed();
+    expect(closed.finished).toBe(true);
+
+    const stalled = createFinisher(async () => ({ done: false, stalled: "no-run", signatures: [] }), { maxAttempts: 2, now: () => t });
+    await stalled();
+    expect(stalled.finished).toBe(false);
+    t += 60_000;
+    await stalled();
+    expect(stalled.finished).toBe(true);
+  });
 });
 
 describe("finishMatch with checkpoint pages", () => {

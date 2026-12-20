@@ -32,10 +32,13 @@ export function DuelSpectate({ m }: { m: ChainMatch }) {
   useEffect(() => {
     let live = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let tee: Connection | undefined;
     const read = async () => {
       const chain = getTradingDuel();
       try {
-        const a = (finished && seen.current) || (await chain.readAssignment(m.address));
+        // An Assignment never changes once it exists.
+        const known = seen.current?.tesoroMatch.equals(m.address) ? seen.current : null;
+        const a = known ?? (await chain.readAssignment(m.address));
         if (a) seen.current = a;
         if (finished) {
           const d = a ? await chain.readDuelOnBase(a) : null;
@@ -51,7 +54,7 @@ export function DuelSpectate({ m }: { m: ChainMatch }) {
         } else {
           // The public table is readable on the rollup without a Player's token; if it is refused, say so.
           const address = tablePda(a.generation, a.index);
-          const info = await new Connection(TEE_RPC, "confirmed").getAccountInfo(address).catch(() => null);
+          const info = await (tee ??= new Connection(TEE_RPC, "confirmed")).getAccountInfo(address).catch(() => null);
           if (!live) return;
           if (info && (info.owner.equals(DELEGATION_PROGRAM_ID) || info.owner.equals(TRADING_DUEL_PROGRAM_ID))) {
             setDuel(decodeDuel(a, decodeTable(address, chain.program.coder.accounts.decode("table", info.data))));
