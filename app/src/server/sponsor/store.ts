@@ -82,7 +82,8 @@ export class MemoryUsageStore implements UsageStore {
   }
   /** With no await inside, like the one transaction of the Postgres store: another admission cannot run in between. */
   async admit(checks: AdmitCheck[], takes: AdmitTake[], now: number) {
-    for (const c of checks) if (this.usedNow(c.key, c.windowMs, now) >= c.max) return c.code;
+    // SQL runs zero-cost checks before the rollback block for takes.
+    for (const c of checks) if (this.current(c.key, c.windowMs, now).used >= c.max) return c.code;
     const before = new Map<string, { start: number; used: number } | undefined>();
     for (const t of takes) {
       if (!before.has(t.key)) before.set(t.key, this.windows.has(t.key) ? { ...this.windows.get(t.key)! } : undefined);

@@ -1,6 +1,6 @@
 /**
  * An admission's limits in one call (migration 0037): `policy.admit` through the Postgres store must answer exactly as through the
- * memory store, and a refusal must leave every counter as it was.
+ * memory store, and a refusal rolls back takes but keeps check window resets.
  */
 import { readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
@@ -76,6 +76,21 @@ const SCENARIOS: [string, Limits, Step[], string[]][] = [
 ];
 
 describe("sponsor_admit (migration 0037)", () => {
+  it("keeps the expired check window reset when a later take refuses", async () => {
+    const memory = new MemoryUsageStore();
+    const sql = await sqlStore();
+    const check = { key: "fail:a", max: 2, windowMs: DAY, code: "fail" };
+    const take = { ...check, key: "global", cost: 1, max: 0, code: "full" };
+    for (const store of [memory, sql]) await store.add(check.key, 1, DAY, 0);
+    await db.exec("update public.sponsor_usage set window_start = now() - interval '2 days'");
+    for (const store of [memory, sql]) expect(await store.admit([check], [take], 2 * DAY)).toBe("full");
+    // sponsor_take(key, 0, null, window) runs outside the takes' rollback block.
+    const row = await db.query("select used::int, window_start between now() - interval '1 minute' and now() as fresh from public.sponsor_usage where key = 'fail:a'");
+    expect(row.rows).toEqual([{ used: 0, fresh: true }]);
+    // A longer window would expose the old count if the reset only happened on read.
+    expect(await memory.used(check.key, 3 * DAY, 2 * DAY)).toBe(await sql.used(check.key, 3 * DAY, 2 * DAY));
+  });
+
   it.each(SCENARIOS)("answers as the memory store: %s", async (_, limits, steps, keys) => {
     const memory = new MemoryUsageStore();
     const sql = await sqlStore();
