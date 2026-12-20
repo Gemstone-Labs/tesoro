@@ -44,10 +44,13 @@ export class CreditMeter {
     return [...this.methods.values()].reduce((a, m) => a + m.calls, 0);
   }
 
-  /** Log lines for the run so far: one per job (dearest first), then the total. */
+  /** Log lines for the run so far: credits per job, calls per method, then the total. */
   report(): string[] {
     const perJob = [...this.jobs].sort((a, b) => b[1] - a[1]).map(([job, credits]) => `credits ${job} ${credits}`);
-    return [...perJob, `credits run total=${this.totalCredits()} calls=${this.totalCalls()}`];
+    const perMethod = [...this.methods]
+      .sort(([a, x], [b, y]) => y.calls - x.calls || a.localeCompare(b))
+      .map(([method, { calls }]) => `credits method=${method} n=${calls}`);
+    return [...perJob, ...perMethod, `credits run total=${this.totalCredits()} calls=${this.totalCalls()}`];
   }
 
   reset() {
