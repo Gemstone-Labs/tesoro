@@ -572,10 +572,15 @@ pub const PROBE_WORK: u32 = 8 * RUN as u32 + 8;
 /// wadi crossings.
 pub const ANY_MOVE_WORK: u32 = (30 * (8 * EXISTS_DEPTH + 8)) as u32;
 
-fn shuttling(p: &Piece, to: u8) -> bool {
+/// `shuttle_ban` of a piece that may go anywhere. No square has this number.
+const NO_BAN: u8 = u8::MAX;
+
+/// The one square the no-shuttling rule closes to the piece (the square it came from, after going back and forth
+/// between two squares), or `NO_BAN`. Read from the trail alone, which is public.
+fn shuttle_ban(p: &Piece) -> u8 {
     let n = p.trail_len as usize;
     if n < 4 || n > p.trail.len() {
-        return false;
+        return NO_BAN;
     }
     let (a, b, c, d) = (
         p.trail[n - 4],
@@ -583,7 +588,16 @@ fn shuttling(p: &Piece, to: u8) -> bool {
         p.trail[n - 2],
         p.trail[n - 1],
     );
-    a == c && b == d && to == c
+    if a == c && b == d {
+        c
+    } else {
+        NO_BAN
+    }
+}
+
+fn shuttling(p: &Piece, to: u8) -> bool {
+    let ban = shuttle_ban(p);
+    ban != NO_BAN && to == ban
 }
 
 /// Mulberry32, the generator the app uses for the storm, so both sides draw the same line and direction.
@@ -983,6 +997,9 @@ impl Game {
         );
         let pr = row(p.sq) as i8;
         let pc = col(p.sq) as i8;
+        // Public (the trail): found once for the piece, not once per square. A square off the board reads as
+        // square 0 with `inb` 0, so it never counts whatever the ban is.
+        let ban = shuttle_ban(p);
         let mut count: u16 = 0;
         let mut hit: u8 = 0;
         let mut work: u32 = 0;
@@ -996,7 +1013,7 @@ impl Game {
                         & ((self.pieces[occ.saturating_sub(1) as usize].army == army) as u8);
                     let within = 1 ^ ct::lt(reach as u64, k as u64);
                     let ok = run_open & within & inb & (!is_wadi(sq) as u8) & (1 ^ own);
-                    let legal = ok & (!shuttling(p, sq) as u8);
+                    let legal = ok & ((sq != ban) as u8);
                     count += legal as u16;
                     hit |= legal & ((sq == probe_to) as u8);
                     run_open = ok & ((occ == 0) as u8);
@@ -1013,7 +1030,7 @@ impl Game {
             let own = ((occ != 0) as u8)
                 & ((self.pieces[occ.saturating_sub(1) as usize].army == army) as u8);
             let ok = live & lieutenant & over & inb & (!is_wadi(sq) as u8) & (1 ^ own);
-            let legal = ok & (!shuttling(p, sq) as u8);
+            let legal = ok & ((sq != ban) as u8);
             count += legal as u16;
             hit |= legal & ((sq == probe_to) as u8);
             work += 1;
@@ -1026,7 +1043,7 @@ impl Game {
                 & ((self.pieces[occ.saturating_sub(1) as usize].army == army) as u8);
             let across = (is_wadi(w1) as u8) & (is_wadi(w2) as u8);
             let ok = live & general & across & inb & (!is_wadi(sq) as u8) & (1 ^ own);
-            let legal = ok & (!shuttling(p, sq) as u8);
+            let legal = ok & ((sq != ban) as u8);
             count += legal as u16;
             hit |= legal & ((sq == probe_to) as u8);
             work += 1;
