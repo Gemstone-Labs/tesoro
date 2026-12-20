@@ -26,6 +26,20 @@ Run `python3 scripts/test-predeploy-size-check.py` to exercise the manifest and 
 
 A Railcar upgrade is not done until `pnpm --filter @tesoro/keeper exec tsx scripts/railcar-setup.ts --check` passes (exit 0, every setup step done). tesoro_core lists a Game by the deploy slot and hash of the build it approved, so every upgrade leaves `list-game` to do until the admin re-lists the new build (`railcar-setup.ts --send`, the founder's word on devnet); the upgrades of 2026-11-11 and 2026-11-24 skipped it and Railcar earned no Points, sponsored nothing and took no Backing for 13 days (ticket 38). The check sends nothing; a nonzero exit names the steps left.
 
+## Runtime perf 09 and 10 · vanguard and block_puzzle, devnet 2026-12-20
+
+Founder approved 2026-12-20. Built from `feat/runtime-perf-int-19-12-2026` at `a6f79f98` with the deployment keys on the VPS (`scripts/build-programs.sh`, SBPFv3; keys removed after); `check-sbf-deployable.sh` OK against devnet. The built IDLs equal the app's (`block_puzzle.json` sha256 `e364935d...6407`, `vanguard.json` `e99d3972...fd13`). Deployer `7zr1j185...qh7M` via `https://rpc.magicblock.app/devnet`, send CLI 4.0.3. Deployer balance 46.122 SOL before, 46.093 after.
+
+| Program | Upgrade slot | Signature | New `.so` sha256 | Size |
+|---|---|---|---|---|
+| vanguard | 535291828 | `3dYWtnmQ...` | `d1405171e194896afbfeb74bf33e4f65ce6bfa1b983f104f2e4d2f333585b121` | 1,052,088 B (was 1,053,648) |
+| block_puzzle | 535292009 | `4ew5y7us...` | `fd438752fa9edbb651132b7d400771829e25d8990aea89369a0e77144af6eeb1` | 961,288 B (was 952,392) |
+
+- Write-buffer then `program upgrade`, one program at a time. The 4.0.3 upgrade resized the ProgramData itself (block_puzzle grew 8,896 B with no separate extend; ProgramData is now 961,333 B and 1,052,133 B).
+- Verified: each on-chain ProgramData dump hashes to the build, and `https://devnet-tee.magicblock.app` serves the same bytes for both (LoaderV4 account, same length and hash). Both upgrade buffers were consumed; none left. (An unrelated buffer `G33Nogg8...` belongs to another session.)
+- Not run: a Match through either program (the founder's staging check), and the TEE compute cap for Vanguard (ticket 09 open question).
+- Rollback: upgrade back to the pre-upgrade dumps in `~/.cache/tesoro-tmp/runtime-perf/deploy/`: `vanguard-before.so` (sha256 `e3a61eb4c6b31562b15570541e38ae02f94e255682ac316252f1fc0dbe299b25`, 1,053,648 B, so Vanguard needs an extend of at least 10,240 B first) and `block_puzzle-before.so` (`9707d867c31375ce3fd423efcf4a560138c72322cff6fc6843015f66e47f742a`, fits as is). Both equal the cutover builds.
+
 ## Free test USDC · devnet 2026-12-17
 
 - The test USDC mint `a6gJynmJugpi276gvwq9ZWfwwVQV9u5UV5eidiKAnkN` now has the single-purpose minter `3B8JzgjfSoMeCndmWi3G3BxTs4FxRNPrM4RkzxhiDLV3` as mint authority (was the deployer; tx `4gwKXWiS…`). The minter key is `~/.config/tesoro/test-usdc-minter.json`; Vercel holds it as `TESORO_TEST_USDC_MINTER_SECRET_KEY`.
