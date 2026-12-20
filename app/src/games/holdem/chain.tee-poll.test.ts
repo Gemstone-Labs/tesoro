@@ -1,4 +1,4 @@
-import { Keypair, SystemProgram } from "@solana/web3.js";
+import { Keypair, Transaction } from "@solana/web3.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import holdemIdl from "../../lib/chain/idl/holdem.json";
 import type { Holdem } from "../../lib/chain/idl/holdem.types";
@@ -12,35 +12,61 @@ describe("HoldemChain TEE confirmation", () => {
   const step = "check_in";
   const sig = "sig1";
 
-  function send(status: () => { err: unknown } | null) {
+  const table = { generation: 1, index: 0 };
+
+  function setup(status: () => { err: unknown } | null = () => ({ err: null })) {
     const chain = new HoldemChain(holdemIdl as unknown as Holdem, coreIdl);
     const signer = keypairSigner(Keypair.generate());
-    const ix = SystemProgram.transfer({
-      fromPubkey: signer.publicKey,
-      toPubkey: Keypair.generate().publicKey,
-      lamports: 1,
-    });
-    const getSignatureStatuses = vi.fn(async () => ({ value: [status()] }));
+    const sent: Transaction[] = [];
     const conn = {
-      getLatestBlockhash: async () => ({ blockhash: Keypair.generate().publicKey.toBase58() }),
-      sendRawTransaction: async () => sig,
-      getSignatureStatuses,
+      getLatestBlockhash: vi.fn(async () => ({ blockhash: Keypair.generate().publicKey.toBase58() })),
+      sendRawTransaction: async (raw: Uint8Array) => {
+        sent.push(Transaction.from(raw));
+        return sig;
+      },
+      getSignatureStatuses: vi.fn(async () => ({ value: [status()] })),
       getTransaction: async () => null,
     };
     Object.assign(chain, { teeConnection: async () => conn });
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- exercise the private sender directly
-    const result: Promise<string> = (chain as any).sendTee(step, [ix], signer);
-    return { result, getSignatureStatuses };
+    return { chain, signer, sent, conn };
   }
+
+  it("signs distinct messages when claim_timeout repeats before the cached hash expires", async () => {
+    const { chain, signer, sent, conn } = setup();
+    const first = Keypair.generate().publicKey.toBase58();
+    const next = Keypair.generate().publicKey.toBase58();
+    conn.getLatestBlockhash.mockResolvedValueOnce({ blockhash: first })
+      .mockResolvedValueOnce({ blockhash: first }).mockResolvedValue({ blockhash: next });
+
+    const start = Date.now();
+    await chain.claimTimeout(signer, table);
+    const repeated = chain.claimTimeout(signer, table);
+    await vi.runAllTimersAsync();
+    await repeated;
+
+    expect(Date.now() - start).toBeLessThan(20_000);
+    expect(sent.map((tx) => tx.recentBlockhash)).toEqual([first, next]);
+    expect(sent[0].serializeMessage()).not.toEqual(sent[1].serializeMessage());
+    expect(sent[0].signature).not.toEqual(sent[1].signature);
+  });
+
+  it("shares one cached blockhash across check_in and claim_timeout", async () => {
+    const { chain, signer, sent, conn } = setup();
+    await chain.checkIn(signer, table);
+    await chain.claimTimeout(signer, table);
+    expect(conn.getLatestBlockhash).toHaveBeenCalledTimes(1);
+    expect(sent).toHaveLength(2);
+    expect(sent[0].recentBlockhash).toBe(sent[1].recentBlockhash);
+  });
 
   it("checks immediately and confirms on the fourth poll after 750 ms", async () => {
     const start = Date.now();
     const polls: number[] = [];
-    const { result } = send(() => {
+    const { chain, signer } = setup(() => {
       polls.push(Date.now() - start);
       return polls.length <= 3 ? null : { err: null };
     });
-    const confirmed = result.then((signature) => ({ signature, elapsed: Date.now() - start }));
+    const confirmed = chain.checkIn(signer, table).then((signature) => ({ signature, elapsed: Date.now() - start }));
     await vi.runAllTimersAsync();
     expect(polls).toEqual([0, 250, 500, 750]);
     expect(await confirmed).toEqual({ signature: sig, elapsed: 750 });
@@ -48,16 +74,16 @@ describe("HoldemChain TEE confirmation", () => {
 
   it("times out after 120 unanswered polls in 30 seconds", async () => {
     const start = Date.now();
-    const { result, getSignatureStatuses } = send(() => null);
-    const rejected = expect(result).rejects.toThrow(new Error(`${step} not confirmed ${sig}`));
+    const { chain, signer, conn } = setup(() => null);
+    const rejected = expect(chain.checkIn(signer, table)).rejects.toThrow(new Error(`${step} not confirmed ${sig}`));
     await vi.runAllTimersAsync();
     await rejected;
-    expect(getSignatureStatuses).toHaveBeenCalledTimes(120);
+    expect(conn.getSignatureStatuses).toHaveBeenCalledTimes(120);
     expect(Date.now() - start).toBe(30_000);
   });
 
   it("reports a failed status with the step and signature", async () => {
-    const { result } = send(() => ({ err: "AccountNotFound" }));
-    await expect(result).rejects.toThrow(new RegExp(`^${step} failed ${sig}`));
+    const { chain, signer } = setup(() => ({ err: "AccountNotFound" }));
+    await expect(chain.checkIn(signer, table)).rejects.toThrow(new RegExp(`^${step} failed ${sig}`));
   });
 });

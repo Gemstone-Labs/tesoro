@@ -1,4 +1,4 @@
-import { Keypair, SystemProgram } from "@solana/web3.js";
+import { Keypair, SystemProgram, Transaction } from "@solana/web3.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import duelIdl from "../../lib/chain/idl/trading_duel.json";
 import type { TradingDuel } from "../../lib/chain/idl/trading_duel.types";
@@ -32,6 +32,46 @@ describe("TradingDuelChain TEE confirmation", () => {
     const result: Promise<string> = (chain as any).sendTee(step, [ix], signer);
     return { result, getSignatureStatuses };
   }
+
+  function rollup() {
+    const chain = new TradingDuelChain(duelIdl as unknown as TradingDuel, coreIdl);
+    const signer = keypairSigner(Keypair.generate());
+    const table = Keypair.generate().publicKey;
+    const first = { blockhash: Keypair.generate().publicKey.toBase58() };
+    const next = { blockhash: Keypair.generate().publicKey.toBase58() };
+    const getLatestBlockhash = vi.fn().mockResolvedValueOnce(first).mockResolvedValueOnce(first).mockResolvedValue(next);
+    const sent: Transaction[] = [];
+    const conn = {
+      getLatestBlockhash,
+      sendRawTransaction: async (raw: Uint8Array) => {
+        const tx = Transaction.from(raw);
+        sent.push(tx);
+        return tx.signature!.toString("hex");
+      },
+      getSignatureStatuses: async () => ({ value: [{ err: null }] }),
+    };
+    Object.assign(chain, { teeConnection: async () => conn });
+    return { chain, signer, table, getLatestBlockhash, sent };
+  }
+
+  it("signs distinct messages for two reset_table calls within 20 seconds even when the rollup repeats its hash", async () => {
+    const { chain, signer, table, sent } = rollup();
+    const start = Date.now();
+    const first = await chain.resetTable(signer, table);
+    const second = chain.resetTable(signer, table);
+    await vi.runAllTimersAsync();
+    expect(await second).not.toBe(first);
+    expect(Date.now() - start).toBeLessThan(20_000);
+    expect(sent[1].serializeMessage()).not.toEqual(sent[0].serializeMessage());
+  });
+
+  it("shares one cached blockhash across different steps", async () => {
+    const { chain, signer, table, getLatestBlockhash, sent } = rollup();
+    await chain.voidTable(signer, table, Keypair.generate().publicKey);
+    await chain.resetTable(signer, table);
+    expect(getLatestBlockhash).toHaveBeenCalledTimes(1);
+    expect(sent[1].recentBlockhash).toBe(sent[0].recentBlockhash);
+  });
 
   it("checks immediately and confirms on the fourth poll after 750 ms", async () => {
     const start = Date.now();
