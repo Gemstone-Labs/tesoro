@@ -3,9 +3,11 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { CLIP_SIZE, MAX_PLAYING } from "./clips";
 import { HIGHLIGHT_MS, buildHoneycomb, chooseHighlight, isHighlightCandidate } from "./honeycomb";
+import { createResizeGate } from "./resizeGate";
 
 type Connection = EventTarget & { saveData?: boolean };
-const INITIAL_GRID = buildHoneycomb(1440, 900);
+const INITIAL_SIZE = [1440, 900] as const;
+const INITIAL_GRID = buildHoneycomb(...INITIAL_SIZE);
 
 /** Constant diagonal drift and one complete spotlight cycle at a time. */
 export function VideoWall() {
@@ -18,12 +20,16 @@ export function VideoWall() {
   useEffect(() => {
     const el = root.current;
     if (!el) return;
+    const gate = createResizeGate(INITIAL_SIZE, (width, height) => setGrid(buildHoneycomb(width, height)));
     const observer = new ResizeObserver(([entry]) => {
       const { width, height } = entry.contentRect;
-      setGrid(buildHoneycomb(width, height));
+      gate.observe(width, height);
     });
     observer.observe(el);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      gate.dispose();
+    };
   }, []);
 
   useEffect(() => {
