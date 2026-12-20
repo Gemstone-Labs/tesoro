@@ -126,7 +126,7 @@ const RING_C = 2 * Math.PI * RING_R;
  * clears show on the game-over card. No character anywhere on it. `matchPanel` is the Match status the
  * caller owns (who we wait for); without a `run` this is practice.
  */
-export function BlockPuzzleGame({ run, matchPanel, overNote }: { run?: MatchRun; matchPanel?: ReactNode; /** A Match: the busy line under the final score until the result is in. */ overNote?: string }) {
+export function BlockPuzzleGame({ run, matchPanel, overNote }: { run?: MatchRun; matchPanel?: ReactNode; /** A Match: the busy line under the final score until the result is in. */ overNote?: ReactNode }) {
   const { paused, toggle: togglePause, now: practiceNow } = usePracticePause(() => performance.now());
   const howTo = usePracticeHowTo("block-puzzle");
   const me = useAccount().snapshot?.accountKey.toBase58();

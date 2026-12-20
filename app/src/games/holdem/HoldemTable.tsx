@@ -30,13 +30,28 @@ const DEAL_GAP = paced(110);
 const CARD_GAP = paced(140);
 const TURN_AFTER = paced(440);
 
-function useNow(ms = 250) {
-  const [now, setNow] = useState(() => Date.now());
+const secondsLeft = (deadline: number) => Math.ceil(deadline - Date.now() / 1000);
+
+/**
+ * Whole seconds left until `deadline` (unix seconds), as the table shows them. The table re-renders when that number
+ * changes, once a second, and not in between. `null` (Practice: no turn clock) runs no timer.
+ */
+function useSecondsLeft(deadline: number | null): number {
+  const [shown, setShown] = useState(() => ({ deadline, secs: deadline === null ? 0 : secondsLeft(deadline) }));
+  if (shown.deadline !== deadline) setShown({ deadline, secs: deadline === null ? 0 : secondsLeft(deadline) });
   useEffect(() => {
-    const i = setInterval(() => setNow(Date.now()), ms);
-    return () => clearInterval(i);
-  }, [ms]);
-  return now;
+    if (deadline === null) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const tick = () => {
+      const secs = secondsLeft(deadline);
+      setShown((cur) => (cur.deadline === deadline && cur.secs === secs ? cur : { deadline, secs }));
+      // The number drops to `secs - 1` the moment `deadline - now` reaches it.
+      timer = setTimeout(tick, Math.max(1, (deadline - secs + 1) * 1000 - Date.now()));
+    };
+    tick();
+    return () => clearTimeout(timer);
+  }, [deadline]);
+  return shown.deadline === deadline ? shown.secs : 0;
 }
 
 /** The hand log, inferred by this client from table reads (handlog.ts). */
@@ -90,7 +105,6 @@ function TableMenu({ onLog, leaveHref }: { onLog: () => void; leaveHref?: string
 
 export function HoldemTable({ table: t, seat, hole, busy, ended, onAct, onClaim, practice, endPanel, error, pause }: Props) {
   const opp = 1 - seat;
-  const now = useNow();
   const [walletA, walletB] = t.players.map((p) => p.toBase58());
   // The table holds wallets; every other screen shows a Player by their Account key.
   const accounts = useMemo(
@@ -102,7 +116,7 @@ export function HoldemTable({ table: t, seat, hole, busy, ended, onAct, onClaim,
   const between = !ended && t.status === STATUS.live && t.phase === PHASE.shuffle;
   const lh = t.lastHand;
   const showLast = (between || ended || t.phase === PHASE.none) && lh.handNo > 0;
-  const remaining = Math.ceil(t.deadline - now / 1000);
+  const remaining = useSecondsLeft(practice ? null : t.deadline);
   const total = t.phase === PHASE.shuffle ? 60 : 30;
   const expired = !practice && !ended && t.status === STATUS.live && remaining < -1;
   const log = useHandLog(t, seat);
