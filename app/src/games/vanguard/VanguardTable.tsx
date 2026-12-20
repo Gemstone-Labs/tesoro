@@ -3,6 +3,7 @@
 import Image from "next/image";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { art } from "@/lib/art";
+import { useStableHandler } from "@/lib/use-stable-handler";
 import { Arena, Callout, Countdown, prefersReducedMotion, sfx, type CalloutTone } from "../fx";
 import { STATUS, changeOfCode, rankOfCode, type ArmyAccount, type Battle } from "./decode";
 import { catchUp, pendingOf, turnLine } from "./catchup";
@@ -10,6 +11,7 @@ import { NAMES, rankOf as playedRank, targets, type Army, type GameEvent, type R
 import { endLine } from "./end";
 import { START_COUNTDOWN, getReadyLeft, isOpening, missedLabel, ringLeft, ringStart, turnKey, turnMsOf } from "./clock";
 import { ArmyCount, VanguardScreen, VgBar, type TurnInfo } from "./VanguardScreen";
+import { TurnRing, useFrameNow } from "./TurnRing";
 import { VanguardBoard, type HitSide, type Mark, type Preview, type ShownFx, type ShownPiece, type ShownStorm } from "./VanguardBoard";
 import { RulesSheet } from "./RulesSheet";
 import { blastSquares, canSwitch, isHopMove, isJump, powerBlockedLine, powerFor } from "./powers-ui";
@@ -61,7 +63,6 @@ export function VanguardTable({ battle, army, seat, turnSeenAt, onMove, onPower,
   const [catching, setCatching] = useState(false);
   const declared = useRef(false);
   const [sentAt, setSentAt] = useState<string | null>(null);
-  const [now, setNow] = useState(() => Date.now());
   const [call, setCall] = useState<{ key: number; text: string; tone: CalloutTone } | null>(null);
   /** Become a Spy was tapped: it rides on this turn's action (a move, an attack, a power or a pass), and is dropped if the turn ends without one. */
   const [spyOn, setSpyOn] = useState(false);
@@ -320,7 +321,7 @@ export function VanguardTable({ battle, army, seat, turnSeenAt, onMove, onPower,
   // A sent move is pending until the turn moves on.
   const turnNow = `${battle.turnNo}:${battle.moves}:${battle.stepsLeft}`;
 
-  // the countdown ring
+  // the countdown ring draws itself (TurnRing); this loop only ticks the last seconds of your turn
   const live = battle.status === STATUS.live && !ended;
   useEffect(() => {
     if (!live) return;
@@ -328,7 +329,6 @@ export function VanguardTable({ battle, army, seat, turnSeenAt, onMove, onPower,
     let lastSec = -1;
     const loop = () => {
       const t = Date.now();
-      setNow(t);
       const left = Math.ceil((ringStart(battle, turnSeenAt) + turnMsOf(battle) - t) / 1000);
       if (battle.turn === (side === "us" ? 0 : 1) && left <= 2 && left > 0 && left !== lastSec) sfx("tick");
       lastSec = left;
@@ -342,12 +342,18 @@ export function VanguardTable({ battle, army, seat, turnSeenAt, onMove, onPower,
   const pending = live ? pendingOf(battle, seat) : null;
   const yourTurn = live && !animating && !pending && sentAt !== turnNow && battle.turn === (side === "us" ? 0 : 1);
   const sel = selected === null ? null : game.pieces.find((p) => p.id === selected) ?? null;
-  const power = yourTurn && sel ? powerFor(game, sel) : null;
-  const marks: Mark[] = yourTurn && sel ? targets(game, sel).map((t) => ({ ...toView(t, side), attack: t.attack, jump: isJump(playedRank(game, sel), sel, t) })) : [];
+  const power = useMemo(() => (yourTurn && sel ? powerFor(game, sel) : null), [yourTurn, sel, game]);
+  const marks: Mark[] = useMemo(
+    () => (yourTurn && sel ? targets(game, sel).map((t) => ({ ...toView(t, side), attack: t.attack, jump: isJump(playedRank(game, sel), sel, t) })) : []),
+    [yourTurn, sel, game, side],
+  );
   // what a power will do is drawn while its piece is selected: no extra tap
-  const truck = sel && power?.kind === "rescue" ? game.pieces.find((p) => p.army === side && p.rank === "F") : undefined;
-  const preview: Preview | null =
-    !sel || !power?.preview ? null : power.kind === "blast" ? { kind: "blast", squares: blastSquares(sel).map((q) => toView(q, side)) } : truck ? { kind: "rescue", from: toView(truck, side), to: toView(sel, side) } : null;
+  const preview: Preview | null = useMemo(() => {
+    if (!sel || !power?.preview) return null;
+    if (power.kind === "blast") return { kind: "blast", squares: blastSquares(sel).map((q) => toView(q, side)) };
+    const truck = power.kind === "rescue" ? game.pieces.find((p) => p.army === side && p.rank === "F") : undefined;
+    return truck ? { kind: "rescue", from: toView(truck, side), to: toView(sel, side) } : null;
+  }, [sel, power, game, side]);
   /** The General of the Army that Become a Spy would switch (or just did): shown as a Spy as soon as the button is tapped. */
   const tenId = spyOn ? game.pieces.find((p) => p.army === side && canSwitch(game, p))?.id : spySent ?? undefined;
 
@@ -369,7 +375,7 @@ export function VanguardTable({ battle, army, seat, turnSeenAt, onMove, onPower,
     ownNote.current = Date.now();
   }, [army, patch, shout, side]);
 
-  const onPiece = (id: number) => {
+  const onPiece = useStableHandler((id: number) => {
     if (!yourTurn) return;
     const p = game.pieces.find((x) => x.id === id);
     if (!p || p.army !== side) return;
@@ -379,7 +385,7 @@ export function VanguardTable({ battle, army, seat, turnSeenAt, onMove, onPower,
     const rank = playedRank(game, p);
     if (!t.length && !powerFor(game, p)) setSay(rank === "B" ? "Landmines never move." : rank === "F" && p.fuel >= 3 ? "Truck out of fuel." : rank === "F" ? "Truck can't move twice running." : "Nowhere to go.");
     else setSay(powerBlockedLine(game, p) || (powerFor(game, p) ? "Move it, or use its power." : canSwitch(game, p) ? "Move it, or Become a Spy first." : "Pick a marked square."));
-  };
+  });
 
   const snapBack = useCallback(
     (message: string) => {
@@ -406,7 +412,7 @@ export function VanguardTable({ battle, army, seat, turnSeenAt, onMove, onPower,
     snapBack(e.message || "That did not go through.");
   };
 
-  const onMark = (mark: Square & { attack: boolean }) => {
+  const onMark = useStableHandler((mark: Square & { attack: boolean }) => {
     if (!yourTurn || selected === null) return;
     const to = fromView(mark, side);
     const piece = selected;
@@ -421,7 +427,7 @@ export function VanguardTable({ battle, army, seat, turnSeenAt, onMove, onPower,
       if (hop) setTimeout(() => patch(piece, { hop: false }), HOP_MS);
     }
     onMove(piece, indexOf(to), { spy }).catch(failed);
-  };
+  });
 
   const pressPower = () => {
     if (!yourTurn || !sel || !power) return;
@@ -444,27 +450,21 @@ export function VanguardTable({ battle, army, seat, turnSeenAt, onMove, onPower,
       .catch((e: Error) => snapBack(e.message || "That did not go through."));
   };
 
-  const left = live ? ringLeft(battle, turnSeenAt, now) : 0;
-  // the get-ready countdown over the opening grace; it stays up through "Go!" and goes once the first move lands
+  const ringAt = (t: number) => ringLeft(battle, turnSeenAt, t);
+  // the get-ready countdown over the opening grace (GetReady); it stays up through "Go!" and goes once the first move lands
   const [readyDone, setReadyDone] = useState<string | null>(null);
-  const readyLeft = live ? getReadyLeft(battle, turnSeenAt, now) : null;
   const readyKey = turnKey(battle);
-  const showReady = live && readyDone !== readyKey && (readyLeft !== null || (isOpening(battle) && now - ringStart(battle, turnSeenAt) < 800));
+  const getReady = live && isOpening(battle) && readyDone !== readyKey;
   const plate = (a: Army) => {
     const mineP = a === side;
     const active = live && battle.turn === (a === "us" ? 0 : 1);
-    const low = active && left < 0.4;
     const banked = battle.twoStep[a === "us" ? 0 : 1];
     const missed = missedLabel(battle.timeouts[a === "us" ? 0 : 1]);
     return (
       <div className={`vg-plate ${a}${active ? " active" : ""}`}>
-        <span className={`vg-ava${low ? " low" : ""}`}>
-          <svg className="vg-ring" viewBox="0 0 64 64" aria-hidden="true">
-            <circle className="vg-ring-track" cx="32" cy="32" r="29" />
-            <circle className="vg-ring-arc" cx="32" cy="32" r="29" pathLength={1} strokeDasharray="1" strokeDashoffset={active ? 1 - (animating ? 1 : left) : 1} />
-          </svg>
+        <TurnRing active={active} running pinned={animating} left={ringAt}>
           <Image className="vg-ava-img" src={art.avatars[a === "us" ? 0 : 4]} alt="" width={44} height={44} />
-        </span>
+        </TurnRing>
         <span className="vg-who">
           <b>{mineP ? "You" : "Opponent"}</b>
           <ArmyCount army={a} left={piecesLeft(battle, a)} />
@@ -505,7 +505,7 @@ export function VanguardTable({ battle, army, seat, turnSeenAt, onMove, onPower,
       ))}
     </div>
   );
-  const shownOnBoard = tenId === undefined ? pieces : pieces.map((p) => (p.id === tenId ? { ...p, rank: "1" as Rank, changed: "spy" as const } : p));
+  const shownOnBoard = useMemo(() => (tenId === undefined ? pieces : pieces.map((p) => (p.id === tenId ? { ...p, rank: "1" as Rank, changed: "spy" as const } : p))), [pieces, tenId]);
 
   return (
     <Arena game="vanguard" autoFull={!ended}>
@@ -519,7 +519,7 @@ export function VanguardTable({ battle, army, seat, turnSeenAt, onMove, onPower,
         stage={
         <div className="vg-stage">
           <VanguardBoard pieces={shownOnBoard} depots={depots} selected={selected} marks={marks} preview={preview} fx={fx} storm={storm} locked={!yourTurn} viewer={side} onPiece={onPiece} onMark={onMark} />
-          {showReady && <Countdown key={readyKey} {...START_COUNTDOWN} from={readyLeft ?? 0} className="vg-count" onEnd={() => setReadyDone(readyKey)} />}
+          {getReady && <GetReady key={readyKey} battle={battle} turnSeenAt={turnSeenAt} onEnd={() => setReadyDone(readyKey)} />}
           {rulesOpen && <RulesSheet onClose={closeRules} />}
           {call && <Callout key={call.key} text={call.text} tone={call.tone} duration={1300} onDone={() => setCall(null)} className="vg-call" />}
         </div>
@@ -532,4 +532,17 @@ export function VanguardTable({ battle, army, seat, turnSeenAt, onMove, onPower,
       </VanguardScreen>
     </Arena>
   );
+}
+
+/**
+ * The get-ready countdown over the opening grace. It stays up through "Go!" and picks up after a reload. It keeps
+ * its own per-frame clock so the Table does not re-render with it.
+ */
+function GetReady({ battle, turnSeenAt, onEnd }: { battle: Battle; turnSeenAt: number; onEnd: () => void }) {
+  // once hidden it stays hidden for this turn, so the clock stops there
+  const hiddenAt = useCallback((t: number) => getReadyLeft(battle, turnSeenAt, t) === null && t - ringStart(battle, turnSeenAt) >= 800, [battle, turnSeenAt]);
+  const now = useFrameNow(true, Date.now, hiddenAt);
+  if (hiddenAt(now)) return null;
+  const readyLeft = getReadyLeft(battle, turnSeenAt, now);
+  return <Countdown {...START_COUNTDOWN} from={readyLeft ?? 0} className="vg-count" onEnd={onEnd} />;
 }

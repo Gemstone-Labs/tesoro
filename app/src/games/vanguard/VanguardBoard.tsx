@@ -184,8 +184,9 @@ export interface VanguardBoardProps {
 /**
  * The 10×10 board, top-down, from the US side. Pieces are positioned by square and slide with a CSS
  * transition; effects are painted sprites drawn with a screen blend; the Dust Storm is a haze over its line.
+ * Memoized: pass stable `onPiece`/`onMark` and memoized `marks`/`preview`, or every piece re-renders with the parent.
  */
-export function VanguardBoard({ pieces, depots, selected, marks, preview = null, fx, storm, locked, viewer = "us", onPiece, onMark }: VanguardBoardProps) {
+export const VanguardBoard = memo(function VanguardBoard({ pieces, depots, selected, marks, preview = null, fx, storm, locked, viewer = "us", onPiece, onMark }: VanguardBoardProps) {
   const targets = new Set(marks.filter((m) => m.attack).map((m) => m.r * SIZE + m.c));
   return (
     <div className="vg-board" role="group" aria-label="Vanguard board">
@@ -235,7 +236,7 @@ export function VanguardBoard({ pieces, depots, selected, marks, preview = null,
       )}
     </div>
   );
-}
+});
 
 /** Arcs for the jump marks and the Rescue arrow: one SVG laid over the board, in squares. */
 function Overlay({ pieces, selected, marks, preview }: { pieces: ShownPiece[]; selected: number | null; marks: Mark[]; preview: Preview | null }) {
