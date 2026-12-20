@@ -320,10 +320,7 @@ export const vanguardAdapter: GameAdapter = {
 
 export const ADAPTERS: GameAdapter[] = [duelAdapter, holdemAdapter, burstAdapter, vanguardAdapter];
 
-/**
- * The table scheduler job: one pass for every table Game. Independent of the Match job (it shares that job's scan of the Matches
- * when both run in one pass). `--once --dry-run` prints every step it would send.
- */
+/** Runs one scheduler pass across all table Games. The table-pool timer calls repairPool separately. */
 export async function tablesJob(ctx: Ctx, adapters: GameAdapter[] = ADAPTERS): Promise<number> {
   const publishPool = poolPublisherFromEnv();
   const matches = await scanMatches(ctx);

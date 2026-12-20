@@ -4,6 +4,8 @@ Off-chain service for what no Player transaction can carry (ADR 0016). Every ste
 
 ## What runs
 
+Five systemd timers each start a command that runs once and exits. The four TypeScript CLIs accept `--dry-run`. Notify cron uses `curl`.
+
 | Run | Started by | What it does |
 |---|---|---|
 | Tournament run | `deploy/tesoro-tournament-run.timer` (1 min) | opens every Tournament that is due, then takes each Tournament as far as the chain allows: seal, draw, prizes, rollover, closes (`src/tournament-run.ts`, below) |
@@ -22,6 +24,12 @@ pnpm --filter @tesoro/keeper exec tsx src/tournament-run-cli.ts --dry-run
 ```
 
 Common flags / env: `--max-sol-per-hour <n>` (`KEEPER_MAX_SOL_PER_HOUR`, 0.5), `--rpc <url>` (`KEEPER_RPC`, default `https://rpc.magicblock.app/devnet`), `KEEPER_KEYPAIR` (`~/.config/tesoro/keeper.json`, created on first run, never in the repo), `KEEPER_STATE_DIR` (`~/.cache/tesoro-keeper`: the history cursor lives there), `KEEPER_LOOKUP_TABLES`. The keeper refuses to start unless `KEEPER_RPC` and `KEEPER_GPA_RPC` are Solana devnet. The compromised key `AXwY...` is refused as payer. The keeper never funds itself; fees and rent it spends are tracked in a rolling hour and actions stop at the cap.
+
+## RPC credits
+
+Each TypeScript CLI reports job credits (`credits <job> <n>`), then calls across all jobs by RPC method (`credits method=<name> n=<count>`), then `credits run total=<n> calls=<n>`. Methods appear in descending call count, with ties sorted by name. Filter by systemd unit to see one timer's calls, for example `journalctl --user -u tesoro-table-pool -o cat | grep 'method='`.
+
+The meter (`src/credits.ts`) counts 10 Helius credits for `getProgramAccounts` and 1 for every other call. On mainnet a plain `getProgramAccounts` throws. New scans use `scanProgramAccounts` (paged `getProgramAccountsV2`, with plain `getProgramAccounts` on RPCs without V2).
 
 ## Alerts
 
@@ -53,7 +61,7 @@ Alert emails go to both founders through the app (`POST <NOTIFY_URL>alert` with 
 
 ## Table pool
 
-The sponsor server assigns each joining Player's Match to a table in the join's own transaction, from `table_pool` in Supabase (migrations 0021 and 0023). The server keeps the pool between reads: it claims a table when it sends the join, and the history (webhook or catch-up) frees it one epoch on when the Match settles (`free_table`). A Match that ended without proof it ran (no-show, abandoned, refunded by the Game) leaves the table's epoch unknown, so the table stays out of the pool until a rollup read. `src/table-pool-repair-cli.ts` (`pnpm --filter @tesoro/keeper exec tsx src/table-pool-repair-cli.ts`) is that read: it lists each Game's idle tables with their live epoch (`repairPool`), publishes them, and exits. A claim older than 3 minutes that the rollup shows free is cleared (a join never sent). `--dry-run` prints what it would publish. Units: `deploy/tesoro-table-pool.{service,timer}` (every 15 minutes). The scheduler's own per-pass publish is the same read and goes with the loop.
+The sponsor server assigns each joining Player's Match to a table in the join's own transaction, from `table_pool` in Supabase (migrations 0021 and 0023). The server keeps the pool between reads: it claims a table when it sends the join, and the history (webhook or catch-up) frees it one epoch on when the Match settles (`free_table`). A Match that ended without proof it ran (no-show, abandoned, refunded by the Game) leaves the table's epoch unknown, so the table stays out of the pool until a rollup read. `src/table-pool-repair-cli.ts` (`pnpm --filter @tesoro/keeper exec tsx src/table-pool-repair-cli.ts`) is that read: it lists each Game's idle tables with their live epoch (`repairPool`), publishes them, and exits. A claim older than 3 minutes that the rollup shows free is cleared (a join never sent). `--dry-run` prints what it would publish. Units: `deploy/tesoro-table-pool.{service,timer}` (every 15 minutes).
 
 
 
@@ -77,11 +85,13 @@ History (migration 0031, `app/src/server/tournament/history.ts`): tesoro_core lo
 
 Tests: `src/tournament-run.test.ts` (the planner and the draw step) and `src/tournament-run.litesvm.test.ts` (a whole Tournament against `target/deploy/tesoro_core.so`, killed mid-seal and mid-payout). Its fee-cap restart case runs ORAO's own program: set `ORAO_SO` and `ORAO_NETWORK_STATE_BIN` to ORAO's devnet build and network state (dumped with `solana program dump` / `solana account`; closed source, never committed); without them that case is skipped.
 
-## Daily janitor
+## Daily janitor (03:30 UTC)
 
 `src/janitor-cli.ts [--dry-run] [--only=receipts,pairs]` runs four independent parts once and exits (1 if a part threw): `receipts` (close those older than 14 days), `pairs` (close pair records whose 24 h window ended), `assignments` (close the Assignments a Game's `finalize` did not close, which it does for every Match it settles or refunds: those of Matches tesoro_core refunded directly, and any left from before that upgrade), `listings` (`refresh_listing` for a Listing a stranger's extend broke, with an alert; an alert when the code really changed). All scans are paginated `getProgramAccountsV2` reads with `dataSlice`. Units: `deploy/tesoro-janitor.{service,timer}`.
 
-The delayed-notification cron is the app's `/api/cron/notify`; `deploy/tesoro-notify-cron.{service,timer}` call it every 5 minutes with `Authorization: Bearer $CRON_SECRET` (`CRON_SECRET` and `NOTIFY_CRON_URL` come from `~/.config/tesoro-keeper.env`).
+## Notify cron
+
+Every 5 minutes, `deploy/tesoro-notify-cron.timer` starts `tesoro-notify-cron.service`. It calls the app's `/api/cron/notify` once via `curl` with `Authorization: Bearer $CRON_SECRET` (`CRON_SECRET` and `NOTIFY_CRON_URL` come from `~/.config/tesoro-keeper.env`).
 
 The table operator (`TableConfig.operator` of each Game) may be a separate key: set `KEEPER_OPERATOR_KEYPAIR`. Every operator-only call is signed and paid by it; unset, the keeper key is the operator.
 
@@ -104,7 +114,7 @@ The keeper imports the app's IDL-based clients (`app/src/games/*/chain.ts`, `app
 
 ## Table scheduler
 
-One job (`tables`, `src/scheduler.ts`; the four Games are adapters in `src/scheduler-games.ts`) for Trading Duel, Hold'em, Block Burst Live and Vanguard. It runs first in every pass, before the Match job, whether or not any Match is open, and reads everything from the chain each pass, so a restart mid-step just repeats the step. Per Game it:
+The timers never invoke the full `tablesJob` in `src/scheduler-games.ts`. Table-pool repair uses those Game adapters and `repairPool` from `src/scheduler.ts`. The full scheduler covers Trading Duel, Hold'em, Block Burst Live and Vanguard. Per Game it:
 
 1. checks the keeper is the table `operator`, that the Sponsor exists and is delegated (creates it from `KEEPER_<G>_SPONSOR_INIT` lamports if that is set, else alerts) and delegates the configured Fuel;
 2. upkeeps every table, one step per table per pass: `release_slot` (tesoro_core's receipt 60 s old), `void_table` (the table's Match was refunded), `commit_table` (dirty, or a result base does not show after 120 s, backed off), `close_seats`/`wipe_seats`, `reset_table` (30 s after the end, only after the end state is stored: `resetMayProceed` lives in the scheduler, the adapters cannot reset a table without it);
@@ -112,5 +122,4 @@ One job (`tables`, `src/scheduler.ts`; the four Games are adapters in `src/sched
 4. makes tables while Matches wait: `create_table`, `delegate_table`, `init_seats` (Hold'em, Block Burst, Vanguard), at most `KEEPER_TABLES_CREATE_PER_PASS` (2) new tables per pass and never past `min(KEEPER_<G>_TABLE_CAP, TableConfig.max_tables)`, keeping `KEEPER_<G>_TABLE_SPARE` (1) ready and `KEEPER_<G>_TABLE_MIN` (1) in all;
 5. refills the Sponsor from Fuel `KEEPER_<G>_FUEL` (0) by `KEEPER_<G>_FUEL_AMOUNT` (50,000,000, or more when the Sponsor is so low that this would not reach the floor) when it is under `KEEPER_<G>_SPONSOR_FLOOR` (150,000,000);
 
-`<G>` is `DUEL`, `HOLDEM`, `BURST` or `VANGUARD`. Default caps: 20, 20, 50 (Block Burst on devnet), 20. Alerts (mail, via the existing alert manager): not the operator, no Sponsor, Sponsor low and refill failing, cap reached with Matches waiting, a Match without a table for `KEEPER_TABLE_WAIT_SECS` (300) that the keeper could not refund, a table Over for `KEEPER_TABLES_STUCK_OVER_SECS` (1800) or a result unsettled for `KEEPER_TABLES_UNSETTLED_SECS` (12 h). The per-Match hooks (`duel.ts`, `holdem.ts`, `burst.ts`, `vanguard.ts`) only drive a Match on its table; a test (`end-state.test.ts`) fails if one of them commits, assigns, resets or releases. Fast refunds (ticket 35): a joined Match no table took within 5 minutes (`table_kit::TABLE_WAIT_SECS`, mirrored in `scheduler.ts`) is refunded with the Game's `refund_untabled`, after the assignment pass has had its chance; an Assignment whose start window closed with its table still Idle at its epoch is given up with `skip_epoch`, which writes a Draw into the ring so the table's next commit lets `finalize` refund it. The keeper never checks in or plays for a Player. Each pass it also publishes the tables ready for a Match to `table_pool` (migration 0020, skipped in dry-run), which the sponsor server assigns from when a join is built (ticket 07). `KEEPER_ASSIGN=0` (or `off`) turns off the keeper's own assignment step once the server assigns; the refund steps stay. `pnpm --filter @tesoro/keeper start --once --dry-run` prints every step as `DRY-RUN would ...` and sends nothing. Every Solana RPC request is metered (`src/credits.ts`): each pass ends with `credits <job> <n>` lines and `credits run total=<n> calls=<n>` (Helius credits: `getProgramAccounts` 10, anything else 1). On mainnet a plain `getProgramAccounts` throws; new scans use `scanProgramAccounts` (`getProgramAccountsV2`, paged; plain `getProgramAccounts` on RPCs without V2).
-
+`<G>` is `DUEL`, `HOLDEM`, `BURST` or `VANGUARD`. Default caps: 20, 20, 50 (Block Burst on devnet), 20. Alerts (mail, via the existing alert manager): not the operator, no Sponsor, Sponsor low and refill failing, cap reached with Matches waiting, a Match without a table for `KEEPER_TABLE_WAIT_SECS` (300) that the keeper could not refund, a table Over for `KEEPER_TABLES_STUCK_OVER_SECS` (1800) or a result unsettled for `KEEPER_TABLES_UNSETTLED_SECS` (12 h). The per-Match hooks (`duel.ts`, `holdem.ts`, `burst.ts`, `vanguard.ts`) only drive a Match on its table; a test (`end-state.test.ts`) fails if one of them commits, assigns, resets or releases. Fast refunds (ticket 35): a joined Match no table took within 5 minutes (`table_kit::TABLE_WAIT_SECS`, mirrored in `scheduler.ts`) is refunded with the Game's `refund_untabled`, after the assignment pass has had its chance; an Assignment whose start window closed with its table still Idle at its epoch is given up with `skip_epoch`, which writes a Draw into the ring so the table's next commit lets `finalize` refund it. The keeper never checks in or plays for a Player. The full scheduler also publishes the tables ready for a Match to `table_pool` (migration 0020, skipped in dry-run), which the sponsor server assigns from when a join is built (ticket 07). `KEEPER_ASSIGN=0` (or `off`) turns off the keeper's own assignment step once the server assigns; the refund steps stay.
