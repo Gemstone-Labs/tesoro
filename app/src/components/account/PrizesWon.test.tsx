@@ -36,6 +36,14 @@ describe("Prizes won", () => {
     expect(html(true)).toContain("From 141 Gemas entered");
     expect(html(true)).toContain("No prize yet");
   });
+  it("does not say 'No prize yet' to a Player whose big prizes were drawn but not claimed", () => {
+    const drawn = (n: number): PrizeJson => ({ n, kind: "big-won", prize: 0, amount: null, signature: "s", blockTime: 1 });
+    state.prizes = [drawn(7), drawn(3)];
+    expect(html(false)).not.toContain("No prize yet");
+    expect(html(false)).toContain("2 big prizes drawn, not claimed.");
+    state.prizes = [small(1), drawn(3)];
+    expect(html(false)).toContain("1 big prize drawn, not claimed.");
+  });
   it("never shows $0 when the prizes could not be read", () => {
     Object.assign(state, { prizes: null, error: true });
     expect(html(true)).not.toContain("$0");

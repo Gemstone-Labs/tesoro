@@ -35,7 +35,7 @@ export function PrizesWon({ address, own, entered }: { address: string; own: boo
           <Button size="sm" onClick={retry}>Try again</Button>
         </div>
       )}
-      {won && !latest && <p className="meta">No prize yet.{own && " Every TXP is a chance at each prize in the draw."}</p>}
+      {won && !latest && won.unclaimed === 0 && <p className="meta">No prize yet.{own && " Every TXP is a chance at each prize in the draw."}</p>}
       {latest && (
         <div className="pa-stones">
           {latest.amounts.slice(0, STONES).map((a, i) => (
@@ -51,6 +51,7 @@ export function PrizesWon({ address, own, entered }: { address: string; own: boo
           </p>
         </div>
       )}
+      {won && won.unclaimed > 0 && <p className="meta">{won.unclaimed} big {won.unclaimed === 1 ? "prize" : "prizes"} drawn, not claimed.</p>}
       {own && wallet?.tournament && (
         <Link href="/tournament" className="pa-chance">
           <span>

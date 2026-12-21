@@ -58,10 +58,10 @@ describe("prizesWon", () => {
   const p = (n: number, kind: PrizeJson["kind"], num: number, dollars: number | null): PrizeJson => ({ n, kind, prize: num, amount: dollars === null ? null : String(BigInt(dollars) * USDO), signature: "s", blockTime: 1 });
   it("counts paid and claimed prizes of every Tournament, and shows the latest one's, largest first", () => {
     const r = prizesWon([p(6, "small-paid", 3, 25), p(6, "big-won", 2, null), p(6, "big-claimed", 2, 4_250), p(4, "small-paid", 9, 25)]);
-    expect(r).toEqual({ total: 4_300n * USDO, latest: { n: 6, amounts: [4_250n * USDO, 25n * USDO] } });
+    expect(r).toEqual({ total: 4_300n * USDO, latest: { n: 6, amounts: [4_250n * USDO, 25n * USDO] }, unclaimed: 0 });
   });
-  it("does not count a big prize still waiting for its claim", () => {
-    expect(prizesWon([p(6, "big-won", 0, null)])).toEqual({ total: 0n, latest: null });
+  it("counts a big prize without its claim apart, never in the total", () => {
+    expect(prizesWon([p(6, "big-won", 0, null), p(3, "big-won", 0, null), p(3, "big-claimed", 0, 500)])).toEqual({ total: 500n * USDO, latest: { n: 3, amounts: [500n * USDO] }, unclaimed: 1 });
   });
 });
 

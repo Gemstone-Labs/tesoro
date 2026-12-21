@@ -51,12 +51,14 @@ export function myResult(prizes: PastPrize[], me: string | null): { total: bigin
  * The prizes a Player has received over every Tournament (`/api/tournament/prizes`), and the latest Tournament's, largest
  * first. A big prize counts once it is claimed: unclaimed, it can still roll over.
  */
-export function prizesWon(prizes: PrizeJson[]): { total: bigint; latest: { n: number; amounts: bigint[] } | null } {
+export function prizesWon(prizes: PrizeJson[]): { total: bigint; latest: { n: number; amounts: bigint[] } | null; unclaimed: number } {
+  const claimed = new Set(prizes.flatMap((p) => (p.kind === "big-claimed" ? [`${p.n}:${p.prize}`] : [])));
+  const unclaimed = prizes.filter((p) => p.kind === "big-won" && !claimed.has(`${p.n}:${p.prize}`)).length;
   const got = prizes.flatMap((p) => (p.kind !== "big-won" && p.amount !== null ? [{ n: p.n, amount: BigInt(p.amount) }] : []));
-  if (got.length === 0) return { total: 0n, latest: null };
+  if (got.length === 0) return { total: 0n, latest: null, unclaimed };
   const n = Math.max(...got.map((p) => p.n));
   const amounts = got.filter((p) => p.n === n).map((p) => p.amount).sort((a, b) => (a === b ? 0 : a > b ? -1 : 1));
-  return { total: got.reduce((t, p) => t + p.amount, 0n), latest: { n, amounts } };
+  return { total: got.reduce((t, p) => t + p.amount, 0n), latest: { n, amounts }, unclaimed };
 }
 
 /** A headline amount without its cents, never rounded up. */
