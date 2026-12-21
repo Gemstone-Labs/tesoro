@@ -196,8 +196,14 @@ export function fileSweepStore(path: string): SweepStore {
 
 // ---- the sweep ----------------------------------------------------------------------------------------------------
 
+export interface ListingFinding {
+  level: "WARN" | "ERROR";
+  message: string;
+}
+
 /** What the sweep reaches the chain through: tests replace it. */
 export interface SweepDeps {
+  listings?(now: number): Promise<ListingFinding[]>;
   /** Every Match, read as heads (a sliced, paged scan). */
   scan(): Promise<Head[]>;
   /**
@@ -254,7 +260,14 @@ export interface Candidate {
   action: "send" | "wait" | "stuck";
 }
 
+/** Stuck Matches have their own mail alert. A listing error needs the sweep heartbeat to alert too. */
+export function sweepOutcome(report: Pick<SweepReport, "alerts" | "listings">) {
+  const failed = report.listings.some(f => f.level === "ERROR");
+  return { heartbeat: failed ? "fail" : "ok", exitCode: failed || report.alerts.length ? 1 : 0 } as const;
+}
+
 export interface SweepReport {
+  listings: ListingFinding[];
   /** Matches the scan returned, by stage. */
   scanned: Partial<Record<Stage, number>>;
   candidates: Candidate[];
@@ -340,7 +353,7 @@ export async function safetySweep(deps: SweepDeps, store: SweepStore, opts: { no
   const { now, dryRun = false, full = false } = opts;
   const state = store.load();
   const next: SweepState = { seen: {}, fullScanAt: state.fullScanAt, quiet: {} };
-  const report: SweepReport = { scanned: {}, candidates: [], alerts: [], newAlerts: [], mode: "full", dbMisses: [] };
+  const report: SweepReport = { listings: [], scanned: {}, candidates: [], alerts: [], newAlerts: [], mode: "full", dbMisses: [] };
 
   const { heads, dbIds } = await findHeads(deps, state, now, dryRun, full, report, next);
 
@@ -482,5 +495,6 @@ export async function safetySweep(deps: SweepDeps, store: SweepStore, opts: { no
     }
   }
   if (!dryRun) store.save(next);
+  if (deps.listings) report.listings = await deps.listings(now);
   return report;
 }

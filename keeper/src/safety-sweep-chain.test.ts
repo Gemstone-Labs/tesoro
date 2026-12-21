@@ -3,10 +3,14 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import anchor from "@coral-xyz/anchor";
 import { PublicKey } from "@solana/web3.js";
+import { RAILCAR_PROGRAM_ID } from "../../app/src/games/railcar/chain.ts";
+import { GAME_IDS } from "../../app/src/lib/chain/games.ts";
+import { GAME_LISTING_SLICE, PROGRAM_DATA_SLICE } from "../../app/src/lib/chain/game-listing.ts";
+import { gameRecordOf, programDataOf } from "./kit.ts";
 import { loadIdl } from "./runtime.ts";
 import { Raced } from "./act.ts";
-import { dbMatches, markGone, readHeadsByAddress, untabledOrRaced, waitingOf } from "./safety-sweep-chain.ts";
-import { FULL_SCAN_SECS, SLICE_LEN, headOf, memorySweepStore, safetySweep, type SweepDeps } from "./safety-sweep.ts";
+import { checkListings, dbMatches, markGone, readHeadsByAddress, untabledOrRaced, waitingOf } from "./safety-sweep-chain.ts";
+import { FULL_SCAN_SECS, SLICE_LEN, headOf, memorySweepStore, safetySweep, sweepOutcome, type SweepDeps } from "./safety-sweep.ts";
 
 const coder = new anchor.BorshAccountsCoder(loadIdl("tesoro_core"));
 const { BN } = anchor;
@@ -118,5 +122,140 @@ describe("the sweep's refund_untabled", () => {
     const chain = { refundUntabled: async () => Promise.reject(new Error("NotUntabled")) };
     await assert.rejects(untabledOrRaced(chain, signer, key(1), async () => false), Raced);
     await assert.rejects(untabledOrRaced(chain, signer, key(1), async () => true), /NotUntabled/);
+  });
+});
+
+describe("Game listings", () => {
+  const now = Date.parse("2026-12-20T12:00:00Z") / 1000;
+  const fortnight = 14 * 86400;
+  const games = { ...GAME_IDS, railcar: RAILCAR_PROGRAM_ID };
+  const ids = Object.values(games);
+
+  function world(overrides: Partial<Record<keyof typeof games, { until?: number; deployed?: number; missing?: boolean }>> = {}) {
+    const accounts = new Map<string, Buffer>();
+    for (const [name, game] of Object.entries(games)) {
+      const { until = now + fortnight + 1, deployed = 50, missing } = overrides[name as keyof typeof games] ?? {};
+      const record = Buffer.alloc(GAME_LISTING_SLICE.length);
+      record.writeBigInt64LE(BigInt(until));
+      record.writeBigUInt64LE(50n, 8);
+      if (!missing) accounts.set(gameRecordOf(game).toBase58(), record);
+      const slot = Buffer.alloc(PROGRAM_DATA_SLICE.length);
+      slot.writeBigUInt64LE(BigInt(deployed));
+      accounts.set(programDataOf(game).toBase58(), slot);
+    }
+    const calls: unknown[] = [];
+    const read = (keys: PublicKey[]) => keys.map(key => {
+      const data = accounts.get(key.toBase58());
+      return data ? { data } : null;
+    });
+    const conn = {
+      async getMultipleAccountsInfoAndContext(keys: PublicKey[], config: { dataSlice: unknown }) {
+        calls.push([keys, config.dataSlice]);
+        return { context: { slot: 90 }, value: read(keys) };
+      },
+      async getMultipleAccountsInfo(keys: PublicKey[], config: { dataSlice: unknown; minContextSlot?: number }) {
+        calls.push([keys, config.dataSlice, config.minContextSlot]);
+        return read(keys);
+      },
+    };
+    return { conn, calls, accounts };
+  }
+
+  function sweep(conn: Parameters<typeof checkListings>[0]) {
+    const unexpected = async (): Promise<never> => assert.fail("no Matches to sweep");
+    const deps: SweepDeps = {
+      dbMatches: async () => [], readHeads: async () => ({ heads: [], gone: [] }),
+      scan: unexpected, committed: unexpected, progress: unexpected, finalize: unexpected, finish: unexpected, refund: unexpected,
+      listings: time => checkListings(conn, time),
+    };
+    const store = memorySweepStore({ seen: {}, fullScanAt: now - 60 });
+    return safetySweep(deps, store, { now });
+  }
+
+  it("reads all known Games in two sliced calls and fails for both December 20 upgrades", async () => {
+    const { conn, calls } = world({ "block-puzzle": { deployed: 60 }, vanguard: { deployed: 61 } });
+    const report = await sweep(conn);
+    assert.deepEqual(calls, [
+      [ids.map(programDataOf), PROGRAM_DATA_SLICE],
+      [ids.map(gameRecordOf), GAME_LISTING_SLICE, 90],
+    ]);
+    assert.equal(report.listings.length, 2);
+    for (const [i, name] of (["block-puzzle", "vanguard"] as const).entries()) {
+      const { level, message } = report.listings[i];
+      assert.equal(level, "ERROR");
+      assert.ok(message.includes(`Game ${name} is upgraded`));
+      assert.ok(message.includes(`pnpm --filter @tesoro/keeper exec tsx scripts/register-game.ts ${games[name]} --list --keypair <admin file> --listed-days 365`));
+    }
+    assert.deepEqual(sweepOutcome(report), { heartbeat: "fail", exitCode: 1 });
+  });
+
+  it("allows expired and unregistered Games but still reports upgrades", async () => {
+    const { conn } = world({ holdem: { until: now }, railcar: { missing: true }, vanguard: { deployed: 80 } });
+    const all = await checkListings(conn, now);
+    assert.deepEqual(all.map(f => f.level), ["ERROR", "ERROR", "ERROR"]);
+    assert.match(all[0].message, /holdem is unlisted/);
+    assert.ok(all[0].message.includes(`register-game.ts ${games.holdem} --list`));
+    assert.match(all[2].message, /railcar is not registered/);
+    assert.ok(all[2].message.includes(`register-game.ts ${games.railcar} --keypair`));
+    assert.ok(all[2].message.includes(`register-game.ts ${games.railcar} --list`));
+    assert.deepEqual(await checkListings(conn, now, `${games.holdem}, ${games.railcar}, ${games.vanguard}`), [all[1]]);
+  });
+
+  it("warns at 14 days and stays quiet one second earlier", async () => {
+    const { conn } = world({ "trading-duel": { until: now + fortnight } });
+    const listings = await checkListings(conn, now);
+    assert.equal(listings.length, 1);
+    assert.equal(listings[0].level, "WARN");
+    assert.match(listings[0].message, /trading-duel/);
+    assert.deepEqual(sweepOutcome({ alerts: [], listings }), { heartbeat: "ok", exitCode: 0 });
+    assert.deepEqual(sweepOutcome({ alerts: ["stuck"], listings }), { heartbeat: "ok", exitCode: 1 });
+  });
+
+  it("keeps the sweep report and warns once when an RPC read fails", async () => {
+    const report = await sweep({ ...world().conn, getMultipleAccountsInfo: async () => { throw new Error("RPC down\nmore detail"); } });
+    assert.equal(report.mode, "db");
+    assert.deepEqual(report.listings, [{ level: "WARN", message: "listing check failed: RPC down" }]);
+    assert.deepEqual(sweepOutcome(report), { heartbeat: "ok", exitCode: 0 });
+  });
+
+  it("keeps an upgrade error when Railcar returns an empty GameRecord", async () => {
+    const { conn, accounts } = world({ "block-puzzle": { deployed: 60 } });
+    accounts.set(gameRecordOf(games.railcar).toBase58(), Buffer.alloc(0));
+    const report = await sweep(conn);
+    assert.equal(report.listings.length, 2);
+    assert.match(report.listings[0].message, /block-puzzle is upgraded/);
+    assert.deepEqual(report.listings[1], { level: "ERROR", message: "GameRecord for railcar is malformed" });
+    assert.deepEqual(sweepOutcome(report), { heartbeat: "fail", exitCode: 1 });
+  });
+
+  it("isolates a short ProgramData slice from other Games", async () => {
+    const { conn, accounts } = world({ vanguard: { deployed: 60 } });
+    accounts.set(programDataOf(games.holdem).toBase58(), Buffer.alloc(3));
+    const listings = await checkListings(conn, now);
+    assert.deepEqual(listings[0], { level: "ERROR", message: "ProgramData for holdem is malformed" });
+    assert.match(listings[1].message, /vanguard is upgraded/);
+  });
+
+  it("reports expired and missing records even when ProgramData fails", async () => {
+    const { conn } = world({ holdem: { until: now }, railcar: { missing: true } });
+    conn.getMultipleAccountsInfoAndContext = async () => { throw new Error("slot read failed\nmore detail"); };
+    const report = await sweep(conn);
+    assert.deepEqual(report.listings.filter(f => f.level === "WARN"), [{ level: "WARN", message: "listing check failed: slot read failed" }]);
+    const errors = report.listings.filter(f => f.level === "ERROR");
+    assert.equal(errors.length, 2);
+    assert.match(errors[0].message, /holdem is unlisted/);
+    assert.match(errors[1].message, /railcar is not registered/);
+    assert.equal(sweepOutcome(report).heartbeat, "fail");
+  });
+
+  it("reads a re-listed Game at or after the ProgramData context slot", async () => {
+    const { conn, accounts, calls } = world({ vanguard: { deployed: 60 } });
+    const read = conn.getMultipleAccountsInfo;
+    conn.getMultipleAccountsInfo = async (keys, config) => {
+      if (config.minContextSlot === 90) accounts.get(gameRecordOf(games.vanguard).toBase58())!.writeBigUInt64LE(60n, 8);
+      return read(keys, config);
+    };
+    assert.deepEqual(await checkListings(conn, now), []);
+    assert.equal(calls.length, 2);
   });
 });
