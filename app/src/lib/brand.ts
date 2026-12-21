@@ -13,7 +13,7 @@ export const BRAND = {
   /** Bare domain; the origins (www, test) are resolved in lib/site.ts. */
   domain: "playtesoro.com",
   handle: "@PlayTesoro",
-  tagline: "Play for TXP. Win USDO.",
+  tagline: "Beat real players. Win real prizes.",
   /** Longer line used in share cards and posts. */
   /** Display name on outgoing email. */
   emailFromName: "Tesoro",
