@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/nextjs-vite";
+import { expect, userEvent, within } from "storybook/test";
 import Tournament from "@/app/(app)/tournament/page";
 import Claim from "@/app/(app)/tournament/claim/page";
 import { demoSnapshot, demoWallet } from "@/lib/chain/fixture";
@@ -13,12 +14,34 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-/** Tournament 7 running: prizes at the live TXP total, the Pool and what carries, your 500 TXP and estimated chances; Tournament 6 drawn below. */
+/** Tournament 7 running: the prizes, your 500 TXP and estimated chances, and what you won in Tournament 6. */
 export const Running: Story = { parameters: { screen: { tournament: "live" } } };
 
 export const RunningPhone: Story = {
   globals: { viewport: { value: "phone390", isRotated: false } },
   parameters: { screen: { tournament: "live" } },
+};
+
+/** Every winner of Tournament 6, with your own row opened onto its prizes. */
+export const WinnersOpen: Story = {
+  parameters: { screen: { tournament: "live" } },
+  play: async ({ canvasElement }) => {
+    await userEvent.click(await within(canvasElement).findByRole("button", { name: /^All winners/ }));
+    await userEvent.click(await within(canvasElement.ownerDocument.body).findByText("You"));
+  },
+};
+
+/** Watch the draw, from the winners: the sheet gives way to the full-screen replay. */
+export const WatchTheDraw: Story = {
+  parameters: { screen: { tournament: "live" } },
+  play: async ({ canvasElement }) => {
+    const body = within(canvasElement.ownerDocument.body);
+    await userEvent.click(await within(canvasElement).findByRole("button", { name: /^All winners/ }));
+    await userEvent.click(await body.findByRole("button", { name: "Watch the draw" }));
+    // The sheet's close event arrives after the click: the replay must outlive it.
+    await new Promise((r) => setTimeout(r, 400));
+    await expect(body.getByRole("dialog", { name: "The draw of Tournament 6" })).toBeVisible();
+  },
 };
 
 export const RunningSignedOut: Story = { parameters: { screen: { tournament: "live" }, auth: "signed-out" } };

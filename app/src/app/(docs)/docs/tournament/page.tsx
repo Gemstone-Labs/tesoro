@@ -20,7 +20,7 @@ export default function Page() {
       <H2 id="timing">Which draw counts your win</H2>
       <p>Pairing sets your Tournament. In Railcar it is departure. A short grace period lets Matches finish after the end. If your result arrives after that window it counts toward the latest Tournament instead.</p>
       <H2 id="draw">How the draw works</H2>
-      <p>After the grace period, the final count puts all TXP in one numbered line. Your TXP occupies a stretch of that line. After review, a verifiable random number picks a spot for each prize. The Player covering that spot wins. Check the draw on the Tournament page. With no TXP, the whole Pool rolls forward.</p>
+      <p>After the grace period, the final count puts all TXP in one numbered line. Your TXP occupies a stretch of that line. After review, a verifiable random number picks a spot for each prize. The Player covering that spot wins. To check a draw yourself, open All winners on the Tournament page. With no TXP, the whole Pool rolls forward.</p>
       <H2 id="claims">Receiving a prize</H2>
       <p>Small prizes arrive automatically. You can win several. If you win the grand prize or another big prize, complete the ID check and claim before the deadline shown. Each Account and each person can receive only one big prize per Tournament. Duplicates, excluded wins and unclaimed prizes roll forward without another draw.</p>
       <p><Link href="/tournament">See your TXP and prizes</Link></p>

@@ -2,6 +2,7 @@ import { PublicKey } from "@solana/web3.js";
 import type { PlayerAccount } from "@/lib/chain/player-account";
 import type { AccountSnapshot } from "@/lib/chain/read";
 import type { SettledMatch } from "@/lib/chain/recent";
+import type { PrizeJson } from "@/lib/tournament/notices";
 
 /** Who is looking at the story: the toolbar "Auth" switch, or `parameters.auth` on a story. */
 export type AuthMode = "signed-in" | "signed-out" | "loading";
@@ -18,6 +19,8 @@ export interface StoryData {
   /** The Backing board, or a function of the demo board (read when the story renders, so another story's board never leaks in). */
   settled?: SettledMatch[];
   playerAccount?: (address: string) => PlayerAccount;
+  /** The prizes an Account won, or "error" when they could not be read. Default: two $25 prizes of Tournament 6. */
+  prizes?: PrizeJson[] | "error";
 }
 
 /** The demo Account's key: Matches in the fixtures are played from it, so its Account page is "your own". */

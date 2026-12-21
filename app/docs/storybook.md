@@ -53,7 +53,7 @@ export const NoPositions: Story = {
 };
 ```
 
-`data.snapshot` is the signed-in Account (`null` = still loading), `data.snapshotError` the failed read, and `board`, `settled` and `playerAccount` replace the demo Backing board, recent wins and Account pages. `DEMO_ME` (in `stories/support/data.ts`) is the signed-in Account's key, so its Account page is "your own".
+`data.snapshot` is the signed-in Account (`null` = still loading), `data.snapshotError` the failed read, and `board`, `settled`, `playerAccount` and `prizes` replace the demo Backing board, recent wins, Account pages and the prizes an Account won. `DEMO_ME` (in `stories/support/data.ts`) is the signed-in Account's key, so its Account page is "your own".
 
 Any fetch or WebSocket that isn't a local static file fails at once with "Offline in Storybook", so a story without a mock shows the component's error or empty state rather than hanging.
 

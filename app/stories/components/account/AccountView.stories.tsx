@@ -15,7 +15,7 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-/** Another Player, seen by a signed-in visitor: record, Gemas won and lost, Backings, history. */
+/** Another Player, seen by a signed-in visitor: wins, prizes, Games and history. */
 export const Other: Story = {};
 
 /** Your own Account page: adds Edit profile and no Challenge. */

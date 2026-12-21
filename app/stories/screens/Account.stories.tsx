@@ -30,8 +30,16 @@ const press = (name: string): Story["play"] => async ({ canvasElement }) => {
   await userEvent.click(await within(canvasElement).findByRole("button", { name }));
 };
 
-/** `/account/<key>` for the signed-in Account: Edit profile and the running total of your own play. */
+/** `/account/<key>` for the signed-in Account: Edit profile, your prizes and this Tournament's TXP. */
 export const Own: Story = page(DEMO_ME);
+
+/** Your own Account with no prize yet, then with the prizes unread, then with a big prize among several. */
+export const OwnNoPrize: Story = { ...page(DEMO_ME), parameters: { ...page(DEMO_ME).parameters, data: { prizes: [] } } };
+export const OwnPrizesUnread: Story = { ...page(DEMO_ME), parameters: { ...page(DEMO_ME).parameters, data: { prizes: "error" } } };
+export const OwnBigPrize: Story = {
+  ...page(DEMO_ME),
+  parameters: { ...page(DEMO_ME).parameters, data: { prizes: [39_182_500_000, 25_000_000, 25_000_000, 25_000_000].map((amount, prize) => ({ n: 6, kind: prize === 0 ? "big-claimed" : "small-paid", prize, amount: String(amount), signature: "demo", blockTime: 1 })) } },
+};
 
 /** Another Player, as anyone sees it: Challenge and Make an Offer. */
 export const OtherPlayer: Story = page(OTHER);

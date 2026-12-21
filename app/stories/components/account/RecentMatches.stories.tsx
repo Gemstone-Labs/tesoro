@@ -27,7 +27,7 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-/** Amount and time of different widths (−100 31m, +1,234 6h, 0 2d, no opponent): each sits in its own right-aligned column. */
+/** Outcomes of different widths: no TXP, a private win's Gemas, and a long age. */
 export const AlignedColumns: Story = {
   args: { now: NOW, rows: [row("a", -100, 31 * 60_000, null, "railcar"), row("b", 12_345, 6 * 3_600_000, DEMO_ME), row("c", -500, 2 * 86_400_000, DEMO_ME)] },
 };

@@ -7,11 +7,9 @@ import { PlayerAvatar, PlayerName, VerifiedMark } from "@/components/account/Pla
 import { Button } from "@/components/ui";
 import { AddFriendButton } from "@/components/friends/AddFriendButton";
 import { FriendLinkButton } from "@/components/friends/FriendLinkButton";
-import { AccountFacts } from "./AccountFacts";
 import { art } from "@/lib/art";
 import { ago } from "@/lib/catalogue";
 import type { PlayerSummary } from "@/lib/chain/player-account";
-import type { GameId } from "@/lib/mock";
 import type { NameSuffix } from "@/lib/identity/display";
 import { setEditProfileOpen } from "@/lib/identity/edit-profile";
 
@@ -20,21 +18,18 @@ interface Props {
   own: boolean;
   visitor: boolean;
   s: PlayerSummary;
-  /** The games listed under the facts (`topGames`). */
-  games: { game: GameId; matches: number; wins: number }[];
   now: number;
   /** Registry names the title does not already show. */
   otherNames: { suffix: NameSuffix; name: string }[];
-  /** The Player's live Requests (the Backing tile shows the first). */
   onChallenge: () => void;
 }
 
 /**
- * Who this Player is, as one tall card: the cave banner behind the avatar, name and key, three
- * facts (Playing since, Record, Backing), the Games, then the buttons: Edit profile and Friend link
+ * Who this Player is, as one tall card: the cave banner behind the avatar, name and key, the wins
+ * as the big figure, then the buttons: Edit profile and Friend link
  * on your own Account, Challenge and Add friend on anyone else's.
  */
-export function AccountHero({ address, own, visitor, s, games, now, otherNames, onChallenge }: Props) {
+export function AccountHero({ address, own, visitor, s, now, otherNames, onChallenge }: Props) {
   const [copied, setCopied] = useState(false);
   const copyKey = () => {
     void navigator.clipboard?.writeText(address).then(() => {
@@ -83,12 +78,22 @@ export function AccountHero({ address, own, visitor, s, games, now, otherNames, 
         </div>
       </div>
 
-      <AccountFacts s={s} games={games} />
+      {s.record.matches > 0 && (
+        <p className="pa-wins">
+          <b>{s.record.wins}</b>
+          <span>
+            <b>{s.record.wins === 1 ? "win" : "wins"}</b>
+            <span className="meta">
+              of {s.record.matches.toLocaleString("en-US")} {s.record.matches === 1 ? "Match" : "Matches"} · {Math.round((s.record.wins / s.record.matches) * 100)}%
+            </span>
+          </span>
+        </p>
+      )}
 
       <div className="pa-actions">
         {own ? (
           <>
-            <Button variant="light" onClick={() => setEditProfileOpen(true)} icon={<Pencil aria-hidden="true" />}>
+            <Button onClick={() => setEditProfileOpen(true)} icon={<Pencil aria-hidden="true" />}>
               Edit profile
             </Button>
             <FriendLinkButton />

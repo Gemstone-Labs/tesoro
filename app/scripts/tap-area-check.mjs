@@ -19,7 +19,7 @@ const CONTROLS = [
   ["games-railcar--boarding-waiting", ".rc-ibtn"],
   ["games-hold-em--preflop", ".hd-preset:not(:disabled)"],
   ["screens-account--own", ".pa-key"],
-  ["screens-account--own", ".pa-gm-btn"],
+  ["screens-account--own", ".pa-chance"],
   ["screens-account--own", ".tip-btn"],
   ["screens-account--own", ".pa-all"],
   ["screens-docs--overview", ".docs-logo"],
@@ -36,8 +36,11 @@ const CONTROLS = [
   ["screens-play--block-puzzle", ".gp-topname"],
   ["screens-play--block-puzzle", ".mb-seat-link"],
   ["screens-review--flags", ".rv-who .acc-link"],
-  ["screens-tournament--running", ".tn-table .acc-link"],
-  ["screens-tournament--running", '.tn-table a[href*="explorer"]'],
+  ["screens-tournament--running", ".tn-last .btn"],
+  ["screens-tournament--running", ".tn-how summary"],
+  ["screens-tournament--winners-open", ".tn-winners summary"],
+  ["screens-tournament--winners-open", ".tn-winner-link"],
+  ["screens-tournament--winners-open", '.tn-winner-more a[href*="explorer"]'],
   ["screens-match-flow--block-puzzle-queue-opens", ".sbf-btn:not(:disabled)"],
 ];
 

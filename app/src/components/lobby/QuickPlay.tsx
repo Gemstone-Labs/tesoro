@@ -160,7 +160,7 @@ function QuickPlayForm({ setting, save }: { setting: QuickPlaySetting; save: (s:
 export function QuickPlaySettingsSection({ read, onRetry, save }: { read: QuickPlayRead; onRetry: () => void; save: (s: QuickPlaySetting) => Promise<void> }) {
   return (
     <section id="quick-play" className="cut cut-card quick-settings" aria-labelledby="quick-settings-h" aria-busy={read.status === "loading"}>
-      <h2 id="quick-settings-h" className="pa-lab">Quick play</h2>
+      <h2 id="quick-settings-h" className="pa-title">Quick play</h2>
       {read.status === "ready" ? (
         <QuickPlayForm setting={read.setting} save={save} />
       ) : read.status === "failed" ? (
