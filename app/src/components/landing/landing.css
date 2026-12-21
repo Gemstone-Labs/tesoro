@@ -132,7 +132,9 @@ html.lenis, html.lenis body { height: auto; }
 .layer, .layer img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 72% 50%; display: block; }
 .lp-hero-copy { position: relative; z-index: 2; padding-top: 72px; }
 .lp-hero-copy > * { max-width: min(46%, 620px); }
-.lp-hero .lp-h1 { max-width: 11ch; }
+.lp-hero .lp-h1 { max-width: none; font-size: clamp(min(44px, 11.4vw), 6.2vw, 90px); }
+.lp-hero-copy > .lp-h1 { max-width: min(56%, 780px); }
+.lp-h1-line { white-space: nowrap; }
 .lp-hero .lp-lede { color: rgba(234, 239, 236, 0.76); margin: 24px 0 36px; max-width: 34ch; }
 .lp-ctas { display: flex; flex-wrap: wrap; gap: 14px; }
 .lp-ctas .btn { min-width: 180px; }
@@ -169,6 +171,7 @@ html.lenis, html.lenis body { height: auto; }
   .lp-hero .layer, .lp-hero .layer img { object-position: 50% 100%; }
   .lp-hero-copy { padding-top: 96px; }
   .lp-hero-copy > * { max-width: none; }
+  .lp-hero-copy > .lp-h1 { max-width: none; }
   .lp-hero .lp-lede { margin: 16px 0 24px; }
   .lp-ctas .btn { min-width: 0; flex: 1; padding: 0 12px; font-size: 17px; white-space: nowrap; min-height: 54px; }
 }

@@ -57,6 +57,10 @@ Alert emails go to both founders through the app (`POST <NOTIFY_URL>alert` with 
 
 ## Safety sweep
 
+Every five minutes the sweep checks the Games in `GAME_IDS` plus Railcar with two sliced `getMultipleAccounts` calls (2 credits). A missing GameRecord, an expired listing or a changed deploy slot logs `ERROR` with the Game and the commands to fix it. The sweep pings `SWEEP_HEARTBEAT_URL/fail` and exits 1. A listing with 14 days or less left logs `WARN`. If an RPC read fails, the sweep logs one warning, keeps the rest of the report and retries on the next run.
+
+Set `SWEEP_UNLISTED_GAMES` to a comma-separated list of Game program IDs that should stay unregistered or unlisted. It defaults to empty. An upgrade during a current listing still alerts.
+
 `src/safety-sweep-cli.ts` finishes what a Player who left would have finished, then exits. It reads Match heads (a `memcmp` on the account type and a `dataSlice` of the first 320 bytes; the `stage` byte moves with the second side, so `headOf` computes its offset) and handles four cases: an Active Match whose result base's committed Table holds, 10 minutes after the sweep first saw it committed (`finalize`, which settles and closes the Match in one instruction, then `close_match`); a Closed Match 10 minutes after the sweep first saw it (`close_match`); an Open Match nobody joined, or an Active one with no result, past its deadline (`refund_match`, built with the app's `closingAccounts`); and a joined Match with no Assignment once its Game's 5-minute table wait is over (the Game's `refund_untabled`, ticket 58; an Assignment whose start window closed is asked about every run, ticket 59). Candidates come from the database (`open_match_sweep_candidates`) between hourly full scans. A Match the sweep sent to twice and finds in the same state is stuck: it alerts and is retried hourly. Units: `deploy/tesoro-safety-sweep.{service,timer}`.
 
 ## Table pool

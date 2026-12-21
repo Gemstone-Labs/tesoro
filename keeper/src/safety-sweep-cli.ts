@@ -12,13 +12,12 @@ import { loadPayer, settings } from "./env.ts";
 import { webhookCatchUpJob } from "./webhook-history.ts";
 import { stateDir } from "./history.ts";
 import { buildRuntime, newConnection, solanaFetch } from "./runtime.ts";
-import { fileSweepStore, safetySweep } from "./safety-sweep.ts";
+import { fileSweepStore, safetySweep, sweepOutcome } from "./safety-sweep.ts";
 import { realSweepDeps } from "./safety-sweep-chain.ts";
 
 /**
  * The safety sweep, started by a systemd timer every 5 minutes. Reads the Matches, sends the steps a Player who left would
- * have sent (see safety-sweep.ts), then exits: 0 when no Match is stuck, 1 while one is (the unit shows as failed, which
- * is what the alert watches; a new stuck Match is also mailed when NOTIFY_URL and NOTIFY_SECRET are set).
+ * have sent (see safety-sweep.ts), then exits 1 for a stuck Match or a listing error.
  * `--once` is accepted and implied. `--dry-run` prints the candidates and the credits and sends and saves nothing.
  */
 const USAGE = "Usage: safety-sweep-cli [--dry-run] [--once] [--full] [--rpc <url>] [--gpa-rpc <url>]\n  --dry-run  print the candidates and the credit meter, send and save nothing\n  --full     scan the chain now instead of reading the database's candidates (otherwise done once an hour)";
@@ -44,6 +43,7 @@ async function run(heartbeat: Heartbeat) {
   ctx.now = Math.floor(Date.now() / 1000);
   const store = fileSweepStore(join(stateDir(), "safety-sweep.json"));
   const report = await meter.inJob("safety-sweep", () => safetySweep(realSweepDeps(ctx), store, { now: ctx.now, dryRun: s.dryRun, full: process.argv.includes("--full") }));
+  for (const f of report.listings) log("sweep", "-", `${f.level} ${f.message}`);
   for (const c of report.candidates) log("sweep", c.address.toBase58(), `${s.dryRun ? "DRY-RUN " : ""}candidate ${c.case}: ${c.action} (known ${c.ageSecs}s)`);
   for (const a of report.alerts) log("sweep", "-", `ALERT ${a}`);
   for (const m of report.dbMisses) log("sweep", m, "ALERT the full scan found a Match the database did not know (a dropped webhook delivery?)");
@@ -58,9 +58,9 @@ async function run(heartbeat: Heartbeat) {
   if (!s.dryRun) await webhookCatchUpJob(ctx).catch((e) => log("webhook", "-", `ERROR ${String((e as Error).message ?? e).split("\n")[0].slice(0, 200)}`));
   log("sweep", "-", `${report.mode} run, read ${JSON.stringify(report.scanned)}: ${report.candidates.length} candidate(s), ${report.alerts.length} stuck`);
   for (const line of meter.report()) log("credits", "-", line.replace(/^credits /, ""));
-  // The sweep ran: a stuck Match is mailed above and shows as a failed unit, not as a dead keeper.
-  if (!s.dryRun) await heartbeat.ping("ok");
-  process.exit(report.alerts.length ? 1 : 0);
+  const outcome = sweepOutcome(report);
+  if (!s.dryRun) await heartbeat.ping(outcome.heartbeat);
+  process.exit(outcome.exitCode);
 }
 
 /** Hourly: keeper, oracle and relayer balances plus any ALERT_EXTRA_SOL accounts. A failure here never fails the sweep. */
