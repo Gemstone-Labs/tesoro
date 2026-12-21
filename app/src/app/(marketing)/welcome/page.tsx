@@ -11,7 +11,7 @@ import { Studios } from "@/components/landing/Studios";
 import { BRAND } from "@/lib/brand";
 
 export const metadata: Metadata = {
-  title: `${BRAND.name} · Play for TXP and win USDO`,
+  title: `${BRAND.name} · Beat real players. Win real prizes.`,
   alternates: { canonical: "/welcome" },
 };
 

@@ -42,7 +42,7 @@ export function Hero() {
       <div className="lp-wrap lp-hero-copy" data-hero-copy>
         <h1 id="hero-title" className="lp-h1">
           <span className="sweep">
-            Play for <em className="lp-hl">TXP.</em> Win USDO.
+            <span className="lp-h1-line">Beat real players.</span> <em className="lp-hl">Win real prizes.</em>
           </span>
         </h1>
         <p className="lp-lede">Buy Gemas for $1 each. Every public win earns chances in the Tournament draw.</p>
