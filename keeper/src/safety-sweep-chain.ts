@@ -7,16 +7,18 @@ import { TRADING_DUEL_PROGRAM_ID, canFinalizeTable as duelCanFinalize } from "..
 import { VANGUARD_PROGRAM_ID } from "../../app/src/games/vanguard/chain.ts";
 import { canFinalizeTable as vanguardCanFinalize } from "../../app/src/games/vanguard/chain.ts";
 import { decodeMatch, type CoreMatch } from "../../app/src/lib/chain/core/state.ts";
+import { GAME_LISTING_SLICE, PROGRAM_DATA_SLICE, listingFrom } from "../../app/src/lib/chain/game-listing.ts";
+import { GAME_IDS } from "../../app/src/lib/chain/games.ts";
 import { untabledRefundDue } from "../../app/src/lib/chain/match-status.ts";
 import { Raced, act, finalizeOrRaced, log, type Ctx } from "./act.ts";
 import { makeScanRpc, scanProgramAccounts, type ScanRpc } from "./credits.ts";
-import { CORE_ID } from "./kit.ts";
+import { CORE_ID, gameRecordOf, programDataOf } from "./kit.ts";
 import { discriminatorOf } from "./lists.ts";
 import { closeMatchIx, refundMatchIx } from "./core-ix.ts";
 import { solanaFetch } from "./runtime.ts";
 import type { Rpc } from "../../app/src/server/history/rpc.ts";
 import { historyRpc } from "./history.ts";
-import { Deferred, SLICE_LEN, anyHeadOf, carHeadAt, headOf, type Head, type SweepDeps } from "./safety-sweep.ts";
+import { Deferred, SLICE_LEN, anyHeadOf, carHeadAt, headOf, type Head, type ListingFinding, type SweepDeps } from "./safety-sweep.ts";
 import { RAILCAR_PROGRAM_ID, configPda as railcarConfigPda, decodeConfig as decodeRailcarConfig } from "../../app/src/games/railcar/chain.ts";
 import { decodeCar } from "../../app/src/lib/chain/many-seat.ts";
 import { finishCarOf, railcarRideStep, reconcileRailcarTables, rideProgress } from "./railcar-sweep.ts";
@@ -86,6 +88,84 @@ export async function untabledOrRaced<S>(chain: { refundUntabled(payer: S, match
 /** Addresses per getMultipleAccounts call (the RPC limit is 100). */
 const READ_BATCH = 100;
 
+const games = Object.entries({ ...GAME_IDS, railcar: RAILCAR_PROGRAM_ID });
+
+type ListingRows = ({ data: Buffer } | null)[];
+type SliceConfig = { commitment: "confirmed"; dataSlice: { offset: number; length: number }; minContextSlot?: number };
+type ListingReader = {
+  getMultipleAccountsInfoAndContext(keys: PublicKey[], config: SliceConfig): Promise<{ context: { slot: number }; value: ListingRows }>;
+  getMultipleAccountsInfo(keys: PublicKey[], config: SliceConfig): Promise<ListingRows>;
+};
+
+function listingWarning(error: unknown): ListingFinding {
+  const message = error instanceof Error ? error.message : String(error);
+  return { level: "WARN", message: `listing check failed: ${message.split(/\r?\n/)[0]}` };
+}
+
+export async function checkListings(conn: ListingReader, now: number, allowed = ""): Promise<ListingFinding[]> {
+  const unlisted = new Set(allowed.split(",").map(id => id.trim()));
+  const findings: ListingFinding[] = [];
+  let slots: ListingRows | undefined;
+  let minContextSlot: number | undefined;
+  try {
+    const { context, value } = await conn.getMultipleAccountsInfoAndContext(games.map(([, game]) => programDataOf(game)), {
+      commitment: "confirmed", dataSlice: PROGRAM_DATA_SLICE,
+    });
+    if (value.length !== games.length) throw new Error("incomplete ProgramData response");
+    minContextSlot = context.slot;
+    slots = value;
+  } catch (error) {
+    findings.push(listingWarning(error));
+  }
+
+  let records: ListingRows;
+  try {
+    // A Game may have been re-listed since deployment. Never compare against an older bank.
+    records = await conn.getMultipleAccountsInfo(games.map(([, game]) => gameRecordOf(game)), {
+      commitment: "confirmed", dataSlice: GAME_LISTING_SLICE, minContextSlot,
+    });
+    if (records.length !== games.length) throw new Error("incomplete GameRecord response");
+  } catch (error) {
+    return [listingWarning(error)];
+  }
+
+  games.forEach(([name, game], i) => {
+    const id = game.toBase58();
+    const record = records[i];
+    const program = slots?.[i];
+    let until: bigint;
+    let state: ReturnType<typeof listingFrom> | "not registered";
+    try {
+      if (record !== null && record.data.length !== GAME_LISTING_SLICE.length) {
+        findings.push({ level: "ERROR", message: `GameRecord for ${name} is malformed` });
+        return;
+      }
+      until = record?.data.readBigInt64LE() ?? 0n;
+      if (until <= BigInt(now) && unlisted.has(id)) return;
+      if (until > BigInt(now) && !slots) return;
+      if (program && program.data.length !== PROGRAM_DATA_SLICE.length) {
+        findings.push({ level: "ERROR", message: `ProgramData for ${name} is malformed` });
+        return;
+      }
+      state = record ? listingFrom(record.data, program?.data ?? null, now) : "not registered";
+    } catch {
+      findings.push({ level: "ERROR", message: `GameRecord for ${name} is malformed` });
+      return;
+    }
+    if (state === "listed") {
+      if (until <= BigInt(now + 14 * 86400)) {
+        const expiry = new Date(Number(until) * 1000).toISOString();
+        findings.push({ level: "WARN", message: `Game ${name} listing expires on ${expiry}` });
+      }
+      return;
+    }
+    const command = `pnpm --filter @tesoro/keeper exec tsx scripts/register-game.ts ${id}`;
+    const register = record ? "" : `${command} --keypair <upgrade authority file> then `;
+    findings.push({ level: "ERROR", message: `Game ${name} is ${state}. Run ${register}${command} --list --keypair <admin file> --listed-days 365` });
+  });
+  return findings;
+}
+
 /** The Match accounts the webhook-fed `open_match` table says are not closed yet (migration 0024). */
 export async function dbMatches(db: Rpc): Promise<PublicKey[]> {
   const rows = (await db("open_match_sweep_candidates", {})) as string[] | null;
@@ -141,6 +221,7 @@ export function realSweepDeps(ctx: Ctx, env: NodeJS.ProcessEnv = process.env): S
   };
 
   return {
+    listings: now => checkListings(ctx.conn, now, env.SWEEP_UNLISTED_GAMES),
     ...(db && {
       dbMatches: () => dbMatches(db),
       readHeads: (addresses: PublicKey[]) => readHeadsByAddress(rpc, addresses),

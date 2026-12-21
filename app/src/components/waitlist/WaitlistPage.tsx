@@ -31,7 +31,7 @@ export async function WaitlistPage({ invite }: { invite?: SpotGem }) {
       <main className="wl-main">
         <p className="wl-kicker">{invite ? `Invited by #${invite.spot} · ${invite.name}` : WAITLIST_KICKER}</p>
         <h1 className="wl-h1">
-          Play for TXP. Win USDO.
+          Beat real players. Win real prizes.
         </h1>
         <p className="wl-lede">
           {WAITLIST_LEDE}
