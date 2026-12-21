@@ -8,7 +8,7 @@ export async function generateMetadata({ params }: PageProps<"/account/[key]">):
   return { title: `Account ${key.slice(0, 4)}…${key.slice(-4)} · ${BRAND.name}` };
 }
 
-/** A Player's Account as anyone may see it: Match history, Gemas won and lost, Backings. Public, read from Solana devnet. */
+/** A Player's Account as anyone may see it: wins, prizes, Games and Match history. Public, read from Solana devnet. */
 export default async function AccountPage({ params }: PageProps<"/account/[key]">) {
   const { key } = await params;
   return (

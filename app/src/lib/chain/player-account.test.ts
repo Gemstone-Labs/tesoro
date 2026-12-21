@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { match } from "./fixture";
 import type { HistoryRow } from "./history";
-import { backingLine, gemasRecord, playedRows, playedRowsFromHistory, playerSummary, runningTotal, signed } from "./player-account";
+import { backingLine, gemasEntered, playedRows, playedRowsFromHistory, playerSummary, signed } from "./player-account";
 import type { ChainMatch } from "./read";
 
 // $5 public Matches unless a size is given: a public Match burns both entries (the winner earns TXP); a private one moves the
@@ -63,40 +63,15 @@ describe("playerSummary", () => {
   });
 });
 
-describe("runningTotal", () => {
-  it("adds up in the order the Matches were opened, skipping draws and refunds", () => {
-    // Opened 40, 30, 20 and 10 minutes ago: a public loss, a draw, a public win, a private $10 win.
-    const series = runningTotal(playedRows([privateWin(10), win(20), draw(30), loss(40)]));
-    expect(series.map((p) => p.total)).toEqual([-5, -10, 0]);
-    expect(series.map((p) => p.row.result)).toEqual(["lost", "won", "won"]);
+describe("gemasEntered", () => {
+  it("adds up the entries of the Matches with a winner, won or lost, public or private", () => {
+    expect(gemasEntered(playedRows([win(1), privateWin(2), loss(3), draw(4), refund(5)]))).toBe(20);
+  });
+  it("leaves out an entry a Backer put in", () => {
+    const [own] = playedRows([loss(1)]);
+    expect(gemasEntered([own, { ...own, backing: { other: "x", shareBps: 5000 } }])).toBe(5);
   });
 });
-
-describe("gemasRecord", () => {
-  const duelWin = (mins: number) => match("trading-duel", 5, true, mins, [0, 0]);
-  const rows = playedRows([privateWin(10), duelWin(20), loss(40), draw(50)]);
-
-  it("adds up every game with the summary's figures", () => {
-    const r = gemasRecord(rows, null);
-    expect(r).toMatchObject({ won: 10, lost: 10, net: 0, wins: 2, losses: 1 });
-    expect(r.series.map((p) => p.total)).toEqual([-5, -10, 0]);
-    expect(r.net).toBe(playerSummary([privateWin(10), duelWin(20), loss(40), draw(50)]).net);
-    expect(r.games).toEqual(["block-puzzle", "trading-duel"]);
-  });
-
-  it("restarts the running total from 0 for one game and keeps every game as a choice", () => {
-    const r = gemasRecord(rows, "block-puzzle");
-    expect(r.series.map((p) => p.total)).toEqual([-5, 5]);
-    expect(r).toMatchObject({ won: 10, lost: 5, net: 5, wins: 1, losses: 1 });
-    expect(r.games).toEqual(["block-puzzle", "trading-duel"]);
-  });
-
-  it("is empty for a game with only draws and refunds, or none played", () => {
-    expect(gemasRecord(playedRows([draw(5)]), null)).toMatchObject({ series: [], net: 0, wins: 0, losses: 0, games: [] });
-    expect(gemasRecord(rows, "holdem")).toMatchObject({ series: [], won: 0, lost: 0, net: 0 });
-  });
-});
-
 
 describe("signed", () => {
   it("writes the sign in the text", () => {

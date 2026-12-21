@@ -146,45 +146,9 @@ export function summaryOfRows(rows: PlayedRow[], notRead = 0): PlayerSummary {
   };
 }
 
-/**
- * The Player's Gemas won and lost, added up Match by Match in the order the Matches were opened
- * (a Match id carries its opening time, not its settlement). Draws and refunds move nothing and are left out.
- */
-export function runningTotal(rows: PlayedRow[]): { row: PlayedRow; total: number }[] {
-  let total = 0;
-  return rows
-    .filter((r) => r.result === "won" || r.result === "lost")
-    .sort((a, b) => a.at - b.at)
-    .map((row) => ({ row, total: (total += row.delta) }));
-}
-
-/** Gemas won and lost over the Matches with a winner, for one game or all of them. */
-export interface GemasRecord {
-  /** The running total of the Matches counted, oldest first. */
-  series: { row: PlayedRow; total: number }[];
-  won: number;
-  lost: number;
-  net: number;
-  wins: number;
-  losses: number;
-  /** Every game with a Match that had a winner, whatever `game` asked for: the choices of a game filter. */
-  games: GameId[];
-}
-
-export function gemasRecord(rows: PlayedRow[], game: GameId | null): GemasRecord {
-  const all = runningTotal(rows);
-  const series = game ? runningTotal(rows.filter((r) => r.game === game)) : all;
-  const deltas = series.map((p) => p.row.delta);
-  const wins = series.filter((p) => p.row.result === "won").length;
-  return {
-    series,
-    won: deltas.filter((d) => d > 0).reduce((a, b) => a + b, 0),
-    lost: deltas.filter((d) => d < 0).reduce((a, d) => a - d, 0),
-    net: series.length ? series[series.length - 1].total : 0,
-    wins,
-    losses: series.length - wins,
-    games: GAME_LIST.filter((g) => all.some((p) => p.row.game === g)),
-  };
+/** Gemas the Player put into the Matches that had a winner. An entry their Backer paid is not theirs. */
+export function gemasEntered(rows: PlayedRow[]): number {
+  return rows.filter((r) => (r.result === "won" || r.result === "lost") && !r.backing).reduce((sum, r) => sum + r.entry, 0);
 }
 
 /** A signed Gema amount: "+540", "−1,000", "0". */

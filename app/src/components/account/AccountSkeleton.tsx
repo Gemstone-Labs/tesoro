@@ -1,6 +1,6 @@
 import { MatchBannerSkeleton } from "@/components/match/MatchBanner";
 
-/** The Account page's own shape while it loads: the tall profile card, the Gemas panel, then Recent Matches. */
+/** The Account page's own shape while it loads: the tall profile card, Prizes won, then Recent Matches. */
 export function AccountSkeleton() {
   return (
     <div className="pa" aria-busy="true">
@@ -14,11 +14,11 @@ export function AccountSkeleton() {
             </div>
           </div>
         </div>
-        <div className="pa-facts">
+        <div className="pa-wins">
           <span className="skel-line" style={{ width: "62%" }} />
         </div>
       </header>
-      <div className="cut cut-card pa-panel skel" aria-hidden="true">
+      <div className="cut cut-card pa-prizes skel" aria-hidden="true">
         <span className="skel-lines">
           <span className="skel-line" style={{ width: "40%" }} />
           <span className="skel-line lg" style={{ width: "62%", height: 30 }} />

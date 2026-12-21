@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { PublicKey } from "@solana/web3.js";
-import { EMPTY_IDENTITY, type Identity, type NameRecord, type ProfileData } from "./display";
+import { EMPTY_IDENTITY, shownIdentity, type Identity, type NameRecord, type ProfileData } from "./display";
 
 /**
  * Every Player on screen, by Account key: Profile and .sol names. Requests made in the same
@@ -14,12 +14,15 @@ const asked = new Set<string>();
 const queue = new Set<string>();
 const listeners = new Set<() => void>();
 let timer: ReturnType<typeof setTimeout> | null = null;
+/** Counts every change, so a view over many Players can tell its answer is out of date. */
+let version = 0;
 
 const BATCH = 50;
 const FLUSH_MS = 40;
 const NAMES_TIMEOUT_MS = 12_000;
 
 function emit() {
+  version += 1;
   listeners.forEach((l) => l());
 }
 
@@ -123,5 +126,20 @@ export function useIdentity(key: string | null | undefined): Identity {
     subscribe,
     () => (key ? (identities.get(key) ?? EMPTY_IDENTITY) : EMPTY_IDENTITY),
     () => EMPTY_IDENTITY,
+  );
+}
+
+/** The Players of `keys` whose name or Account key contains `query`; null with nothing typed. Their names are read once a search starts. */
+export function useNameSearch(keys: string[], query: string): ReadonlySet<string> | null {
+  const q = query.trim().toLowerCase();
+  const searching = q !== "";
+  useEffect(() => {
+    if (searching) keys.forEach(requestIdentity);
+  }, [searching, keys]);
+  const at = useSyncExternalStore(subscribe, () => version, () => 0);
+  return useMemo(
+    () => (q === "" ? null : new Set(keys.filter((k) => k.toLowerCase().includes(q) || shownIdentity(k, identities.get(k)).label.toLowerCase().includes(q)))),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `at` stands for the names read so far
+    [keys, q, at],
   );
 }

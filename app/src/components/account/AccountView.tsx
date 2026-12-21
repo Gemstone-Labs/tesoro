@@ -10,13 +10,14 @@ import { Bust, Button, Notice } from "@/components/ui";
 import { useAccount } from "@/lib/account";
 import { accountKeyOf, parseAccountKey } from "@/lib/chain/account-key";
 import { RESULTS, historyGameName, historyPage, resultFilter } from "@/lib/chain/history";
-import { backingLine, summaryOfRows, topGames, type PlayerAccount } from "@/lib/chain/player-account";
+import { backingLine, gemasEntered, summaryOfRows, topGames, type PlayerAccount } from "@/lib/chain/player-account";
 import { usePlayerAccount } from "@/lib/chain/usePlayerAccount";
 import { AccountHero } from "./AccountHero";
 import { AccountSkeleton } from "./AccountSkeleton";
 import { shownIdentity } from "@/lib/identity/display";
 import { useIdentity } from "@/lib/identity/store";
-import { GemasPanel } from "./GemasPanel";
+import { GamesList } from "./GamesList";
+import { PrizesWon } from "./PrizesWon";
 import { Protections } from "./Protections";
 import { QuickPlaySettings } from "@/components/lobby/QuickPlay";
 import { RecentMatches } from "./RecentMatches";
@@ -24,8 +25,8 @@ import "./account.css";
 import { BRAND } from "@/lib/brand";
 
 /**
- * A Player's Account as anyone may see it: the Matches it played, the Gemas it won and lost, the
- * Backings it played under and what they did for the Backers. No balances and no Positions.
+ * A Player's Account as anyone may see it (pick A, Dec 21): its wins, the prizes it won with the Gemas it
+ * entered beside them, its Games and Matches. No balances and no Positions.
  * `address` is the Account key from the URL; a wallet address is sent on to the Account it owns.
  */
 export function AccountView({ address }: { address: string }) {
@@ -91,24 +92,18 @@ function Loaded({ address, data, stale }: { address: string; data: PlayerAccount
 
   return (
     <div className="pa">
-      <AccountHero
-        address={address}
-        own={own}
-        visitor={visitor}
-        s={summary}
-        games={topGames(rows)}
-        now={now}
-        otherNames={otherNames}
-        onChallenge={() => setChallenge(true)}
-      />
-
-      {played ? <GemasPanel rows={rows} /> : <NoMatches own={own} name={who.label} hasGemas={snapshot ? gemas.total > 0 : null} />}
-
-      {own && <Protections />}
-
-      {own && <QuickPlaySettings />}
-
-      {played && !showAll && <RecentMatches rows={rows} now={now} allHref={own ? "/matches" : undefined} onAll={() => setExpanded(true)} />}
+      <div className="pa-cols">
+        <div className="pa-col">
+          <AccountHero address={address} own={own} visitor={visitor} s={summary} now={now} otherNames={otherNames} onChallenge={() => setChallenge(true)} />
+          {played && <PrizesWon address={address} own={own} entered={gemasEntered(rows)} />}
+        </div>
+        <div className="pa-col">
+          {played ? <GamesList games={topGames(rows)} /> : <NoMatches own={own} name={who.label} hasGemas={snapshot ? gemas.total > 0 : null} />}
+          {played && !showAll && <RecentMatches rows={rows} now={now} allHref={own ? "/matches" : undefined} onAll={() => setExpanded(true)} />}
+          {own && <Protections />}
+          {own && <QuickPlaySettings />}
+        </div>
+      </div>
 
       {played && showAll && (
         <section className="pa-history" aria-labelledby="pa-matches">
@@ -152,8 +147,8 @@ function Loaded({ address, data, stale }: { address: string; data: PlayerAccount
 }
 
 const SHOWN: [string, string][] = [
-  ["Record", "How many Matches were won, of those with a winner."],
-  ["Gemas won and lost", "Your running total, Match by Match."],
+  ["Wins", "How many Matches were won, of those with a winner."],
+  ["Prizes won", "What the Tournament draws paid, and the Gemas entered."],
   ["Recent Matches", "The latest Matches, with the full history behind them."],
 ];
 

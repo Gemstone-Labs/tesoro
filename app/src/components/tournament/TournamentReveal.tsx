@@ -79,14 +79,14 @@ export function RevealView({ n, me, check, steps, shown, onSkip, onRetry, onClos
       {check.state === "failed" && (
         <div className="cut cut-card tn-reveal-unavailable" role="alert">
           <b>The reveal isn’t available.</b>
-          <p className="meta">{check.error} The prizes and results are still listed on the Tournament page.</p>
+          <p className="meta">{check.error} The prizes and results are still listed under All winners.</p>
           <Button size="sm" onClick={onRetry}>Try again</Button>
         </div>
       )}
       {check.state === "done" && !check.ok && (
         <div className="cut cut-card tn-reveal-unavailable" role="alert">
           <b>The reveal isn’t available: something in this draw doesn’t match.</b>
-          <p className="meta">Use “Check the draw” on the Tournament page to see which check failed.</p>
+          <p className="meta">Use “Check the draw” under All winners to see which check failed.</p>
         </div>
       )}
 
