@@ -17,6 +17,7 @@ use tesoro_core::ledger::lifecycle::MAX_MATCH_LIFETIME_SECS;
 use tesoro_core::ledger::many_seat::{
     ManyStage, SeatState, BOARDING_MARGIN_SECS, REFUND_AFTER_SECS, SEATS_PER_PAGE,
 };
+use tesoro_core::ledger::RAILCAR_ENTRY;
 use tesoro_core::ledger::{shard_of as shard_index, CoreError};
 use tesoro_core::state::*;
 use tesoro_core::{accounts, instruction};
@@ -509,17 +510,38 @@ fn a_boarding_car_is_refunded_by_anyone_once_boarding_ends() {
 fn after_a_game_upgrade_only_a_refund_ends_the_car_and_anyone_may_ask_at_once() {
     let mut env = Env::new();
     let (car, riders) = env.boarded(5, MAX);
+    let (boarding, _) = env.boarded(3, MAX);
     env.depart(car).unwrap();
     env.upgrade_game();
+    let anyone = stranger(&mut env);
+    // until the new code is recorded nothing is known: no result, no departure, no early refund
+    assert_eq!(
+        code(env.place(car, &[0]).unwrap_err()),
+        te(TesoroError::BuildNotRecorded)
+    );
+    assert_eq!(
+        code(env.depart(boarding).unwrap_err()),
+        te(TesoroError::BuildNotRecorded)
+    );
+    assert_eq!(
+        code(env.refund_car(&anyone, car).unwrap_err()),
+        te(TesoroError::NotExpired)
+    );
+    env.refresh_listing(&anyone).unwrap();
     assert_eq!(
         code(env.place(car, &[0]).unwrap_err()),
         te(TesoroError::GameUpgraded)
     );
-    let anyone = stranger(&mut env);
+    assert_eq!(
+        code(env.depart(boarding).unwrap_err()),
+        te(TesoroError::GameUpgraded)
+    );
     env.refund_car(&anyone, car).unwrap();
     assert_eq!(env.receipt_kind(car), RunKind::GameUpgraded);
     env.refund_pages(car, &anyone);
     assert_eq!(env.gemas(&riders[4]), 20 * ONE);
+    env.refund_car(&anyone, boarding).unwrap();
+    assert_eq!(env.receipt_kind(boarding), RunKind::GameUpgraded);
 }
 
 // ---- closing ----
@@ -602,5 +624,122 @@ fn a_finished_car_its_pages_and_marks_close_back_to_their_payers() {
     env.send(&[i], &anyone, &[]).unwrap();
     let i = close_mark(&riders[4]);
     env.send(&[i], &anyone, &[]).unwrap();
+    assert!(!env.exists(page_pda(car, 0)) && !env.exists(mark_pda(car, riders[4].account)));
+}
+
+// ---- audit CORE-01: an extension is not an upgrade ----
+
+#[test]
+fn a_program_extension_does_not_let_an_outsider_refund_a_car() {
+    let mut env = Env::new();
+    let (car, riders) = env.boarded(5, MAX);
+    let (boarding, _) = env.boarded(3, MAX);
+    env.depart(car).unwrap();
+    // any wallet may extend the Game: its deploy slot moves, its code does not
+    env.extend_game(GAME_SLOT + 50, 10_240);
+    let anyone = stranger(&mut env);
+    for target in [car, boarding] {
+        assert_eq!(
+            code(env.refund_car(&anyone, target).unwrap_err()),
+            te(TesoroError::NotExpired),
+            "a moved deploy slot is no proof that the code changed"
+        );
+    }
+    assert_eq!(env.car(car).inner.stage(), ManyStage::Departed);
+    // once anyone has shown that the code is the approved code, the ride ends as it should
+    env.refresh_listing(&anyone).unwrap();
+    assert_eq!(
+        code(env.refund_car(&anyone, car).unwrap_err()),
+        te(TesoroError::NotExpired)
+    );
+    env.place(car, &[0]).unwrap();
+    assert_eq!(env.receipt_kind(car), RunKind::Placed);
+    assert!(env.txp_of(1, riders[0].account) > 0);
+    assert_eq!(env.gemas(&riders[4]), 19 * ONE);
+}
+
+#[test]
+fn a_car_does_not_open_on_a_listed_game_that_waits_for_a_refresh_and_the_error_says_so() {
+    let mut env = Env::new();
+    let (_, riders) = env.boarded(3, MAX);
+    env.extend_game(GAME_SLOT + 50, 10_240);
+    let auth = env.game_auth.insecure_clone();
+    let (i, _) = env.open_car_ix(&riders[0], RAILCAR_ENTRY, MAX);
+    assert_eq!(
+        code(env.send(&[i], &riders[0].kp, &[&auth]).unwrap_err()),
+        te(TesoroError::BuildNotRecorded)
+    );
+    let anyone = stranger(&mut env);
+    env.refresh_listing(&anyone).unwrap();
+    env.open_car(&riders[0], MAX);
+    // an unlisted Game is refused as unlisted, refreshed or not
+    env.list_game(0);
+    let (i, _) = env.open_car_ix(&riders[0], RAILCAR_ENTRY, MAX);
+    assert_eq!(
+        code(env.send(&[i], &riders[0].kp, &[&auth]).unwrap_err()),
+        te(TesoroError::PublicNeedsListing)
+    );
+}
+
+// ---- audit CORE-03: lamports sent to a closed car's address ----
+
+#[test]
+fn lamports_sent_to_a_closed_cars_address_do_not_block_closing_its_pages_and_marks() {
+    let mut env = Env::new();
+    let (car, riders) = env.boarded(11, MAX);
+    let anyone = stranger(&mut env);
+    let close_page = |page: u8, payer: APk| {
+        ix(
+            accounts::CloseSeatPage {
+                caller: a(anyone.pubkey()),
+                car,
+                seat_page: page_pda(car, page),
+                payer,
+            },
+            instruction::CloseSeatPage { page },
+            vec![],
+        )
+    };
+    let close_mark = |p: &Person| {
+        ix(
+            accounts::CloseSeatMark {
+                caller: a(anyone.pubkey()),
+                car,
+                seat_mark: mark_pda(car, p.account),
+                payer: p.key,
+            },
+            instruction::CloseSeatMark {},
+            vec![],
+        )
+    };
+    env.depart(car).unwrap();
+    env.place(car, &[0, 1, 2]).unwrap();
+    let i = ix(
+        accounts::CloseManySeatMatch {
+            caller: a(anyone.pubkey()),
+            match_state: car,
+            payer: riders[0].key,
+        },
+        instruction::CloseManySeatMatch {},
+        vec![],
+    );
+    env.send(&[i], &anyone, &[]).unwrap();
+    assert!(!env.exists(car));
+    // a stranger sends the rent-exempt minimum of an empty account to the closed car's address
+    env.svm.airdrop(&s(car), 890_880).unwrap();
+    assert_eq!(env.lamports(car), 890_880);
+
+    for (page, payer) in [(0, &riders[0]), (1, &riders[10])] {
+        let rent = env.lamports(page_pda(car, page));
+        let before = env.lamports(payer.key);
+        let i = close_page(page, payer.key);
+        env.send(&[i], &anyone, &[]).unwrap();
+        assert_eq!(env.lamports(payer.key), before + rent);
+    }
+    let rent = env.lamports(mark_pda(car, riders[4].account));
+    let before = env.lamports(riders[4].key);
+    let i = close_mark(&riders[4]);
+    env.send(&[i], &anyone, &[]).unwrap();
+    assert_eq!(env.lamports(riders[4].key), before + rent);
     assert!(!env.exists(page_pda(car, 0)) && !env.exists(mark_pda(car, riders[4].account)));
 }

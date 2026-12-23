@@ -13,6 +13,9 @@ import { Sponsor, type ChainReads, type SponsorDeps, type WireIx } from "./servi
 import { MemoryUsageStore } from "./store";
 import { ChainTransactionFailed } from "./chain-send";
 import { matchPda, protectionsPda, shardOf, shardPda, tournamentPda, txpRecordPda, configPda } from "@/lib/chain/core/pdas";
+import { AWAY_BYTES } from "@/lib/chain/away-plan";
+import { mayPayYourself } from "@/lib/chain/entry";
+import { SponsorError } from "@/lib/chain/sponsor-client";
 import { ataOf } from "@/lib/chain/core/token";
 import { TRADING_DUEL_PROGRAM_ID } from "@/games/trading-duel/chain";
 
@@ -118,12 +121,71 @@ describe("an entry", () => {
     await refusedWith(build(s, [openMatchIx(s.r, s.p, key())]), "unknown-game");
     await refusedWith(build(s, [joinMatchIx(s.r, s.p, key())]), "unknown-game");
   });
+  it("for a Game whose record is behind its program: the refresh is sent and confirmed on its own, then the entry is built", async () => {
+    const s = await setup();
+    let behind = true;
+    const recorded: string[] = [];
+    s.deps.isListed = async (p) => p.equals(s.game) && !behind;
+    s.deps.build = { behind: async (p) => p.equals(s.game) && behind, record: async (p) => (recorded.push(p.toBase58()), void (behind = false)) };
+    const built = await build(s, [openMatchIx(s.r, s.p, s.game)]);
+    expect(built.class).toBe("admission");
+    expect(recorded).toEqual([s.game.toBase58()]);
+    // the message the Player signs carries the entry only: a refresh bundled with it would be rolled back when it fails
+    const message = VersionedMessage.deserialize(Buffer.from(built.message, "base64"));
+    const core = message.compiledInstructions.filter((i) => message.staticAccountKeys[i.programIdIndex].equals(CORE_ID));
+    expect(core).toHaveLength(1);
+    await build(s, [openMatchIx(s.r, s.p, s.game, { n: 2n })]);
+    expect(recorded).toHaveLength(1);
+  });
+  it("after an upgrade is recorded the Game is not listed; while the refresh cannot go through the Player is told to wait", async () => {
+    const upgraded = await setup();
+    let behind = true;
+    upgraded.deps.isListed = async () => false;
+    upgraded.deps.build = { behind: async () => behind, record: async () => void (behind = false) };
+    await refusedWith(build(upgraded, [openMatchIx(upgraded.r, upgraded.p, upgraded.game)]), "unknown-game");
+    const stuck = await setup();
+    stuck.deps.isListed = async () => false;
+    stuck.deps.build = { behind: async () => true, record: async () => { throw new Error("ProgramTooLarge"); } };
+    const e = await build(stuck, [openMatchIx(stuck.r, stuck.p, stuck.game)]).catch((x) => x);
+    expect([e.status, e.code]).toEqual([503, "game-updating"]);
+  });
+  it("a program that is not a registered Game is never refreshed", async () => {
+    const s = await setup();
+    const recorded: string[] = [];
+    s.deps.build = { behind: async () => false, record: async (p) => void recorded.push(p.toBase58()) };
+    await refusedWith(build(s, [openMatchIx(s.r, s.p, key())]), "unknown-game");
+    expect(recorded).toEqual([]);
+  });
   it("a join must be for an open Match and name the pair counter its opener and Account give", async () => {
     const s = await setup();
     const opener = accountPda(key());
     const join = joinMatchIx(s.r, s.p, s.game, { opener, n: 2n });
     await refusedWith(build(s, [join]), "bad-account");
     s.put(matchPda(opener, 2n), await matchData({ opener, n: 2n, game: s.game }));
+    await expect(build(s, [join])).resolves.toMatchObject({ class: "admission" });
+  });
+  it("a join of a Challenge sent to another Player is refused before the relayer pays for it", async () => {
+    const s = await setup();
+    const opener = accountPda(key());
+    const join = joinMatchIx(s.r, s.p, s.game, { opener, n: 2n, private: true });
+    s.put(matchPda(opener, 2n), await matchData({ opener, n: 2n, game: s.game, private: true, opponent: accountPda(key()) }));
+    await refusedWith(build(s, [join]), "not-invited");
+    s.put(matchPda(opener, 2n), await matchData({ opener, n: 2n, game: s.game, private: true, opponent: accountPda(s.p) }));
+    await expect(build(s, [join])).resolves.toMatchObject({ class: "admission" });
+  });
+  it("a join names the opener's own Protections, and is refused while they say the opener is away", async () => {
+    const s = await setup();
+    const opener = accountPda(key());
+    s.put(matchPda(opener, 2n), await matchData({ opener, n: 2n, game: s.game }));
+    const join = joinMatchIx(s.r, s.p, s.game, { opener, n: 2n });
+    const other = { ...join, keys: join.keys.map((k, i) => (i === join.keys.length - 1 ? { ...k, pubkey: protectionsPda(accountPda(key())) } : k)) };
+    await refusedWith(build(s, [other]), "bad-account");
+    // Protections of an opener on a Break until after the test's clock (1,000 s)
+    const away = Buffer.alloc(AWAY_BYTES);
+    away.writeBigInt64LE(2_000n, AWAY_BYTES - 16);
+    s.put(protectionsPda(opener), away);
+    await refusedWith(build(s, [join]), "opener-away");
+    away.writeBigInt64LE(999n, AWAY_BYTES - 16);
     await expect(build(s, [join])).resolves.toMatchObject({ class: "admission" });
   });
   it("pays to join a Trading Duel on SOL only: an old ETH or HYPE Match is refused", async () => {
@@ -228,6 +290,51 @@ describe("an entry", () => {
     await expect(build(s, [openMatchIx(s.r, s.p, s.game)])).resolves.toBeTruthy();
     s.put(accountPda(s.p), await accountData(0n, s.p));
     await refusedWith(build(s, [openMatchIx(s.r, s.p, s.game)]), "no-gemas");
+  });
+});
+
+describe("entries closed for a release", () => {
+  it("no entry is built, sponsored or self-paid, and the refusal is not one the Player may pay around; the rest still works", async () => {
+    const s = await setup();
+    s.deps.closed = () => true;
+    expect((await s.sponsor.status()).closed).toBe(true);
+    const e = await build(s, [openMatchIx(s.r, s.p, s.game)]).catch((x) => x);
+    expect([e.status, e.code]).toEqual([503, "entries-closed"]);
+    expect(mayPayYourself(new SponsorError(e.message, e.code, e.status))).toBe(false);
+    await refusedWith(s.sponsor.buildSelfPaid(s.p, wire([joinMatchIx(s.p, s.p, s.game)])), "entries-closed");
+    await expect(build(s, buyIxs(s.r, s.p))).resolves.toMatchObject({ class: "admission" });
+    s.deps.closed = () => false;
+    expect((await s.sponsor.status()).closed).toBe(false);
+    await expect(build(s, [openMatchIx(s.r, s.p, s.game)])).resolves.toMatchObject({ class: "admission" });
+  });
+});
+
+describe("entries closed between the build and the send", () => {
+  it("an entry built while open is refused when it is submitted after the switch, and nothing reaches the chain", async () => {
+    const s = await setup();
+    const seat = Keypair.generate();
+    const built = await build(s, [openMatchIx(s.r, s.p, s.game, { seat: seat.publicKey })]);
+    s.deps.closed = () => true;
+    const e = await s.sponsor.submit(signed(built, s.player, seat), built.meta, built.mac).catch((x) => x);
+    expect([e.status, e.code]).toEqual([503, "entries-closed"]);
+    expect(mayPayYourself(new SponsorError(e.message, e.code, e.status))).toBe(false);
+    expect(s.sent).toHaveLength(0);
+    expect(await s.deps.store.held()).toBe(0n);
+    // the same signed transaction goes through once entries reopen inside its lifetime
+    s.deps.closed = () => false;
+    await s.sponsor.submit(signed(built, s.player, seat), built.meta, built.mac);
+    expect(s.sent).toHaveLength(1);
+  });
+
+  it("an exit built before the switch is still sent after it, and exits are still built", async () => {
+    const s = await setup();
+    const match = matchPda(accountPda(s.p), 1n);
+    s.put(match, await matchData({ opener: accountPda(s.p), game: s.game, a: { player: accountPda(s.p), signer: key() } }));
+    const exit = await build(s, [closeIx("close_match", s.r, match)]);
+    s.deps.closed = () => true;
+    await s.sponsor.submit(signed(exit, s.player), exit.meta, exit.mac);
+    expect(s.sent).toHaveLength(1);
+    await expect(build(s, [closeIx("close_match", s.r, match)])).resolves.toMatchObject({ class: "exit" });
   });
 });
 
@@ -568,7 +675,7 @@ describe("round trips of a sponsored join (runtime-perf 02)", () => {
     });
     const seat = Keypair.generate();
     const join = joinMatchIx(s.r, s.p, s.game, { opener, n: 2n, seat: seat.publicKey });
-    return { ...s, chain, db, order, seat, join };
+    return { ...s, chain, db, order, seat, join, opener };
   }
   it("reads a join's accounts in one batch, and asks for the blockhash once its limits are taken", async () => {
     const s = await joinRig();
@@ -583,8 +690,8 @@ describe("round trips of a sponsored join (runtime-perf 02)", () => {
       throw new Error("429");
     };
     await expect(build(s, [s.join])).resolves.toMatchObject({ class: "admission" });
-    // the four it meant to batch: the Account, the Match and the Game's two listing records
-    expect(s.chain.get("account")).toBe(4);
+    // the five it meant to batch: the Account, the Match, its opener's Protections and the Game's two listing records
+    expect(s.chain.get("account")).toBe(5);
   });
   it("answers a sent join before its completion check and the low-balance check, which run after the response", async () => {
     const s = await joinRig();
@@ -605,6 +712,35 @@ describe("round trips of a sponsored join (runtime-perf 02)", () => {
     expect(alerted).toBe(1);
     expect((await s.deps.store.pendingCompletions()).length).toBe(0);
   });
+  describe("a join the Player pays for, on a Game whose record is behind its program", () => {
+    async function selfPaid() {
+      const s = await joinRig();
+      return { ...s, own: joinMatchIx(s.p, s.p, s.game, { opener: s.opener, n: 2n, seat: s.seat.publicKey }) };
+    }
+
+    it("the refresh is sent alone first, then the join is built with its table: one join, one assign_match", async () => {
+      const s = await selfPaid();
+      let behind = true;
+      const recorded: string[] = [];
+      s.deps.build = { behind: async () => behind, record: async (p) => (recorded.push(p.toBase58()), void (behind = false)) };
+      const built = await s.sponsor.buildSelfPaid(s.p, wire([s.own]));
+      expect(recorded).toEqual([s.game.toBase58()]);
+      const message = VersionedTransaction.deserialize(Buffer.from(built.tx, "base64")).message;
+      const programs = message.compiledInstructions.map((i) => message.staticAccountKeys[i.programIdIndex].toBase58());
+      expect(programs.filter((p) => p === CORE_ID.toBase58())).toHaveLength(1);
+      expect(programs.at(-1)).toBe(s.game.toBase58());
+      expect(message.staticAccountKeys[0].equals(s.p)).toBe(true);
+    });
+
+    it("while the refresh cannot go through nothing is built and no table is taken", async () => {
+      const s = await selfPaid();
+      s.deps.build = { behind: async () => true, record: async () => { throw new Error("ProgramTooLarge"); } };
+      const e = await s.sponsor.buildSelfPaid(s.p, wire([s.own])).catch((x) => x);
+      expect([e.status, e.code]).toEqual([503, "game-updating"]);
+      expect(s.db.get("tables")).toBeUndefined();
+    });
+  });
+
   const snapshot = (m: Map<string, number>) => Object.fromEntries([...m].sort(([a], [b]) => a.localeCompare(b)));
 
   it("a join's build and submit read the chain and the counters this many times", async () => {

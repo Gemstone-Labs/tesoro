@@ -9,10 +9,10 @@ use crate::error::{core_err, lc_err, TesoroError};
 use crate::ledger::lifecycle::{
     MatchId, MatchMeta, MatchRecord, Outcome, Party, Payout, Receipt, RefundBy, Stage, Terms,
 };
-use crate::ledger::{self, CoreError};
+use crate::ledger::{self, Build, CoreError};
 use crate::registry::LOADER_UPGRADEABLE;
 use crate::state::*;
-use crate::util::{acts_for, count_entry, now, release_entry};
+use crate::util::{acts_for, count_entry, is_away, now, release_entry};
 use anchor_lang::prelude::*;
 use anchor_lang::system_program;
 
@@ -60,31 +60,54 @@ fn deploy_slot(game_program: &AccountInfo, program_data: &AccountInfo) -> Result
     }
 }
 
-/// Whether the Game counts as listed right now, and its deploy slot. While the admin's listing is
-/// in force, a program that cannot be read is an error, not "unlisted".
+/// Whether the Game counts as listed right now, and its deploy slot (`None`: no readable program).
+/// While the admin's listing is in force, a program that cannot be read is an error, not
+/// "unlisted".
 pub(crate) fn listing(
     record: &GameRecord,
     game_program: &AccountInfo,
     program_data: &AccountInfo,
-) -> Result<(bool, u64)> {
+) -> Result<(bool, Option<u64>)> {
     let now = now()?;
-    match deploy_slot(game_program, program_data)? {
-        Some(slot) => Ok((record.is_listed(now, Some(slot)), slot)),
-        None => {
-            require!(record.listed_until <= now, TesoroError::GameProofInvalid);
-            Ok((false, 0))
-        }
+    let slot = deploy_slot(game_program, program_data)?;
+    if slot.is_none() {
+        require!(record.listed_until <= now, TesoroError::GameProofInvalid);
     }
+    Ok((record.is_listed(now, slot), slot))
 }
 
-/// Whether the Game is still the build the Match opened under.
-fn same_build(
+/// A public Match or car opens only on a listed Game. A listing that is in force and only waits for
+/// `refresh_listing` (the deploy slot moved since the build was recorded) says so, so the caller
+/// knows a refresh is all it takes.
+pub(crate) fn require_listed(record: &GameRecord, listed: bool, slot: Option<u64>) -> Result<()> {
+    if listed {
+        return Ok(());
+    }
+    let waits_for_refresh =
+        record.listed_until > now()? && slot.is_some_and(|s| !record.build_recorded_at(s));
+    require!(!waits_for_refresh, TesoroError::BuildNotRecorded);
+    err!(TesoroError::PublicNeedsListing)
+}
+
+/// The deploy slot a new Match stores: the program must be readable and be the recorded build.
+/// Otherwise the build number the Match copies would not describe the code it opened under.
+pub(crate) fn recorded_slot(record: &GameRecord, slot: Option<u64>) -> Result<u64> {
+    let slot = slot.ok_or(TesoroError::GameProofInvalid)?;
+    require!(
+        record.build_recorded_at(slot),
+        TesoroError::BuildNotRecorded
+    );
+    Ok(slot)
+}
+
+/// What is known about the Game's program compared with the build the Match opened under.
+fn build_of(
     record: &GameRecord,
     m: &MatchState,
     game_program: &AccountInfo,
     program_data: &AccountInfo,
-) -> Result<bool> {
-    build_is(
+) -> Result<Build> {
+    build_since(
         record,
         m.inner.deploy_slot,
         m.listing_epoch,
@@ -93,19 +116,25 @@ fn same_build(
     )
 }
 
-/// Whether the Game is still the build opened at `opened` (its deploy slot then) under listing
-/// epoch `epoch`.
-pub(crate) fn build_is(
+/// What is known about the Game's program compared with the build opened at deploy slot `opened`
+/// under build number `number`.
+pub(crate) fn build_since(
     record: &GameRecord,
     opened: u64,
-    epoch: u32,
+    number: u32,
     game_program: &AccountInfo,
     program_data: &AccountInfo,
-) -> Result<bool> {
-    Ok(match deploy_slot(game_program, program_data)? {
-        Some(slot) => record.same_build_at(opened, epoch, slot),
-        None => opened == 0,
-    })
+) -> Result<Build> {
+    Ok(record.build_since(opened, number, deploy_slot(game_program, program_data)?))
+}
+
+/// A join needs the build the Match opened under.
+pub(crate) fn require_same_build(build: Build) -> Result<()> {
+    match build {
+        Build::Same => Ok(()),
+        Build::Changed => err!(TesoroError::GameUpgraded),
+        Build::NotRecorded => err!(TesoroError::BuildNotRecorded),
+    }
 }
 
 /// Takes `entry` Gemas from the Account into a head-to-head Match, counting it against the Entry
@@ -178,8 +207,9 @@ pub struct OpenMatch<'info> {
     pub system_program: Program<'info, System>,
 }
 
-/// `private`: a Challenge, whose winner takes both entries and no TXP. A public Match needs the Game
-/// listed at its approved build and a Tournament opened.
+/// `private`: a Challenge, whose winner takes both entries and no TXP; it may name the one
+/// `opponent` Account that can join it. A public Match needs the Game listed at its approved build
+/// and a Tournament opened. Every Match needs the Game's recorded build to be the program now.
 pub(crate) fn open_match(
     ctx: Context<OpenMatch>,
     game: Pubkey,
@@ -187,20 +217,26 @@ pub(crate) fn open_match(
     n: u64,
     private: bool,
     asset: u8,
+    opponent: Option<Pubkey>,
 ) -> Result<()> {
     let a = &ctx.accounts;
     require!(
         n == a.player_account.next_match,
         TesoroError::InvalidAccount
     );
-    let (listed, deploy_slot) = listing(
+    let (listed, slot) = listing(
         &a.game_record,
         &a.game_program.to_account_info(),
         &a.program_data.to_account_info(),
     )?;
     if !private {
-        require!(listed, TesoroError::PublicNeedsListing);
+        require_listed(&a.game_record, listed, slot)?;
         require!(a.config.latest_tournament > 0, TesoroError::NoTournament);
+    }
+    let deploy_slot = recorded_slot(&a.game_record, slot)?;
+    if let Some(opponent) = opponent {
+        require!(private, TesoroError::OpponentNeedsPrivate);
+        require_keys_neq!(opponent, a.player_account.key(), TesoroError::SelfMatch);
     }
     let (opener, settle_authority, seat, epoch) = (
         a.player_account.key(),
@@ -237,10 +273,13 @@ pub(crate) fn open_match(
     m.inner = inner;
     m.listing_epoch = epoch;
     m.payer = payer;
+    m.opponent = opponent;
     Ok(())
 }
 
 /// Joins a Match on the terms the joiner signed (`game`, `entry`, `private`); a mismatch is refused.
+/// Refused too when the Match names another Account as its opponent, and while its opener is on a
+/// Break or Self-Excluded.
 #[derive(Accounts)]
 #[instruction(game: Pubkey)]
 pub struct JoinMatch<'info> {
@@ -291,6 +330,12 @@ pub struct JoinMatch<'info> {
     )]
     pub pair: Box<Account<'info, PairState>>,
     pub system_program: Program<'info, System>,
+    /// CHECK: the Protections address of the Match's opener; empty when none is set.
+    #[account(
+        seeds = [V2, PROTECTIONS_SEED, match_state.inner.id.opener.as_ref()],
+        bump
+    )]
+    pub opener_protections: UncheckedAccount<'info>,
 }
 
 pub(crate) fn join_match(
@@ -306,18 +351,20 @@ pub(crate) fn join_match(
         &a.game_program.to_account_info(),
         &a.program_data.to_account_info(),
     )?;
-    require!(
-        same_build(
-            &a.game_record,
-            &a.match_state,
-            &a.game_program.to_account_info(),
-            &a.program_data.to_account_info(),
-        )?,
-        TesoroError::GameUpgraded
-    );
+    require_same_build(build_of(
+        &a.game_record,
+        &a.match_state,
+        &a.game_program.to_account_info(),
+        &a.program_data.to_account_info(),
+    )?)?;
     if !a.match_state.inner.meta.private {
         require!(listed, TesoroError::PublicNeedsListing);
     }
+    require!(
+        !is_away(&a.opener_protections.to_account_info())?,
+        TesoroError::OpenerAway
+    );
+    let reserved_for = a.match_state.opponent.map(|k| k.to_bytes());
     let (joiner, seat, opener, tournament, payer) = (
         a.player_account.key(),
         a.seat_signer.key(),
@@ -349,6 +396,7 @@ pub(crate) fn join_match(
                 entry,
                 private,
             },
+            reserved_for,
             tournament,
             ts,
         )
@@ -700,7 +748,7 @@ pub(crate) fn settle_match<'info>(
         Pubkey::new_from_array(a.match_state.inner.settle_authority),
         TesoroError::Unauthorized
     );
-    let build = same_build(
+    let build = build_of(
         &a.game_record,
         &a.match_state,
         &a.game_program.to_account_info(),
@@ -739,9 +787,11 @@ pub(crate) fn settle_match<'info>(
 }
 
 /// A refund. The Game (its settle authority) may refund at any time; the opener (wallet or seat
-/// key) may withdraw before a join; anyone may refund once the deadline has passed, or at once when
-/// the Game's build changed. Remaining accounts: both Players' Accounts and, for a refund that gives
-/// the entries back to the Entry Limit, the Protections of each side that counted one.
+/// key) may withdraw before a join, and anyone may do that for an opener who is on a Break or
+/// Self-Excluded; anyone may refund once the deadline has passed, or at once when the Game's build
+/// is proven changed. Remaining accounts: both Players' Accounts and, for a refund that gives the
+/// entries back to the Entry Limit, the Protections of each side that counted one. The opener's
+/// Protections among them is also what shows that the opener is away.
 #[event_cpi]
 #[derive(Accounts)]
 pub struct RefundMatch<'info> {
@@ -795,10 +845,12 @@ pub(crate) fn refund_match<'info>(
         &Pubkey::new_from_array(m.a.signer),
     ) {
         RefundBy::Opener
+    } else if m.stage() == Stage::Open && opener_is_away(ctx.remaining_accounts, m)? {
+        RefundBy::OpenerAway
     } else {
         RefundBy::Anyone
     };
-    let build = same_build(
+    let build = build_of(
         &a.game_record,
         &a.match_state,
         &a.game_program.to_account_info(),
@@ -830,6 +882,16 @@ pub(crate) fn refund_match<'info>(
     )?;
     emit_cpi!(closed);
     Ok(())
+}
+
+/// Whether the opener's Protections is among `infos` and says the opener is on a Break or
+/// Self-Excluded. Left out, nothing shows it and the ordinary refund rules apply.
+fn opener_is_away(infos: &[AccountInfo], m: &MatchRecord) -> Result<bool> {
+    let at = protections_pda(&Pubkey::new_from_array(m.a.player));
+    match infos.iter().find(|i| i.key == &at) {
+        Some(info) => is_away(info),
+        None => Ok(false),
+    }
 }
 
 /// Anyone: closes a finished Match's account and returns its rent to whoever paid it.

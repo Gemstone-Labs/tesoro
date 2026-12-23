@@ -11,7 +11,7 @@ import { GAME_IDS } from "./games";
 type Ix = { programId: PublicKey; keys: { pubkey: PublicKey; isSigner: boolean }[]; data: Buffer };
 const sent: { signer: ChainSigner; ixs: Ix[]; opts: Record<string, unknown> }[] = [];
 const requestTable = vi.fn(async () => true);
-const listed = vi.fn(async () => undefined);
+const listed = vi.fn<(...a: unknown[]) => Promise<undefined>>(async () => undefined);
 let tableNeeded = false;
 const accounts = new Map<string, Buffer>();
 const coder = new BorshAccountsCoder(coreIdl as unknown as Idl);
@@ -37,7 +37,7 @@ const ixCoder = new BorshInstructionCoder(coreIdl as unknown as Idl);
 const args = (name: string, ix: Ix) => {
   const d = ixCoder.decode(ix.data)!;
   expect(d.name).toBe(name);
-  return d.data as { entry: { toString(): string }; private: boolean; asset: number };
+  return d.data as { entry: { toString(): string }; private: boolean; asset: number; opponent: PublicKey | null };
 };
 let manager: SeatKeyManager;
 
@@ -71,12 +71,22 @@ describe("opening a Match", () => {
     expect((sent[0].signer as unknown as { seatKey: PublicKey }).seatKey.equals(seat.publicKey)).toBe(true);
   });
 
-  it("a public Match checks the Game is listed; a private one does not need to", async () => {
+  it("a public Match checks the Game is listed; a Challenge checks that its build is recorded", async () => {
     await openEntry({ signer: wallet, getToken: async () => null, game: "block-puzzle", entry: 1, private: false });
     expect(listed).toHaveBeenCalledTimes(1);
+    expect(listed.mock.calls[0][3]).toBe(false);
     await openEntry({ signer: wallet, getToken: async () => null, game: "block-puzzle", entry: 1, private: true });
-    expect(listed).toHaveBeenCalledTimes(1);
+    expect(listed).toHaveBeenCalledTimes(2);
+    expect(listed.mock.calls[1][3]).toBe(true);
     expect(args("open_match", sent[1].ixs[0]).private).toBe(true);
+  });
+
+  it("a Challenge for one Player carries that Player's Account; a public Match and an open link carry none", async () => {
+    const ben = accountPda(Keypair.generate().publicKey);
+    await openEntry({ signer: wallet, getToken: async () => null, game: "block-puzzle", entry: 1, private: true, opponent: ben });
+    await openEntry({ signer: wallet, getToken: async () => null, game: "block-puzzle", entry: 1, private: true });
+    expect((args("open_match", sent[0].ixs[0]).opponent as PublicKey).equals(ben)).toBe(true);
+    expect(args("open_match", sent[1].ixs[0]).opponent).toBeNull();
   });
 
   it("opens every Trading Duel on SOL (`meta.asset` 0), public or Challenge, and every Hold'em at turbo speed (1)", async () => {
@@ -130,7 +140,7 @@ describe("joining a Match", () => {
           kind: null,
         },
         listing_epoch: 1,
-        payer: openerWallet,
+        payer: openerWallet, opponent: null,
       }),
     );
 

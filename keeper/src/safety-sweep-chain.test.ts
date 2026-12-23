@@ -2,14 +2,15 @@ import { CORE_ID, matchPda } from "../../app/src/lib/chain/core/pdas.ts";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import anchor from "@coral-xyz/anchor";
-import { PublicKey } from "@solana/web3.js";
+import { Keypair, PublicKey } from "@solana/web3.js";
 import { RAILCAR_PROGRAM_ID } from "../../app/src/games/railcar/chain.ts";
 import { GAME_IDS } from "../../app/src/lib/chain/games.ts";
 import { GAME_LISTING_SLICE, PROGRAM_DATA_SLICE } from "../../app/src/lib/chain/game-listing.ts";
 import { gameRecordOf, programDataOf } from "./kit.ts";
 import { loadIdl } from "./runtime.ts";
 import { Raced } from "./act.ts";
-import { checkListings, dbMatches, markGone, readHeadsByAddress, untabledOrRaced, waitingOf } from "./safety-sweep-chain.ts";
+import { carFieldAt, carLen, decodeCar } from "../../app/src/lib/chain/many-seat.ts";
+import { carProgressKey, checkListings, dbMatches, markGone, readHeadsByAddress, untabledOrRaced, waitingOf } from "./safety-sweep-chain.ts";
 import { FULL_SCAN_SECS, SLICE_LEN, headOf, memorySweepStore, safetySweep, sweepOutcome, type SweepDeps } from "./safety-sweep.ts";
 
 const coder = new anchor.BorshAccountsCoder(loadIdl("tesoro_core"));
@@ -23,7 +24,7 @@ const fixture = Buffer.from(
     rules_version: 2,
     inner: { id: { opener: bytes(key(3)), n: new BN(9) }, meta: { private: false, asset: 1 }, game: bytes(key(7)), settle_authority: bytes(key(8)), deploy_slot: new BN(5), entry: new BN(5_000_000), opened_at: new BN(1_700_000_100), deadline: new BN(1_700_086_500), deadline_abs: new BN(1_700_172_900), a: party(20), b: null, paired_at: new BN(0), tournament: new BN(0), stage: { Open: {} }, kind: null },
     listing_epoch: 1,
-    payer: key(40),
+    payer: key(40), opponent: null,
   }),
 );
 
@@ -257,5 +258,27 @@ describe("Game listings", () => {
     };
     assert.deepEqual(await checkListings(conn, now), []);
     assert.equal(calls.length, 2);
+  });
+});
+
+describe("where a car is, for the sweep's progress key", () => {
+  const departed = (game: PublicKey) => {
+    const car = Buffer.alloc(carLen());
+    Buffer.from(coder.accountDiscriminator("ManySeatMatch")).copy(car);
+    game.toBuffer().copy(car, carFieldAt("game"));
+    car[carFieldAt("stage")] = 1;
+    return car;
+  };
+
+  it("reads the ride only when asked to: a refund's key comes from core alone", async () => {
+    const address = Keypair.generate().publicKey;
+    const data = departed(RAILCAR_PROGRAM_ID);
+    assert.equal(decodeCar(address, data).stage, "departed");
+    const down = async () => {
+      throw new Error("rollup down");
+    };
+    await assert.rejects(carProgressKey(address, data, down), /rollup down/);
+    assert.match(await carProgressKey(address, data, null), /^car:departed:/);
+    assert.equal(await carProgressKey(address, data, async () => "7:-:-"), `${await carProgressKey(address, data, null)}:7:-:-`);
   });
 });

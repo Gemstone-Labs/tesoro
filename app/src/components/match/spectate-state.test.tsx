@@ -38,7 +38,7 @@ async function match(over: { stage?: object; kind?: object | null; b?: boolean; 
     stage: over.stage ?? { active: {} },
     kind: over.kind ?? null,
   };
-  const raw = await coder.decode("matchState", await coder.encode("matchState", { bump: 255, rulesVersion: 2, inner, listingEpoch: 0, payer: ana }));
+  const raw = await coder.decode("matchState", await coder.encode("matchState", { bump: 255, rulesVersion: 2, inner, listingEpoch: 0, payer: ana, opponent: null }));
   return toChainMatch(raw, null, null);
 }
 

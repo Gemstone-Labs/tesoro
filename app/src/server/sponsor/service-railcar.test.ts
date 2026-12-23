@@ -1,7 +1,7 @@
 import { Keypair, PublicKey, VersionedMessage, VersionedTransaction } from "@solana/web3.js";
 import { describe, expect, it } from "vitest";
 import coreIdl from "@/lib/chain/idl/tesoro_core.json";
-import { RAILCAR_PROGRAM_ID, checkDepartureIx, finalizeIx, revealRideIx } from "@/games/railcar/chain";
+import { RAILCAR_PROGRAM_ID, checkDepartureIx, finalizeIx, openCarIx, revealRideIx } from "@/games/railcar/chain";
 import { carFieldAt, carLen, closeSeatMarkIx, closeSeatPageIx, joinSeatIx, refundSeatPageIx, seatMarkPda, seatPagePda, stepOffIx, type SeatPageView, type SeatView } from "@/lib/chain/many-seat";
 import { DEFAULT_LIMITS } from "./policy";
 import { CORE_ID, type Ix } from "./rules";
@@ -19,7 +19,7 @@ const disc = (name: string) => Buffer.from((coreIdl as { accounts: { name: strin
 type Setup = ReturnType<typeof setup>;
 
 /** A sponsor with Railcar Listed, a Player with an Account, and a car (`pages` seat pages named in its record). */
-function setup(pages = 0) {
+function setup(pages = 0, entries = { closed: false }) {
   const relayer = Keypair.generate();
   const player = Keypair.generate();
   const accounts = new Map<string, { owner: PublicKey; data: Uint8Array }>();
@@ -46,7 +46,7 @@ function setup(pages = 0) {
     simulate: async () => ({ err: null, lamports: balance - 5_000n }),
     send: async (raw) => VersionedTransaction.deserialize(raw) && "sig",
   };
-  const sponsor = new Sponsor({ relayer, macKey: Buffer.from("k"), store: new MemoryUsageStore(), limits: DEFAULT_LIMITS, chain, isListed: async (p) => p.equals(RAILCAR_PROGRAM_ID), lookupTables: async () => [], paused: async () => false, alertLowBalance: async () => undefined, lowBalance: 1n * SOL, now: () => 1_000_000 });
+  const sponsor = new Sponsor({ relayer, macKey: Buffer.from("k"), store: new MemoryUsageStore(), limits: DEFAULT_LIMITS, chain, isListed: async (p) => p.equals(RAILCAR_PROGRAM_ID), lookupTables: async () => [], paused: async () => false, closed: () => entries.closed, alertLowBalance: async () => undefined, lowBalance: 1n * SOL, now: () => 1_000_000 });
   return { sponsor, relayer, player, accounts, car };
 }
 
@@ -92,6 +92,18 @@ describe("Railcar on the sponsor", () => {
   it("builds a boarding vouched for by the login alone: the relayer pays, the wallet signs only the transaction", async () => {
     const s = setup();
     await expect(s.sponsor.build(s.player.publicKey, wire([join(s, 0), checkDepartureIx(3n, s.car)]), "user-1", { kind: "token" })).resolves.toMatchObject({ class: "admission" });
+  });
+
+  it("while entries are closed no boarding and no car is built, also a car opened with nobody aboard; a departure check still is", async () => {
+    const entries = { closed: false };
+    const s = setup(0, entries);
+    const me = s.player.publicKey;
+    const openAlone = [openCarIx({ payer: s.relayer.publicKey, opener: me, config: { operator: key(), tables: 2, nextCar: 8n, boardingMatch: key() }, n: 0n })];
+    await expect(s.sponsor.build(me, wire(openAlone), "user-1", { kind: "wallet" })).resolves.toMatchObject({ class: "admission" });
+    entries.closed = true;
+    await expect(s.sponsor.build(me, wire(openAlone), "user-1", { kind: "wallet" })).rejects.toMatchObject({ status: 503, code: "entries-closed" });
+    await expect(s.sponsor.build(me, wire([join(s, 0), checkDepartureIx(3n, s.car)]), "user-1", { kind: "token" })).rejects.toMatchObject({ status: 503, code: "entries-closed" });
+    await expect(s.sponsor.build(me, wire([checkDepartureIx(3n, s.car)]), "user-1", { kind: "wallet" })).resolves.toMatchObject({ class: "exit" });
   });
 
   it("refuses a departure check alone on the login: outside boarding it is a finish step for the seat key", async () => {

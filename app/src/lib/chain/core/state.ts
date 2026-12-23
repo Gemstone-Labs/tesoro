@@ -123,6 +123,10 @@ export interface CoreMatch {
   tournament: bigint;
   /** Who paid the account's rent (gets it back at `close_match`). */
   payer: PublicKey;
+  /** The only Account that may join (a Challenge sent to one Player); null when anyone with the link may. */
+  invited: PublicKey | null;
+  /** The build of its Game it opened under: the program's deploy slot and the record's build number then. */
+  opened: { slot: bigint; number: number };
 }
 
 const party = (p: Raw) => ({ player: key(p.player), signer: key(p.signer), limitFrom: big(p.limit_from) });
@@ -144,6 +148,8 @@ export function decodeMatch(data: Uint8Array): CoreMatch {
     b: r.b ? party(r.b) : null,
     tournament: big(r.tournament),
     payer: m.payer,
+    invited: m.opponent ?? null,
+    opened: { slot: big(r.deploy_slot), number: Number(m.listing_epoch) },
   };
 }
 

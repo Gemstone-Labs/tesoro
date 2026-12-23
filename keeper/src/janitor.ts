@@ -1,11 +1,10 @@
 import { PublicKey } from "@solana/web3.js";
 import { receiptPda as settledPda } from "../../app/src/lib/chain/core/pdas.ts";
-import { act, log, type Ctx } from "./act.ts";
-import { refreshListingIx } from "./core-ix.ts";
+import { act, type Ctx } from "./act.ts";
+import { buildAlert, recordBuilds } from "./build.ts";
 import { shortKey } from "./env.ts";
-import { gameRecordOf } from "./kit.ts";
 import { closeOldPairs, closeOldReceipts, groupsOf } from "./reclaim.ts";
-import { listedGames, listingOutcome, listingStep, type SweepDeps } from "./sweeps.ts";
+import type { SweepDeps } from "./sweeps.ts";
 
 /** Can an Assignment be closed: tesoro_core froze its Match (receipt) or the Match account is gone. */
 export const assignmentClosable = (matchExists: boolean, receiptExists: boolean) => receiptExists || !matchExists;
@@ -82,27 +81,14 @@ const assignments: Part = async (ctx, d) => {
 };
 
 const listings: Part = async (ctx, d, alerts) => {
-  const games = await listedGames(ctx, d.list);
-  if (!games.length) return { actions: 0, note: "no listed Game" };
-  const slots = await d.deploySlots(games.map((g) => g.game));
-  let actions = 0;
-  for (let i = 0; i < games.length; i++) {
-    const g = games[i];
-    const slot = slots[i];
-    if (slot === null || listingStep(g, slot, ctx.now)?.kind !== "refresh") continue;
-    const subject = `game=${shortKey(g.game)}`;
-    const ix = refreshListingIx({ gameRecord: gameRecordOf(g.game), game: g.game });
-    const outcome = listingOutcome(await d.simulate([ix]));
-    if (outcome === "changed") {
-      alerts.push({ key: `listing:${g.game.toBase58()}`, title: "A listed Game was upgraded", detail: `The program of the listed Game ${g.game.toBase58()} changed since it was approved: it stays unlisted until the admin runs list_game with the new code hash (keeper/scripts/register-game.ts --list).` });
-      log("janitor", subject, "ALERT the code changed: the Game is unlisted until list_game is run again");
-    } else if (outcome === "ok") {
-      const r = await act(ctx, "janitor", subject, "refresh_listing (the program was extended, its code is the approved code)", () => d.send([ix], { units: 1_400_000 }));
-      actions += +r.ok;
-      if (r.ok) alerts.push({ key: `listing-refreshed:${g.game.toBase58()}`, title: "A Listing was refreshed", detail: `The listed Game ${g.game.toBase58()} was deployed again with the approved code (usually someone extended its program). The Listing was refreshed.` });
-    } else if (outcome === "other") log("janitor", subject, "WARN refresh_listing would fail for another reason; will retry tomorrow");
+  const reports = await recordBuilds(ctx, d, "janitor");
+  if (!reports.length) return { actions: 0, note: "no registered Game" };
+  for (const r of reports) {
+    const alert = buildAlert(r);
+    if (alert) alerts.push(alert);
   }
-  return { actions, note: actions ? undefined : "every Listing current" };
+  const actions = reports.filter((r) => r.outcome === "extended" || r.outcome === "upgraded").length;
+  return { actions, note: actions ? undefined : "every Game's build recorded" };
 };
 
 const IMPL: Record<PartName, Part> = { receipts, pairs, assignments, listings };

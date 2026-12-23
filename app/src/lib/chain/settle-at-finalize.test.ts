@@ -52,7 +52,7 @@ async function closedAccount(c: Case, opener: PublicKey, joiner: PublicKey, n: b
     stage: { closed: {} },
     kind,
   };
-  return coder.decode("matchState", await coder.encode("matchState", { bump: 255, rulesVersion: 2, inner, listingEpoch: 0, payer: opener }));
+  return coder.decode("matchState", await coder.encode("matchState", { bump: 255, rulesVersion: 2, inner, listingEpoch: 0, payer: opener, opponent: null }));
 }
 
 describe("the result the closed Match account shows equals what the history recorded", () => {

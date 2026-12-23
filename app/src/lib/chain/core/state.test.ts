@@ -126,8 +126,11 @@ describe("core account decoders", () => {
       },
       listing_epoch: 1,
       payer,
+      opponent: ben,
     });
     const m = decodeMatch(data);
+    expect(m.invited?.equals(ben)).toBe(true);
+    expect(m.opened).toEqual({ slot: 10n, number: 1 });
     expect(m).toMatchObject({ n: 4n, private: false, entry: 5_000_000n, stage: "active", tournament: 7n, deadline: 200 });
     expect(m.opener.equals(opener) && m.game.equals(game) && m.payer.equals(payer)).toBe(true);
     expect(m.a.player.equals(ana) && m.a.limitFrom === 0n).toBe(true);

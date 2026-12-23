@@ -36,7 +36,7 @@ export async function world(isPrivate: boolean, matchKey?: PublicKey) {
     [match.toBase58(), await coder.encode("MatchState", {
       bump: 1, rules_version: 2,
       inner: { id: { opener: [...ana.toBytes()], n: new BN(4) }, meta: { private: isPrivate, asset: 0 }, game: [...k().toBytes()], settle_authority: [...k().toBytes()], deploy_slot: new BN(1), entry: new BN(5_000_000), opened_at: new BN(now() - 100), deadline: new BN(now() + 10_000), deadline_abs: new BN(now() + 20_000), a: side(ana), b: side(ben), paired_at: new BN(now() - 90), tournament: new BN(1), stage: { Active: {} }, kind: null },
-      listing_epoch: 1, payer: k(),
+      listing_epoch: 1, payer: k(), opponent: null,
     })],
     [configPda().toBase58(), await config()],
     [tournamentPda(1n).toBase58(), await tournament()],

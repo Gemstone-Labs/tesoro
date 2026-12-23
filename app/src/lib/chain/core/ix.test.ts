@@ -1,9 +1,9 @@
 import { BorshInstructionCoder, type Idl } from "@coral-xyz/anchor";
-import { Keypair, type TransactionInstruction } from "@solana/web3.js";
+import { Keypair, type PublicKey, type TransactionInstruction } from "@solana/web3.js";
 import { describe, expect, it } from "vitest";
 import coreIdl from "../idl/tesoro_core.json";
-import { buyGemasIxs, cashOutIxs, joinMatchIx, openMatchIx } from "./ix";
-import { accountPda, matchPda, pairPda, tournamentPda } from "./pdas";
+import { buyGemasIxs, cashOutIxs, joinMatchIx, openMatchIx, refreshListingIx } from "./ix";
+import { accountPda, matchPda, pairPda, protectionsPda, tournamentPda } from "./pdas";
 import type { CoreConfig } from "./state";
 import { ASSOCIATED_TOKEN_PROGRAM_ID } from "./token";
 
@@ -62,6 +62,27 @@ describe("open and join", () => {
     expect([name, data.entry.toString(), data.n.toString(), data.private]).toEqual(["open_match", "5000000", "3", true]);
     expect(ix.keys.filter((m) => m.isSigner).map((m) => m.pubkey.toBase58())).toEqual(expect.arrayContaining([wallet.toBase58(), seat.toBase58()]));
     expect(ix.keys.some((m) => m.pubkey.equals(matchPda(accountPda(wallet), 3n)))).toBe(true);
+  });
+
+  it("a Challenge for one Player names that Player's Account; any other Match names nobody", () => {
+    const ben = accountPda(k());
+    const named = decode(openMatchIx({ payer: k(), wallet, seat, game, entry: 5_000_000n, private: true, n: 3n, opponent: ben }));
+    expect((named.data.opponent as PublicKey).equals(ben)).toBe(true);
+    expect(decode(openMatchIx({ payer: k(), wallet, seat, game, entry: 5_000_000n, private: true, n: 3n })).data.opponent).toBeNull();
+  });
+
+  it("a join passes the opener's Protections last: core refuses it while the opener is away", () => {
+    const opener = accountPda(k());
+    const ix = joinMatchIx({ payer: k(), wallet, seat, game, entry: 5_000_000n, private: false, opener, n: 4n });
+    const last = ix.keys[ix.keys.length - 1];
+    expect([last.pubkey.equals(protectionsPda(opener)), last.isWritable, last.isSigner]).toEqual([true, false, false]);
+  });
+
+  it("refresh_listing names the Game's record, program and ProgramData, and nothing signs but the fee payer", () => {
+    const ix = refreshListingIx(game);
+    expect(decode(ix).name).toBe("refresh_listing");
+    expect(ix.keys.map((m) => [m.isSigner, m.isWritable])).toEqual([[false, true], [false, false], [false, false]]);
+    expect(ix.keys[1].pubkey.equals(game)).toBe(true);
   });
 
   it("a join names the opener's Match and the pair record, on the terms it accepts", () => {

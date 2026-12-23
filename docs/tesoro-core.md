@@ -365,6 +365,20 @@ See "Game registry and listing" above. Changes made after it was first written:
 - `GameRecord.listing_epoch` bumps only when `list_game` sets a different hash. A Match stores it at open. `GameRecord::same_build` decides whether a pending backed join (and, once ticket 09 lands, a settlement) still follows the same build.
 - Known limit: whether the loader's checked extend is active on mainnet was not confirmed, so the slot alone is never trusted.
 
+### Recorded build, named Challenges and away openers (December 2026)
+
+These rules replace what the sections above say about `approved_slot`, `same_build`, `CodeChanged` and the 1,800,000-byte limit.
+
+- **Recorded build.** A Game record holds the deploy slot, code hash and build number that core last hashed (`approved_slot`, `approved_hash`, `listing_epoch`). Only `list_game` (admin) and `refresh_listing` (anyone) write them, and both hash the program on chain. A Match stores the slot and build number at open.
+- **Same, changed, not recorded.** The build is the same when the loader's slot is the one the Match stored, or the recorded slot is current and the build number is the Match's. It changed when the recorded slot is current and the number differs, or the program can no longer be read. Otherwise the slot moved and nobody has hashed the program since: not recorded.
+- **What each instruction needs.** `settle_match`, `join_match`, `settle_many_seat_match`, `join_many_seat_match` and `depart_many_seat_match` need the same build (`GameUpgraded` when it changed, `BuildNotRecorded` when not recorded). `open_match` and `open_many_seat_match` need the recorded slot to be current. Anyone may refund before the deadline only when the build changed. A refund by the Game, by the opener of an Open Match, for an away opener, or from the deadline does not depend on the build. A public open on a Game whose listing is in force but whose record is behind returns `BuildNotRecorded`, not `PublicNeedsListing`.
+- **`refresh_listing`** needs no listing. A record that is already current returns Ok without hashing. Same hash at a new slot: the slot moves. Another hash: the new build is recorded, its number goes up by one and the Game is unlisted until the admin lists it again. `CodeChanged` and `ListingCurrent` keep their numbers and are no longer returned.
+- **Sending it.** A refresh may share a transaction with a settle when the code did not change. When it changed, the settle fails and takes the refresh back with it, so the refresh is sent and confirmed alone first. A refund that is already allowed is sent without a refresh.
+- **Size limit.** 1,800,000 bytes of code, counted without the trailing zeros, whatever the size of the account. Skipping the zeros of a program extended to the largest account (10 MiB) measured up to about 150,000 compute units on top of the hash; the hash costs about 0.5 units per code byte.
+- **Named Challenge.** `open_match` takes `opponent: Option<Pubkey>` last: the Account that may join. Only a private Match names one, never its opener (`OpponentNeedsPrivate`, `SelfMatch`). Any other Account's join fails with `NotYourChallenge`. `MatchState` carries `opponent` after `payer` and is 391 bytes.
+- **Away opener.** `join_match` takes the opener's Protections as its last account and fails with `OpenerAway` while the opener is on a Break or Self-Exclusion. Anyone may refund such an Open Match at once by passing the opener's Protections among the remaining accounts; it closes as Cancelled and gives the entry back to the Entry Limit. A paired Match plays out. Cars do not follow this rule.
+- **A closed car** is one the system program owns with no data. Lamports sent to its address do not stop its seat pages and marks from closing.
+
 ### Recheck when these merge
 
 - Ticket 09 (matching): the "Match lifecycle" and "Entry Tickets" bullets above; the line cap; instruction names; compute numbers; Match ids and the `MatchWon` event fields (`challenge`, `asset`, `opened_at` explicit); the per-Account Match cap; `open_backing` authorisation.

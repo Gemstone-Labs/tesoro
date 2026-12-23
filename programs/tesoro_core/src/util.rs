@@ -25,6 +25,14 @@ fn read_protections(protections: &AccountInfo) -> Result<Option<crate::ledger::P
     ))
 }
 
+/// Whether the Account whose Protections these are is on a Break or Self-Excluded right now.
+/// `protections` must be the Account's Protections address (the caller checks it); nothing there
+/// means no Protection was ever set.
+pub fn is_away(protections: &AccountInfo) -> Result<bool> {
+    let ts = now()?;
+    Ok(read_protections(protections)?.is_some_and(|p| p.away(ts)))
+}
+
 /// Refuses while the Account is on a Break or Self-Excluded (Gema purchases).
 pub fn require_can_play(protections: &AccountInfo) -> Result<()> {
     match read_protections(protections)? {

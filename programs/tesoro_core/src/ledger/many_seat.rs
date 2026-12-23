@@ -13,13 +13,13 @@
 //!   `tournament_rules::railcar`) or `Refund` (every entry back, no TXP).
 //! * **Settle before refund.** The Game's result is accepted until `refund_after` (24 h after
 //!   departure); anyone may refund from then, a Boarding car from `boarding_ends`, any car at once
-//!   when the Game's build changed. A refund pays the seats page by page (`owed` counts down).
+//!   when the Game's build is proven changed. A refund pays the seats page by page (`owed` counts down).
 //!
 //! Seats live in pages of [`SEATS_PER_PAGE`] (`state::SeatPage`); a seat's index is
 //! `page * SEATS_PER_PAGE + slot` and never changes while the seat is taken.
 
 use super::lifecycle::{MatchId, RunKind, MAX_MATCH_LIFETIME_SECS};
-use super::{is_ladder_entry, Key, GEMA, MATCH_TIMEOUT_SECS};
+use super::{is_ladder_entry, Build, Key, GEMA, MATCH_TIMEOUT_SECS};
 
 /// Most seats a many-seat Match has.
 pub const MAX_SEATS: u8 = 100;
@@ -44,6 +44,8 @@ pub enum SeatError {
     BelowMinimum,
     NotGame,
     GameUpgraded,
+    /// The Game's deploy slot moved and its build is not recorded yet.
+    BuildNotRecorded,
     /// `Placed` names no seat, more than three, a seat twice or a seat past the car.
     BadResult,
     /// The car has not left, or its result is in.
@@ -282,16 +284,14 @@ impl ManySeatRecord {
         &mut self,
         now: i64,
         authority: &Key,
-        same_build: bool,
+        build: Build,
         tournament: u64,
     ) -> SeatResult<()> {
         self.boarding()?;
         if *authority != self.settle_authority {
             return Err(SeatError::NotGame);
         }
-        if !same_build {
-            return Err(SeatError::GameUpgraded);
-        }
+        on_same_build(build)?;
         if now >= self.boarding_ends() {
             return Err(SeatError::BoardingOver);
         }
@@ -315,8 +315,8 @@ impl ManySeatRecord {
     /// 60/25/15, 70/30 or all, each rounded down, the leftover to the last off). Accepted once,
     /// while Departed, before `refund_after`, on the build the car opened under. The caller checks
     /// that each seat is taken.
-    pub fn place(&mut self, seats: &[u8], same_build: bool, now: i64) -> SeatResult<Vec<u64>> {
-        self.settling(same_build, now)?;
+    pub fn place(&mut self, seats: &[u8], build: Build, now: i64) -> SeatResult<Vec<u64>> {
+        self.settling(build, now)?;
         let distinct = seats
             .iter()
             .enumerate()
@@ -343,7 +343,7 @@ impl ManySeatRecord {
     /// car from `boarding_ends`, a Departed one from `refund_after`, and any car at once when the
     /// Game's build changed. Returns how the car ended; it then pays `owed` seats back (none: it is
     /// Closed already).
-    pub fn refund(&mut self, by: CarRefundBy, same_build: bool, now: i64) -> SeatResult<RunKind> {
+    pub fn refund(&mut self, by: CarRefundBy, build: Build, now: i64) -> SeatResult<RunKind> {
         let due = match self.stage {
             BOARDING => self.boarding_ends(),
             DEPARTED => self.refund_after(),
@@ -351,7 +351,7 @@ impl ManySeatRecord {
         };
         let kind = match by {
             CarRefundBy::Game => RunKind::ByGame,
-            CarRefundBy::Anyone if !same_build => RunKind::GameUpgraded,
+            CarRefundBy::Anyone if build == Build::Changed => RunKind::GameUpgraded,
             CarRefundBy::Anyone if now >= due => RunKind::Abandoned,
             CarRefundBy::Anyone => return Err(SeatError::NotExpired),
         };
@@ -373,13 +373,11 @@ impl ManySeatRecord {
         Ok(())
     }
 
-    fn settling(&self, same_build: bool, now: i64) -> SeatResult<()> {
+    fn settling(&self, build: Build, now: i64) -> SeatResult<()> {
         if self.stage != DEPARTED {
             return Err(SeatError::NotDeparted);
         }
-        if !same_build {
-            return Err(SeatError::GameUpgraded);
-        }
+        on_same_build(build)?;
         if now >= self.refund_after() {
             return Err(SeatError::Expired);
         }
@@ -387,9 +385,18 @@ impl ManySeatRecord {
     }
 
     /// The Game's `Refund` result: the same window as `place`.
-    pub fn refund_by_result(&mut self, same_build: bool, now: i64) -> SeatResult<RunKind> {
-        self.settling(same_build, now)?;
-        self.refund(CarRefundBy::Game, same_build, now)
+    pub fn refund_by_result(&mut self, build: Build, now: i64) -> SeatResult<RunKind> {
+        self.settling(build, now)?;
+        self.refund(CarRefundBy::Game, build, now)
+    }
+}
+
+/// A step only the build the car opened under may take.
+fn on_same_build(build: Build) -> SeatResult<()> {
+    match build {
+        Build::Same => Ok(()),
+        Build::Changed => Err(SeatError::GameUpgraded),
+        Build::NotRecorded => Err(SeatError::BuildNotRecorded),
     }
 }
 

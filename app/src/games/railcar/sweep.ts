@@ -284,13 +284,40 @@ export async function rideSweepStep(e: SweepEnv): Promise<SweepResult> {
   }
 }
 
+/** The finisher's environment without a rollup: what core's refunds, seat payouts and closes are sent with. */
+export type BaseSweepEnv = Omit<SweepEnv, "rollup">;
+
+/** The Railcar car number of core car `match`, from base alone: the boarding car, else the Car that names it. */
+export async function carNoOnBase(base: CarReader, match: PublicKey): Promise<bigint | null> {
+  const cfgInfo = await one(base, configPda());
+  if (!cfgInfo) return null;
+  const cfg = decodeConfig(cfgInfo.data);
+  if (cfg.boardingMatch.equals(match) && cfg.nextCar > 0n) return cfg.nextCar - 1n;
+  return (await carByMatch(base, cfg.nextCar, match))?.carNo ?? null;
+}
+
 /**
  * Finishes a car with the page's finisher (reveal, finalize or core's refund, the refund pages, the closes) and Railcar's Car
  * after a core refund. A Railcar car core refunded before it rode then frees its Table (`skip_car`).
  */
 export async function finishCar(e: SweepEnv, carNo: bigint | null): Promise<SweepResult> {
-  const ride = carNo === null ? await findCarRide(e.base, e.rollup, e.match) : null;
-  const no = carNo ?? ride?.carNo ?? null;
+  const { result, no } = await finishOnBase(e, carNo);
+  if ("wait" in result || no === null) return result;
+  await skipIfPassedOver(e, no, async (x) => {
+    await e.send(x);
+    result.sent.push(x.what);
+  });
+  return result;
+}
+
+/**
+ * `finishCar` without its Table: every step is read from base and sent to base, so core's refund, each page's refund and
+ * the closes go out whatever the rollup does. The Table that still waits for the car is passed over by `reconcileTables`.
+ */
+export const finishCarOnBase = async (e: BaseSweepEnv, carNo: bigint | null): Promise<SweepResult> => (await finishOnBase(e, carNo)).result;
+
+async function finishOnBase(e: BaseSweepEnv, carNo: bigint | null): Promise<{ result: SweepResult; no: bigint | null }> {
+  const no = carNo ?? (await carNoOnBase(e.base, e.match));
   const sent: string[] = [];
   const result = await finishRide({
     read: e.base,
@@ -308,14 +335,9 @@ export async function finishCar(e: SweepEnv, carNo: bigint | null): Promise<Swee
     },
     maxSends: 200,
   });
-  if (result.waiting === "tournament") return { wait: "the Tournaments it opened are not read back yet" };
+  if (result.waiting === "tournament") return { result: { wait: "the Tournaments it opened are not read back yet" }, no };
   if (!result.done && result.waiting !== "cap") throw new Error(`stalled: ${result.waiting} after ${result.sent.join(", ") || "nothing"}`);
-  if (no !== null)
-    await skipIfPassedOver(e, no, async (x) => {
-      await e.send(x);
-      sent.push(x.what);
-    });
-  return { sent };
+  return { result: { sent }, no };
 }
 
 /** The Table still waits for a car core refunded or closed before it rode: it passes the car over. */
@@ -332,7 +354,7 @@ async function skipIfPassedOver(e: SweepEnv, carNo: bigint, send: (s: SweepSend)
 }
 
 /** The Table as base holds it when it is car `carNo`'s finished ride; null otherwise. */
-async function committedTable(e: SweepEnv, carNo: bigint | null): Promise<TableView | null> {
+async function committedTable(e: Pick<SweepEnv, "base">, carNo: bigint | null): Promise<TableView | null> {
   if (carNo === null) return null;
   const [cfgInfo] = await e.base.many([configPda()]);
   if (!cfgInfo) return null;

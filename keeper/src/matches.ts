@@ -12,14 +12,15 @@ import { VANGUARD_PROGRAM_ID } from "../../app/src/games/vanguard/chain.ts";
 import { pk } from "./runtime.ts";
 import { keyOf, matchAddress, matchLabel, matchRefOf } from "./kit.ts";
 import type { SchedMatch } from "./scheduler.ts";
-import { closeMatchIx } from "./core-ix.ts";
+import { matchBuild, realBuildDeps, recordBuilds } from "./build.ts";
+import { closeMatchIx, refundMatchIx } from "./core-ix.ts";
 import { sendIxs } from "./send.ts";
 
 
 /** A decoded Match's stage: `open`, `active` or `closed` (the settle or refund ran; only `close_match` is left). */
 export const stageOf = (account: { inner: { stage: object } }): "open" | "active" | "closed" => Object.keys(account.inner.stage)[0] as "open" | "active" | "closed";
 
-type MatchRow = { publicKey: PublicKey; account: { inner: SchedMatch["inner"]; payer: PublicKey } };
+type MatchRow = { publicKey: PublicKey; account: { inner: SchedMatch["inner"] & { deploySlot: { toString(): string } }; payer: PublicKey; listingEpoch: number } };
 let scanned: { now: number; all: MatchRow[] } | null = null;
 
 /** Every tesoro_core Match. The table scheduler and the Match job run in one pass: the second one reuses the first one's scan. */
@@ -45,6 +46,8 @@ export async function scanMatches(ctx: Ctx, opts: { fresh?: boolean } = {}): Pro
  */
 export async function matchHygiene(ctx: Ctx, only?: PublicKey): Promise<number> {
   const all = (await allMatches(ctx)).filter(({ account }) => !only || pk(account.inner.game).equals(only));
+  // The keeper's one build path: the Games' records are brought up to date before any handler sends a result.
+  const builds = new Map((await recordBuilds(ctx, realBuildDeps(ctx), "match")).map((r) => [r.build.game.toBase58(), r.build]));
   let actions = 0;
   let live = 0;
   let closed = 0;
@@ -63,8 +66,18 @@ export async function matchHygiene(ctx: Ctx, only?: PublicKey): Promise<number> 
     // Every Game addresses its tables by the Match's own address.
     const id = publicKey;
     const game = pk(account.inner.game);
+    const known = builds.get(game.toBase58());
+    const build = known ? matchBuild(known, { slot: BigInt(account.inner.deploySlot.toString()), number: account.listingEpoch }) : "same";
+    // The handler still runs: its refunds do not read the build. Only a result waits for the refresh.
+    if (build === "not-recorded") log("match", subject, "WARN its Game's build is not recorded (refresh_listing has not gone through): core refuses a result until it is");
     try {
-      if (game.equals(BLOCK_PUZZLE_PROGRAM_ID)) actions += await blockBurst(ctx, id, account.inner, st, subject);
+      if (build === "changed") {
+        // Core accepts no result on other code than the Match opened under: the refund, which anyone may send, ends it.
+        actions += +(await act(ctx, "match", subject, "refund_match (its Game was upgraded)", async () => {
+          const ix = await refundMatchIx(ctx.conn, { caller: ctx.payer.publicKey, payer: ctx.payer.publicKey, matchState: publicKey });
+          return ix ? sendIxs(ctx.conn, ctx.payer, [ix], { units: 300_000 }) : "";
+        })).ok;
+      } else if (game.equals(BLOCK_PUZZLE_PROGRAM_ID)) actions += await blockBurst(ctx, id, account.inner, st, subject);
       else if (game.equals(HOLDEM_PROGRAM_ID)) actions += await holdem(ctx, id, account.inner, st, subject);
       else if (game.equals(TRADING_DUEL_PROGRAM_ID)) actions += await tradingDuel(ctx, id, account.inner, st, subject);
       else if (game.equals(VANGUARD_PROGRAM_ID)) actions += await vanguard(ctx, id, account.inner, st, subject);

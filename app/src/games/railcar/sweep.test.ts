@@ -6,7 +6,7 @@ import { matchPda, receiptPda as settledPda } from "../../lib/chain/core/pdas";
 import { carFieldAt, carLen } from "../../lib/chain/many-seat";
 import type { Info, Reader } from "../../lib/chain/tx-fit";
 import { carPda, configPda, tablePda } from "./chain";
-import { findCarRide, finishCar, reconcileTables, type SweepEnv, type SweepSend } from "./sweep";
+import { findCarRide, finishCar, finishCarOnBase, reconcileTables, type SweepEnv, type SweepSend } from "./sweep";
 
 const coder = new BorshAccountsCoder(railcarIdl as unknown as Idl);
 const key = () => Keypair.generate().publicKey;
@@ -61,6 +61,17 @@ describe("the sweep finds a car whose Table has moved on", () => {
     await finishCar(env(reader(base), reader(rollup), match, sent, (what) => what === "close-ride" && base.delete(carPda(0n).toBase58())), null);
     expect(sent).toEqual(["close-ride"]);
     expect(base.has(carPda(0n).toBase58())).toBe(false);
+  });
+
+  it("closes it from base alone: the base finisher never reads the rollup", async () => {
+    const match = key();
+    const base = new Map<string, Info>();
+    base.set(configPda().toBase58(), await config(150n));
+    base.set(carPda(0n).toBase58(), await car(0n, match));
+    const sent: string[] = [];
+    const down: Reader = { many: async () => Promise.reject(new Error("the rollup was read")) };
+    await finishCarOnBase(env(reader(base), down, match, sent, (what) => what === "close-ride" && base.delete(carPda(0n).toBase58())), null);
+    expect(sent).toEqual(["close-ride"]);
   });
 
   it("prefers a reader that can look a Car up by its Match (the keeper's program scan)", async () => {

@@ -71,12 +71,12 @@ const matchAsset = (game: GameId): number => (game === "holdem" ? 1 : 0);
 
 /**
  * Opens a Match: public (the Queue) or private (a Challenge: the winner takes both entries, no TXP). `n` comes from the
- * Account, so the key is known before the transaction lands.
+ * Account, so the key is known before the transaction lands. `opponent`: the one Account that may join a Challenge.
  */
-export async function openEntry(a: EntryArgs & { private: boolean }): Promise<OpenedEntry> {
+export async function openEntry(a: EntryArgs & { private: boolean; opponent?: PublicKey }): Promise<OpenedEntry> {
   walletOnly(a.signer);
   const game = GAME_IDS[a.game];
-  if (!a.private) await assertGameListed(getChain().base, game);
+  await assertGameListed(getChain().base, game, undefined, a.private);
   const me = accountPda(a.signer.publicKey);
   const n = await nextMatchOf(a.signer.publicKey);
   const key = matchKeyOf({ opener: me.toBase58(), n });
@@ -86,7 +86,7 @@ export async function openEntry(a: EntryArgs & { private: boolean }): Promise<Op
   const { sig } = await sendEntryTx(
     both,
     a.getToken,
-    async (payer) => [openMatchIx({ payer, wallet: a.signer.publicKey, seat: seat.publicKey, game, entry: entryUnits(a.entry), private: a.private, n, asset: matchAsset(a.game) })],
+    async (payer) => [openMatchIx({ payer, wallet: a.signer.publicKey, seat: seat.publicKey, game, entry: entryUnits(a.entry), private: a.private, n, asset: matchAsset(a.game), opponent: a.opponent })],
     { selfPay: both },
   );
   return { key, sig };

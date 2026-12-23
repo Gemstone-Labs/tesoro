@@ -335,6 +335,7 @@ pub fn open_match_keyed(
             n,
             private,
             asset,
+            opponent: None,
         },
     );
     send_with(svm, player, seat_key, &[open])?;
@@ -380,6 +381,7 @@ pub fn join_match_keyed(
             match_state: m.key,
             pair: pda(&[V2, PAIR_SEED, &state.inner.id.opener, account.as_ref()]),
             system_program: anchor_lang::system_program::ID,
+            opener_protections: protections_pda(&APk::new_from_array(state.inner.id.opener)),
         },
         tesoro_core::instruction::JoinMatch {
             game,

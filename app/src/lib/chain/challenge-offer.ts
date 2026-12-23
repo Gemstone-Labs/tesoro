@@ -7,6 +7,7 @@ export const CHALLENGE_TEXT = {
   missing: "This Challenge does not exist.",
   own: "This is your own Challenge. Send the link to your opponent.",
   taken: "Someone already joined this Challenge.",
+  "not-invited": "This Challenge was sent to another Player. Only they can accept it.",
   ended: "This Challenge has ended.",
   "not-challenge": "This link is not a Challenge.",
   asset: "Trading Duel plays SOL only now, so this Challenge can't be accepted.",
@@ -29,6 +30,7 @@ export function challengeOffer(m: ChainMatch | null): ChallengeOffer {
   if (m.seat !== null) return { kind: "yours", game: m.game };
   if (m.status === "active") return gone("taken");
   if (m.status !== "open") return gone("ended");
+  if (m.notInvited) return gone("not-invited");
   if (!enterable(m.game, m.asset)) return gone("asset");
   return { kind: "offer", game: m.game, entry: m.entry, opener: m.opener };
 }

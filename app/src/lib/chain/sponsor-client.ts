@@ -56,6 +56,8 @@ export interface SponsorStatus {
   relayer: string;
   paused: boolean;
   low: boolean;
+  /** Entries are closed for a release (the page asks `entriesStatus`, which needs nothing of the sponsor). */
+  closed?: boolean;
   /** Address lookup tables the server compiles with: a page sizes a chunk against the same ones. */
   tables?: string[];
 }
@@ -64,6 +66,18 @@ export async function sponsorStatus(): Promise<SponsorStatus> {
   const res = await fetch(origin + "/api/sponsor");
   if (!res.ok) throw new SponsorError("Free transactions are unavailable.", "error", res.status);
   return (await res.json()) as SponsorStatus;
+}
+
+/**
+ * Whether entries are closed for a release, from the route that reads only the switch. Throws when the server does not
+ * answer or answers without saying: the caller then opens nothing.
+ */
+export async function entriesStatus(): Promise<{ closed: boolean }> {
+  const res = await fetch(origin + "/api/sponsor/entries", { cache: "no-store" });
+  if (!res.ok) throw new SponsorError("Tesoro could not be reached.", "error", res.status);
+  const json = (await res.json().catch(() => ({}))) as { closed?: unknown };
+  if (typeof json.closed !== "boolean") throw new SponsorError("Tesoro could not be reached.", "error", res.status);
+  return { closed: json.closed };
 }
 
 export interface SponsorBuild {

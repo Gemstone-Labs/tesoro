@@ -12,6 +12,7 @@ import { ensureSol, type GetToken } from "./demo-client";
 import { openEntry, joinEntry } from "./entry-flow";
 import { relayerKey } from "./entry";
 import { accountPda } from "./core/pdas";
+import { parseAccountKey } from "./account-key";
 import { decodeAccount } from "./core/state";
 import { createAccountIx as coreCreateAccountIx } from "./core/ix";
 import { entryError } from "./entry-errors";
@@ -192,11 +193,18 @@ export async function mergeIntoOlderMatch(signer: ChainSigner, getToken: GetToke
   });
 }
 
-/** Challenge: a private Match only reachable through its link (the winner takes both entries, no TXP). Resolves with the Match key. */
-export async function createChallenge(signer: ChainSigner, entry: number, getToken: GetToken, game: GameId = "block-puzzle", onStep?: (s: string) => void): Promise<string> {
-  await ensureReady(signer, getToken, onStep);
+/**
+ * Challenge: a private Match only reachable through its link (the winner takes both entries, no TXP). Resolves with the Match key.
+ * `opponent` (an Account key or a wallet address): the Player it was made for; only their Account can join it. Without one,
+ * whoever opens the link first can.
+ */
+export async function createChallenge(signer: ChainSigner, entry: number, getToken: GetToken, game: GameId = "block-puzzle", onStep?: (s: string) => void, opponent?: string | null): Promise<string> {
+  const invited = opponent ? parseAccountKey(opponent)?.key : undefined;
+  if (opponent && !invited) throw new Error("That is not a Player's address.");
+  const snap = await ensureReady(signer, getToken, onStep);
+  if (invited?.equals(snap.accountKey)) throw new Error("You can't Challenge yourself.");
   onStep?.("Opening your Challenge…");
-  return (await openEntry({ signer, getToken, game, entry, onStep, private: true })).key;
+  return (await openEntry({ signer, getToken, game, entry, onStep, private: true, opponent: invited })).key;
 }
 
 export class ChallengeError extends Error {

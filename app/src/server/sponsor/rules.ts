@@ -237,6 +237,8 @@ export interface EntryPlan {
   account: PublicKey;
   matchState: PublicKey;
   pair: PublicKey | null;
+  /** A join's last account: the Protections of the Match's opener, checked against the Match by the service. */
+  openerProtections: PublicKey | null;
 }
 
 /** A purchase: the service checks the Tournament, the Pool and the token accounts against Config. */
@@ -267,6 +269,12 @@ export interface ClosePlan {
   match: PublicKey;
   extras: KeyMeta[];
 }
+
+/**
+ * The transaction opens a Match or a car, or takes a side or a seat in one: what the entries switch closes. A car opened
+ * with nobody aboard (Railcar's `open_car` alone) carries no entry and still counts.
+ */
+export const opensOrJoins = (plan: Pick<Plan, "entries" | "names">): boolean => plan.entries.length > 0 || plan.names.includes("open_car");
 
 export interface Plan {
   kind: "core" | "game";
@@ -422,10 +430,10 @@ export function planCore(ixs: Ix[], relayer: PublicKey, inviteKey?: PublicKey, s
     if (seat) seatSigners.set(seat.toBase58(), seat);
 
     if (name === "join_many_seat_match") {
-      entries.push({ name, game: byName.get("game_program")!, entry: u64Of(args.entry), account: byName.get("player_account")!, matchState: matchState!, pair: null });
+      entries.push({ name, game: byName.get("game_program")!, entry: u64Of(args.entry), account: byName.get("player_account")!, matchState: matchState!, pair: null, openerProtections: null });
     }
     if (name === "open_match" || name === "join_match") {
-      entries.push({ name, game: args.game as PublicKey, entry: u64Of(args.entry), account: byName.get("player_account")!, matchState: matchState!, pair: name === "join_match" ? (byName.get("pair") ?? null) : null });
+      entries.push({ name, game: args.game as PublicKey, entry: u64Of(args.entry), account: byName.get("player_account")!, matchState: matchState!, pair: name === "join_match" ? (byName.get("pair") ?? null) : null, openerProtections: name === "join_match" ? (byName.get("opener_protections") ?? null) : null });
       if (name === "join_match") pair = byName.get("pair") ?? null;
     }
     if (name === "open_tournament") {

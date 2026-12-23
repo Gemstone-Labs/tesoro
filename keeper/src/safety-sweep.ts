@@ -3,7 +3,8 @@ import { dirname } from "node:path";
 import { PublicKey } from "@solana/web3.js";
 import { log } from "./act.ts";
 import { matchPda, matchPdaFromHead } from "../../app/src/lib/chain/core/pdas.ts";
-import { carFieldAt, carLen } from "../../app/src/lib/chain/many-seat.ts";
+import { BOARDING_MARGIN_SECS, carFieldAt, carLen } from "../../app/src/lib/chain/many-seat.ts";
+import { matchBuild, type BuildAlert, type GameBuild, type MatchBuild } from "./build.ts";
 import { discriminatorOf } from "./lists.ts";
 
 /**
@@ -13,15 +14,21 @@ import { discriminatorOf } from "./lists.ts";
  *  - `finalize`: an Active Match whose result base's committed table already holds, 10 minutes after the sweep first saw it
  *    committed: the Game's `finalize` (core's `settle_match`), then `close_match`;
  *  - `finish`: a Closed Match, 10 minutes after the sweep first saw it: `close_match`;
- *  - `refund`: an Open Match nobody joined, or an Active one with no result, once its deadline has passed: `refund_match`;
+ *  - `refund`: an Open Match nobody joined, or an Active one, once its deadline has passed: `refund_match`. From the deadline
+ *    core refuses every result (`Expired`), so the refund is the only way such a Match ends, whatever its Table holds; a
+ *    committed result that is close to the deadline is therefore finalized without the grace. Also at once, before any
+ *    deadline: a Match or car whose Game was upgraded since it opened (core accepts no result for it), and an Open Match
+ *    whose opener is on a Break or Self-Excluded;
  *  - `untabled`: a joined Match that got no table in its Game's table wait (5 minutes): the Game's `refund_untabled`, then
  *    `close_match` (ticket 58). No grace: the Players' pages had the same five minutes.
  * A many-seat Match (a Railcar car) is a fifth case and a second way into `finish`:
  *  - `ride`: a car that left (or is due to leave) and whose ride nobody finished, `RIDE_TIMEOUT_SECS` after it left, or a
- *    car still Boarding (once core's boarding has ended it is refunded): the one step a Player's page would have sent (the
- *    Game's adapter picks it: start the ride, the signal that applies its Impact, the Table's commit, `finalize`, or core's
- *    refund once 24 h have passed), one per sweep;
- *  - `finish`: a car core is refunding or has closed: each page's refund, then the closes of its marks, pages and itself.
+ *    car still Boarding: the one step a Player's page would have sent (the Game's adapter picks it: start the ride, the
+ *    signal that applies its Impact, the Table's commit, `finalize`), one per sweep;
+ *  - `refund`: a Boarding car once core's boarding has ended, a Departed one from its refund time: core's
+ *    `refund_many_seat_match`, chosen from the car's own bytes and sent to base, so it never waits for the rollup;
+ *  - `finish`: a car core is refunding or has closed: each page's refund, then the closes of its marks, pages and itself,
+ *    all on base. A Table still waiting for such a car is passed over afterwards (`tables`), apart from the refunds.
  * Every send is idempotent, so a page that did the step first costs nothing. A Match the sweep tried once and finds in the
  * same state on the next sweep is stuck: it raises an alert and is not retried.
  */
@@ -41,6 +48,10 @@ export const GRACE_SECS = Number(process.env.KEEPER_SWEEP_GRACE_SECS ?? 10 * 60)
  * and a margin. A car that held its minimum this long ago and never left is late by as much.
  */
 export const RIDE_TIMEOUT_SECS = Number(process.env.KEEPER_SWEEP_RIDE_TIMEOUT_SECS ?? 15 * 60);
+/** The timer starts a sweep this often: a result committed with less than the grace plus one interval left is finalized now. */
+export const SWEEP_EVERY_SECS = 5 * 60;
+/** With this little left before its deadline a Match is looked at every sweep, and a committed result does not wait out the grace. */
+export const LAST_CHANCE_SECS = GRACE_SECS + SWEEP_EVERY_SECS;
 export type Stage = "open" | "active" | "closed";
 const STAGES: Stage[] = ["open", "active", "closed"];
 
@@ -55,6 +66,10 @@ export interface Head {
   deadline: number;
   /** Set for a many-seat Match (a car); its stage is mapped onto the Match stages (Boarding open, Departed active, Refunding and Closed closed). */
   car?: CarFacts;
+  /** Its opener's Account. */
+  opener?: PublicKey;
+  /** Its Game's deploy slot when it opened, and for a car the build number too (a Match's is past the slice: `openedNumber`). */
+  opened?: { slot: bigint; number?: number };
 }
 
 /** What the sweep reads of a car to tell whether its ride was left unfinished. */
@@ -89,6 +104,7 @@ export function carHeadAt(address: PublicKey, data: Buffer): Head | null {
     joined: true,
     openedAt: at("opened_at"),
     deadline: at("deadline_abs"),
+    opened: { slot: data.readBigUInt64LE(carFieldAt("deploy_slot")), number: data.readUInt32LE(CAR_BUILD_NUMBER_AT) },
     car: { seated: data[carFieldAt("seated")], minSeats: data[carFieldAt("min_seats")], firstMinAt: at("first_min_at"), departedAt: at("departed_at"), refundAfter: at("refund_after") },
   };
 }
@@ -103,6 +119,10 @@ export const anyHeadOf = (address: PublicKey, data: Buffer): Head | null => head
 export const SLICE_LEN = 320;
 
 const KEY_LEN = 32;
+/** `ManySeatMatch.listing_epoch`: after the discriminator, the bump and the rules version. */
+const CAR_BUILD_NUMBER_AT = 8 + 1 + 2;
+/** `MatchState`'s record starts with its id, whose first field is the opener's Account. */
+const OPENER_AT = 8 + 1 + 2;
 /** A side: Player, seat key and Entry Limit start (i64). */
 const PARTY_LEN = 2 * KEY_LEN + 8;
 /** `MatchState`: discriminator, bump, rules version (u16), then the record: id (opener, n), meta (private, asset), game, settle authority, deploy slot, entry, opened_at, deadline, deadline_abs, then side A. */
@@ -126,7 +146,9 @@ export function headOf(address: PublicKey, data: Buffer): Head | null {
   // paired_at (i64) and the Tournament (u64) sit between side B and the stage.
   const stageAt = B_AT + 1 + (joined ? PARTY_LEN : 0) + 16;
   const stage = stageAt < data.length ? STAGES[data[stageAt]] : undefined;
-  return stage ? { address, game, stage, joined, openedAt, deadline } : null;
+  const opener = new PublicKey(data.subarray(OPENER_AT, OPENER_AT + KEY_LEN));
+  const opened = { slot: data.readBigUInt64LE(GAME_AT + 2 * KEY_LEN) };
+  return stage ? { address, game, stage, joined, openedAt, deadline, opener, opened } : null;
 }
 
 // ---- state kept between runs -------------------------------------------------------------------------------------
@@ -147,14 +169,34 @@ export interface Seen {
   alerted?: boolean;
   /** The case it was found in when that is not the stage's own (an Active Match refunded untabled). */
   case?: Case;
+  /** The step `tries` and `errors` count: they restart when the Match needs another one (a finalize that became a refund). */
+  tried?: Case;
 }
 
 export interface SweepState {
+  /**
+   * Every Match account the last run read that still exists, whatever the sweep made of it. The runs between hourly scans
+   * read these by address beside the database's, so a Match leaves the sweep only when its account is gone. The other lists
+   * below say what the sweep knows about a Match; none of them decides whether it is read.
+   */
+  tracked?: string[];
   seen: Record<string, Seen>;
   /** When the last full chain scan finished (unix seconds). */
   fullScanAt?: number;
   /** Active Matches asked about and found with no committed result: when to ask again. */
   quiet?: Record<string, Quiet>;
+  /**
+   * Active Matches whose Game's build is not recorded yet, and since when. Kept apart from `seen`: nothing was checked about
+   * their result, so once the record is current they are judged like a Match met for the first time.
+   */
+  buildWait?: Record<string, { since: number }>;
+  /** Keys of the build alerts the last run raised: one is announced again only after a run without it. */
+  buildAlerts?: string[];
+  /**
+   * Alerts raised and not yet taken by the app, each with its whole text: posted on every run until one post succeeds,
+   * whether or not the run that raised it would raise it again (an upgrade is reported by one run only).
+   */
+  outbox?: BuildAlert[];
 }
 
 /** Back-off for an Active Match whose Table holds no result. `key` is what the check looked at; a change of it asks again at once. */
@@ -204,6 +246,15 @@ export interface ListingFinding {
 /** What the sweep reaches the chain through: tests replace it. */
 export interface SweepDeps {
   listings?(now: number): Promise<ListingFinding[]>;
+  /**
+   * Each registered Game's build, by Game, after bringing a record that is behind its program up to date (`recordBuilds` in
+   * build.ts: `refresh_listing` alone, confirmed). Without it every Match is taken to run on the build it opened under.
+   */
+  builds?(): Promise<{ builds: Map<string, GameBuild>; alerts: BuildAlert[] }>;
+  /** The build number a head-to-head Match opened under (a full read, asked only when its Game's deploy slot moved since). */
+  openedNumber?(head: Head): Promise<number | null>;
+  /** Of these Open Matches, the addresses of those whose opener is on a Break or Self-Excluded (core lets anyone refund them). */
+  away?(open: Head[]): Promise<Set<string>>;
   /** Every Match, read as heads (a sliced, paged scan). */
   scan(): Promise<Head[]>;
   /**
@@ -222,8 +273,11 @@ export interface SweepDeps {
   markGone?(addresses: PublicKey[]): Promise<void>;
   /** Base's committed copy of the Match's Table holds its result (so `finalize` would settle it). */
   committed(head: Head): Promise<boolean>;
-  /** Where the Match is now: a key that changes when a step lands; null once it is closed away. */
-  progress(address: PublicKey): Promise<string | null>;
+  /**
+   * Where the Match is now: a key that changes when a step lands; null once it is closed away. `step` is what the sweep is
+   * about to send: for a refund the key is read from core alone, since core decides a refund on its own accounts.
+   */
+  progress(address: PublicKey, step?: Case): Promise<string | null>;
   finalize(head: Head): Promise<void>;
   /** `close_match` of a Closed Match; for a car, its refund pages and closes. Throws when a step fails with the Match unmoved. */
   finish(address: PublicKey): Promise<void>;
@@ -279,6 +333,12 @@ export interface SweepReport {
   mode: "db" | "full" | "fallback";
   /** Found by a full scan with something to do, but unknown to the database (the webhook missed them). */
   dbMisses: string[];
+  /** What this run's build recording is worth telling (an upgrade, a refresh, a record that stays behind). */
+  buildAlerts: BuildAlert[];
+  /** Those not raised by the run before. */
+  newBuildAlerts: BuildAlert[];
+  /** Alerts the app has not taken yet (kept for the next run); 0 when the run was given no way to post. */
+  undelivered: number;
 }
 
 /** Thrown by a send that did not go out for a reason that is no fault of the Match (the hourly spend cap): not counted as a try. */
@@ -290,20 +350,39 @@ const label = (a: PublicKey) => a.toBase58();
 function caseOf(h: Head, now: number): Case | null {
   if (h.car) {
     const c = h.car;
-    // A Boarding car is looked at every run (the ride step waits, not a try, when nothing is due): past core's boarding end it
-    // is refunded, and a car that held its minimum and never left is sent on its way.
-    if (h.stage === "open") return "ride";
-    if (h.stage === "active") return now - c.departedAt >= RIDE_TIMEOUT_SECS ? "ride" : null;
+    // From these times core refunds the car to anyone, whatever its ride is doing: the sweep sends core's refund itself, from
+    // base alone, instead of asking the Game's adapter (which reads the rollup) what the ride needs.
+    if (h.stage === "open") {
+      // Until then a Boarding car is looked at every run (the ride step waits, not a try, when nothing is due): a car that
+      // held its minimum and never left is sent on its way.
+      return now >= h.deadline - BOARDING_MARGIN_SECS ? "refund" : "ride";
+    }
+    if (h.stage === "active") return now >= c.refundAfter ? "refund" : now - c.departedAt >= RIDE_TIMEOUT_SECS ? "ride" : null;
     return "finish";
   }
-  if (h.stage === "open") return !h.joined && now > h.deadline ? "refund" : null;
-  if (h.stage === "active") return now - h.openedAt >= GRACE_SECS ? "finalize" : null;
+  // Core refuses a join and accepts the refund from the deadline itself.
+  if (h.stage === "open") return !h.joined && now >= h.deadline ? "refund" : null;
+  // From its deadline core refuses every result for a Match: the refund is all that is left.
+  if (h.stage === "active") return now >= h.deadline ? "refund" : now - h.openedAt >= GRACE_SECS ? "finalize" : null;
   return "finish";
 }
 
+const firstLine = (e: unknown) => String((e as Error).message ?? e).split("\n")[0].slice(0, 200);
+
+/** What is known about the head's Game compared with the build it opened under; `same` when the sweep was given no builds. */
+async function buildOf(deps: SweepDeps, builds: Map<string, GameBuild>, head: Head): Promise<MatchBuild> {
+  const game = builds.get(label(head.game));
+  if (!game || !head.opened || head.stage === "closed") return "same";
+  // The build number only matters once the deploy slot moved and the record caught up.
+  const settled = matchBuild(game, { slot: head.opened.slot, number: head.opened.number ?? game.number });
+  if (settled !== "same" || head.opened.number !== undefined || game.deploySlot === head.opened.slot) return settled;
+  const number = deps.openedNumber ? await deps.openedNumber(head) : null;
+  return number === null ? "same" : matchBuild(game, { slot: head.opened.slot, number });
+}
+
 /**
- * Where this run's Matches come from. Between hourly scans: the database's Matches plus any Match the sweep already tracks,
- * read by address. Hourly (or when the database is unavailable): the full chain scan, as before.
+ * Where this run's Matches come from. Between hourly scans: the database's Matches plus every Match the last run read
+ * (`SweepState.tracked`), read by address. Hourly (or when the database is unavailable): the full chain scan, as before.
  */
 async function findHeads(deps: SweepDeps, state: SweepState, now: number, dryRun: boolean, forceFull: boolean, report: SweepReport, next: SweepState) {
   const hasDb = !!(deps.dbMatches && deps.readHeads);
@@ -322,7 +401,8 @@ async function findHeads(deps: SweepDeps, state: SweepState, now: number, dryRun
     await deps.markGone!(gone).catch((e) => log("sweep", "-", `could not tell the database ${gone.length} Match(es) are gone: ${String((e as Error).message ?? e).slice(0, 160)}`));
   };
   if (hasDb && dbAddresses && !full) {
-    const tracked = Object.keys(state.seen).map((k) => new PublicKey(k));
+    // A state file written before `tracked` existed: what its lists name.
+    const tracked = (state.tracked ?? [...Object.keys(state.seen), ...Object.keys(state.quiet ?? {}), ...Object.keys(state.buildWait ?? {})]).map((k) => new PublicKey(k));
     const boarding = deps.boardingCars
       ? await deps.boardingCars().catch((e) => (log("sweep", "-", `boarding car unreadable (${String((e as Error).message ?? e).slice(0, 160)})`), [] as PublicKey[]))
       : [];
@@ -330,9 +410,13 @@ async function findHeads(deps: SweepDeps, state: SweepState, now: number, dryRun
     const { heads, gone } = await deps.readHeads!([...byId.values()]);
     await tellGone(gone);
     report.mode = "db";
+    // An address that could not be told gone stays read, even when its bytes were not a head this time.
+    const left = new Set(gone.map(label));
+    next.tracked = [...byId.keys()].filter((id) => !left.has(id));
     return { heads, dbIds: null as Set<string> | null };
   }
   const heads = await deps.scan();
+  next.tracked = heads.map((h) => label(h.address));
   if (report.mode !== "fallback") report.mode = "full";
   if (!dryRun) next.fullScanAt = now;
   if (!dbAddresses) return { heads, dbIds: null };
@@ -349,17 +433,80 @@ async function findHeads(deps: SweepDeps, state: SweepState, now: number, dryRun
   return { heads, dbIds: new Set(dbAddresses.map(label)) };
 }
 
-export async function safetySweep(deps: SweepDeps, store: SweepStore, opts: { now: number; dryRun?: boolean; full?: boolean }): Promise<SweepReport> {
+/** All of one run's alert posts together may take this long: far inside the unit's 4-minute limit, whatever the endpoint does. */
+export const ALERT_BUDGET_MS = 45_000;
+
+/**
+ * Posts the alerts in `outbox`, oldest first, for at most `budgetMs` in all, and returns the ones the app did not take: a
+ * post that failed, threw or timed out, and every alert the budget did not reach. An alert leaves the outbox only on a
+ * delivery that succeeded.
+ */
+async function deliver(outbox: BuildAlert[], notify: NonNullable<SweepOptions["notify"]>, budgetMs: number): Promise<BuildAlert[]> {
+  const left: BuildAlert[] = [];
+  const until = Date.now() + budgetMs;
+  for (const a of outbox) {
+    const remaining = until - Date.now();
+    const taken = remaining > 0 && (await notify(a, remaining).catch(() => false));
+    if (!taken) left.push(a);
+  }
+  return left;
+}
+
+export interface SweepOptions {
+  now: number;
+  dryRun?: boolean;
+  full?: boolean;
+  /**
+   * Posts an alert to the app within `timeoutMs`; true when it was taken. Without it alerts are only reported, and none
+   * is kept.
+   */
+  notify?(alert: BuildAlert, timeoutMs: number): Promise<boolean>;
+  /** The time all of this run's posts may take together (`ALERT_BUDGET_MS`). */
+  notifyBudgetMs?: number;
+}
+
+export async function safetySweep(deps: SweepDeps, store: SweepStore, opts: SweepOptions): Promise<SweepReport> {
   const { now, dryRun = false, full = false } = opts;
   const state = store.load();
-  const next: SweepState = { seen: {}, fullScanAt: state.fullScanAt, quiet: {} };
-  const report: SweepReport = { listings: [], scanned: {}, candidates: [], alerts: [], newAlerts: [], mode: "full", dbMisses: [] };
+  const next: SweepState = { tracked: [], seen: {}, fullScanAt: state.fullScanAt, quiet: {}, buildWait: {} };
+  const report: SweepReport = { listings: [], scanned: {}, candidates: [], alerts: [], newAlerts: [], mode: "full", dbMisses: [], buildAlerts: [], newBuildAlerts: [], undelivered: 0 };
+  // One entry a key: an alert raised again before its last post got through replaces it.
+  const outbox = new Map((state.outbox ?? []).map((a) => [a.key, a]));
 
   const { heads, dbIds } = await findHeads(deps, state, now, dryRun, full, report, next);
+  // Neither read may stop the sweep: the refunds below that are already allowed depend on neither.
+  const recorded = deps.builds ? await deps.builds().catch((e) => (log("sweep", "-", `ERROR recording the Games' builds: ${firstLine(e)}`), null)) : null;
+  const builds = recorded?.builds ?? new Map<string, GameBuild>();
+  report.buildAlerts = recorded?.alerts ?? [];
+  report.newBuildAlerts = report.buildAlerts.filter((a) => !state.buildAlerts?.includes(a.key));
+  // A run that could not record the builds forgets nothing: the same alert is not announced twice around one failed read.
+  next.buildAlerts = recorded ? report.buildAlerts.map((a) => a.key) : state.buildAlerts;
+  for (const a of report.newBuildAlerts) outbox.set(a.key, a);
+  const open = heads.filter((h) => h.stage === "open" && !h.car && !h.joined && now < h.deadline);
+  const away = deps.away && open.length ? await deps.away(open).catch((e) => (log("sweep", "-", `ERROR reading who is away: ${firstLine(e)}`), new Set<string>())) : new Set<string>();
 
   for (const head of heads) {
     report.scanned[head.stage] = (report.scanned[head.stage] ?? 0) + 1;
     let kind = caseOf(head, now);
+    let build: MatchBuild = "same";
+    try {
+      build = await buildOf(deps, builds, head);
+    } catch (e) {
+      log("sweep", label(head.address), `ERROR reading the build it opened under: ${firstLine(e)}`);
+    }
+    // Core accepts no result on other code than the Match opened under, and lets anyone refund it at once; the same for an
+    // Open Match whose opener is away.
+    if (build === "changed" || away.has(label(head.address))) kind = "refund";
+    // The record could not be brought up to date this run: a result would be refused, and nothing is tried until it is.
+    else if (build === "not-recorded" && kind === "finalize") {
+      const id = label(head.address);
+      log("sweep", id, "wait: its Game's build is not recorded (refresh_listing has not gone through)");
+      next.buildWait![id] = state.buildWait?.[id] ?? { since: now };
+      // What was established before the wait (a committed result met earlier) stays; nothing new is recorded as checked.
+      if (state.seen[id]) next.seen[id] = state.seen[id];
+      if (state.quiet?.[id]) next.quiet![id] = state.quiet[id];
+      continue;
+    }
     if (!kind) {
       // A departed car is not looked at for its first minutes, but it stays tracked: the next run between hourly scans reads it
       // by address, and the hourly scan is no longer the only way to find it.
@@ -368,15 +515,16 @@ export async function safetySweep(deps: SweepDeps, store: SweepStore, opts: { no
     }
     const id = label(head.address);
     // The webhook's open_match table lists head-to-head Matches only: a car the full scan finds is no miss.
-    if (dbIds && !head.car && !dbIds.has(id)) report.dbMisses.push(id);
+    if (dbIds && !head.car && !dbIds.has(id)) {
+      report.dbMisses.push(id);
+      outbox.set(`sweep-db-miss:${id}`, { key: `sweep-db-miss:${id}`, title: "Safety sweep: the database missed a Match", detail: `${id} needs the sweep but open_match did not know it (a dropped webhook delivery?)` });
+    }
     let seen = state.seen[id] && { ...state.seen[id] };
     // An untabled refund that did not land yet is looked at afresh: a table may have come since.
     if (kind === "finalize" && (!seen || seen.case === "untabled")) {
       const quietKey = `${head.stage}:${head.deadline}`;
       const q = state.quiet?.[id]?.key === quietKey ? state.quiet[id] : undefined;
-      // Past the Match deadline there is no waiting: no result on the Table means a refund, which anyone may send.
-      const pastDeadline = now >= head.deadline;
-      if (!pastDeadline && q && report.mode === "db" && now < q.next) {
+      if (q && report.mode === "db" && now < q.next) {
         next.quiet![id] = q;
         continue;
       }
@@ -388,45 +536,55 @@ export async function safetySweep(deps: SweepDeps, store: SweepStore, opts: { no
         continue;
       }
       if (!committed) {
-        if (!pastDeadline) {
-          let why: "untabled" | "unbegun" | null = null;
-          try {
-            why = deps.waiting ? await deps.waiting(head) : null;
-          } catch (e) {
-            log("sweep", id, `ERROR reading why it waits: ${String((e as Error).message ?? e).split("\n")[0].slice(0, 200)}`);
-          }
-          if (why !== "untabled") {
-            const asked = (q?.asked ?? 0) + 1;
-            const wait = why === "unbegun" ? QUIET_BACKOFF_SECS[0] : QUIET_BACKOFF_SECS[Math.min(asked, QUIET_BACKOFF_SECS.length) - 1];
-            next.quiet![id] = { key: quietKey, asked, next: now + wait };
-            delete next.seen[id];
-            continue;
-          }
-          kind = "untabled";
-        } else kind = "refund";
+        let why: "untabled" | "unbegun" | null = null;
+        try {
+          why = deps.waiting ? await deps.waiting(head) : null;
+        } catch (e) {
+          log("sweep", id, `ERROR reading why it waits: ${String((e as Error).message ?? e).split("\n")[0].slice(0, 200)}`);
+        }
+        if (why !== "untabled") {
+          const asked = (q?.asked ?? 0) + 1;
+          const wait = why === "unbegun" ? QUIET_BACKOFF_SECS[0] : QUIET_BACKOFF_SECS[Math.min(asked, QUIET_BACKOFF_SECS.length) - 1];
+          // The back-off never reaches past the last sweep that can still settle: a result that commits late is still met.
+          next.quiet![id] = { key: quietKey, asked, next: Math.min(now + wait, Math.max(now, head.deadline - LAST_CHANCE_SECS)) };
+          delete next.seen[id];
+          continue;
+        }
+        kind = "untabled";
       }
     }
-    seen ??= { since: now };
+    // A committed result met after a wait for the build has been waiting since that wait began.
+    seen ??= { since: kind === "finalize" ? (state.buildWait?.[id]?.since ?? now) : now };
     if (kind === "untabled") seen.case = "untabled";
     else delete seen.case;
     next.seen[id] = seen;
 
     const ageSecs = now - seen.since;
-    // A ride case is already past its own timeout.
-    const ready = kind === "refund" || kind === "untabled" || kind === "ride" || ageSecs >= GRACE_SECS;
+    // A ride case is already past its own timeout. A result that would be refused from the deadline does not wait out the grace.
+    const urgent = kind === "finalize" && head.deadline - now <= LAST_CHANCE_SECS;
+    const ready = kind === "refund" || kind === "untabled" || kind === "ride" || urgent || ageSecs >= GRACE_SECS;
     const candidate: Candidate = { address: head.address, case: kind, ageSecs, action: ready ? "send" : "wait" };
     report.candidates.push(candidate);
     if (!ready) continue;
 
-    const here = await deps.progress(head.address);
+    // One Match's unreadable state costs that Match this run, not the ones after it.
+    let here: string | null;
+    try {
+      here = await deps.progress(head.address, kind);
+    } catch (e) {
+      log("sweep", id, `ERROR reading where it is: ${firstLine(e)}`);
+      continue;
+    }
     if (here === null) {
       delete next.seen[id];
       report.candidates.pop();
       continue;
     }
-    if (seen.triedAt !== here) {
-      // It moved (or this is the first attempt): earlier tries and errors belong to another place.
+    if (seen.triedAt !== here || seen.tried !== kind) {
+      // It moved, needs another step, or this is the first attempt: earlier tries and errors belong to another place.
       seen.triedAt = here;
+      seen.tried = kind;
+      delete seen.lastTryAt;
       seen.tries = 0;
       seen.errors = 0;
       seen.alerted = false;
@@ -438,24 +596,11 @@ export async function safetySweep(deps: SweepDeps, store: SweepStore, opts: { no
       if (!seen.alerted) {
         if (!dryRun) seen.alerted = true;
         report.newAlerts.push(`${id} is stuck: ${why}`);
+        outbox.set(`sweep:${id}`, { key: `sweep:${id}`, title: "Safety sweep: a Match is stuck", detail: `${id} is stuck: ${why}` });
       }
-      if (now - (seen.lastTryAt ?? 0) < RETRY_ALERTED_SECS) continue;
-    }
-    if (kind === "refund" && head.stage === "active") {
-      // A result may have been committed since the first look: read once more just before sending, and finish it instead.
-      let committed: boolean;
-      try {
-        committed = await deps.committed(head);
-      } catch (e) {
-        log("sweep", id, `ERROR reading the Table before the refund: ${String((e as Error).message ?? e).split("\n")[0].slice(0, 200)}`);
-        continue;
-      }
-      if (committed) {
-        kind = candidate.case = "finalize";
-        candidate.action = "wait";
-        seen.since = now;
-        continue;
-      }
+      // A stuck finalize is not left alone across the rest of the time core still accepts its result.
+      const windowEnds = kind === "finalize" && (seen.lastTryAt ?? 0) + RETRY_ALERTED_SECS + SWEEP_EVERY_SECS >= head.deadline;
+      if (!windowEnds && now - (seen.lastTryAt ?? 0) < RETRY_ALERTED_SECS) continue;
     }
     if (dryRun) continue;
     seen.lastTryAt = now;
@@ -484,7 +629,8 @@ export async function safetySweep(deps: SweepDeps, store: SweepStore, opts: { no
       seen.errors = (seen.errors ?? 0) + 1;
       log("sweep", id, `ERROR ${kind}: ${String((e as Error).message ?? e).split("\n")[0].slice(0, 200)}`);
     }
-    if ((await deps.progress(head.address)) === null) delete next.seen[id];
+    const after = await deps.progress(head.address, kind).catch((e) => (log("sweep", id, `ERROR reading where it is after ${kind}: ${firstLine(e)}`), undefined));
+    if (after === null) delete next.seen[id];
   }
 
   if (!dryRun && deps.tables) {
@@ -494,7 +640,15 @@ export async function safetySweep(deps: SweepDeps, store: SweepStore, opts: { no
       log("sweep", "-", `ERROR Railcar Tables: ${String((e as Error).message ?? e).split("\n")[0].slice(0, 200)}`);
     }
   }
+  // The run's progress and every pending alert are saved before the first post: a delivery that hangs, or the unit's time
+  // limit ending the process, costs neither. Delivery then has its own time budget and the file is saved again.
+  if (!dryRun && opts.notify) next.outbox = [...outbox.values()];
   if (!dryRun) store.save(next);
+  if (!dryRun && opts.notify && next.outbox?.length) {
+    next.outbox = await deliver(next.outbox, opts.notify, opts.notifyBudgetMs ?? ALERT_BUDGET_MS);
+    report.undelivered = next.outbox.length;
+    store.save(next);
+  }
   if (deps.listings) report.listings = await deps.listings(now);
   return report;
 }

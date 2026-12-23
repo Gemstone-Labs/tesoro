@@ -20,7 +20,10 @@ import type { Rpc } from "../../app/src/server/history/rpc.ts";
 import { historyRpc } from "./history.ts";
 import { Deferred, SLICE_LEN, anyHeadOf, carHeadAt, headOf, type Head, type ListingFinding, type SweepDeps } from "./safety-sweep.ts";
 import { RAILCAR_PROGRAM_ID, configPda as railcarConfigPda, decodeConfig as decodeRailcarConfig } from "../../app/src/games/railcar/chain.ts";
-import { decodeCar } from "../../app/src/lib/chain/many-seat.ts";
+import { decodeCar, refundCarIx } from "../../app/src/lib/chain/many-seat.ts";
+import { awayOpeners } from "./away.ts";
+import { buildAlert, recordBuilds, type BuildDeps } from "./build.ts";
+import { connReader } from "./reader.ts";
 import { finishCarOf, railcarRideStep, reconcileRailcarTables, rideProgress } from "./railcar-sweep.ts";
 import { sendIxs } from "./send.ts";
 
@@ -220,8 +223,27 @@ export function realSweepDeps(ctx: Ctx, env: NodeJS.ProcessEnv = process.env): S
     ctx.budget.observe(await ctx.conn.getBalance(ctx.payer.publicKey));
   };
 
+  // The Games' records and deploy slots, read by address: two calls a run, no program scan.
+  const buildDeps: BuildDeps = {
+    list: async () => {
+      const keys = games.map(([, game]) => gameRecordOf(game));
+      return (await ctx.conn.getMultipleAccountsInfo(keys, "confirmed")).flatMap((info, i) => (info ? [{ pubkey: keys[i], data: info.data }] : []));
+    },
+    read: connReader(ctx.conn),
+    send: (ixs, opts) => sendIxs(ctx.conn, ctx.payer, ixs, opts),
+    deploySlots: async (programs) =>
+      (await ctx.conn.getMultipleAccountsInfo(programs.map(programDataOf), { commitment: "confirmed", dataSlice: PROGRAM_DATA_SLICE })).map((info) => (info && info.data.length === PROGRAM_DATA_SLICE.length ? info.data.readBigUInt64LE(0) : null)),
+  };
+
   return {
     listings: now => checkListings(ctx.conn, now, env.SWEEP_UNLISTED_GAMES),
+    builds: async () => {
+      await observeBalance();
+      const reports = await recordBuilds(ctx, buildDeps, "sweep");
+      return { builds: new Map(reports.map((r) => [r.build.game.toBase58(), r.build])), alerts: reports.map(buildAlert).filter((a) => a !== null) };
+    },
+    openedNumber: async (head) => (await fetchMatch(ctx, head.address))?.opened.number ?? null,
+    away: (open) => awayOpeners(buildDeps.read, open, ctx.now),
     ...(db && {
       dbMatches: () => dbMatches(db),
       readHeads: (addresses: PublicKey[]) => readHeadsByAddress(rpc, addresses),
@@ -248,9 +270,9 @@ export function realSweepDeps(ctx: Ctx, env: NodeJS.ProcessEnv = process.env): S
       const base = a ? await game.chain.readTableOnBase(a) : null;
       return !!a && !!base && game.canFinalize(base, a, ctx.now);
     },
-    progress: async (address) => {
+    progress: async (address, step) => {
       const info = await ctx.conn.getAccountInfo(address);
-      if (info && carHeadAt(address, info.data)) return carProgressKey(ctx, address, info.data, rpc);
+      if (info && carHeadAt(address, info.data)) return carProgressKey(address, info.data, step === "refund" ? null : (match) => rideProgress(ctx, match, rpc));
       const m = await fetchMatch(ctx, address);
       return m ? m.stage : null;
     },
@@ -297,7 +319,8 @@ export function realSweepDeps(ctx: Ctx, env: NodeJS.ProcessEnv = process.env): S
     },
     refund: async (head) => {
       await observeBalance();
-      const r = await act(ctx, "sweep", subject(head.address), "refund_match (the deadline passed with no result)", async () => {
+      const r = await act(ctx, "sweep", subject(head.address), head.car ? "refund_many_seat_match (past its refund time, or its Game was upgraded)" : "refund_match (past its deadline, its Game upgraded, or its opener away)", async () => {
+        if (head.car) return sendIxs(ctx.conn, ctx.payer, [refundCarIx(ctx.payer.publicKey, { address: head.address, game: head.game })], { units: 300_000 });
         const ix = await refundMatchIx(ctx.conn, { caller: ctx.payer.publicKey, payer: ctx.payer.publicKey, matchState: head.address });
         if (!ix) throw new Raced("the Match was already closed by another caller");
         return sendIxs(ctx.conn, ctx.payer, [ix], { units: 300_000 });
@@ -311,9 +334,10 @@ export function realSweepDeps(ctx: Ctx, env: NodeJS.ProcessEnv = process.env): S
 // ---- many-seat cars (Railcar) -------------------------------------------------------------------------------------
 
 /** Where a car is: core's stage, seats and refunds owed, and while it rides its Table on both layers (a ride step moves one). */
-async function carProgressKey(ctx: Ctx, address: PublicKey, data: Buffer, rpc: ScanRpc): Promise<string> {
+export async function carProgressKey(address: PublicKey, data: Buffer, ride: ((match: PublicKey) => Promise<string>) | null): Promise<string> {
   const car = decodeCar(address, data);
   const key = `car:${car.stage}:${car.owed}:${car.seated}:${car.pages}`;
-  if (car.stage !== "departed" || !car.game.equals(RAILCAR_PROGRAM_ID)) return key;
-  return `${key}:${await rideProgress(ctx, address, rpc)}`;
+  // A refund is core's own decision: its key is read from core alone (`ride` null), so a rollup that is down cannot hold it.
+  if (!ride || car.stage !== "departed" || !car.game.equals(RAILCAR_PROGRAM_ID)) return key;
+  return `${key}:${await ride(address)}`;
 }

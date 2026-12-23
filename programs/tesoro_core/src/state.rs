@@ -3,7 +3,7 @@
 //! Every PDA seed starts with [`V2`], and every Match and Tournament stores [`RULES_VERSION`], so
 //! this program at its old id never reads an account of the old economy as a new one.
 
-use crate::ledger::{self, lifecycle::MatchRecord, PrizeRulesData, Settings};
+use crate::ledger::{self, lifecycle::MatchRecord, Build, PrizeRulesData, Settings};
 use anchor_lang::prelude::*;
 
 /// First seed of every PDA of this program.
@@ -166,6 +166,13 @@ pub const GAME_CHANGE_DELAY_SECS: i64 = 7 * 24 * 60 * 60;
 /// One Game. Registered once by whoever controls its program (see `registry`); its settle
 /// authority is changed only by that same control, after `GAME_CHANGE_DELAY_SECS`. Listing is
 /// written by the admin: only a Listed Game, at the build the admin approved, offers public Matches.
+///
+/// `approved_slot`, `approved_hash` and `listing_epoch` are the **recorded build**: the deploy
+/// slot, code hash and build number of the program as it was last hashed on chain, by the admin's
+/// `list_game` or by anyone's `refresh_listing`. The serialized names predate `refresh_listing`
+/// recording builds the admin never approved; read them through `build_slot`, `build_hash` and
+/// `build_number`. A build the admin did not approve is never listed: recording one sets
+/// `listed_until` to zero.
 #[account]
 pub struct GameRecord {
     pub bump: u8,
@@ -178,27 +185,75 @@ pub struct GameRecord {
     pub pending_settle_authority: Pubkey,
     /// The Game counts as listed until this unix time (admin). Zero: never listed.
     pub listed_until: i64,
-    /// The deploy slot the admin approved.
+    /// The recorded build's deploy slot.
     pub approved_slot: u64,
-    /// SHA-256 of the approved build's executable bytes without trailing zeros.
+    /// SHA-256 of the recorded build's executable bytes without trailing zeros.
     pub approved_hash: [u8; 32],
-    /// Counts the builds the admin approved (bumped only when the hash changes).
+    /// The recorded build's number: goes up by one each time a different hash is recorded. Zero:
+    /// no build recorded yet.
     pub listing_epoch: u32,
 }
 
 impl GameRecord {
     pub const SPACE: usize = DISC + 1 + 32 + 32 + 8 + 32 + 32 + 8 + 8 + 32 + 4;
 
-    /// Listed right now, for the deploy slot the loader reports (`None`: it could not be read).
-    pub fn is_listed(&self, now: i64, deploy_slot: Option<u64>) -> bool {
-        self.listed_until > now && deploy_slot == Some(self.approved_slot)
+    pub fn build_slot(&self) -> u64 {
+        self.approved_slot
     }
 
-    /// The Game program is still the build a Match opened under: the deploy slot is unchanged, or
-    /// it moved (ExtendProgram) and `refresh_listing` proved the same bytes in the same epoch.
-    pub fn same_build_at(&self, deploy_slot: u64, listing_epoch: u32, current_slot: u64) -> bool {
-        current_slot == deploy_slot
-            || (current_slot == self.approved_slot && self.listing_epoch == listing_epoch)
+    pub fn build_hash(&self) -> &[u8; 32] {
+        &self.approved_hash
+    }
+
+    pub fn build_number(&self) -> u32 {
+        self.listing_epoch
+    }
+
+    /// The recorded build is the program at `current_slot`: it was hashed at that deploy slot.
+    pub fn build_recorded_at(&self, current_slot: u64) -> bool {
+        self.listing_epoch > 0 && current_slot == self.approved_slot
+    }
+
+    /// Records the program hashed just now (`hash`, at deploy slot `slot`); a hash other than the
+    /// recorded one is a new build, which gets the next number and is not listed.
+    pub fn record_build(&mut self, slot: u64, hash: [u8; 32]) -> Option<()> {
+        if self.listing_epoch == 0 || self.approved_hash != hash {
+            self.listing_epoch = self.listing_epoch.checked_add(1)?;
+            self.listed_until = 0;
+        }
+        self.approved_slot = slot;
+        self.approved_hash = hash;
+        Some(())
+    }
+
+    /// Listed right now, for the deploy slot the loader reports (`None`: it could not be read).
+    pub fn is_listed(&self, now: i64, deploy_slot: Option<u64>) -> bool {
+        self.listed_until > now && deploy_slot.is_some_and(|slot| self.build_recorded_at(slot))
+    }
+
+    /// What is known about the program compared with the build a Match opened under, at deploy
+    /// slot `opened_slot` and build number `opened_number`. `current_slot` is what the loader
+    /// reports now (`None`: no readable program, which only its authority can cause).
+    pub fn build_since(
+        &self,
+        opened_slot: u64,
+        opened_number: u32,
+        current_slot: Option<u64>,
+    ) -> Build {
+        match current_slot {
+            // Nothing was deployed or extended since the Match opened.
+            Some(slot) if slot == opened_slot => Build::Same,
+            Some(slot) if self.build_recorded_at(slot) => {
+                if self.listing_epoch == opened_number {
+                    Build::Same
+                } else {
+                    Build::Changed
+                }
+            }
+            Some(_) => Build::NotRecorded,
+            None if opened_slot == 0 => Build::Same,
+            None => Build::Changed,
+        }
     }
 }
 
@@ -268,10 +323,13 @@ pub struct MatchState {
     pub listing_epoch: u32,
     /// Who paid the rent of this account; it goes back there when the Match is closed.
     pub payer: Pubkey,
+    /// The one Account that may join (a Challenge for a chosen opponent); `None`: anyone. Last, so
+    /// no earlier offset moved when it was added.
+    pub opponent: Option<Pubkey>,
 }
 
 impl MatchState {
-    pub const SPACE: usize = DISC + 1 + 2 + MatchRecord::SPACE + 4 + 32;
+    pub const SPACE: usize = DISC + 1 + 2 + MatchRecord::SPACE + 4 + 32 + 33;
 }
 
 /// A many-seat Match (a Railcar car) at `["v2", "match", opener Account, n]`, the address shape of
@@ -1058,21 +1116,25 @@ mod tests {
                     entry: crate::ledger::GEMA,
                     private: true,
                 },
+                Some([5; 32]),
                 1,
                 2,
             )
             .unwrap();
-        record.settle(Outcome::Winner(1), true, 3).unwrap();
+        record.settle(Outcome::Winner(1), Build::Same, 3).unwrap();
+        // the largest Match: joined, won, and naming its opponent
         let state = MatchState {
             bump: 1,
             rules_version: RULES_VERSION,
             inner: record,
             listing_epoch: 1,
             payer: Pubkey::default(),
+            opponent: Some(Pubkey::new_from_array([5; 32])),
         };
         let mut bytes = Vec::new();
         state.try_serialize(&mut bytes).unwrap();
-        assert!(bytes.len() <= MatchState::SPACE, "{}", bytes.len());
+        assert_eq!(bytes.len(), MatchState::SPACE);
+        assert_eq!(MatchState::SPACE, 391);
 
         let receipt = SettlementReceipt {
             bump: 1,

@@ -124,29 +124,69 @@ describe("spent Assignments", () => {
 });
 
 describe("Listings", () => {
-  const gameRecord = async (game: PublicKey) => ({ pubkey: gameRecordOf(game), data: await accountBytes(core, "GameRecord", { game, listedUntil: new anchor.BN(NOW + 1000), approvedSlot: new anchor.BN(50) }) });
+  const gameRecord = async (game: PublicKey, over: object = {}) => ({ pubkey: gameRecordOf(game), data: await accountBytes(core, "GameRecord", { game, listedUntil: new anchor.BN(NOW + 1000), approvedSlot: new anchor.BN(50), listingEpoch: 1, ...over }) });
   const slotOf = (game: PublicKey, slot: bigint) => new Map([[game.toBase58(), slot]]);
+  /** The chain after `refresh_listing` landed: the record the part reads back. */
+  const after = (record: { pubkey: PublicKey; data: Buffer }) => new Map([[record.pubkey.toBase58(), record.data]]);
 
   it("refreshes a Listing a stranger's extend broke and raises an alert", async () => {
     const game = k();
     const record = await gameRecord(game);
     const [legacy] = PublicKey.findProgramAddressSync([Buffer.from("game"), game.toBuffer()], CORE_ID);
-    const w = world({ lists: { GameRecord: [record, { ...record, pubkey: legacy }] }, slots: slotOf(game, 60n) });
+    const w = world({ lists: { GameRecord: [record, { ...record, pubkey: legacy }] }, slots: slotOf(game, 60n), accounts: after(await gameRecord(game, { approvedSlot: new anchor.BN(60) })) });
     const r = await janitor(w.ctx, w.d, ["listings"]);
     assert.deepEqual(w.sent, ["refreshListing"]);
     assert.equal(r.alerts.length, 1);
     assert.match(r.alerts[0].title, /refreshed/);
   });
 
-  it("does nothing for a current Listing, and alerts without sending when the code really changed", async () => {
+  it("does nothing for a current record, and records an upgrade and tells the admin when the code really changed", async () => {
     const game = k();
     const current = world({ lists: { GameRecord: [await gameRecord(game)] }, slots: slotOf(game, 50n) });
     assert.deepEqual((await janitor(current.ctx, current.d, ["listings"])).alerts, []);
     assert.deepEqual(current.sent, []);
-    const changed = world({ lists: { GameRecord: [await gameRecord(game)] }, slots: slotOf(game, 60n), simulateWith: "Error Code: CodeChanged." });
+    const upgraded = await gameRecord(game, { approvedSlot: new anchor.BN(60), listingEpoch: 2, listedUntil: new anchor.BN(0) });
+    const changed = world({ lists: { GameRecord: [await gameRecord(game)] }, slots: slotOf(game, 60n), accounts: after(upgraded) });
     const r = await janitor(changed.ctx, changed.d, ["listings"]);
-    assert.deepEqual(changed.sent, []);
+    assert.deepEqual(changed.sent, ["refreshListing"]);
     assert.match(r.alerts[0].title, /upgraded/);
+    assert.match(r.alerts[0].detail, /list_game/);
+  });
+
+  it("says so when the refresh does not move the record, and goes on to the next Game", async () => {
+    const [stuck, fine] = [k(), k()];
+    const w = world({
+      lists: { GameRecord: [await gameRecord(stuck), await gameRecord(fine)] },
+      slots: new Map([[stuck.toBase58(), 60n], [fine.toBase58(), 70n]]),
+      accounts: new Map([...after(await gameRecord(stuck)), ...after(await gameRecord(fine, { approvedSlot: new anchor.BN(70) }))]),
+    });
+    const r = await janitor(w.ctx, w.d, ["listings"]);
+    assert.deepEqual(w.sent, ["refreshListing", "refreshListing"]);
+    assert.deepEqual(r.alerts.map((a) => a.key.split(":")[0]), ["build-behind", "listing-refreshed"]);
+  });
+});
+
+describe("Listings: a record that cannot be read back", () => {
+  const gameRecord = async (game: PublicKey, slot: number) => ({ pubkey: gameRecordOf(game), data: await accountBytes(core, "GameRecord", { game, listedUntil: new anchor.BN(NOW + 1000), approvedSlot: new anchor.BN(slot), listingEpoch: 1 }) });
+
+  it("leaves that Game behind for this run and still records the next one", async () => {
+    const [first, second] = [k(), k()];
+    const refreshed = await gameRecord(second, 70);
+    const w = world({
+      lists: { GameRecord: [await gameRecord(first, 50), await gameRecord(second, 50)] },
+      slots: new Map([[first.toBase58(), 60n], [second.toBase58(), 70n]]),
+      accounts: new Map([[refreshed.pubkey.toBase58(), refreshed.data]]),
+    });
+    const many = w.d.read.many;
+    w.d.read.many = async (keys) => {
+      if (keys[0].equals(gameRecordOf(first))) throw new Error("rpc down");
+      return many(keys);
+    };
+    const r = await janitor(w.ctx, w.d, ["listings"]);
+    assert.equal(r.parts[0].error, undefined);
+    assert.deepEqual(w.sent, ["refreshListing", "refreshListing"]);
+    assert.deepEqual(r.alerts.map((a) => a.key), [`build-behind:${first.toBase58()}`, `listing-refreshed:${second.toBase58()}`]);
+    assert.match(r.alerts[0].detail, /could not be read back/);
   });
 });
 

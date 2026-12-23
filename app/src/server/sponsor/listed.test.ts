@@ -2,7 +2,7 @@ import { BN, BorshAccountsCoder, type Idl } from "@coral-xyz/anchor";
 import { PublicKey } from "@solana/web3.js";
 import { describe, expect, it } from "vitest";
 import coreIdl from "@/lib/chain/idl/tesoro_core.json";
-import { gameIsListed, listingKeys, readListed } from "./listed";
+import { buildIsBehind, gameIsListed, listingKeys, readBehind, readListed } from "./listed";
 import { CORE_ID } from "./rules";
 
 const coder = new BorshAccountsCoder(coreIdl as unknown as Idl);
@@ -48,5 +48,22 @@ describe("a Game counts as listed for the sponsor", () => {
     expect(asked.sort()).toEqual([recordKey.toBase58(), dataKey.toBase58()].sort());
     expect(await readListed(chain(key()), game, NOW)).toBe(false);
     expect(await readListed(async () => null, game, NOW)).toBe(false);
+  });
+});
+
+describe("a Game's record is behind its program", () => {
+  it("when the deploy slot is not the recorded one, listed or not", async () => {
+    expect(buildIsBehind(await record(), programData(77))).toBe(false);
+    expect(buildIsBehind(await record(), programData(78))).toBe(true);
+    expect(buildIsBehind(await record({ listed_until: 0 }), programData(78))).toBe(true);
+    expect(buildIsBehind(await record(), Buffer.alloc(8))).toBe(false);
+  });
+  it("never for a program with no record of core's", async () => {
+    const game = key();
+    const [recordKey, dataKey] = listingKeys(game);
+    const chain = (owner: PublicKey) => async (k: PublicKey) => (k.equals(recordKey) ? { owner, data: await record() } : k.equals(dataKey) ? { owner: key(), data: programData(78) } : null);
+    expect(await readBehind(chain(CORE_ID), game)).toBe(true);
+    expect(await readBehind(chain(key()), game)).toBe(false);
+    expect(await readBehind(async () => null, game)).toBe(false);
   });
 });

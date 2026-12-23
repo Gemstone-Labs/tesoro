@@ -76,7 +76,7 @@ describe("queue presence signed by the Match's seat key", () => {
       a: party(a), b: b ? party(b) : null, potLines: [1, 1], stage: { open: {} }, run: null,
     };
     const k = () => Keypair.generate().publicKey;
-    return Buffer.from(await coder.encode("matchState", { bump: 255, inner, listed: true, listingEpoch: 0, payer: k(), pots: [k(), k()], room: Array.from({ length: 5 }, () => ({ account: arr(PublicKey.default), left: 0 })) }));
+    return Buffer.from(await coder.encode("matchState", { bump: 255, inner, listed: true, listingEpoch: 0, payer: k(), opponent: null, pots: [k(), k()], room: Array.from({ length: 5 }, () => ({ account: arr(PublicKey.default), left: 0 })) }));
   };
   const seatPing = (by: Keypair, match = matchKey, forWallet = wallet) => {
     const address = forWallet.publicKey.toBase58();

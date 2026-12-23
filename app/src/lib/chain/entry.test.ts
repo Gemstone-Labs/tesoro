@@ -3,10 +3,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { mayPayYourself } from "./entry";
 import { SponsorError } from "./sponsor-client";
 
-const { sendBase, sponsoredSend } = vi.hoisted(() => ({ sendBase: vi.fn(), sponsoredSend: vi.fn() }));
+const { sendBase, sponsoredSend, status } = vi.hoisted(() => ({ sendBase: vi.fn(), sponsoredSend: vi.fn(), status: { closed: false } }));
 
 vi.mock("./client", () => ({ getChain: () => ({ base: {}, sendBase }) }));
-vi.mock("./sponsor-client", async (orig) => ({ ...(await orig<typeof import("./sponsor-client")>()), sponsorStatus: async () => ({ relayer: Keypair.generate().publicKey.toBase58(), paused: false, low: false }), sponsoredSend, sponsoredSendBuilt: async (...a: unknown[]) => ({ sig: await (sponsoredSend as (...x: unknown[]) => Promise<string>)(...a), table: false }) }));
+vi.mock("./sponsor-client", async (orig) => ({ ...(await orig<typeof import("./sponsor-client")>()), sponsorStatus: async () => ({ relayer: Keypair.generate().publicKey.toBase58(), paused: false, low: false, closed: status.closed }), entriesStatus: async () => ({ closed: status.closed }), sponsoredSend, sponsoredSendBuilt: async (...a: unknown[]) => ({ sig: await (sponsoredSend as (...x: unknown[]) => Promise<string>)(...a), table: false }) }));
 vi.mock("./demo-client", () => ({ ensureSol: async () => undefined }));
 
 const k = () => Keypair.generate().publicKey;
@@ -48,6 +48,18 @@ describe("sendEntryTx", () => {
     sponsoredSend.mockClear();
     expect((await sendEntryTx(signer, async () => null, async () => [], { sponsorable: false })).sponsored).toBe(false);
     expect(sponsoredSend).not.toHaveBeenCalled();
+  });
+
+  it("sends nothing while entries are closed for a release: not sponsored, and not from the Player's own SOL", async () => {
+    const { sendEntryTx, resetRelayerCacheForTest } = await import("./entry");
+    resetRelayerCacheForTest();
+    status.closed = true;
+    const built: boolean[] = [];
+    await expect(sendEntryTx(signer, async () => null, async (_p, s) => (built.push(s), []))).rejects.toThrow("being updated");
+    await expect(sendEntryTx(signer, async () => null, async () => [], { sponsorable: false })).rejects.toThrow("being updated");
+    expect([built, sponsoredSend.mock.calls.length, sendBase.mock.calls.length]).toEqual([[], 0, 0]);
+    status.closed = false;
+    resetRelayerCacheForTest();
   });
 
   it("hands the sponsor the hint beside the instructions", async () => {

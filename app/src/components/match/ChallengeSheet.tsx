@@ -62,8 +62,8 @@ export function ChallengeSheet({ open, onClose, player, name }: { open: boolean;
         <EntryPicker value={entry} onChange={setEntry} name="cs-entry" />
         <p className="meta">
           {friend
-            ? `${name} sees your Challenge on their Friends page. You also get a link to send, and whoever accepts it first joins. `
-            : `${BRAND.name} cannot tell this Player about your Challenge. You get a link to send them yourself, and whoever accepts it first joins. `}
+            ? `${name} sees your Challenge on their Friends page. You also get a link to send them. Only ${name} can accept it. `
+            : `${BRAND.name} cannot tell this Player about your Challenge. You get a link to send them yourself. Only ${name} can accept it. `}
           Your entry is taken when you open it; if nobody joins, it is refunded.
         </p>
         <p className="meta"><b>{PRIVATE_WIN_LINE}.</b></p>

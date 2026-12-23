@@ -4,8 +4,11 @@ import { gameRecordPda, programDataPda } from "./game-record";
 
 /**
  * Whether a Game is listed right now, read before `open_match` so a Match that cannot start is never opened.
- * It mirrors `GameRecord::is_listed` of tesoro_core: `listed_until` is ahead of the clock and the program was deployed in
- * the slot the admin approved. Only the bytes that decide it are read.
+ * It mirrors `GameRecord::is_listed` of tesoro_core: `listed_until` is ahead of the clock and the program's deploy slot is
+ * the one its record names (the recorded build). Only the bytes that decide it are read.
+ *
+ * A record that names another slot is behind the program: someone extended or upgraded it and `refresh_listing` has not
+ * run yet. Until it does core opens and settles nothing for the Game; the keeper sends it within minutes.
  */
 
 /** `listed_until` (i64) and `approved_slot` (u64), 145 bytes into a GameRecord (state.rs; checked against the IDL layout in the test). */
@@ -29,13 +32,24 @@ type SliceReader = {
   getAccountInfo(key: PublicKey, config: { dataSlice: { offset: number; length: number } }): Promise<{ data: Uint8Array } | null>;
 };
 
-/** Throws a plain message when `game` is not listed; returns when it is. */
-export async function assertGameListed(conn: SliceReader, game: PublicKey, now = Math.floor(Date.now() / 1000)): Promise<void> {
+export const GAME_UPDATING = "This Game is being updated and is not open for new Matches right now. Try again in a few minutes.";
+
+/**
+ * Throws a plain message when `game` cannot open a Match now; returns when it may be tried. A public Match needs a listing
+ * in force; a `challenge` (private) only needs the Game to have a record.
+ *
+ * A record that is only behind its program (`upgraded`) is let through: the sponsor server sends `refresh_listing` before
+ * it admits the entry, and answers `GAME_UPDATING` itself when that cannot go through. Refusing here would keep the
+ * request from ever reaching that step.
+ */
+export async function assertGameListed(conn: SliceReader, game: PublicKey, now = Math.floor(Date.now() / 1000), challenge = false): Promise<void> {
   const [record, programData] = await Promise.all([
     conn.getAccountInfo(gameRecordPda(game), { dataSlice: GAME_LISTING_SLICE }),
     conn.getAccountInfo(programDataPda(game), { dataSlice: PROGRAM_DATA_SLICE }),
   ]);
-  const listing = listingFrom(record?.data ?? null, programData?.data ?? null, now);
-  if (listing === "unlisted") throw new Error("This Game isn't listed right now.");
-  if (listing === "upgraded") throw new Error("This Game is being upgraded and is not open for new Matches right now. Try again later.");
+  if (challenge) {
+    if (!record || !programData) throw new Error("This Game isn't available right now.");
+    return;
+  }
+  if (listingFrom(record?.data ?? null, programData?.data ?? null, now) === "unlisted") throw new Error("This Game isn't listed right now.");
 }

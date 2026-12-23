@@ -146,8 +146,18 @@ export interface EntryArgs {
 
 const gameAccounts = (game: PublicKey) => ({ game_record: gameRecordPda(game), game_program: game, program_data: programDataOf(game) });
 
-/** Opens Match `n` (the Account's `next_match`), taking the entry from the Player's Gemas. */
-export function openMatchIx(a: EntryArgs & { n: bigint; asset?: number }): TransactionInstruction {
+/**
+ * Anyone: records the build of `game` (its program's deploy slot and code hash). It does nothing when the record is current.
+ * It hashes the program otherwise, so it needs the largest compute limit, and it is sent on its own: a transaction that
+ * also carries a settle or an entry rolls the record back when that instruction fails.
+ */
+export const refreshListingIx = (game: PublicKey): TransactionInstruction => coreIx("refresh_listing", gameAccounts(game));
+
+/**
+ * Opens Match `n` (the Account's `next_match`), taking the entry from the Player's Gemas. `opponent`: the one Account that
+ * may join a Challenge (core refuses anyone else); without it a Challenge is open to whoever has its link.
+ */
+export function openMatchIx(a: EntryArgs & { n: bigint; asset?: number; opponent?: PublicKey | null }): TransactionInstruction {
   const account = accountPda(a.wallet);
   return coreIx(
     "open_match",
@@ -162,7 +172,7 @@ export function openMatchIx(a: EntryArgs & { n: bigint; asset?: number }): Trans
       match_state: matchPda(account, a.n),
       system_program: SystemProgram.programId,
     },
-    { game: a.game, entry: a.entry, n: a.n, private: a.private, asset: a.asset ?? 0 },
+    { game: a.game, entry: a.entry, n: a.n, private: a.private, asset: a.asset ?? 0, opponent: a.opponent ?? null },
   );
 }
 
@@ -182,6 +192,7 @@ export function joinMatchIx(a: EntryArgs & { opener: PublicKey; n: bigint }): Tr
       match_state: matchPda(a.opener, a.n),
       pair: pairPda(a.opener, account),
       system_program: SystemProgram.programId,
+      opener_protections: protectionsPda(a.opener),
     },
     { game: a.game, entry: a.entry, private: a.private },
   );
