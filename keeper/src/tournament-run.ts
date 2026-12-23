@@ -340,7 +340,8 @@ async function walletsOf(d: TournamentDeps, accounts: PublicKey[]): Promise<Map<
 const UNITS: Record<string, [number, number]> = {
   seal: [20_000, 6_000],
   resolve_big: [10_000, 12_000],
-  pay_small: [10_000, 45_000],
+  // About 44,000 for a wallet without a USDO account, plus 3,000 per extra try its address takes: the same on every retry.
+  pay_small: [10_000, 150_000],
   close_record: [5_000, 8_000],
   close_shard: [5_000, 8_000],
 };
