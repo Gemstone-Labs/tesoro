@@ -49,7 +49,7 @@ const T0 = 1_900_000_000;
 /** A turn clock that runs out long after any test ends. */
 const FAR = T0 + 1_000_000;
 const table = (index: number, over: Partial<Table> = {}): Table =>
-  ({ generation: 2, index, epoch: 4, tablePhase: TABLE_PHASE.live, status: STATUS.live, handNo: 3, phase: PHASE.flop, toAct: 1, deadline: FAR, revealOwed: false, closedSlot: 0, dirty: false, ...over }) as Table;
+  ({ generation: 2, index, epoch: 4, tablePhase: TABLE_PHASE.live, status: STATUS.live, handNo: 3, phase: PHASE.flop, toAct: 1, missed: [0, 0], deadline: FAR, revealOwed: false, closedSlot: 0, dirty: false, ...over }) as Table;
 const closed = (index: number, over: Partial<Table> = {}) => table(index, { revealOwed: true, closedSlot: 500, deadline: T0 - 3_600, ...over });
 /** What the rollup sender throws for a refused instruction. */
 const refused = (name: string, code: number) => new Error(`reveal failed 5sig: {"InstructionError":[1,{"Custom":${code}}]}\nProgram log: AnchorError thrown in programs/holdem/src/engine.rs:146. Error Code: ${name}. Error Number: ${code}. Error Message: x.`);
@@ -307,6 +307,19 @@ describe("the Hold'em reveal job: timeout claims, a separate switch", () => {
     }
     assert.deepEqual(claimedAt, [T0 + 60], "not at the deadline (the page's turn), at the first run 30 s past it");
     assert.ok(CLAIM_AFTER_SECS + REVEAL_TARGET_DELAY_SECS <= 135);
+  });
+
+  it("both Players left: one turn is claimed, then the clocks are left alone and the Match refunds both at its deadline", async () => {
+    // Ana left first and her turn was claimed. Ben's turn runs out too: a third claim on one of them would hand the other the Pot.
+    const benToo = late(0, { toAct: 1, missed: [1, 0] });
+    assert.equal(turnClockStalled(benToo, T0), false);
+    const w = world([benToo]);
+    const r = await revealRun(w.deps, fresh, opts());
+    assert.deepEqual([w.sent, r.claimed, r.stuck], [[], [], []]);
+  });
+
+  it("only Ana left: Ben plays on, which clears his misses, and her turns are claimed until she forfeits", () => {
+    for (const misses of [0, 1, 2]) assert.equal(turnClockStalled(late(0, { toAct: 0, missed: [misses, 0] }), T0), true);
   });
 
   it("a claim that keeps failing on a clock still stalled fails the run on the third, like a reveal", async () => {

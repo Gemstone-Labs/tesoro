@@ -196,9 +196,16 @@ const tableOfKey = (key: string) => key.replace(/^(claim|commit|recommit):/, "")
 /** The job's whole selection rule for `reveal`. */
 export const revealDue = (t: Table | null): t is Table => !!t && t.tablePhase === TABLE_PHASE.live && owesReveal(t);
 
-/** The selection rule for the timeout claims: a turn clock (never a shuffle, never a closed street) long past its deadline. */
+/** The Player waiting on the one to act missed their own last turn, so nobody is playing (a move clears a Player's misses). */
+const nobodyPlaying = (t: Table) => t.missed[1 - t.toAct] > 0;
+
+/**
+ * The selection rule for the timeout claims: a turn clock (never a shuffle, never a closed street) long past its deadline,
+ * while the other Player still plays. When both have left, claiming on would make one of them forfeit to the other, so the
+ * clocks are left alone and the Match refunds both at its deadline (founder, 2026-12-22).
+ */
 export const turnClockStalled = (t: Table | null, now: number): t is Table =>
-  !!t && t.tablePhase === TABLE_PHASE.live && t.status === STATUS.live && !t.revealOwed && t.phase >= PHASE.preflop && t.phase <= PHASE.river && now > t.deadline + CLAIM_AFTER_SECS;
+  !!t && t.tablePhase === TABLE_PHASE.live && t.status === STATUS.live && !t.revealOwed && t.phase >= PHASE.preflop && t.phase <= PHASE.river && now > t.deadline + CLAIM_AFTER_SECS && !nobodyPlaying(t);
 
 /** The selection rule for `commit_table`: a finished table (or one whose Match was given up before it began) whose result was never committed. */
 export const commitDue = (t: Table | null): t is Table => !!t && t.dirty && (t.tablePhase === TABLE_PHASE.over || t.tablePhase === TABLE_PHASE.idle);
