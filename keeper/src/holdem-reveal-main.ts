@@ -2,7 +2,6 @@ import { join } from "node:path";
 import { log } from "./act.ts";
 import { keeperCluster } from "./cluster.ts";
 import { meter } from "./credits.ts";
-import { KEEPER_CLI_FLAGS, exitOnUnknownFlag } from "./cli-args.ts";
 import { settings } from "./env.ts";
 import { heartbeatFrom, HEARTBEAT_ENV } from "./heartbeat.ts";
 import { claimTimeoutsOn, configSource, fileRevealStore, realRevealDeps, reportHealthy, revealContext, revealRun, type RevealState } from "./holdem-reveal.ts";
@@ -10,7 +9,7 @@ import { newConnection } from "./runtime.ts";
 import { stateDir } from "./history.ts";
 import { fileSessionStore, readOnly } from "./tee-session.ts";
 
-const USAGE = "Usage: holdem-reveal-cli [--dry-run] [--once] [--rpc <url>] [--gpa-rpc <url>]\n  --dry-run  print the steps that are due; send nothing and write nothing";
+export const USAGE = "Usage: holdem-reveal-cli [--dry-run] [--once] [--rpc <url>] [--gpa-rpc <url>]\n  --dry-run  print the steps that are due; send nothing and write nothing";
 
 /** The systemd unit real runs happen in (keeper/deploy). */
 export const REVEAL_UNIT = "tesoro-holdem-reveal.service";
@@ -19,7 +18,6 @@ export const inRevealUnit = (cgroup: string) => cgroup.split("\n").some((line) =
 
 /** One run of the job. Returns the exit code. holdem-reveal-cli.ts decides whether a real run may start here. */
 export async function revealMain(): Promise<number> {
-  exitOnUnknownFlag(process.argv.slice(2), KEEPER_CLI_FLAGS, USAGE);
   const s = settings();
   const heartbeat = heartbeatFrom(HEARTBEAT_ENV.reveal);
   const store = fileRevealStore(join(stateDir(), "holdem-reveal.json"));

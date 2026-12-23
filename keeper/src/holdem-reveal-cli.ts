@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
-import { REVEAL_UNIT, inRevealUnit, revealMain } from "./holdem-reveal-main.ts";
+import { KEEPER_CLI_FLAGS, exitOnUnknownFlag } from "./cli-args.ts";
+import { REVEAL_UNIT, USAGE, inRevealUnit, revealMain } from "./holdem-reveal-main.ts";
 
 /**
  * The Hold'em reveal job (see holdem-reveal.ts). A real run happens only inside its systemd unit, started by the timer
@@ -10,6 +11,7 @@ import { REVEAL_UNIT, inRevealUnit, revealMain } from "./holdem-reveal-main.ts";
  * `KEEPER_HOLDEM_CLAIM_TIMEOUTS=0` turns the timeout claims off.
  */
 async function main() {
+  exitOnUnknownFlag(process.argv.slice(2), KEEPER_CLI_FLAGS, USAGE);
   if (!process.argv.includes("--dry-run")) {
     let cgroup = "";
     try {
