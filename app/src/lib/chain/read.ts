@@ -48,6 +48,10 @@ export interface ChainMatch {
   openedAt: number;
   /** A private Match (every Challenge): played by invitation, never in the Queue, the winner takes both entries and no TXP (`meta.private`). */
   challenge: boolean;
+  /** TesoroAccount key of the only Player who may join (a Challenge sent to one Player); null when anyone with the link may. */
+  invited: string | null;
+  /** This Account is known and is not the invited one: core would refuse its join. */
+  notInvited: boolean;
   /** Trading Duel asset index (0 SOL, 1 ETH, 2 HYPE); 0 for every other Game (`meta.asset`). */
   asset: number;
   /** Who plays and who funds each entry; they differ on a backed side. */
@@ -130,6 +134,7 @@ export function toChainMatch(state: any, me: PublicKey | null, session: BurstSes
   const n = big(m.id.n);
   const entry = gemasOf(m.entry);
   const result = stage === "closed" && m.kind ? matchResult({ kind: m.kind, private: !!m.meta.private, entry, seat }) : null;
+  const invited = state.opponent ? pk(state.opponent).toBase58() : null;
   return {
     id: matchKeyOf({ opener, n }),
     opener,
@@ -144,6 +149,8 @@ export function toChainMatch(state: any, me: PublicKey | null, session: BurstSes
     deadline: Number(m.deadline.toString()),
     openedAt: Number(big(m.openedAt)) * 1000,
     challenge: !!m.meta.private,
+    invited,
+    notInvited: invited !== null && mine !== undefined && mine !== invited,
     asset: m.meta.asset ?? 0,
     sides,
     backerSeat: null,
@@ -261,6 +268,8 @@ export function chainMatchFromPage(p: MatchPage, me: PublicKey | null): ChainMat
     openedAt: p.openedAt,
     challenge: p.challenge,
     asset: p.asset,
+    invited: null,
+    notInvited: false,
     sides,
     backerSeat,
     backing: backedSeat !== null && backedSide ? { seat: backedSeat, player: backedSide.player, funder: backedSide.funder, shareBps: backedSide.shareBps } : null,

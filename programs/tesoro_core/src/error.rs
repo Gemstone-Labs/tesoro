@@ -42,8 +42,10 @@ pub enum TesoroError {
     CodeHashMismatch,
     #[msg("the Game is not listed")]
     NotListed,
+    /// No longer returned (`refresh_listing` of a current record succeeds); kept so codes do not move.
     #[msg("the listing already names the current deploy slot")]
     ListingCurrent,
+    /// No longer returned (`refresh_listing` records a changed build); kept so codes do not move.
     #[msg("the program's code changed since it was approved")]
     CodeChanged,
     #[msg("this pair of Players has started too many Matches today")]
@@ -156,6 +158,14 @@ pub enum TesoroError {
     AnswerTooLate,
     #[msg("the backup request already exists")]
     BackupAlreadyAsked,
+    #[msg("the Game's deploy slot moved: send refresh_listing first")]
+    BuildNotRecorded,
+    #[msg("this Challenge is for another Account")]
+    NotYourChallenge,
+    #[msg("the Match's opener is on a Break or Self-Excluded")]
+    OpenerAway,
+    #[msg("only a private Match names an opponent")]
+    OpponentNeedsPrivate,
 }
 
 pub fn core_err(e: CoreError) -> Error {
@@ -174,6 +184,8 @@ pub fn lc_err(e: LifecycleError) -> Error {
         LifecycleError::Expired => TesoroError::Expired.into(),
         LifecycleError::NotExpired => TesoroError::NotExpired.into(),
         LifecycleError::GameUpgraded => TesoroError::GameUpgraded.into(),
+        LifecycleError::BuildNotRecorded => TesoroError::BuildNotRecorded.into(),
+        LifecycleError::NotOpponent => TesoroError::NotYourChallenge.into(),
         LifecycleError::InvalidEntry => TesoroError::InvalidEntry.into(),
         LifecycleError::TermsMismatch => TesoroError::TermsMismatch.into(),
         LifecycleError::SelfMatch => TesoroError::SelfMatch.into(),
@@ -194,6 +206,7 @@ pub fn seat_err(e: SeatError) -> Error {
         SeatError::BelowMinimum => TesoroError::BelowMinimum.into(),
         SeatError::NotGame => TesoroError::Unauthorized.into(),
         SeatError::GameUpgraded => TesoroError::GameUpgraded.into(),
+        SeatError::BuildNotRecorded => TesoroError::BuildNotRecorded.into(),
         SeatError::BadResult => TesoroError::BadResult.into(),
         SeatError::Expired => TesoroError::Expired.into(),
         SeatError::NotExpired => TesoroError::NotExpired.into(),

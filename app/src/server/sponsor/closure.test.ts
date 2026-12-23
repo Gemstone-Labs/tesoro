@@ -196,7 +196,7 @@ describe("the account slots and argument offsets a seed is read from", () => {
   it("match the deployed IDL", () => {
     expect(ix("open_match").accounts[9].name).toBe("match_state");
     expect(ix("open_match").accounts[7].name).toBe("player_account");
-    expect(ix("open_match").args.map((a) => a.name)).toEqual(["game", "entry", "n", "private", "asset"]);
+    expect(ix("open_match").args.map((a) => a.name)).toEqual(["game", "entry", "n", "private", "asset", "opponent"]);
     expect(ix("join_match").accounts.map((a) => a.name)).toContain("match_state");
   });
 });

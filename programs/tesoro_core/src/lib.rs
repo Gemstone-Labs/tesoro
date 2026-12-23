@@ -243,8 +243,9 @@ pub mod tesoro_core {
         n: u64,
         private: bool,
         asset: u8,
+        opponent: Option<Pubkey>,
     ) -> Result<()> {
-        matching::open_match(ctx, game, entry, n, private, asset)
+        matching::open_match(ctx, game, entry, n, private, asset, opponent)
     }
 
     pub fn join_match(

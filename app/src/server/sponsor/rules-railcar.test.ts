@@ -5,7 +5,7 @@ import { accountPda } from "@/lib/chain/core/pdas";
 import { closeCarIx, closeSeatMarkIx, closeSeatPageIx, joinSeatIx, refundCarIx, stepOffIx } from "@/lib/chain/many-seat";
 import { RAILCAR_PROGRAM_ID, checkDepartureIx, finalizeIx, openCarIx, revealRideIx } from "@/games/railcar/chain";
 import { openTournamentIx } from "@/lib/chain/core/ix";
-import { RECEIPT_RENT, TXP_RECORD_RENT, TXP_SHARD_RENT, planTransaction, type Ix } from "./rules";
+import { RECEIPT_RENT, TXP_RECORD_RENT, TXP_SHARD_RENT, opensOrJoins, planTransaction, type Ix } from "./rules";
 import { RAILCAR_ID } from "./rules-railcar";
 
 const key = () => Keypair.generate().publicKey;
@@ -24,6 +24,12 @@ const open = (n = 4n, by = player) => openCarIx({ payer: relayer, opener: by, co
 const mine = (n = 4n) => matchPda(account, n);
 
 describe("Railcar boarding on the relayer", () => {
+  it("says which shapes open or join (what the entries switch closes): a boarding, and a car opened with nobody aboard; no finish step", () => {
+    const car = key();
+    expect([plan([join(car), checkDepartureIx(7n, car)]), plan([open(), join(mine()), checkDepartureIx(8n, mine())]), plan([open()]), plan([checkDepartureIx(7n, key()), open()])].map(opensOrJoins)).toEqual([true, true, true, true]);
+    expect(opensOrJoins(plan([checkDepartureIx(7n, car)]))).toBe(false);
+  });
+
   it("joins the boarding car with its departure check: an entry admission the Player signs, the relayer fronting the seat's rent", () => {
     const car = key();
     const p = plan([join(car), checkDepartureIx(7n, car)]);

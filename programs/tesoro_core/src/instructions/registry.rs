@@ -3,6 +3,8 @@
 //! Registering, and every later change, must be signed by whoever controls the Game program
 //! (`registry::required_signer`). Changes wait `GAME_CHANGE_DELAY_SECS`. The admin never edits a
 //! record: it only lists a Game (`list_game`), which gates public Matches (the ones that earn TXP).
+//! `list_game` and `refresh_listing` (anyone) are the only writers of the recorded build, and both
+//! hash the program first.
 
 use crate::error::TesoroError;
 use crate::registry::{self, Deploy, ProofError, View};
@@ -220,7 +222,7 @@ pub struct ListGame<'info> {
 
 /// Admin: lists a Game until `listed_until` for the build it hashed off-chain, or unlists it
 /// (`listed_until` 0, the program accounts are then not read). The program must hash to
-/// `approved_hash` right now; its current deploy slot becomes the approved slot.
+/// `approved_hash` right now; it becomes the recorded build.
 pub(crate) fn list_game(
     ctx: Context<ListGame>,
     listed_until: i64,
@@ -237,15 +239,9 @@ pub(crate) fn list_game(
     )?;
     require!(hash == approved_hash, TesoroError::CodeHashMismatch);
     let r = &mut ctx.accounts.game_record;
-    if r.approved_hash != approved_hash {
-        r.listing_epoch = r
-            .listing_epoch
-            .checked_add(1)
-            .ok_or(TesoroError::InvalidAccount)?;
-    }
+    r.record_build(deploy.slot, hash)
+        .ok_or(TesoroError::InvalidAccount)?;
     r.listed_until = listed_until;
-    r.approved_slot = deploy.slot;
-    r.approved_hash = approved_hash;
     Ok(())
 }
 
@@ -264,18 +260,24 @@ pub struct RefreshListing<'info> {
     pub program_data: UncheckedAccount<'info>,
 }
 
-/// Anyone: after the deploy slot moved without the code changing (the loader's `ExtendProgram`
-/// moves it and appends zeros), hashes the program again and, if it is the approved build, moves
-/// the approved slot forward. A different build stays unlisted until the admin approves it.
+/// Anyone: records the build of a registered Game, listed or not. When the record already names
+/// the current deploy slot it does nothing and succeeds, before any hashing, so two senders never
+/// fail each other. Otherwise it hashes the program: the recorded hash (the loader's
+/// `ExtendProgram` moved the slot and appended zeros) only moves the recorded slot forward;
+/// another hash is a new build, which gets the next build number and is unlisted until the admin
+/// approves it.
 pub(crate) fn refresh_listing(ctx: Context<RefreshListing>) -> Result<()> {
-    let r = &ctx.accounts.game_record;
-    require!(r.listed_until > now()?, TesoroError::NotListed);
-    let (deploy, hash) = read_build(
-        &ctx.accounts.game_program.to_account_info(),
-        &ctx.accounts.program_data.to_account_info(),
-    )?;
-    require!(deploy.slot != r.approved_slot, TesoroError::ListingCurrent);
-    require!(hash == r.approved_hash, TesoroError::CodeChanged);
-    ctx.accounts.game_record.approved_slot = deploy.slot;
+    let game = ctx.accounts.game_program.to_account_info();
+    let program_data = ctx.accounts.program_data.to_account_info();
+    let deploy =
+        read_deploy(&game, &program_data).map_err(|_| error!(TesoroError::GameProofInvalid))?;
+    if ctx.accounts.game_record.build_recorded_at(deploy.slot) {
+        return Ok(());
+    }
+    let (deploy, hash) = read_build(&game, &program_data)?;
+    ctx.accounts
+        .game_record
+        .record_build(deploy.slot, hash)
+        .ok_or(TesoroError::InvalidAccount)?;
     Ok(())
 }

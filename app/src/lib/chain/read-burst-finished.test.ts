@@ -36,7 +36,7 @@ async function settledBurst(opener: PublicKey, joiner: PublicKey) {
     stage: { closed: {} },
     kind: { win: { winner: 1 } },
   };
-  return coder.decode("matchState", await coder.encode("matchState", { bump: 255, rulesVersion: 2, inner, listingEpoch: 0, payer: opener }));
+  return coder.decode("matchState", await coder.encode("matchState", { bump: 255, rulesVersion: 2, inner, listingEpoch: 0, payer: opener, opponent: null }));
 }
 
 const page = (opener: PublicKey, joiner: PublicKey): MatchPage => ({

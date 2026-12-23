@@ -248,8 +248,7 @@ export class CoreSvm {
   }
 
   /** A wallet with SOL and a Tesoro Account. */
-  player(): Player {
-    const wallet = Keypair.generate();
+  player(wallet = Keypair.generate()): Player {
     this.airdrop(wallet.publicKey, 10n * SOL);
     const account = accountPda(wallet.publicKey);
     this.send([coreIx("create_account", { authority: wallet.publicKey, account, invite_gate: inviteGatePda(), payer: wallet.publicKey, sponsor: null })], wallet);

@@ -42,6 +42,8 @@ export function closeRemaining(m: ClosingMatch, now: number): AccountMeta[] {
   const sides = m.b ? [m.a, m.b] : [m.a];
   for (const s of sides) add(s.player, true);
   for (const s of sides) if (s.limitFrom !== 0n) add(protectionsPda(s.player), true);
+  // An Open Match: core reads the opener's Protections to let anyone refund it while the opener is away.
+  if (!m.b) add(protectionsPda(m.a.player), true);
   if (m.private || !m.b || !m.paired) return out;
 
   const graceEnds = m.paired.end + m.paired.sealGraceSecs;

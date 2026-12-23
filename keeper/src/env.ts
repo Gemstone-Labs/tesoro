@@ -71,14 +71,8 @@ export function readKeypair(path: string): Keypair {
   return kp;
 }
 
-/**
- * Refuses to start unless both RPCs serve the cluster's Solana network, then loads the keeper's payer: `KEEPER_SECRET_KEY` when set,
- * else the key file. A missing key file is an error; only `--new-dev-key` (main keeper) creates one. With `KEEPER_KEYS_FROM_ENV=1` (hosted) a missing secret is fatal instead.
- * The keeper never funds itself: an empty payer is reported and topped up by hand.
- */
-export async function loadPayer(conn: Connection, s: Settings, log: (m: string) => void, gpa: Connection = conn): Promise<Keypair> {
-  await assertSolana(conn, "KEEPER_RPC");
-  if (s.gpaRpc !== s.rpc) await assertSolana(gpa, "KEEPER_GPA_RPC");
+/** The keeper's key, read on this machine: no network call. */
+export function loadPayerKey(s: Settings, log: (m: string) => void): Keypair {
   let payer: Keypair;
   const secret = keypairFromEnv("KEEPER_SECRET_KEY");
   if (secret) {
@@ -95,6 +89,18 @@ export async function loadPayer(conn: Connection, s: Settings, log: (m: string) 
     writeFileSync(s.keypairPath, JSON.stringify(Array.from(payer.secretKey)), { mode: 0o600 });
     log(`wallet created ${payer.publicKey.toBase58()} at ${s.keypairPath}`);
   }
+  return payer;
+}
+
+/**
+ * Refuses to start unless both RPCs serve the cluster's Solana network, then loads the keeper's payer: `KEEPER_SECRET_KEY` when set,
+ * else the key file. A missing key file is an error; only `--new-dev-key` (main keeper) creates one. With `KEEPER_KEYS_FROM_ENV=1` (hosted) a missing secret is fatal instead.
+ * The keeper never funds itself: an empty payer is reported and topped up by hand.
+ */
+export async function loadPayer(conn: Connection, s: Settings, log: (m: string) => void, gpa: Connection = conn): Promise<Keypair> {
+  await assertSolana(conn, "KEEPER_RPC");
+  if (s.gpaRpc !== s.rpc) await assertSolana(gpa, "KEEPER_GPA_RPC");
+  const payer = loadPayerKey(s, log);
   const balance = await conn.getBalance(payer.publicKey);
   if (balance < 0.1 * LAMPORTS_PER_SOL) log(`WARN payer ${payer.publicKey.toBase58()} holds ${(balance / LAMPORTS_PER_SOL).toFixed(4)} SOL; fund it by hand`);
   return payer;

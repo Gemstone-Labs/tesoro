@@ -14,8 +14,13 @@
 //!   abandonment refund by anyone other than the Game only from that `deadline` on. The two never
 //!   overlap, so a result the Game committed is never turned into a refund by a faster transaction.
 //!   The Game may push `deadline` out (never past `deadline_abs`) while the Match is live.
-//! * **Same build.** If the Game's program was redeployed since the Match opened, only a refund can
-//!   happen, and anyone may start it.
+//! * **Same build.** Once the Game's program is proven to hold other code than the Match opened
+//!   under ([`Build::Changed`]), only a refund can happen, and anyone may start it. A deploy slot
+//!   that moved with nothing proven ([`Build::NotRecorded`]) allows neither that refund nor a
+//!   settle or join, until `refresh_listing` records the build.
+//! * **Named opponent.** A private Match may name the one Account that can join it.
+//! * **Opener away.** Anyone may withdraw an Open Match for an opener on a Break or
+//!   Self-Excluded; a paired Match plays out.
 //! * **Ids** come from the opener's Account and a counter that never goes back.
 
 use super::*;
@@ -38,6 +43,10 @@ pub enum LifecycleError {
     NotExpired,
     /// The Game's program changed since the Match opened: only a refund can happen.
     GameUpgraded,
+    /// The Game's deploy slot moved and its build is not recorded yet.
+    BuildNotRecorded,
+    /// The Match names another Account as its opponent.
+    NotOpponent,
     InvalidEntry,
     /// The joiner's terms differ from the Match's.
     TermsMismatch,
@@ -156,6 +165,8 @@ pub enum Outcome {
 pub enum RefundBy {
     Game,
     Opener,
+    /// Anyone, for an opener who is on a Break or Self-Excluded.
+    OpenerAway,
     Anyone,
 }
 
@@ -272,9 +283,17 @@ impl MatchRecord {
         self.kind
     }
 
-    /// The second entrant joins on the terms it accepts. The deadline restarts from the join, and
-    /// the Tournament current now is stored.
-    pub fn join(&mut self, b: Party, terms: Terms, tournament: u64, now: i64) -> LcResult<()> {
+    /// The second entrant joins on the terms it accepts; when the Match names an opponent
+    /// (`reserved_for`), only that Account. The deadline restarts from the join, and the Tournament
+    /// current now is stored.
+    pub fn join(
+        &mut self,
+        b: Party,
+        terms: Terms,
+        reserved_for: Option<Key>,
+        tournament: u64,
+        now: i64,
+    ) -> LcResult<()> {
         if self.stage != Stage::Open {
             return Err(LifecycleError::InvalidStage);
         }
@@ -290,6 +309,9 @@ impl MatchRecord {
         if b.player == self.a.player {
             return Err(LifecycleError::SelfMatch);
         }
+        if reserved_for.is_some_and(|opponent| opponent != b.player) {
+            return Err(LifecycleError::NotOpponent);
+        }
         let deadline = now
             .checked_add(MATCH_TIMEOUT_SECS)
             .ok_or(LifecycleError::Math)?
@@ -304,12 +326,14 @@ impl MatchRecord {
 
     /// The Game's result. Accepted only while the Match is Active, before its deadline, on the
     /// build it opened under.
-    pub fn settle(&mut self, outcome: Outcome, same_build: bool, now: i64) -> LcResult<Payout> {
+    pub fn settle(&mut self, outcome: Outcome, build: Build, now: i64) -> LcResult<Payout> {
         if self.stage != Stage::Active {
             return Err(LifecycleError::InvalidStage);
         }
-        if !same_build {
-            return Err(LifecycleError::GameUpgraded);
+        match build {
+            Build::Same => {}
+            Build::Changed => return Err(LifecycleError::GameUpgraded),
+            Build::NotRecorded => return Err(LifecycleError::BuildNotRecorded),
         }
         if now >= self.deadline {
             return Err(LifecycleError::Expired);
@@ -325,14 +349,15 @@ impl MatchRecord {
     }
 
     /// A refund. The Game may refund an Open or Active Match at any time; the opener may withdraw
-    /// an Open one; anyone may refund once the deadline has passed, or at once when the Game's
-    /// build changed.
-    pub fn refund(&mut self, by: RefundBy, same_build: bool, now: i64) -> LcResult<Payout> {
+    /// an Open one, and so may anyone for an opener who is away; anyone may refund once the
+    /// deadline has passed, or at once when the Game's build is proven changed. None of the first
+    /// three depends on the build.
+    pub fn refund(&mut self, by: RefundBy, build: Build, now: i64) -> LcResult<Payout> {
         let kind = match (self.stage, by) {
             (Stage::Closed, _) => return Err(LifecycleError::InvalidStage),
             (_, RefundBy::Game) => RunKind::ByGame,
-            (Stage::Open, RefundBy::Opener) => RunKind::Cancelled,
-            _ if !same_build => RunKind::GameUpgraded,
+            (Stage::Open, RefundBy::Opener | RefundBy::OpenerAway) => RunKind::Cancelled,
+            _ if build == Build::Changed => RunKind::GameUpgraded,
             _ if now >= self.deadline => RunKind::Abandoned,
             _ => return Err(LifecycleError::NotExpired),
         };
@@ -439,7 +464,7 @@ mod tests {
 
     fn joined(private: bool, entry: u64) -> MatchRecord {
         let mut m = opened(private, entry);
-        m.join(party(BEN), terms(private, entry), 7, T + 10)
+        m.join(party(BEN), terms(private, entry), None, 7, T + 10)
             .unwrap();
         m
     }
@@ -449,7 +474,7 @@ mod tests {
     #[test]
     fn a_public_win_burns_both_entries_and_gives_the_winner_100_txp_per_gema() {
         let mut m = joined(false, FIVE);
-        let p = m.settle(Outcome::Winner(0), true, T + 60).unwrap();
+        let p = m.settle(Outcome::Winner(0), Build::Same, T + 60).unwrap();
         assert_eq!(p.credit, [0, 0]);
         assert_eq!(p.txp, 500);
         assert_eq!(p.winner(), Some(0));
@@ -461,14 +486,19 @@ mod tests {
     fn public_wins_at_1_5_and_10_gemas_earn_100_500_and_1000_txp() {
         for (gemas, txp) in [(1, 100), (5, 500), (10, 1_000)] {
             let mut m = joined(false, gemas * GEMA);
-            assert_eq!(m.settle(Outcome::Winner(1), true, T + 60).unwrap().txp, txp);
+            assert_eq!(
+                m.settle(Outcome::Winner(1), Build::Same, T + 60)
+                    .unwrap()
+                    .txp,
+                txp
+            );
         }
     }
 
     #[test]
     fn a_private_win_credits_the_winner_both_entries_and_no_txp() {
         let mut m = joined(true, FIVE);
-        let p = m.settle(Outcome::Winner(1), true, T + 60).unwrap();
+        let p = m.settle(Outcome::Winner(1), Build::Same, T + 60).unwrap();
         assert_eq!(p.credit, [0, 10 * GEMA]);
         assert_eq!(p.txp, 0);
     }
@@ -478,7 +508,7 @@ mod tests {
         for private in [false, true] {
             for outcome in [Outcome::Draw, Outcome::NoShow] {
                 let mut m = joined(private, FIVE);
-                let p = m.settle(outcome, true, T + 60).unwrap();
+                let p = m.settle(outcome, Build::Same, T + 60).unwrap();
                 assert_eq!(p.credit, [FIVE, FIVE]);
                 assert_eq!(p.txp, 0);
                 assert_eq!(p.winner(), None);
@@ -489,7 +519,7 @@ mod tests {
     #[test]
     fn every_refund_returns_both_entries_with_no_txp() {
         let mut by_game = joined(false, FIVE);
-        let p = by_game.refund(RefundBy::Game, true, T + 60).unwrap();
+        let p = by_game.refund(RefundBy::Game, Build::Same, T + 60).unwrap();
         assert_eq!(
             (p.kind, p.credit, p.txp),
             (RunKind::ByGame, [FIVE, FIVE], 0)
@@ -497,23 +527,25 @@ mod tests {
 
         let mut abandoned = joined(false, FIVE);
         let p = abandoned
-            .refund(RefundBy::Anyone, true, abandoned.deadline)
+            .refund(RefundBy::Anyone, Build::Same, abandoned.deadline)
             .unwrap();
         assert_eq!((p.kind, p.credit), (RunKind::Abandoned, [FIVE, FIVE]));
 
         let mut upgraded = joined(false, FIVE);
-        let p = upgraded.refund(RefundBy::Anyone, false, T + 60).unwrap();
+        let p = upgraded
+            .refund(RefundBy::Anyone, Build::Changed, T + 60)
+            .unwrap();
         assert_eq!((p.kind, p.credit), (RunKind::GameUpgraded, [FIVE, FIVE]));
     }
 
     #[test]
     fn the_opener_may_withdraw_only_before_a_join() {
         let mut m = opened(false, FIVE);
-        let p = m.refund(RefundBy::Opener, true, T + 1).unwrap();
+        let p = m.refund(RefundBy::Opener, Build::Same, T + 1).unwrap();
         assert_eq!((p.kind, p.credit), (RunKind::Cancelled, [FIVE, 0]));
         let mut m = joined(false, FIVE);
         assert_eq!(
-            m.refund(RefundBy::Opener, true, T + 60),
+            m.refund(RefundBy::Opener, Build::Same, T + 60),
             Err(LifecycleError::NotExpired)
         );
     }
@@ -525,22 +557,24 @@ mod tests {
         // one second before: the Game's settle wins, an outsider's refund is refused
         let mut early = m;
         assert_eq!(
-            early.refund(RefundBy::Anyone, true, deadline - 1),
+            early.refund(RefundBy::Anyone, Build::Same, deadline - 1),
             Err(LifecycleError::NotExpired)
         );
-        assert!(early.settle(Outcome::Winner(0), true, deadline - 1).is_ok());
+        assert!(early
+            .settle(Outcome::Winner(0), Build::Same, deadline - 1)
+            .is_ok());
         assert_eq!(
-            early.refund(RefundBy::Anyone, true, deadline),
+            early.refund(RefundBy::Anyone, Build::Same, deadline),
             Err(LifecycleError::InvalidStage)
         );
         // at the deadline: the refund wins, the settle is refused
         assert_eq!(
-            m.settle(Outcome::Winner(0), true, deadline),
+            m.settle(Outcome::Winner(0), Build::Same, deadline),
             Err(LifecycleError::Expired)
         );
-        assert!(m.refund(RefundBy::Anyone, true, deadline).is_ok());
+        assert!(m.refund(RefundBy::Anyone, Build::Same, deadline).is_ok());
         assert_eq!(
-            m.settle(Outcome::Winner(0), true, deadline),
+            m.settle(Outcome::Winner(0), Build::Same, deadline),
             Err(LifecycleError::InvalidStage)
         );
     }
@@ -549,10 +583,64 @@ mod tests {
     fn a_match_on_a_changed_build_can_only_be_refunded() {
         let mut m = joined(false, FIVE);
         assert_eq!(
-            m.settle(Outcome::Winner(0), false, T + 60),
+            m.settle(Outcome::Winner(0), Build::Changed, T + 60),
             Err(LifecycleError::GameUpgraded)
         );
-        assert!(m.refund(RefundBy::Anyone, false, T + 60).is_ok());
+        assert!(m.refund(RefundBy::Anyone, Build::Changed, T + 60).is_ok());
+    }
+
+    #[test]
+    fn a_build_nobody_recorded_allows_neither_a_settle_nor_an_early_refund() {
+        let mut m = joined(false, FIVE);
+        assert_eq!(
+            m.settle(Outcome::Winner(0), Build::NotRecorded, T + 60),
+            Err(LifecycleError::BuildNotRecorded)
+        );
+        assert_eq!(
+            m.refund(RefundBy::Anyone, Build::NotRecorded, T + 60),
+            Err(LifecycleError::NotExpired)
+        );
+        // the refunds that never depended on the build still go through
+        let deadline = m.deadline;
+        assert!(joined(false, FIVE)
+            .refund(RefundBy::Game, Build::NotRecorded, T + 60)
+            .is_ok());
+        assert!(opened(false, FIVE)
+            .refund(RefundBy::Opener, Build::NotRecorded, T + 1)
+            .is_ok());
+        let p = m
+            .refund(RefundBy::Anyone, Build::NotRecorded, deadline)
+            .unwrap();
+        assert_eq!(p.kind, RunKind::Abandoned);
+    }
+
+    #[test]
+    fn anyone_withdraws_an_open_match_for_an_opener_who_is_away_and_a_paired_one_plays_out() {
+        let mut m = opened(false, FIVE);
+        let p = m
+            .refund(RefundBy::OpenerAway, Build::NotRecorded, T + 1)
+            .unwrap();
+        assert_eq!((p.kind, p.credit), (RunKind::Cancelled, [FIVE, 0]));
+        let mut m = joined(false, FIVE);
+        assert_eq!(
+            m.refund(RefundBy::OpenerAway, Build::Same, T + 60),
+            Err(LifecycleError::NotExpired)
+        );
+        assert!(m.settle(Outcome::Winner(1), Build::Same, T + 60).is_ok());
+    }
+
+    #[test]
+    fn a_match_that_names_an_opponent_is_joined_only_by_that_account() {
+        const EVE: Key = [3; 32];
+        let mut m = opened(true, FIVE);
+        assert_eq!(
+            m.join(party(EVE), terms(true, FIVE), Some(BEN), 1, T + 1),
+            Err(LifecycleError::NotOpponent)
+        );
+        assert_eq!(m.stage(), Stage::Open);
+        assert!(m
+            .join(party(BEN), terms(true, FIVE), Some(BEN), 1, T + 1)
+            .is_ok());
     }
 
     #[test]
@@ -569,15 +657,17 @@ mod tests {
         ];
         for t in wrong {
             assert_eq!(
-                m.join(party(BEN), t, 1, T + 1),
+                m.join(party(BEN), t, None, 1, T + 1),
                 Err(LifecycleError::TermsMismatch)
             );
         }
         assert_eq!(
-            m.join(party(ANA), terms(false, FIVE), 1, T + 1),
+            m.join(party(ANA), terms(false, FIVE), None, 1, T + 1),
             Err(LifecycleError::SelfMatch)
         );
-        assert!(m.join(party(BEN), terms(false, FIVE), 1, T + 1).is_ok());
+        assert!(m
+            .join(party(BEN), terms(false, FIVE), None, 1, T + 1)
+            .is_ok());
     }
 
     #[test]
@@ -603,17 +693,17 @@ mod tests {
     fn a_settle_needs_a_joiner_and_happens_once() {
         let mut m = opened(false, FIVE);
         assert_eq!(
-            m.settle(Outcome::Winner(0), true, T + 1),
+            m.settle(Outcome::Winner(0), Build::Same, T + 1),
             Err(LifecycleError::InvalidStage)
         );
         let mut m = joined(false, FIVE);
-        m.settle(Outcome::Winner(0), true, T + 60).unwrap();
+        m.settle(Outcome::Winner(0), Build::Same, T + 60).unwrap();
         assert_eq!(
-            m.settle(Outcome::Winner(1), true, T + 61),
+            m.settle(Outcome::Winner(1), Build::Same, T + 61),
             Err(LifecycleError::InvalidStage)
         );
         assert_eq!(
-            m.refund(RefundBy::Game, true, T + 61),
+            m.refund(RefundBy::Game, Build::Same, T + 61),
             Err(LifecycleError::InvalidStage)
         );
     }
@@ -652,7 +742,7 @@ mod tests {
     #[test]
     fn the_stored_size_holds_the_largest_record() {
         let mut m = joined(false, FIVE);
-        m.settle(Outcome::Winner(0), true, T + 60).unwrap();
+        m.settle(Outcome::Winner(0), Build::Same, T + 60).unwrap();
         let bytes = borsh::to_vec(&m).unwrap();
         assert!(bytes.len() <= MatchRecord::SPACE, "{}", bytes.len());
     }

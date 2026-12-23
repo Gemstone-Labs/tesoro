@@ -11,6 +11,14 @@ const match = (o: Partial<ChainMatch> = {}): ChainMatch => ({
 } as ChainMatch);
 
 describe("challengeOffer: what a Challenge link shows before anything is spent", () => {
+  it("a Challenge sent to another Player says so, and one sent to this Player asks to accept", () => {
+    expect(challengeOffer(match({ invited: "someone-else", notInvited: true }))).toEqual({ kind: "gone", problem: "not-invited", text: "This Challenge was sent to another Player. Only they can accept it." });
+    expect(challengeOffer(match({ invited: "me", notInvited: false }))).toMatchObject({ kind: "offer" });
+    // the opener still goes on to their own Match, and a Challenge that ended says that first
+    expect(challengeOffer(match({ invited: "someone-else", notInvited: false, seat: 0 }))).toMatchObject({ kind: "yours" });
+    expect(challengeOffer(match({ invited: "someone-else", notInvited: true, status: "refunded" }))).toMatchObject({ problem: "ended" });
+  });
+
   it("an open Challenge from someone else asks to accept, with its entry and who sent it", () => {
     expect(challengeOffer(match())).toEqual({ kind: "offer", game: "block-puzzle", entry: 5, opener: ANA });
   });

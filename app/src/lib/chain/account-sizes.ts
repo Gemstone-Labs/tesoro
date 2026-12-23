@@ -4,7 +4,7 @@
  * written by earlier programs have other lengths and cannot be decoded; a list of "every MatchState" would throw on the
  * first one. Every `core.account.<type>.all()` is therefore filtered to the current length (`onlyCurrentLayouts`).
  */
-export const CURRENT_SIZE = { matchState: 358 } as const;
+export const CURRENT_SIZE = { matchState: 391 } as const;
 
 type AccountClient = { all: (filters?: unknown[]) => Promise<unknown[]> };
 

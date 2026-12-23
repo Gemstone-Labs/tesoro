@@ -27,8 +27,8 @@ describe("closeRemaining", () => {
     expect(keys(r)).toEqual([`${ana.toBase58()} w`, `${ben.toBase58()} w`]);
   });
 
-  it("an unjoined Match passes only the opener's Account", () => {
-    expect(keys(closeRemaining(publicMatch({ b: null, paired: null }), T7_END - 10))).toEqual([`${ana.toBase58()} w`]);
+  it("an unjoined Match passes the opener's Account and Protections: core reads there whether the opener is away", () => {
+    expect(keys(closeRemaining(publicMatch({ b: null, paired: null }), T7_END - 10))).toEqual([`${ana.toBase58()} w`, `${protectionsPda(ana).toBase58()} w`]);
   });
 
   it("a public Match passes the pairing Tournament and both Players' TXP records and shards in it", () => {

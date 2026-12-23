@@ -41,9 +41,13 @@ pub struct Deploy {
     pub code: CodeAt,
 }
 
-/// Largest account data `code_hash` reads. Measured on LiteSVM: about 0.55 CU a byte for the scan and the hash together (784 KB: 402k CU)
-/// so the cap stays inside one 1.4M CU transaction.
+/// Most executable bytes (after the loader's header, without trailing zeros) `code_hash` hashes: the
+/// supported size, chosen so one hash stays inside a 1.4M CU transaction (measured on LiteSVM: about
+/// 0.51 CU a byte). The account may be larger: zeros appended by `ExtendProgram` are not counted.
 pub const MAX_CODE_BYTES: usize = 1_800_000;
+/// Trailing zeros are skipped this many bytes at a time, each step one `sol_memcmp` (1 CU per 250
+/// bytes), so a program extended to the largest account costs little to trim.
+const ZERO_CHUNK: usize = 64 * 1024;
 const PROGRAM_DATA_HEADER: usize = 45;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,7 +57,7 @@ pub enum ProofError {
     /// The ProgramData account is missing, not the derived address, not the loader's, or not live
     /// ProgramData (closed, a buffer, truncated).
     BadProgramData,
-    /// The executable is larger than the registry hashes in one transaction.
+    /// The executable (without trailing zeros) is larger than the registry hashes in one transaction.
     TooLarge,
     /// Loader v4 program that is retracted, or finalized into a different version.
     NotDeployed,
@@ -179,9 +183,38 @@ fn read_v4(game: &Pubkey, program: &View) -> std::result::Result<Deploy, ProofEr
     }
 }
 
+/// Whether every byte of `chunk` is zero: its first eight bytes are, and every later byte equals
+/// the byte eight before it (one `sol_memcmp` of the chunk against itself, shifted).
+fn all_zero(chunk: &[u8]) -> bool {
+    let Some((head, _)) = chunk.split_at_checked(8) else {
+        return chunk.iter().all(|b| *b == 0);
+    };
+    if head.iter().any(|b| *b != 0) {
+        return false;
+    }
+    let n = chunk.len().saturating_sub(8);
+    match (chunk.get(..n), chunk.get(8..)) {
+        (Some(a), Some(b)) => anchor_lang::solana_program::program_memory::sol_memcmp(a, b, n) == 0,
+        _ => false,
+    }
+}
+
 /// Length of `data` without its trailing zero bytes. Extending a program appends zeros, so the
 /// executable is identified without them (an ELF ignores bytes after its end).
 pub fn trimmed_len(data: &[u8]) -> usize {
+    let mut end = data.len();
+    while end > 0 {
+        let start = end.saturating_sub(ZERO_CHUNK);
+        match data.get(start..end) {
+            Some(chunk) if all_zero(chunk) => end = start,
+            _ => break,
+        }
+    }
+    trimmed_len_by_word(data.get(..end).unwrap_or(data))
+}
+
+/// `trimmed_len` eight bytes at a time: for the last chunk, which holds the end of the code.
+fn trimmed_len_by_word(data: &[u8]) -> usize {
     let mut end = data.len();
     while !end.is_multiple_of(8) {
         let prev = end.saturating_sub(1);
@@ -207,7 +240,8 @@ pub fn trimmed_len(data: &[u8]) -> usize {
 }
 
 /// SHA-256 of the program's executable bytes without trailing zeros. The same rule is applied
-/// off-chain when the admin approves a build. Refused for a program larger than `MAX_CODE_BYTES`.
+/// off-chain when the admin approves a build. Refused when those bytes are more than
+/// `MAX_CODE_BYTES`; the size of the account, which anyone can grow with zeros, does not count.
 pub fn code_hash(
     program: &View,
     program_data: &View,
@@ -217,11 +251,11 @@ pub fn code_hash(
         CodeAt::ProgramData => (program_data.data, PROGRAM_DATA_HEADER),
         CodeAt::Program(n) => (program.data, n),
     };
-    if data.len() > MAX_CODE_BYTES || data.len() < from {
-        return Err(ProofError::TooLarge);
-    }
     let code = data.get(from..).ok_or(ProofError::BadProgramData)?;
     let end = trimmed_len(code);
+    if end > MAX_CODE_BYTES {
+        return Err(ProofError::TooLarge);
+    }
     let trimmed = code.get(..end).ok_or(ProofError::BadProgramData)?;
     Ok(anchor_lang::solana_program::hash::hash(trimmed).to_bytes())
 }
@@ -489,9 +523,47 @@ mod tests {
         // The header (slot, authority) is not part of the code.
         let other_slot = program_data(99, Some(Pubkey::new_unique()));
         assert_eq!(hash(&base), hash(&other_slot));
-        let mut big = base.clone();
-        big.resize(MAX_CODE_BYTES + 1, 1);
-        assert_eq!(hash(&big), Err(ProofError::TooLarge));
+    }
+
+    #[test]
+    fn the_size_limit_counts_executable_bytes_not_the_header_or_appended_zeros() {
+        let game = Pubkey::new_unique();
+        let (pdata, pd) = upgradeable_program(game);
+        let hash = |body: &[u8]| {
+            let prog = view(game, LOADER_UPGRADEABLE, true, &pdata);
+            let pdv = view(pd, LOADER_UPGRADEABLE, false, body);
+            let d = read_deploy(&game, &prog, Some(&pdv)).unwrap();
+            code_hash(&prog, &pdv, &d)
+        };
+        let header = PROGRAM_DATA_HEADER;
+        let mut at_limit = program_data(5, None);
+        at_limit.resize(header + MAX_CODE_BYTES, 1);
+        let plain = hash(&at_limit);
+        assert!(plain.is_ok());
+        // zeros far past the old account-size limit change nothing
+        let mut padded = at_limit.clone();
+        padded.resize(header + MAX_CODE_BYTES + 3 * ZERO_CHUNK + 5, 0);
+        assert_eq!(hash(&padded), plain);
+        let mut over = program_data(5, None);
+        over.resize(header + MAX_CODE_BYTES + 1, 1);
+        assert_eq!(hash(&over), Err(ProofError::TooLarge));
+        over.resize(header + MAX_CODE_BYTES + 3 * ZERO_CHUNK, 0);
+        assert_eq!(hash(&over), Err(ProofError::TooLarge));
+    }
+
+    #[test]
+    fn trimmed_len_skips_whole_chunks_of_zeros_and_stops_at_the_last_byte_of_code() {
+        for code in [0, 1, 7, 8, 9, ZERO_CHUNK - 1, ZERO_CHUNK, ZERO_CHUNK + 1] {
+            for zeros in [0, 1, 8, ZERO_CHUNK - 1, ZERO_CHUNK, 2 * ZERO_CHUNK + 3] {
+                let mut d = vec![9u8; code];
+                d.resize(code + zeros, 0);
+                assert_eq!(trimmed_len(&d), code, "code {code} zeros {zeros}");
+            }
+        }
+        // a lone byte inside the zeros is the end of the code
+        let mut d = vec![0u8; 3 * ZERO_CHUNK];
+        d[ZERO_CHUNK + 11] = 1;
+        assert_eq!(trimmed_len(&d), ZERO_CHUNK + 12);
     }
 
     #[test]

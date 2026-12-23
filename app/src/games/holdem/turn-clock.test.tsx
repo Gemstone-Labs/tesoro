@@ -93,3 +93,44 @@ describe("the Hold'em turn clock", () => {
     expect(host.querySelector(".hdx-claim")).not.toBeNull();
   });
 });
+
+describe("the Hold'em table while a street waits for its reveal", () => {
+  // The opponent's call closed the street: `toAct` still names them and `deadline` is the one their call beat.
+  const closed = (over: Partial<Table> = {}) => table({ toAct: 1, revealOwed: true, closedSlot: 500, ...over });
+  const says = () => host.querySelector("[role=status]")?.textContent ?? "";
+
+  it("shows nobody's turn and no clock on either seat", async () => {
+    await mount(table({ toAct: 1 }));
+    expect(host.querySelectorAll(".hdx-seat.active")).toHaveLength(1);
+    await mount(closed());
+    expect(says()).toContain("Showing the cards");
+    expect(says()).not.toContain("turn");
+    expect(host.querySelectorAll(".hdx-seat.active, .hd-ava.active, .hd-ava.low")).toHaveLength(0);
+    expect(ring()).toBe(0);
+    await advance(25_000);
+    expect(host.querySelectorAll(".hdx-seat.active, .hd-ava.active, .hd-ava.low")).toHaveLength(0);
+    expect(ring()).toBe(0);
+  });
+
+  it("offers no timeout claim, however long the reveal takes", async () => {
+    await mount(closed());
+    await advance(DEADLINE * 1000 - START_MS + 3_600_000);
+    expect(host.querySelector(".hdx-claim")).toBeNull();
+  });
+
+  it("keeps the action buttons off for the seat whose check closed the street", async () => {
+    await mount(table({ toAct: 0 }));
+    const off = () => [...host.querySelectorAll<HTMLButtonElement>(".hdx-btn")].every((b) => b.disabled);
+    expect(off()).toBe(false);
+    await mount(closed({ toAct: 0 }));
+    expect(off()).toBe(true);
+  });
+
+  it("gives the turn and the clock back when the reveal lands", async () => {
+    await mount(closed());
+    await mount(table({ toAct: 0, phase: PHASE.flop, deadline: DEADLINE + 40 }));
+    expect(says()).toContain("Your turn");
+    await advance(DEADLINE * 1000 - START_MS + 30_000);
+    expect(ring()).toBeCloseTo(10 / 30);
+  });
+});

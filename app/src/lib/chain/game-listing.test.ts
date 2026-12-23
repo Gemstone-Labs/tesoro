@@ -83,7 +83,16 @@ describe("assertGameListed", () => {
     await expect(assertGameListed(conn(recordSlice(NOW - 5, 5n), slotSlice(5n)), game, NOW)).rejects.toThrow("This Game isn't listed right now.");
     await expect(assertGameListed(conn(null, slotSlice(5n)), game, NOW)).rejects.toThrow("This Game isn't listed right now.");
   });
-  it("names an upgraded Game", async () => {
-    await expect(assertGameListed(conn(recordSlice(NOW + 5, 5n), slotSlice(6n)), game, NOW)).rejects.toThrow("being upgraded");
+  it("lets an open through when the record is only behind its program: the sponsor's refresh step decides it", async () => {
+    await assertGameListed(conn(recordSlice(NOW + 5, 5n), slotSlice(6n)), game, NOW);
+    await assertGameListed(conn(recordSlice(0, 5n), slotSlice(6n)), game, NOW, true);
+  });
+  it("still refuses a Game that is not listed, whether or not its record is behind", async () => {
+    await expect(assertGameListed(conn(recordSlice(0, 5n), slotSlice(6n)), game, NOW)).rejects.toThrow("This Game isn't listed right now.");
+    await expect(assertGameListed(conn(recordSlice(NOW - 1, 5n), slotSlice(6n)), game, NOW)).rejects.toThrow("This Game isn't listed right now.");
+  });
+  it("lets a Challenge open on an unlisted Game, but not on one with no record", async () => {
+    await assertGameListed(conn(recordSlice(0, 5n), slotSlice(5n)), game, NOW, true);
+    await expect(assertGameListed(conn(null, slotSlice(5n)), game, NOW, true)).rejects.toThrow("isn't available");
   });
 });

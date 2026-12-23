@@ -17,7 +17,7 @@ describe("CURRENT_SIZE", () => {
   it("matchState is the program's MatchState::SPACE", () => {
     const record = /impl MatchRecord \{[^}]*?pub const SPACE: usize = ([^;]+);/s.exec(rust("ledger/lifecycle.rs"))![1];
     const state = /impl MatchState \{[^}]*?pub const SPACE: usize = ([^;]+);/s.exec(rust("state.rs"))![1];
-    expect(state.replace(/\s+/g, " ")).toBe("DISC + 1 + 2 + MatchRecord::SPACE + 4 + 32");
+    expect(state.replace(/\s+/g, " ")).toBe("DISC + 1 + 2 + MatchRecord::SPACE + 4 + 32 + 33");
     expect(CURRENT_SIZE.matchState).toBe(sumOf(state, { DISC: 8, "MatchRecord::SPACE": sumOf(record, {}) }));
   });
 });

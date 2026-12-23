@@ -88,6 +88,8 @@ export interface MatchFacts {
   b?: { player: PublicKey; signer: PublicKey; limitFrom?: bigint } | null;
   tournament?: bigint;
   payer?: PublicKey;
+  /** The one Account that may join it. */
+  opponent?: PublicKey;
 }
 
 /** A Match's account data (`MatchState`). */
@@ -115,6 +117,7 @@ export function matchData(m: MatchFacts): Promise<Buffer> {
     },
     listing_epoch: 1,
     payer: m.payer ?? key(),
+    opponent: m.opponent ?? null,
   });
 }
 

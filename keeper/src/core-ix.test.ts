@@ -38,7 +38,7 @@ async function matchAccount(o: { opener: PublicKey; game: PublicKey; a: PublicKe
       kind: null,
     },
     listing_epoch: 1,
-    payer: o.payer,
+    payer: o.payer, opponent: null,
   });
 }
 

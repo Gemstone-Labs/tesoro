@@ -1,7 +1,7 @@
 import anchor from "@coral-xyz/anchor";
 import { ComputeBudgetProgram, Transaction, type Connection, type PublicKey, type TransactionInstruction } from "@solana/web3.js";
 import { RAILCAR_PROGRAM_ID, carPda, decodeCarAccount } from "../../app/src/games/railcar/chain.ts";
-import { finishCar, findCarRide, reconcileTables, rideSweepStep, type CarReader, type Reconciled, type SweepEnv, type SweepSend } from "../../app/src/games/railcar/sweep.ts";
+import { finishCarOnBase, findCarRide, reconcileTables, rideSweepStep, type BaseSweepEnv, type CarReader, type Reconciled, type SweepEnv, type SweepSend } from "../../app/src/games/railcar/sweep.ts";
 import { connReader } from "../../app/src/lib/chain/tx-fit.ts";
 import { act, log, type Ctx } from "./act.ts";
 import { createHash } from "node:crypto";
@@ -70,18 +70,31 @@ async function step(ctx: Ctx, address: PublicKey, what: string, send: () => Prom
 
 const rollupOf = (ctx: Ctx) => ctx.burst.teeConnection(ctx.hsigner);
 
-/** The shared step's environment on the keeper's connections, sending each step through `act`. */
-async function envOf(ctx: Ctx, match: PublicKey, rpc?: ScanRpc): Promise<SweepEnv> {
-  const rollup = await rollupOf(ctx);
+/** The shared step's environment on the keeper's base connection alone: it never asks for the rollup. */
+async function baseEnvOf(ctx: Ctx, match: PublicKey, rpc?: ScanRpc): Promise<BaseSweepEnv & { opts: { units: number; tables: Awaited<ReturnType<typeof lookupTables>> } }> {
   const caller = ctx.payer.publicKey;
   const opts = { units: 400_000, tables: await lookupTables(ctx.conn) };
   return {
+    opts,
     base: carReader(ctx.conn, rpc),
-    rollup: connReader(rollup),
     caller,
     match,
     now: ctx.now,
     fitsTx: (ixs) => fits(caller, ixs, opts),
+    send: (s: SweepSend) => {
+      if (s.layer !== "base") throw new Error(`${s.what} is a rollup step: not sent from the base finisher`);
+      return step(ctx, match, s.what, () => sendIxs(ctx.conn, ctx.payer, s.ixs, { ...opts, units: s.units }));
+    },
+  };
+}
+
+/** The shared step's environment on the keeper's connections, sending each step through `act`. */
+async function envOf(ctx: Ctx, match: PublicKey, rpc?: ScanRpc): Promise<SweepEnv> {
+  const rollup = await rollupOf(ctx);
+  const { opts, ...base } = await baseEnvOf(ctx, match, rpc);
+  return {
+    ...base,
+    rollup: connReader(rollup),
     send: (s: SweepSend) => step(ctx, match, s.what, () => (s.layer === "rollup" ? sendRollup(rollup, ctx, s.ixs, s.units) : sendIxs(ctx.conn, ctx.payer, s.ixs, { ...opts, units: s.units }))),
   };
 }
@@ -101,13 +114,14 @@ export async function railcarRideStep(ctx: Ctx, match: PublicKey, rpc?: ScanRpc)
 }
 
 /**
- * Finishes a car core is refunding or has closed, with the app's finisher (each page's refund, the closes of its marks, pages
- * and the car) and, for a Railcar car core refunded before it rode, its Table passing it over and its Car's close.
+ * Finishes a car core is refunding or has closed, with the app's finisher on base alone: each page's refund, the closes of its
+ * marks, pages and the car, and Railcar's Car. No step reads or writes the rollup, so Players are paid back while it is
+ * down. The Table that still waits for such a car is passed over by `reconcileRailcarTables`, which the sweep runs after.
  */
 export async function finishCarOf(ctx: Ctx, match: PublicKey, rpc?: ScanRpc): Promise<void> {
   const info = await ctx.conn.getAccountInfo(match);
   if (!info) return;
-  await finishCar(await envOf(ctx, match, rpc), null);
+  await finishCarOnBase(await baseEnvOf(ctx, match, rpc), null);
 }
 
 /**

@@ -1,4 +1,5 @@
 import "server-only";
+import { entriesClosed } from "./entries-switch";
 import { createHash } from "node:crypto";
 import { BorshAccountsCoder, type Idl } from "@coral-xyz/anchor";
 import { AddressLookupTableAccount, Connection, Keypair, PublicKey } from "@solana/web3.js";
@@ -9,7 +10,8 @@ import { alertRecipients } from "../notify/alert";
 import { senderFromEnv } from "../notify/sender";
 import { DemoHttpError } from "../request-auth";
 import { DEFAULT_LIMITS, type Limits } from "./policy";
-import { readListed } from "./listed";
+import { readBehind, readListed } from "./listed";
+import { buildRecorder } from "./record-build";
 import { sponsorPda } from "@/lib/chain/core/pdas";
 import { Sponsor, type ChainReads } from "./service";
 import { inviteKeypair } from "../invite/key";
@@ -107,8 +109,10 @@ export function sponsor(): Sponsor {
     limits: limitsFromEnv(),
     chain,
     isListed: (program, read = chain.account) => readListed(read, program, Math.floor(Date.now() / 1000)),
+    build: { behind: (program, read = chain.account) => readBehind(read, program), record: buildRecorder(relayer, chain) },
     lookupTables,
     paused: async () => process.env.TESORO_SPONSOR_PAUSED === "1" || (await onChainPaused()),
+    closed: () => entriesClosed(),
     lowBalance: BigInt(Math.round(Number(process.env.TESORO_SPONSOR_LOW_SOL ?? "2") * 1e9)),
     alertLowBalance: async (balance) => {
       const sender = senderFromEnv();

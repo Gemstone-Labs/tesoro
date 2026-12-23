@@ -45,6 +45,8 @@ export function match(
     running: null,
     openedAt,
     asset: 0,
+    invited: null,
+    notInvited: false,
     entry,
     seat: 0,
     opponent: them,

@@ -171,15 +171,27 @@ export class AlertManager {
   }
 }
 
+/** How long one alert post may take. */
+export const POST_TIMEOUT_MS = 15_000;
+
 /** True when the app took the alert (2xx). Never throws: the next tick tries again. */
-export async function postAlert(base: string, secret: string, alert: Alert, fetchFn: typeof fetch = fetch): Promise<boolean> {
+export async function postAlert(base: string, secret: string, alert: Alert, fetchFn: typeof fetch = fetch, timeoutMs = POST_TIMEOUT_MS): Promise<boolean> {
   try {
-    const res = await fetchFn(new URL("alert", base).toString(), { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${secret}` }, body: JSON.stringify(alert), signal: AbortSignal.timeout(15_000) });
+    const res = await fetchFn(new URL("alert", base).toString(), { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${secret}` }, body: JSON.stringify(alert), signal: AbortSignal.timeout(timeoutMs) });
     return res.ok;
   } catch {
     return false;
   }
 }
+
+/**
+ * The safety sweep's way to the app's alert endpoint: true only when the app took the alert, so the sweep keeps one that
+ * was not delivered and posts it again on its next run.
+ */
+export const sweepAlertPoster =
+  (base: string, secret: string, fetchFn: typeof fetch = fetch) =>
+  (a: { key: string; title: string; detail: string }, timeoutMs = POST_TIMEOUT_MS): Promise<boolean> =>
+    postAlert(base, secret, { kind: "alert", key: a.key, title: a.title, detail: a.detail, source: "safety-sweep" }, fetchFn, Math.min(timeoutMs, POST_TIMEOUT_MS));
 
 export interface Watch {
   key: string;

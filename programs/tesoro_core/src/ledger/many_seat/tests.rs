@@ -27,7 +27,7 @@ fn departed(seats: u8) -> ManySeatRecord {
     for _ in 0..seats {
         c.take_seat(T + 1).unwrap();
     }
-    c.depart(T + 60, &AUTH, true, 3).unwrap();
+    c.depart(T + 60, &AUTH, Build::Same, 3).unwrap();
     c
 }
 
@@ -99,16 +99,19 @@ fn only_the_game_departs_a_car_with_its_minimum_on_its_own_build() {
         c.take_seat(T + 1).unwrap();
     }
     assert_eq!(
-        c.depart(T + 60, &AUTH, true, 3),
+        c.depart(T + 60, &AUTH, Build::Same, 3),
         Err(SeatError::BelowMinimum)
     );
     c.take_seat(T + 2).unwrap();
-    assert_eq!(c.depart(T + 60, &[7; 32], true, 3), Err(SeatError::NotGame));
     assert_eq!(
-        c.depart(T + 60, &AUTH, false, 3),
+        c.depart(T + 60, &[7; 32], Build::Same, 3),
+        Err(SeatError::NotGame)
+    );
+    assert_eq!(
+        c.depart(T + 60, &AUTH, Build::Changed, 3),
         Err(SeatError::GameUpgraded)
     );
-    c.depart(T + 60, &AUTH, true, 3).unwrap();
+    c.depart(T + 60, &AUTH, Build::Same, 3).unwrap();
     assert_eq!(c.stage(), ManyStage::Departed);
     assert_eq!((c.aboard, c.tournament()), (5, 3));
     assert_eq!(c.refund_after(), T + 60 + REFUND_AFTER_SECS);
@@ -124,8 +127,8 @@ fn the_budget_counts_only_seats_aboard_at_departure() {
         c.take_seat(T + 1).unwrap();
     }
     c.leave_seat().unwrap();
-    c.depart(T + 60, &AUTH, true, 3).unwrap();
-    let txp = c.place(&[4, 1, 0], true, T + 120).unwrap();
+    c.depart(T + 60, &AUTH, Build::Same, 3).unwrap();
+    let txp = c.place(&[4, 1, 0], Build::Same, T + 120).unwrap();
     assert_eq!(txp, vec![151, 62, 37]);
     assert_eq!(txp.iter().sum::<u64>(), 250);
 }
@@ -134,25 +137,32 @@ fn the_budget_counts_only_seats_aboard_at_departure() {
 fn shares_match_the_ticket_vectors() {
     // 5 riders 151/62/37, 10 riders 300/125/75 (ticket 04, from the 01 vectors).
     assert_eq!(
-        departed(5).place(&[0, 1, 2], true, T + 120).unwrap(),
+        departed(5).place(&[0, 1, 2], Build::Same, T + 120).unwrap(),
         vec![151, 62, 37]
     );
     assert_eq!(
-        departed(10).place(&[9, 8, 7], true, T + 120).unwrap(),
+        departed(10)
+            .place(&[9, 8, 7], Build::Same, T + 120)
+            .unwrap(),
         vec![300, 125, 75]
     );
 }
 
 #[test]
 fn one_two_and_three_jumpers_split_100_70_30_and_60_25_15() {
-    assert_eq!(departed(5).place(&[3], true, T + 120).unwrap(), vec![250]);
     assert_eq!(
-        departed(5).place(&[3, 1], true, T + 120).unwrap(),
+        departed(5).place(&[3], Build::Same, T + 120).unwrap(),
+        vec![250]
+    );
+    assert_eq!(
+        departed(5).place(&[3, 1], Build::Same, T + 120).unwrap(),
         vec![175, 75]
     );
     // 100 seats: 5,000 TXP.
     assert_eq!(
-        departed(100).place(&[99, 50, 0], true, T + 120).unwrap(),
+        departed(100)
+            .place(&[99, 50, 0], Build::Same, T + 120)
+            .unwrap(),
         vec![3_000, 1_250, 750]
     );
 }
@@ -160,7 +170,7 @@ fn one_two_and_three_jumpers_split_100_70_30_and_60_25_15() {
 #[test]
 fn an_odd_car_never_hands_out_more_than_50_txp_per_gema_aboard() {
     // 7 aboard: 350 TXP; 60/25/15 = 210/87.5/52.5 rounded down, 1 left over to the last off.
-    let txp = departed(7).place(&[6, 5, 4], true, T + 120).unwrap();
+    let txp = departed(7).place(&[6, 5, 4], Build::Same, T + 120).unwrap();
     assert_eq!(txp, vec![211, 87, 52]);
     assert_eq!(txp.iter().sum::<u64>(), 350);
 }
@@ -169,7 +179,7 @@ fn an_odd_car_never_hands_out_more_than_50_txp_per_gema_aboard() {
 fn a_placed_result_names_one_to_three_distinct_seats_of_the_car() {
     for bad in [&[][..], &[1, 2, 3, 4][..], &[1, 1][..], &[100][..]] {
         assert_eq!(
-            departed(5).place(bad, true, T + 120),
+            departed(5).place(bad, Build::Same, T + 120),
             Err(SeatError::BadResult)
         );
     }
@@ -178,34 +188,84 @@ fn a_placed_result_names_one_to_three_distinct_seats_of_the_car() {
 #[test]
 fn a_result_is_accepted_once_and_closes_the_car() {
     let mut c = departed(5);
-    c.place(&[0], true, T + 120).unwrap();
+    c.place(&[0], Build::Same, T + 120).unwrap();
     assert_eq!(
         (c.stage(), c.kind()),
         (ManyStage::Closed, Some(RunKind::Placed))
     );
-    assert_eq!(c.place(&[0], true, T + 121), Err(SeatError::NotDeparted));
     assert_eq!(
-        c.refund_by_result(true, T + 121),
+        c.place(&[0], Build::Same, T + 121),
         Err(SeatError::NotDeparted)
     );
     assert_eq!(
-        c.refund(CarRefundBy::Anyone, true, c.refund_after()),
+        c.refund_by_result(Build::Same, T + 121),
         Err(SeatError::NotDeparted)
+    );
+    assert_eq!(
+        c.refund(CarRefundBy::Anyone, Build::Same, c.refund_after()),
+        Err(SeatError::NotDeparted)
+    );
+}
+
+#[test]
+fn a_build_nobody_recorded_stops_departure_and_results_but_gives_no_early_refund() {
+    let mut c = car(2, 100);
+    c.take_seat(T + 1).unwrap();
+    c.take_seat(T + 2).unwrap();
+    assert_eq!(
+        c.depart(T + 60, &AUTH, Build::NotRecorded, 3),
+        Err(SeatError::BuildNotRecorded)
+    );
+    assert_eq!(
+        c.refund(CarRefundBy::Anyone, Build::NotRecorded, T + 61),
+        Err(SeatError::NotExpired)
+    );
+    let mut c = departed(5);
+    assert_eq!(
+        c.place(&[0], Build::NotRecorded, T + 120),
+        Err(SeatError::BuildNotRecorded)
+    );
+    assert_eq!(
+        c.refund_by_result(Build::NotRecorded, T + 120),
+        Err(SeatError::BuildNotRecorded)
+    );
+    assert_eq!(
+        c.refund(CarRefundBy::Anyone, Build::NotRecorded, T + 120),
+        Err(SeatError::NotExpired)
+    );
+    // the Game's plain refund and the outsider's at the refund time never depended on the build
+    let due = c.refund_after();
+    assert_eq!(
+        c.refund(CarRefundBy::Anyone, Build::NotRecorded, due),
+        Ok(RunKind::Abandoned)
+    );
+    assert_eq!(
+        departed(5).refund(CarRefundBy::Game, Build::NotRecorded, T + 120),
+        Ok(RunKind::ByGame)
     );
 }
 
 #[test]
 fn no_result_before_departure_or_on_a_changed_build() {
     let mut c = car(5, 100);
-    assert_eq!(c.place(&[0], true, T + 1), Err(SeatError::NotDeparted));
+    assert_eq!(
+        c.place(&[0], Build::Same, T + 1),
+        Err(SeatError::NotDeparted)
+    );
     let mut c = departed(5);
-    assert_eq!(c.place(&[0], false, T + 120), Err(SeatError::GameUpgraded));
+    assert_eq!(
+        c.place(&[0], Build::Changed, T + 120),
+        Err(SeatError::GameUpgraded)
+    );
 }
 
 #[test]
 fn nobody_jumped_refunds_every_seat_page_by_page() {
     let mut c = departed(5);
-    assert_eq!(c.refund_by_result(true, T + 120), Ok(RunKind::ByGame));
+    assert_eq!(
+        c.refund_by_result(Build::Same, T + 120),
+        Ok(RunKind::ByGame)
+    );
     assert_eq!((c.stage(), c.owed), (ManyStage::Refunding, 5));
     for _ in 0..4 {
         c.seat_refunded().unwrap();
@@ -225,16 +285,19 @@ fn the_games_result_beats_an_outsiders_refund_until_refund_after() {
     let due = c.refund_after();
     let mut early = c;
     assert_eq!(
-        early.refund(CarRefundBy::Anyone, true, due - 1),
+        early.refund(CarRefundBy::Anyone, Build::Same, due - 1),
         Err(SeatError::NotExpired)
     );
-    assert!(early.place(&[0], true, due - 1).is_ok());
+    assert!(early.place(&[0], Build::Same, due - 1).is_ok());
 
     let mut late = c;
-    assert_eq!(late.place(&[0], true, due), Err(SeatError::Expired));
-    assert_eq!(late.refund_by_result(true, due), Err(SeatError::Expired));
+    assert_eq!(late.place(&[0], Build::Same, due), Err(SeatError::Expired));
     assert_eq!(
-        late.refund(CarRefundBy::Anyone, true, due),
+        late.refund_by_result(Build::Same, due),
+        Err(SeatError::Expired)
+    );
+    assert_eq!(
+        late.refund(CarRefundBy::Anyone, Build::Same, due),
         Ok(RunKind::Abandoned)
     );
 }
@@ -244,11 +307,11 @@ fn a_boarding_car_is_refunded_by_anyone_only_once_boarding_ended_or_the_build_ch
     let mut c = car(5, 100);
     c.take_seat(T + 1).unwrap();
     assert_eq!(
-        c.refund(CarRefundBy::Anyone, true, T + 2),
+        c.refund(CarRefundBy::Anyone, Build::Same, T + 2),
         Err(SeatError::NotExpired)
     );
     assert_eq!(
-        c.refund(CarRefundBy::Anyone, false, T + 2),
+        c.refund(CarRefundBy::Anyone, Build::Changed, T + 2),
         Ok(RunKind::GameUpgraded)
     );
     assert_eq!(c.owed, 1);
@@ -257,7 +320,7 @@ fn a_boarding_car_is_refunded_by_anyone_only_once_boarding_ended_or_the_build_ch
     c.take_seat(T + 1).unwrap();
     let ends = c.boarding_ends();
     assert_eq!(
-        c.refund(CarRefundBy::Anyone, true, ends),
+        c.refund(CarRefundBy::Anyone, Build::Same, ends),
         Ok(RunKind::Abandoned)
     );
 }
@@ -266,7 +329,7 @@ fn a_boarding_car_is_refunded_by_anyone_only_once_boarding_ended_or_the_build_ch
 fn an_empty_car_closes_at_once_when_refunded() {
     let mut c = car(5, 100);
     assert_eq!(
-        c.refund(CarRefundBy::Game, true, T + 1),
+        c.refund(CarRefundBy::Game, Build::Same, T + 1),
         Ok(RunKind::ByGame)
     );
     assert_eq!((c.stage(), c.owed), (ManyStage::Closed, 0));

@@ -48,3 +48,10 @@ export function raisePresets(t: Pick<Table, "bets" | "stacks" | "lastRaise">, se
 /** A hand is being played: dealt, betting not over, Match live. */
 export const inPlay = (t: Pick<Table, "status" | "phase">) =>
   t.status === STATUS.live && t.phase >= PHASE.preflop && t.phase <= PHASE.river;
+
+/**
+ * The seat on the clock, or `null` when nobody is: no hand is being played, or the street is closed and waits for its reveal
+ * (`toAct` and `deadline` still hold what the closing decision left).
+ */
+export const turnOf = (t: Pick<Table, "status" | "phase" | "toAct" | "revealOwed">): 0 | 1 | null =>
+  !inPlay(t) || t.revealOwed ? null : t.toAct === 1 ? 1 : 0;

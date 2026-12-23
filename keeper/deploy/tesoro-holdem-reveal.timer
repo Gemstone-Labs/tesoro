@@ -1,0 +1,11 @@
+[Unit]
+Description=Tesoro Hold'em reveal, every minute
+
+[Timer]
+OnCalendar=*:*:00
+AccuracySec=1s
+Persistent=false
+Unit=tesoro-holdem-reveal.service
+
+[Install]
+WantedBy=timers.target

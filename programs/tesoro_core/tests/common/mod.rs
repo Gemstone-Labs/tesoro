@@ -185,6 +185,54 @@ pub fn set_upgrade_authority(svm: &mut LiteSVM, program: Pk, authority: Pk) {
     svm.set_account(pd, acct).expect("set program data");
 }
 
+/// Redeploys a forged program at `slot` with `code` as its executable bytes (a real upgrade when
+/// the bytes differ), followed by `zeros` zero bytes.
+pub fn set_program_code(
+    svm: &mut LiteSVM,
+    program: Pk,
+    authority: Option<Pk>,
+    slot: u64,
+    code: &[u8],
+    zeros: usize,
+) {
+    set_program_data(svm, program, authority, slot);
+    let pd = program_data_address(program);
+    let mut acct = svm.get_account(&pd).expect("program data");
+    acct.data.truncate(45);
+    acct.data.extend_from_slice(code);
+    acct.data.resize(45 + code.len() + zeros, 0);
+    acct.lamports = 1_000 * SOL;
+    svm.set_account(pd, acct).expect("set program data");
+}
+
+/// What the loader's `ExtendProgram` does to a ProgramData: the deploy slot becomes `slot` and
+/// `zeros` zero bytes are appended. The executable bytes, and the upgrade authority, stay.
+pub fn extend_program(svm: &mut LiteSVM, program: Pk, slot: u64, zeros: usize) {
+    let pd = program_data_address(program);
+    let mut acct = svm.get_account(&pd).expect("program data");
+    acct.data[4..12].copy_from_slice(&slot.to_le_bytes());
+    let len = acct.data.len() + zeros;
+    acct.data.resize(len, 0);
+    acct.lamports = 1_000 * SOL;
+    svm.set_account(pd, acct).expect("set program data");
+}
+
+/// `SetComputeUnitLimit` of the compute budget program.
+pub fn compute_units(units: u32) -> Instruction {
+    let mut data = vec![2u8];
+    data.extend_from_slice(&units.to_le_bytes());
+    Instruction {
+        program_id: "ComputeBudget111111111111111111111111111111"
+            .parse()
+            .expect("compute budget id"),
+        accounts: vec![],
+        data,
+    }
+}
+
+/// The most compute one transaction may ask for.
+pub const MAX_UNITS: u32 = 1_400_000;
+
 /// The admin's off-chain hash: SHA-256 of the executable bytes without trailing zeros.
 pub fn code_hash(svm: &LiteSVM, program: Pk) -> [u8; 32] {
     let acct = svm
@@ -496,14 +544,71 @@ impl Env {
         self.send_admin(&[i]).expect("list_game");
     }
 
-    /// The Game's build changes: the program is redeployed at a later slot.
+    /// The Game's build changes: other code is deployed at a later slot. Nothing on chain knows it
+    /// until someone sends `refresh_listing`.
     pub fn upgrade_game(&mut self) {
-        set_program_data(
-            &mut self.svm,
-            s(GAME),
-            Some(self.game_ctl.pubkey()),
-            GAME_SLOT + 50,
-        );
+        self.deploy_game(GAME_SLOT + 50, &[0xCD; 64], 0);
+    }
+
+    /// A stranger extends the Game program (the loader asks for no authority): the deploy slot
+    /// moves to `slot`, `zeros` zero bytes are appended, and the code is the same.
+    pub fn extend_game(&mut self, slot: u64, zeros: usize) {
+        extend_program(&mut self.svm, s(GAME), slot, zeros);
+    }
+
+    /// The Game's upgrade authority deploys `code` at `slot`, followed by `zeros` zero bytes.
+    pub fn deploy_game(&mut self, slot: u64, code: &[u8], zeros: usize) {
+        let ctl = self.game_ctl.pubkey();
+        set_program_code(&mut self.svm, s(GAME), Some(ctl), slot, code, zeros);
+    }
+
+    pub fn game(&self) -> GameRecord {
+        self.load(game_record(GAME))
+    }
+
+    pub fn refresh_listing_ix(&self) -> Instruction {
+        ix(
+            accounts::RefreshListing {
+                game_record: game_record(GAME),
+                game_program: GAME,
+                program_data: a(program_data_address(s(GAME))),
+            },
+            instruction::RefreshListing {},
+            vec![],
+        )
+    }
+
+    /// `refresh_listing` sent by `by` (anyone), with the most compute a transaction may ask for.
+    pub fn refresh_listing(&mut self, by: &Keypair) -> Result<(), FailedTransactionMetadata> {
+        let i = self.refresh_listing_ix();
+        self.send(&[compute_units(MAX_UNITS), i], by, &[])
+    }
+
+    pub fn list_game_ix(&self, until: i64, approved_hash: [u8; 32]) -> Instruction {
+        ix(
+            accounts::ListGame {
+                admin: a(self.admin.pubkey()),
+                config: config_pda(),
+                game_record: game_record(GAME),
+                game_program: GAME,
+                program_data: a(program_data_address(s(GAME))),
+            },
+            instruction::ListGame {
+                listed_until: until,
+                approved_hash,
+            },
+            vec![],
+        )
+    }
+
+    /// `list_game` for `approved_hash`, with the most compute a transaction may ask for.
+    pub fn list_game_as(
+        &mut self,
+        until: i64,
+        approved_hash: [u8; 32],
+    ) -> Result<(), FailedTransactionMetadata> {
+        let i = self.list_game_ix(until, approved_hash);
+        self.send_admin(&[compute_units(MAX_UNITS), i])
     }
 
     pub fn open_tournament_ix(&self, n: u64) -> Instruction {
@@ -532,8 +637,12 @@ impl Env {
 
     /// A Player with an Account, `START_USDC` USDC and an empty USDO account.
     pub fn person(&mut self) -> Person {
+        self.person_of(Keypair::new())
+    }
+
+    /// [`Env::person`] for the wallet `kp`.
+    pub fn person_of(&mut self, kp: Keypair) -> Person {
         self.seed += 1;
-        let kp = Keypair::new();
         self.svm.airdrop(&kp.pubkey(), 100 * SOL).expect("airdrop");
         let key = a(kp.pubkey());
         let account = account_pda(&key);
@@ -727,6 +836,17 @@ impl Env {
     // ---- Matches ----
 
     pub fn open_ix(&self, p: &Person, entry: u64, private: bool) -> (Instruction, APk) {
+        self.open_for_ix(p, entry, private, None)
+    }
+
+    /// `open_match` naming `opponent` (an Account) as the only one who may join.
+    pub fn open_for_ix(
+        &self,
+        p: &Person,
+        entry: u64,
+        private: bool,
+        opponent: Option<APk>,
+    ) -> (Instruction, APk) {
         let n = self.account(p).next_match;
         let m = match_pda(p.account, n);
         let i = ix(
@@ -749,10 +869,22 @@ impl Env {
                 n,
                 private,
                 asset: 0,
+                opponent,
             },
             vec![],
         );
         (i, m)
+    }
+
+    /// Opens a Challenge that only `opponent` may join.
+    pub fn open_for(
+        &mut self,
+        p: &Person,
+        entry: u64,
+        opponent: APk,
+    ) -> Result<APk, FailedTransactionMetadata> {
+        let (i, m) = self.open_for_ix(p, entry, true, Some(opponent));
+        self.send(&[i], &p.kp, &[]).map(|_| m)
     }
 
     pub fn open(
@@ -781,6 +913,7 @@ impl Env {
                 match_state: m,
                 pair: pair_pda(opener, p.account),
                 system_program: anchor_lang::system_program::ID,
+                opener_protections: protections_pda(&opener),
             },
             instruction::JoinMatch {
                 game: GAME,

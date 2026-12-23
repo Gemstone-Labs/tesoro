@@ -12,7 +12,8 @@ import { loadPayer, settings } from "./env.ts";
 import { webhookCatchUpJob } from "./webhook-history.ts";
 import { stateDir } from "./history.ts";
 import { buildRuntime, newConnection, solanaFetch } from "./runtime.ts";
-import { fileSweepStore, safetySweep, sweepOutcome } from "./safety-sweep.ts";
+import { fileSweepStore, sweepOutcome } from "./safety-sweep.ts";
+import { runSweep } from "./safety-sweep-run.ts";
 import { realSweepDeps } from "./safety-sweep-chain.ts";
 
 /**
@@ -42,17 +43,7 @@ async function run(heartbeat: Heartbeat) {
   // The machine clock, not the chain's: a sweep decides on minutes, and this saves two RPC calls (getSlot, getBlockTime) a run.
   ctx.now = Math.floor(Date.now() / 1000);
   const store = fileSweepStore(join(stateDir(), "safety-sweep.json"));
-  const report = await meter.inJob("safety-sweep", () => safetySweep(realSweepDeps(ctx), store, { now: ctx.now, dryRun: s.dryRun, full: process.argv.includes("--full") }));
-  for (const f of report.listings) log("sweep", "-", `${f.level} ${f.message}`);
-  for (const c of report.candidates) log("sweep", c.address.toBase58(), `${s.dryRun ? "DRY-RUN " : ""}candidate ${c.case}: ${c.action} (known ${c.ageSecs}s)`);
-  for (const a of report.alerts) log("sweep", "-", `ALERT ${a}`);
-  for (const m of report.dbMisses) log("sweep", m, "ALERT the full scan found a Match the database did not know (a dropped webhook delivery?)");
-  const base = process.env.NOTIFY_URL;
-  const secret = process.env.NOTIFY_SECRET;
-  if (base && secret && !s.dryRun) {
-    for (const m of report.dbMisses) await postAlert(base, secret, { kind: "alert", key: `sweep-db-miss:${m}`, title: "Safety sweep: the database missed a Match", detail: `${m} needs the sweep but open_match did not know it (a dropped webhook delivery?)`, source: "safety-sweep" });
-    for (const detail of report.newAlerts) await postAlert(base, secret, { kind: "alert", key: `sweep:${detail.split(" ")[0]}`, title: "Safety sweep: a Match is stuck", detail, source: "safety-sweep" });
-  }
+  const report = await meter.inJob("safety-sweep", () => runSweep(realSweepDeps(ctx), store, { now: ctx.now, dryRun: s.dryRun, full: process.argv.includes("--full") }));
   if (!s.dryRun) await hourlyBalances(ctx);
   // The Helius webhook stores transactions at confirmed; this marks them finalized and decodes them into the history tables. Off unless KEEPER_WEBHOOK_HISTORY=1.
   if (!s.dryRun) await webhookCatchUpJob(ctx).catch((e) => log("webhook", "-", `ERROR ${String((e as Error).message ?? e).split("\n")[0].slice(0, 200)}`));

@@ -8,6 +8,7 @@ export const HEARTBEAT_ENV = {
   janitor: "JANITOR_HEARTBEAT_URL",
   tournament: "TOURNAMENT_HEARTBEAT_URL",
   pool: "POOL_HEARTBEAT_URL",
+  reveal: "REVEAL_HEARTBEAT_URL",
 } as const;
 export const HEARTBEAT_EVERY_MS = 5 * 60_000;
 const PING_TIMEOUT_MS = 10_000;

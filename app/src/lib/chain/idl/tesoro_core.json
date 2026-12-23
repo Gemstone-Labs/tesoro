@@ -2942,6 +2942,41 @@
         {
           "name": "system_program",
           "address": "11111111111111111111111111111111"
+        },
+        {
+          "name": "opener_protections",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  114,
+                  111,
+                  116,
+                  101,
+                  99,
+                  116,
+                  105,
+                  111,
+                  110,
+                  115
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "match_state.inner.id.opener",
+                "account": "MatchState"
+              }
+            ]
+          }
         }
       ],
       "args": [
@@ -3440,6 +3475,12 @@
         {
           "name": "asset",
           "type": "u8"
+        },
+        {
+          "name": "opponent",
+          "type": {
+            "option": "pubkey"
+          }
         }
       ]
     },
@@ -7335,6 +7376,26 @@
       "code": 6073,
       "name": "BackupAlreadyAsked",
       "msg": "the backup request already exists"
+    },
+    {
+      "code": 6074,
+      "name": "BuildNotRecorded",
+      "msg": "the Game's deploy slot moved: send refresh_listing first"
+    },
+    {
+      "code": 6075,
+      "name": "NotYourChallenge",
+      "msg": "this Challenge is for another Account"
+    },
+    {
+      "code": 6076,
+      "name": "OpenerAway",
+      "msg": "the Match's opener is on a Break or Self-Excluded"
+    },
+    {
+      "code": 6077,
+      "name": "OpponentNeedsPrivate",
+      "msg": "only a private Match names an opponent"
     }
   ],
   "types": [
@@ -7739,7 +7800,14 @@
       "docs": [
         "One Game. Registered once by whoever controls its program (see `registry`); its settle",
         "authority is changed only by that same control, after `GAME_CHANGE_DELAY_SECS`. Listing is",
-        "written by the admin: only a Listed Game, at the build the admin approved, offers public Matches."
+        "written by the admin: only a Listed Game, at the build the admin approved, offers public Matches.",
+        "",
+        "`approved_slot`, `approved_hash` and `listing_epoch` are the **recorded build**: the deploy",
+        "slot, code hash and build number of the program as it was last hashed on chain, by the admin's",
+        "`list_game` or by anyone's `refresh_listing`. The serialized names predate `refresh_listing`",
+        "recording builds the admin never approved; read them through `build_slot`, `build_hash` and",
+        "`build_number`. A build the admin did not approve is never listed: recording one sets",
+        "`listed_until` to zero."
       ],
       "type": {
         "kind": "struct",
@@ -7784,14 +7852,14 @@
           {
             "name": "approved_slot",
             "docs": [
-              "The deploy slot the admin approved."
+              "The recorded build's deploy slot."
             ],
             "type": "u64"
           },
           {
             "name": "approved_hash",
             "docs": [
-              "SHA-256 of the approved build's executable bytes without trailing zeros."
+              "SHA-256 of the recorded build's executable bytes without trailing zeros."
             ],
             "type": {
               "array": [
@@ -7803,7 +7871,8 @@
           {
             "name": "listing_epoch",
             "docs": [
-              "Counts the builds the admin approved (bumped only when the hash changes)."
+              "The recorded build's number: goes up by one each time a different hash is recorded. Zero:",
+              "no build recorded yet."
             ],
             "type": "u32"
           }
@@ -8618,6 +8687,16 @@
               "Who paid the rent of this account; it goes back there when the Match is closed."
             ],
             "type": "pubkey"
+          },
+          {
+            "name": "opponent",
+            "docs": [
+              "The one Account that may join (a Challenge for a chosen opponent); `None`: anyone. Last, so",
+              "no earlier offset moved when it was added."
+            ],
+            "type": {
+              "option": "pubkey"
+            }
           }
         ]
       }

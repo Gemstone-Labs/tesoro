@@ -3837,7 +3837,14 @@ export type Railcar = {
       "docs": [
         "One Game. Registered once by whoever controls its program (see `registry`); its settle",
         "authority is changed only by that same control, after `GAME_CHANGE_DELAY_SECS`. Listing is",
-        "written by the admin: only a Listed Game, at the build the admin approved, offers public Matches."
+        "written by the admin: only a Listed Game, at the build the admin approved, offers public Matches.",
+        "",
+        "`approved_slot`, `approved_hash` and `listing_epoch` are the **recorded build**: the deploy",
+        "slot, code hash and build number of the program as it was last hashed on chain, by the admin's",
+        "`list_game` or by anyone's `refresh_listing`. The serialized names predate `refresh_listing`",
+        "recording builds the admin never approved; read them through `build_slot`, `build_hash` and",
+        "`build_number`. A build the admin did not approve is never listed: recording one sets",
+        "`listed_until` to zero."
       ],
       "type": {
         "kind": "struct",
@@ -3882,14 +3889,14 @@ export type Railcar = {
           {
             "name": "approvedSlot",
             "docs": [
-              "The deploy slot the admin approved."
+              "The recorded build's deploy slot."
             ],
             "type": "u64"
           },
           {
             "name": "approvedHash",
             "docs": [
-              "SHA-256 of the approved build's executable bytes without trailing zeros."
+              "SHA-256 of the recorded build's executable bytes without trailing zeros."
             ],
             "type": {
               "array": [
@@ -3901,7 +3908,8 @@ export type Railcar = {
           {
             "name": "listingEpoch",
             "docs": [
-              "Counts the builds the admin approved (bumped only when the hash changes)."
+              "The recorded build's number: goes up by one each time a different hash is recorded. Zero:",
+              "no build recorded yet."
             ],
             "type": "u32"
           }

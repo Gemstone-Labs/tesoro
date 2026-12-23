@@ -33,7 +33,7 @@ function state(over: { stage?: object; kind?: object | null; private?: boolean; 
     stage: over.stage ?? { open: {} },
     kind: over.kind ?? null,
   };
-  return coder.encode("matchState", { bump: 255, rulesVersion: 2, inner, listingEpoch: 0, payer: key() }).then((buf) => coder.decode("matchState", buf));
+  return coder.encode("matchState", { bump: 255, rulesVersion: 2, inner, listingEpoch: 0, payer: key(), opponent: null }).then((buf) => coder.decode("matchState", buf));
 }
 
 describe("toChainMatch (a MatchState of the paid-entry core)", () => {

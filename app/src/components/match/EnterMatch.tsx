@@ -221,7 +221,7 @@ export function EnterMatch(props: EnterKind) {
           }
         } else if (props.kind === "challenge-new") {
           await checkRoom();
-          const id = await createChallenge(signer, props.entry, auth.getAccessToken, props.game, setStatus);
+          const id = await createChallenge(signer, props.entry, auth.getAccessToken, props.game, setStatus, picked);
           await tellFriend(id);
           rememberEntered(id, { game: enterGame(props), entry: props.entry, challenge: true });
           router.replace(`/play/match/${id}`);
@@ -253,10 +253,10 @@ export function EnterMatch(props: EnterKind) {
   const seat = found ? "Opponent" : props.kind === "challenge-new" ? (picked ? pickedName : null) : props.kind === "challenge-join" ? (offered ? openerName : "Opponent") : waiting.length ? `${waiting.length} waiting` : "Open seat";
   // Under Open Challenge, before the Match exists: what happens to the Friend picked.
   const waitLine = pickedFriend
-    ? `${pickedName} sees it on their Friends page. You also get a link to send.`
+    ? `${pickedName} sees it on their Friends page. You also get a link to send them. Only ${pickedName} can accept it.`
     : picked
-      ? "Send them your link once the Match opens: they can accept or ignore it."
-      : "Your link is ready once the Match opens.";
+      ? `Send ${pickedName} your link once the Match opens. Only ${pickedName} can accept it.`
+      : "Your link is ready once the Match opens. Whoever accepts it first joins.";
   return (
     <section className="enter" aria-label={title}>
       <header className="enter-head">

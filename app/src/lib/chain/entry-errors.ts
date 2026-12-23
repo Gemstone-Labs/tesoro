@@ -18,7 +18,7 @@ export const ENTRY_WORDS: Record<string, string> = {
   NotEnoughGemas: "You don't have enough Gemas for this entry. Buy Gemas in your Wallet.",
   InvalidEntry: "That entry size isn't available. Pick $1, $5 or $10.",
   TermsMismatch: "This Match changed since you saw it. Go back and pick it again.",
-  SelfMatch: "You can't join a Match you opened.",
+  SelfMatch: "You can't play a Match against yourself.",
   PublicNeedsListing: "This Game isn't open for public Matches right now. Challenge a friend instead.",
   NotListed: "This Game isn't open for public Matches right now. Challenge a friend instead.",
   NoTournament: "The next Tournament is about to start. Try again in a moment.",

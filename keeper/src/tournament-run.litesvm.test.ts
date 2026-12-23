@@ -94,6 +94,10 @@ function harness(w: CoreSvm, rpc?: Rpc): Harness {
   };
 }
 
+/** Wallets whose USDO address needs at least 11 tries (1 wallet in 1,024); each try costs compute twice per payout. */
+const COSTLY_WALLET_SEEDS = [1889, 2002, 2206, 3890, 4187];
+const costlyWallet = (i: number) => Keypair.fromSeed(Uint8Array.from(Buffer.from(i.toString(16).padStart(64, "0"), "hex")));
+
 const tournament = async (w: CoreSvm, n: bigint): Promise<TournamentState> => (await readTournaments(w.reader(), [n]))[0]!;
 const programId = CORE_ID.toBytes();
 
@@ -166,6 +170,27 @@ describe("the Tournament run in LiteSVM", { skip: coreBuilt() ? false : "needs t
     }
     assert.equal(paid(), 0n);
     assert.deepEqual(balances(), { reserve: 173_312_500n, supply: 173_312_500n });
+  });
+
+  it("pays small prizes to wallets whose USDO address takes the most tries to derive", async () => {
+    const w = CoreSvm.beforeSetup();
+    const setup = devnetSetup(w.admin.publicKey, w.kyc.publicKey, w.blockhash(), w.usdcMint);
+    setup.sign([w.admin]);
+    w.sendSigned(setup);
+    const k = harness(w);
+    const players = COSTLY_WALLET_SEEDS.map((i) => w.player(costlyWallet(i)));
+    const pool = 331_500_000n;
+    await w.credit(1n, players.map((p, i) => ({ account: p.account, txp: botScores()[i] })), pool, w.admin.publicKey);
+    const t = await tournament(w, 1n);
+    w.setTime(t.end + t.rules.sealGraceSecs);
+    await k.run();
+    w.setTime((await tournament(w, 1n)).sealedAt + t.rules.reviewSecs);
+    await k.run();
+    w.send([drawCallbackIx(1n, 0n, new Uint8Array(32).fill(42))], w.admin);
+    await k.run();
+    const drawn = await tournament(w, 1n);
+    assert.deepEqual(Array.from({ length: drawn.plan.smallCount }, (_, i) => smallIsDone(drawn, i)), [true, true, true, true]);
+    assert.equal(players.reduce((sum, p) => sum + w.usdo(p.wallet.publicKey), 0n), 100n * USDO);
   });
 
   it("takes a Tournament from open to closed, the same after a restart in sealing and in the payouts", async () => {

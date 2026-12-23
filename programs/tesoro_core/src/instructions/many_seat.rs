@@ -15,12 +15,14 @@
 
 use crate::error::{seat_err, TesoroError};
 use crate::instructions::matching::{
-    build_is, create_pda, credit_txp, debit_entry, find, listing, load, store,
+    build_since, create_pda, credit_txp, debit_entry, find, listing, load, recorded_slot,
+    require_listed, require_same_build, store,
 };
 use crate::ledger::lifecycle::{Receipt, RunKind};
 use crate::ledger::many_seat::{
     page_of, seat_index, slot_of, CarRefundBy, ManySeatRecord, SeatState,
 };
+use crate::ledger::Build;
 use crate::state::*;
 use crate::util::{acts_for, now, release_entry};
 use anchor_lang::prelude::*;
@@ -108,19 +110,20 @@ fn find_page<'a>(
         .ok_or_else(|| error!(TesoroError::MissingAccount))
 }
 
-/// Whether the car runs on the build it opened under; `game_program` must be the car's Game.
+/// What is known about the Game's program compared with the build the car opened under;
+/// `game_program` must be the car's Game.
 fn car_build(
     car: &ManySeatMatch,
     game_record: &GameRecord,
     game_program: &AccountInfo,
     program_data: &AccountInfo,
-) -> Result<bool> {
+) -> Result<Build> {
     require_keys_eq!(
         game_program.key(),
         Pubkey::new_from_array(car.inner.game),
         TesoroError::InvalidAccount
     );
-    build_is(
+    build_since(
         game_record,
         car.inner.deploy_slot(),
         car.listing_epoch(),
@@ -184,9 +187,12 @@ fn close_out(
     })
 }
 
-/// Whether the car at `info` is finished: Closed, or its account already gone.
+/// Whether the car at `info` is finished: Closed, or its account already gone. Gone is "owned by
+/// the system program, no data": a page or mark names only a car this program created, such an
+/// account leaves this program only by `close_many_seat_match` (which needs Closed), and its
+/// address is never a car again. Lamports at the address say nothing, since anyone can send some.
 fn car_finished(info: &AccountInfo) -> Result<bool> {
-    if info.owner == &system_program::ID && info.lamports() == 0 && info.data_is_empty() {
+    if info.owner == &system_program::ID && info.data_is_empty() {
         return Ok(true);
     }
     require_keys_eq!(*info.owner, crate::ID, TesoroError::InvalidAccount);
@@ -262,13 +268,14 @@ pub(crate) fn open_many_seat_match(
         n == a.opener_account.next_match,
         TesoroError::InvalidAccount
     );
-    let (listed, deploy_slot) = listing(
+    let (listed, slot) = listing(
         &a.game_record,
         &a.game_program.to_account_info(),
         &a.program_data.to_account_info(),
     )?;
-    require!(listed, TesoroError::PublicNeedsListing);
+    require_listed(&a.game_record, listed, slot)?;
     require!(a.config.latest_tournament > 0, TesoroError::NoTournament);
+    let deploy_slot = recorded_slot(&a.game_record, slot)?;
     let ts = now()?;
     let opener = a.opener_account.key();
     let inner = ManySeatRecord::open(
@@ -370,10 +377,12 @@ pub(crate) fn join_many_seat_match(
     let a = &ctx.accounts;
     let game_program = a.game_program.to_account_info();
     let program_data = a.program_data.to_account_info();
-    require!(
-        car_build(&car, &a.game_record, &game_program, &program_data)?,
-        TesoroError::GameUpgraded
-    );
+    require_same_build(car_build(
+        &car,
+        &a.game_record,
+        &game_program,
+        &program_data,
+    )?)?;
     require!(
         listing(&a.game_record, &game_program, &program_data)?.0,
         TesoroError::PublicNeedsListing
@@ -559,7 +568,7 @@ pub struct DepartManySeatMatch<'info> {
 pub(crate) fn depart_many_seat_match(ctx: Context<DepartManySeatMatch>) -> Result<()> {
     let a = &ctx.accounts;
     let mut car = a.match_state.load_mut()?;
-    let same = car_build(
+    let build = car_build(
         &car,
         &a.game_record,
         &a.game_program.to_account_info(),
@@ -567,7 +576,12 @@ pub(crate) fn depart_many_seat_match(ctx: Context<DepartManySeatMatch>) -> Resul
     )?;
     let tournament = a.config.latest_tournament;
     car.inner
-        .depart(now()?, &a.game_authority.key().to_bytes(), same, tournament)
+        .depart(
+            now()?,
+            &a.game_authority.key().to_bytes(),
+            build,
+            tournament,
+        )
         .map_err(seat_err)?;
     emit!(ManySeatDeparted {
         car: a.match_state.key(),
@@ -620,7 +634,7 @@ pub(crate) fn settle_many_seat_match<'info>(
         Pubkey::new_from_array(car.inner.settle_authority),
         TesoroError::Unauthorized
     );
-    let same = car_build(
+    let build = car_build(
         &car,
         &a.game_record,
         &a.game_program.to_account_info(),
@@ -629,9 +643,9 @@ pub(crate) fn settle_many_seat_match<'info>(
     let mut places = Vec::new();
     let mut tournament = 0;
     let kind = match result {
-        ManySeatResult::Refund => car.inner.refund_by_result(same, ts).map_err(seat_err)?,
+        ManySeatResult::Refund => car.inner.refund_by_result(build, ts).map_err(seat_err)?,
         ManySeatResult::Placed { seats } => {
-            let txp = car.inner.place(&seats, same, ts).map_err(seat_err)?;
+            let txp = car.inner.place(&seats, build, ts).map_err(seat_err)?;
             let payer = a.payer.to_account_info();
             let system = a.system_program.to_account_info();
             for (seat, txp) in seats.iter().zip(txp) {
@@ -707,7 +721,7 @@ pub(crate) fn refund_many_seat_match(ctx: Context<RefundManySeatMatch>) -> Resul
     let car_key = ctx.accounts.match_state.key();
     let a = &ctx.accounts;
     let mut car = a.match_state.load_mut()?;
-    let same = car_build(
+    let build = car_build(
         &car,
         &a.game_record,
         &a.game_program.to_account_info(),
@@ -718,7 +732,7 @@ pub(crate) fn refund_many_seat_match(ctx: Context<RefundManySeatMatch>) -> Resul
     } else {
         CarRefundBy::Anyone
     };
-    let kind = car.inner.refund(by, same, ts).map_err(seat_err)?;
+    let kind = car.inner.refund(by, build, ts).map_err(seat_err)?;
     let (record, receipt_bump) = (car.inner, car.receipt_bump);
     drop(car);
     let a = &ctx.accounts;

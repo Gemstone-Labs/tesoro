@@ -38,6 +38,19 @@ pub const RAILCAR_ENTRY: u64 = ENTRY_ONE * GEMA;
 /// Time a Match has before anybody may refund it as abandoned. A join resets it from the join.
 pub const MATCH_TIMEOUT_SECS: i64 = 60 * 60;
 
+/// What is known about a Game's program compared with the build a Match opened under. A moved
+/// deploy slot alone says nothing: the loader's `ExtendProgram` moves it and keeps the code, so
+/// both `Same` and `Changed` need the program's hash recorded on the Game record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Build {
+    /// The code is the code the Match opened under.
+    Same,
+    /// The code was hashed and differs, or the loader no longer holds the program.
+    Changed,
+    /// The deploy slot moved and nobody has hashed the program since (`refresh_listing`).
+    NotRecorded,
+}
+
 /// Whether `entry` (base units) is one of the ladder sizes.
 pub fn is_ladder_entry(entry: u64) -> bool {
     ENTRY_SIZES.contains(&entry)

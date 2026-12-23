@@ -18,6 +18,8 @@ function match(id: string, over: Partial<ChainMatch> = {}): ChainMatch {
     running: null,
     openedAt: NOW,
     asset: 0,
+    invited: null,
+    notInvited: false,
     address: PublicKey.default,
     status: "open",
     entry: 500,

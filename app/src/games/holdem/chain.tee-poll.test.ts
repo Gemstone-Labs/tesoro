@@ -39,8 +39,8 @@ describe("HoldemChain TEE confirmation", () => {
       .mockResolvedValueOnce({ blockhash: first }).mockResolvedValue({ blockhash: next });
 
     const start = Date.now();
-    await chain.claimTimeout(signer, table);
-    const repeated = chain.claimTimeout(signer, table);
+    await chain.claimTimeout(signer, table, 1_700_000_000);
+    const repeated = chain.claimTimeout(signer, table, 1_700_000_000);
     await vi.runAllTimersAsync();
     await repeated;
 
@@ -53,7 +53,7 @@ describe("HoldemChain TEE confirmation", () => {
   it("shares one cached blockhash across check_in and claim_timeout", async () => {
     const { chain, signer, sent, conn } = setup();
     await chain.checkIn(signer, table);
-    await chain.claimTimeout(signer, table);
+    await chain.claimTimeout(signer, table, 1_700_000_000);
     expect(conn.getLatestBlockhash).toHaveBeenCalledTimes(1);
     expect(sent).toHaveLength(2);
     expect(sent[0].recentBlockhash).toBe(sent[1].recentBlockhash);
