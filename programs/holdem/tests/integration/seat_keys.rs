@@ -117,6 +117,13 @@ fn a_seat_is_played_by_its_key_and_by_its_wallet_through_every_instruction() {
     assert_eq!(usize::from(env.table().game.to_act), 1 - first);
     let ixn = env.act_ix(a(wallets[1 - first].pubkey()), Action::Check);
     as_signer(&mut env, wallets[1 - first], ixn).unwrap();
+    // the check closed the street; a seat key may send the reveal like anybody else
+    let ixn = env.act_ix(a(keys[first].pubkey()), Action::Check);
+    refused_with(&mut env, keys[first], ixn, E::RevealOwed);
+    env.next_slot();
+    let ixn = env.reveal_ix(a(keys[first].pubkey()));
+    as_signer(&mut env, keys[first], ixn).unwrap();
+    assert_eq!(env.table().game.phase, holdem::PHASE_FLOP);
     // and the other way round on the next street
     let next = usize::from(env.table().game.to_act);
     let ixn = env.act_ix(a(wallets[next].pubkey()), Action::Check);

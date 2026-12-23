@@ -11,7 +11,7 @@
 //! * base: `assign_match` binds a tesoro_core Match to one table and epoch (write-once);
 //!   `finalize` reads the committed, still-delegated table and settles through tesoro_core.
 //! * rollup: `begin_match`, `seat_players`, `check_in`, then per hand `contribute_entropy`,
-//!   `request_vrf`, the oracle callback, `deal`, `act` and `claim_timeout`; `commit_table`,
+//!   `request_vrf`, the oracle callback, `deal`, `act`, `reveal` and `claim_timeout`; `commit_table`,
 //!   `wipe_seats`, `reset_table` after the Match, and the ring / void / expire recovery paths.
 //!
 //! The shuffle has no Deck. Each Player's secret goes only into their own Hole and is frozen
@@ -25,6 +25,11 @@
 //! creation until retirement; between Matches its data is zeroed and its member swapped to nobody
 //! and then to the next Player, and only `wipe_seats` and `seat_players` do that, never inside a
 //! live Match and never on a Player's call; no hidden value is logged or reaches an error code.
+//!
+//! A decision is final before what it leads to is known. `act`, `claim_timeout` and `deal` never
+//! turn a card into anything public: a street they close is shown by `reveal`, which anyone may
+//! send and which runs only in a later rollup slot. A transaction, or a simulation, runs in one
+//! slot, so it can never hold both a decision and its result.
 
 pub mod deal;
 pub mod engine;
@@ -168,6 +173,14 @@ pub enum HoldemError {
     CannotSkip,
     #[msg("Not an old per-Match record of an exact length this instruction retires")]
     NotLegacy,
+    #[msg("The cards are being shown. Try again in a moment")]
+    RevealOwed,
+    #[msg("The cards are already shown")]
+    NothingToReveal,
+    #[msg("The cards are not ready yet. Try again in a moment")]
+    RevealTooSoon,
+    #[msg("This turn has already moved on")]
+    ClockMoved,
 }
 
 impl From<KitError> for HoldemError {
@@ -1216,9 +1229,10 @@ pub mod holdem {
 
     /// Rollup, permissionless. Once the answer is in: derives the seed, draws the nine cards,
     /// writes each Player's hole cards and their shares of the board, zeroes every secret and
-    /// half, and opens preflop betting. The seed and the deck are never stored.
+    /// half, and opens preflop betting. The seed and the deck are never stored. It shows no card:
+    /// blinds that leave no decision close the street, and `reveal` shows the hand.
     pub fn deal(ctx: Context<Concluding>) -> Result<()> {
-        let now = Clock::get()?.unix_timestamp;
+        let clock = Clock::get()?;
         let table = &mut ctx.accounts.table;
         require_live(table)?;
         require!(table.game.phase == PHASE_SHUFFLE, HoldemError::WrongPhase);
@@ -1260,23 +1274,40 @@ pub mod holdem {
             hole.dealt = true;
         }
         table.vrf_ready = false;
-        table.game.on_dealt(&board, &cards, now)?;
+        table.game.on_dealt(clock.unix_timestamp, clock.slot)
+    }
+
+    /// Rollup. A Player acts on their turn. A decision that closes the street shows nothing: the
+    /// table records that a reveal is owed. Under today's rules no decision ends the Match (a
+    /// Player who folds has Chips left); if one ever does, its result is committed here.
+    pub fn act(ctx: Context<Concluding>, action: Action) -> Result<()> {
+        let clock = Clock::get()?;
+        let now = clock.unix_timestamp;
+        let table = &mut ctx.accounts.table;
+        require_live(table)?;
+        let (h0, h1) = (&mut **ctx.accounts.hole_0, &mut **ctx.accounts.hole_1);
+        let seat = acting_seat(table, [&*h0, &*h1], &ctx.accounts.caller.key())?;
+        table.game.act(seat, action, now, clock.slot)?;
         if after_move(table, [h0, h1], now)? {
             wipe_and_commit(&mut *ctx.accounts, now)?;
         }
         Ok(())
     }
 
-    /// Rollup. A Player acts on their turn.
-    pub fn act(ctx: Context<Concluding>, action: Action) -> Result<()> {
-        let now = Clock::get()?.unix_timestamp;
+    /// Rollup, permissionless. Shows what a closed street leads to, in a slot after the one it
+    /// closed in: the next board cards, or both hands and the pot. The next clock starts now.
+    /// The three refusals depend on the public table and the clock alone and come before any
+    /// card is read. A showdown that ends the Match wipes the seats and commits the result.
+    pub fn reveal(ctx: Context<Concluding>) -> Result<()> {
+        let clock = Clock::get()?;
+        let now = clock.unix_timestamp;
         let table = &mut ctx.accounts.table;
         require_live(table)?;
+        table.game.reveal_due(clock.slot)?;
         let (h0, h1) = (&mut **ctx.accounts.hole_0, &mut **ctx.accounts.hole_1);
-        let seat = acting_seat(table, [&*h0, &*h1], &ctx.accounts.caller.key())?;
         let board = deal::combine_shares(&[h0.shares, h1.shares]);
         let cards = [h0.cards, h1.cards];
-        table.game.act(seat, action, &board, &cards, now)?;
+        table.game.reveal(&board, &cards, now, clock.slot)?;
         if after_move(table, [h0, h1], now)? {
             wipe_and_commit(&mut *ctx.accounts, now)?;
         }
@@ -1286,9 +1317,14 @@ pub mod holdem {
     /// Rollup, permissionless. Once the current deadline has passed: an idle Player is checked
     /// (or folded when facing a bet); missing entropy cancels hand one (no-show, both entries
     /// refunded) or forfeits a later hand; an answer that never comes ends the hand in a refund;
-    /// three missed turns in a row forfeit the Match.
-    pub fn claim_timeout(ctx: Context<Concluding>) -> Result<()> {
-        let now = Clock::get()?.unix_timestamp;
+    /// three missed turns in a row forfeit the Match. A check that closes the street owes a
+    /// reveal like any other. Refused while a reveal is owed: nobody is on the clock then.
+    /// `deadline` is the one the caller saw on the table; when the table's has moved since (the
+    /// Player acted late, the next clock started), the claim is refused and nobody is charged a
+    /// miss for a clock the caller never looked at.
+    pub fn claim_timeout(ctx: Context<Concluding>, deadline: i64) -> Result<()> {
+        let clock = Clock::get()?;
+        let now = clock.unix_timestamp;
         let table = &mut ctx.accounts.table;
         require_live(table)?;
         let hand = table.game.hand_no;
@@ -1300,9 +1336,7 @@ pub mod holdem {
             ],
             vrf_ready: table.vrf_ready,
         };
-        let board = deal::combine_shares(&[h0.shares, h1.shares]);
-        let cards = [h0.cards, h1.cards];
-        table.game.timeout(shuffle, &board, &cards, now)?;
+        table.game.timeout(deadline, shuffle, now, clock.slot)?;
         if after_move(table, [h0, h1], now)? {
             wipe_and_commit(&mut *ctx.accounts, now)?;
         }
@@ -1983,7 +2017,8 @@ pub struct VrfCallbackShuffle<'info> {
     pub request: UncheckedAccount<'info>,
 }
 
-/// `deal`, `act`, `claim_timeout` and `expire_start`: every instruction that can end a Match.
+/// `deal`, `act`, `reveal`, `claim_timeout` and `expire_start`: the instructions that end a Match,
+/// and `deal`, which shares their accounts.
 /// Each commits the result and wipes the seats in its own transaction when it does, so it names
 /// everything those two steps need.
 #[commit]

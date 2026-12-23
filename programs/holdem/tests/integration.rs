@@ -29,6 +29,9 @@ mod flow;
 #[path = "integration/seat_keys.rs"]
 mod seat_keys;
 
+#[path = "integration/reveal_step.rs"]
+mod reveal_step;
+
 const SOL: u64 = 1_000_000_000;
 const T0: i64 = 1_000_000;
 /// The entry of every Match here: one Gema.
@@ -238,12 +241,22 @@ impl Env {
         Person { kp, key, account }
     }
 
+    /// Sets the time of day. The rollup slot stays where it is.
     fn set_time(&mut self, t: i64) {
         self.now = t;
+        let slot = self.svm.get_sysvar::<Clock>().slot;
         self.svm.set_sysvar(&Clock {
             unix_timestamp: t,
+            slot,
             ..Clock::default()
         });
+    }
+
+    /// The next rollup slot, at the same time of day.
+    fn next_slot(&mut self) {
+        let mut clock = self.svm.get_sysvar::<Clock>();
+        clock.slot += 1;
+        self.svm.set_sysvar(&clock);
     }
 
     fn load<T: AccountDeserialize>(&self, k: APk) -> T {
@@ -1035,11 +1048,48 @@ impl Env {
         self.send(&[ixn], &kp, &[])
     }
 
-    fn timeout_ix(&self, caller: APk) -> Instruction {
+    fn reveal_ix(&self, caller: APk) -> Instruction {
         ix(
             holdem::ID,
             self.concluding(caller),
-            holdem::instruction::ClaimTimeout {},
+            holdem::instruction::Reveal {},
+            vec![],
+        )
+    }
+
+    /// `reveal` sent by somebody who is not a Player.
+    fn reveal(&mut self) -> Result<(), Failed> {
+        let ixn = self.reveal_ix(a(self.oracle.pubkey()));
+        self.rollup(ixn)
+    }
+
+    /// Shows a closed street: `reveal` is refused in the slot the street closed in and lands in
+    /// the next one. Does nothing when no reveal is owed.
+    fn show(&mut self) -> Result<(), Failed> {
+        if !self.table().game.reveal_owed {
+            return Ok(());
+        }
+        let closed = bytes_of(&self.table());
+        assert_eq!(
+            custom_code(&self.reveal().unwrap_err()),
+            dcode(holdem::HoldemError::RevealTooSoon)
+        );
+        assert_eq!(bytes_of(&self.table()), closed);
+        self.next_slot();
+        self.reveal()
+    }
+
+    /// A timeout claim for the clock the table shows now.
+    fn timeout_ix(&self, caller: APk) -> Instruction {
+        self.timeout_ix_for(caller, self.table().game.deadline)
+    }
+
+    /// A timeout claim for the clock that ran out at `deadline`.
+    fn timeout_ix_for(&self, caller: APk, deadline: i64) -> Instruction {
+        ix(
+            holdem::ID,
+            self.concluding(caller),
+            holdem::instruction::ClaimTimeout { deadline },
             vec![],
         )
     }
@@ -1055,12 +1105,12 @@ impl Env {
         self.set_time(d + 1);
     }
 
-    /// The seat to act shoves its whole stack, the other calls: the hand and, unless the pot is
-    /// split, the Match ends.
+    /// The seat to act shoves its whole stack, the other calls, and the reveal shows the hand
+    /// down: the hand and, unless the pot is split, the Match ends.
     fn shove_and_call(&mut self) -> Result<(), Failed> {
         let g = self.table().game;
-        if !(holdem::PHASE_PREFLOP..=holdem::PHASE_RIVER).contains(&g.phase) {
-            return Ok(()); // settled at the deal by blinds that put a stack all-in
+        if g.reveal_owed {
+            return self.show(); // blinds that put a stack all-in left no decision at the deal
         }
         let first = usize::from(g.to_act);
         let to = g.bets[first] + g.stacks[first];
@@ -1068,10 +1118,12 @@ impl Env {
         // A stack that cannot cover the standing bet (late blinds) or an opponent already all-in
         // leaves no raise: the shove is a call. Raising there is RaiseTooSmall / OpponentAllIn.
         if to <= current || g.stacks[1 - first] == 0 {
-            return self.act(first, Action::Call);
+            self.act(first, Action::Call)?;
+            return self.show();
         }
         self.act(first, Action::Raise { to })?;
-        self.act(1 - first, Action::Call)
+        self.act(1 - first, Action::Call)?;
+        self.show()
     }
 
     /// Plays hands (every one a shove and a call) until the Match is over; returns the winner.
@@ -2076,6 +2128,8 @@ fn board_cards_become_public_street_by_street_from_the_two_shares() {
     let first = usize::from(g.to_act);
     env.act(first, Action::Call).unwrap();
     env.act(1 - first, Action::Check).unwrap();
+    assert_eq!(env.table().game.board, [holdem::NO_CARD; 5]);
+    env.show().unwrap();
     assert_eq!(env.table().game.phase, holdem::PHASE_FLOP);
     let b = env.table().game.board;
     assert_eq!(&b[..3], &want.board[..3]);
@@ -2085,15 +2139,24 @@ fn board_cards_become_public_street_by_street_from_the_two_shares() {
     let first = usize::from(g.to_act);
     env.act(first, Action::Check).unwrap();
     env.act(1 - first, Action::Check).unwrap();
+    assert_eq!(env.table().game.board[3], holdem::NO_CARD);
+    env.show().unwrap();
     assert_eq!(env.table().game.board[3], want.board[3]);
     assert_eq!(env.table().game.board[4], holdem::NO_CARD);
     let first = usize::from(env.table().game.to_act);
     env.act(first, Action::Check).unwrap();
     env.act(1 - first, Action::Check).unwrap();
+    assert_eq!(env.table().game.board[4], holdem::NO_CARD);
+    env.show().unwrap();
     assert_eq!(env.table().game.board, want.board);
     let first = usize::from(env.table().game.to_act);
     env.act(first, Action::Check).unwrap();
     env.act(1 - first, Action::Check).unwrap();
+    assert!(
+        !env.table().game.last_showdown,
+        "the river check shows no hand"
+    );
+    env.show().unwrap();
     // Showdown: the hole cards are public in the record, the seats are clean, hand two is next.
     let g = env.table().game;
     assert!(g.last_showdown);
@@ -2122,8 +2185,12 @@ fn a_shove_and_call_decides_the_match_the_result_goes_into_the_ring_and_finalize
     let callback_cu = env.last_cu;
     env.deal().unwrap();
     let deal_cu = env.last_cu;
-    env.shove_and_call().unwrap();
+    let first = usize::from(env.table().game.to_act);
+    env.act(first, Action::Raise { to: 1_500 }).unwrap();
+    env.act(1 - first, Action::Call).unwrap();
     let act_cu = env.last_cu;
+    env.show().unwrap();
+    let reveal_cu = env.last_cu;
     let mut winner = None;
     let mut tries = 0;
     // A split pot (rare) plays another hand.
@@ -2165,7 +2232,7 @@ fn a_shove_and_call_decides_the_match_the_result_goes_into_the_ring_and_finalize
     assert_eq!(txp_of(&env, env.winner_person(loser)), 0);
     assert_eq!(env.tesoro_status(), Stage::Closed);
     println!(
-        "CU begin {begin_cu} check_in {check_in_cu} contribute {contribute_cu} callback {callback_cu} deal {deal_cu} act(shove->showdown) {act_cu}; public finalize creating a TXP record: {finalize_cu} CU, {finalize_size} B"
+        "CU begin {begin_cu} check_in {check_in_cu} contribute {contribute_cu} callback {callback_cu} deal {deal_cu} act(call that closes the street) {act_cu} reveal(showdown) {reveal_cu}; public finalize creating a TXP record: {finalize_cu} CU, {finalize_size} B"
     );
     for (name, cu) in [
         ("begin", begin_cu),
@@ -2174,6 +2241,7 @@ fn a_shove_and_call_decides_the_match_the_result_goes_into_the_ring_and_finalize
         ("callback", callback_cu),
         ("deal", deal_cu),
         ("act", act_cu),
+        ("reveal", reveal_cu),
     ] {
         assert!(cu < 200_000, "{name} used {cu} CU");
     }
@@ -2224,11 +2292,12 @@ fn a_whole_match_of_short_hands_conserves_chips_and_settles_once() {
         assert!(hands < 80);
         env.deal_hand([hands as u8; 32]).unwrap();
         let first = usize::from(env.table().game.to_act);
-        // Late blinds can put a stack all-in at the deal, which settles the hand there and then.
-        let betting =
-            (holdem::PHASE_PREFLOP..=holdem::PHASE_RIVER).contains(&env.table().game.phase);
+        // Late blinds can put a stack all-in at the deal, which leaves no decision: the reveal
+        // shows the hand down.
+        let betting = !env.table().game.reveal_owed;
         // Fold hands pass the chips one blind at a time; every tenth hand is a shove.
         if !betting {
+            env.show().unwrap();
         } else if hands % 10 == 0 {
             env.shove_and_call().unwrap();
         } else {
@@ -2549,6 +2618,7 @@ impl Env {
             }
             self.past_deadline();
             self.claim_timeout().expect("timeout");
+            self.show().expect("reveal");
         }
         panic!("the Match did not end");
     }
@@ -3123,6 +3193,7 @@ fn no_instruction_a_player_calls_can_reach_the_permission_program() {
             "expire_start",
             "init_seats",
             "retire_seats",
+            "reveal",
             "seat_players",
             "wipe_seats"
         ]
@@ -3721,6 +3792,55 @@ fn begin_frees_a_slot_whose_receipt_is_provable_when_the_ring_is_full() {
     let t = env.table();
     assert_eq!((t.slot, t.phase), (slot, holdem::TABLE_WAITING));
     assert_eq!(t.ring.slots[slot as usize].match_key, env.tmatch);
+}
+
+/// A table whose ring is full, one slot holding a Match tesoro_core refunded a minute ago, and a
+/// new Match assigned to it. Returns the freeable slot and the Match of every slot.
+fn full_ring_with_one_freeable_slot() -> (Env, u8, Vec<APk>) {
+    let mut env = Env::new();
+    env.next_match_on(1);
+    let old = env.tmatch;
+    env.set_time(T0 + holdem::TABLE_WINDOW_SECS + 1);
+    core_refund(&mut env).expect("core refund");
+    let refunded_at = env.now;
+    env.open_and_join(ENTRY);
+    env.assign(0, 0, 0).expect("assign");
+    let slot = fill_ring(&mut env, old);
+    env.set_time(refunded_at + holdem::RELEASE_DELAY_SECS);
+    let named = env.table().ring.slots.iter().map(|s| s.match_key).collect();
+    (env, slot, named)
+}
+
+/// What the Hold'em client sends with `begin_match` (`BEGIN_UNITS` in
+/// app/src/games/holdem/chain.ts).
+const APP_BEGIN_UNITS: u32 = 400_000;
+
+#[test]
+fn begin_on_a_full_ring_fits_the_limit_the_app_sends_with_every_receipt_it_names() {
+    // When the ring is full the app names the receipt of every slot's Match (`beginSettled` in
+    // app/src/lib/chain/table-clean.ts), and the program derives addresses for each of them: far
+    // more than the default 200,000 units. The cost moves with the addresses, so several tables.
+    let mut most = 0;
+    for _ in 0..6 {
+        let (mut env, slot, named) = full_ring_with_one_freeable_slot();
+        assert_eq!(named.len(), 8);
+        let mut ixn = env.begin_ix();
+        ixn.accounts.extend(
+            named.iter().map(|m| {
+                AccountMeta::new_readonly(s(tpda(&[V2, RECEIPT_SEED, m.as_ref()])), false)
+            }),
+        );
+        let caller = env.oracle.insecure_clone();
+        env.send(&[cu_limit(APP_BEGIN_UNITS), ixn], &caller, &[])
+            .expect("one slot is freed and the Match begins inside the app's limit");
+        assert_eq!(env.table().slot, slot);
+        most = most.max(env.last_cu);
+    }
+    eprintln!("MEASURE CU Hold'em begin on a full ring with 8 receipts, most of 6: {most}");
+    assert!(
+        most < u64::from(APP_BEGIN_UNITS) * 9 / 10,
+        "{most} units leaves too little room under {APP_BEGIN_UNITS}"
+    );
 }
 
 #[test]

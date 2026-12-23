@@ -6,7 +6,7 @@
  * Assignment. Everything else happens on the table in the rollup: `begin_match`, `seat_players`
  * (each Player's Hole seat becomes readable by that Player only), `check_in` (the second one
  * starts the Match), then per hand `contribute_entropy`, `request_vrf`, the oracle's callback,
- * `deal`, `act`; `commit_table` publishes the result and `finalize` settles on the base layer from
+ * `deal`, `act`, `reveal`; `commit_table` publishes the result and `finalize` settles on the base layer from
  * the committed table's result ring. Wiping the seats, resetting the table, freeing ring slots and
  * choosing tables belong to the keeper's table scheduler (ticket 19t); this client has the
  * instructions (`wipeSeats`, `resetTable`, `releaseSlot`, `voidTable`, `closeAssignment`,
@@ -21,7 +21,7 @@
  * hidden account returns `null` (indistinguishable from "does not exist"), never an RPC error.
  */
 import { TeeSender, withRetry } from "../../lib/chain/tee-sender";
-import { openTeeConnection } from "../../lib/chain/tee-auth";
+import { installTeeSessionStore, openTeeConnection } from "../../lib/chain/tee-auth";
 import type { Holdem } from "../../lib/chain/idl/holdem.types";
 import { CORE_ID as TESORO_CORE, receiptPda as settledPda } from "../../lib/chain/core/pdas";
 import { u64 } from "../../lib/chain/bytes";
@@ -175,9 +175,18 @@ export interface Table {
   lastRaise: bigint;
   /** Only revealed cards are below 52. */
   board: number[];
-  /** Unix seconds; after it anyone may `claimTimeout`. */
+  /** The rollup slot this read was taken at, when the reader knows it: a read at a lower slot is older. */
+  readSlot?: number;
+  /** Unix seconds; after it anyone may `claimTimeout`. Means nothing while `revealOwed`. */
   deadline: number;
   missed: [number, number];
+  /**
+   * Betting on the street in `phase` is done and what it leads to is not shown yet: anyone sends `reveal`. Until it lands nobody
+   * is to act and no clock runs; `toAct` still names the seat whose decision closed the street.
+   */
+  revealOwed: boolean;
+  /** The rollup slot the street closed in; `reveal` is refused until a later one. */
+  closedSlot: number;
   lastHand: {
     handNo: number;
     /** 0/1 = winning seat, `SPLIT` = chop, `NO_WINNER` = none yet */
@@ -209,8 +218,13 @@ export interface Table {
   ring: Slot[];
 }
 
-/** The table-protocol fields of a Table that is not on chain (Practice, the design page): a live table with its seats open. */
+/**
+ * The table-protocol fields of a Table that is not on chain (Practice, the design page): a live table with its seats open.
+ * Off chain a street is shown by the move that closes it, so no reveal is ever owed.
+ */
 export const OFF_CHAIN_TABLE = {
+  revealOwed: false,
+  closedSlot: 0,
   generation: 0,
   index: 0,
   epoch: 0,
@@ -227,6 +241,12 @@ export const OFF_CHAIN_TABLE = {
   vrfReady: false,
   ring: [] as Slot[],
 };
+
+/**
+ * The compute limit `begin_match` is sent with. On a full ring the program checks the receipt of every slot's Match, which
+ * was measured at up to 312,588 units, over the default 200,000 (programs/holdem/tests/integration.rs asserts this limit).
+ */
+export const BEGIN_UNITS = 400_000;
 
 /** A ring slot: the result of a finished Match, kept until tesoro_core has frozen the Match. */
 export interface Slot {
@@ -265,6 +285,8 @@ export function decodeTable(address: PublicKey, t: any): Table {
     board: Array.from(m.board),
     deadline: m.deadline.toNumber(),
     missed: [m.missed[0], m.missed[1]],
+    revealOwed: m.revealOwed,
+    closedSlot: m.closedSlot.toNumber(),
     lastHand: {
       handNo: m.lastHandNo,
       result: m.lastResult,
@@ -382,6 +404,14 @@ export class HoldemChain {
     this.tesoro = new anchor.Program(tesoroIdl, provider);
   }
 
+  /**
+   * For a process that is not a page (a keeper job started by a timer): keeps the rollup login and the rollup's "slow down"
+   * pauses in `store` between runs. Set through the client so it reaches the session code this client logs in with.
+   */
+  keepSession(store: Parameters<typeof installTeeSessionStore>[0]): void {
+    installTeeSessionStore(store);
+  }
+
   /** A TEE connection authenticated as `signer` (one per Player; tokens are per key). */
   async teeConnection(signer: PlayerSigner): Promise<Connection> {
     return openTeeConnection(this.teeRpc, this.teeWs, signer.publicKey, (m: Uint8Array) => signer.signMessage(m));
@@ -442,13 +472,22 @@ export class HoldemChain {
   }
 
 
-  /** The table in the rollup, through a Player's (or the keeper's) token; the table itself is public. */
+  /** The table in the rollup, through a Player's (or the keeper's) token; the table itself is public. A failed read is `null`, like a table that is not there. */
   async readTable(viewer: PlayerSigner, a: TableRef): Promise<Table | null> {
+    return this.readTableStrict(viewer, a).catch(() => null);
+  }
+
+  /**
+   * The table in the rollup, or `null` only when the rollup answered that no Hold'em table is at that address. A read the
+   * rollup did not answer, and bytes this build cannot decode, throw: a caller that must not mistake "could not look" for
+   * "nothing there" (the keeper) uses this one. The table carries the rollup slot it was read at.
+   */
+  async readTableStrict(viewer: PlayerSigner, a: TableRef): Promise<Table | null> {
     const address = tablePda(a.generation, a.index);
     const conn = await this.teeConnection(viewer);
-    const info = await conn.getAccountInfo(address).catch(() => null);
+    const { context, value: info } = await conn.getAccountInfoAndContext(address);
     if (!info || (!info.owner.equals(DELEGATION_PROGRAM_ID) && !info.owner.equals(HOLDEM_PROGRAM_ID))) return null;
-    return decodeTable(address, this.program.coder.accounts.decode("table", info.data));
+    return { ...decodeTable(address, this.program.coder.accounts.decode("table", info.data)), readSlot: context.slot };
   }
 
   /** The table as the base layer last saw it (what the last commit left): the result ring `finalize` reads, and the last hand shown. */
@@ -619,7 +658,7 @@ export class HoldemChain {
     } as any;
   }
 
-  /** What every instruction that can end a Match names: the seat accounts it wipes and the Sponsor it commits through. */
+  /** What `deal` and every instruction that can end a Match name: the seat accounts it wipes and the Sponsor it commits through. */
   private concludingAccounts(caller: PublicKey, a: TableRef) {
     return { ...this.seatAccounts(caller, a), sponsor: sponsorPda(), magicFeeVault: magicFeeVaultPda(), magicContext: MAGIC_CONTEXT } as any;
   }
@@ -637,7 +676,7 @@ export class HoldemChain {
       .accountsPartial({ assignment: a.address, tesoroMatch: a.tesoroMatch, ending: this.concludingAccounts(payer.publicKey, a) } as any)
       .remainingAccounts(table ? receiptMetas(beginSettled(table)) : [])
       .instruction();
-    return this.sendTee("begin_match", [ix], payer);
+    return this.sendTee("begin_match", [ComputeBudgetProgram.setComputeUnitLimit({ units: BEGIN_UNITS }), ix], payer);
   }
 
   /** Rollup, permissionless. Hands each seat to its Player (the seat becomes readable by that Player only). */
@@ -704,12 +743,27 @@ export class HoldemChain {
   }
 
   /**
+   * Rollup, permissionless. Shows what a closed street leads to (the next board cards, or both hands and the pot) once
+   * `table.revealOwed`. The program refuses it in the slot the street closed in (`RevealTooSoon`: send it again), and with
+   * `NothingToReveal` or `NotLive` when another sender's reveal landed first (read the table again). `sendReveal` does both.
+   */
+  async reveal(caller: PlayerSigner, a: TableRef): Promise<string> {
+    const ix = await this.program.methods.reveal().accountsPartial(this.concludingAccounts(caller.publicKey, a)).instruction();
+    return this.sendTee("reveal", [ComputeBudgetProgram.setComputeUnitLimit({ units: 400_000 }), ix], caller);
+  }
+
+  /**
    * Rollup, permissionless. Once `table.deadline` has passed: checks or folds the idle Player, cancels a no-show,
    * forfeits after three missed turns, refunds a hand whose randomness never came.
    */
-  async claimTimeout(caller: PlayerSigner, a: TableRef): Promise<string> {
-    const ix = await this.program.methods.claimTimeout().accountsPartial(this.concludingAccounts(caller.publicKey, a)).instruction();
+  async claimTimeout(caller: PlayerSigner, a: TableRef, deadline: number): Promise<string> {
+    const ix = await this.claimTimeoutIx(caller.publicKey, a, deadline);
     return this.sendTee("claim_timeout", [ComputeBudgetProgram.setComputeUnitLimit({ units: 400_000 }), ix], caller);
+  }
+
+  /** The claim_timeout instruction for the clock that ran out at `deadline` (unix seconds, as the table showed it). */
+  async claimTimeoutIx(caller: PublicKey, a: TableRef, deadline: number): Promise<TransactionInstruction> {
+    return this.program.methods.claimTimeout(new anchor.BN(deadline)).accountsPartial(this.concludingAccounts(caller, a)).instruction();
   }
 
   // -- rollup: after the Match ---------------------------------------------------------------

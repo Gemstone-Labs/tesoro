@@ -9,7 +9,7 @@ import { EMPTY_LOG, stepHandLog, type HandLog } from "./handlog";
 import { HandLogView, type LogPlayer } from "./HandLogView";
 import { FlipCard, type FlipState } from "./cards";
 import { centre, flyFrom } from "./motion";
-import { inPlay } from "./rules";
+import { inPlay, turnOf } from "./rules";
 import { ActionBar } from "./ActionBar";
 import { ChipStack } from "./ChipStack";
 import { Seat } from "./Seat";
@@ -112,13 +112,17 @@ export function HoldemTable({ table: t, seat, hole, busy, ended, onAct, onClaim,
     [practice, walletA, walletB],
   );
   const playing = inPlay(t);
-  const myTurn = playing && t.toAct === seat;
+  const turn = turnOf(t);
+  const myTurn = turn === seat;
+  // A closed street waits for its reveal: no turn, no clock and no timeout to claim until the cards are shown.
+  const showing = playing && t.revealOwed;
+  const clockOff = !!practice || showing;
   const between = !ended && t.status === STATUS.live && t.phase === PHASE.shuffle;
   const lh = t.lastHand;
   const showLast = (between || ended || t.phase === PHASE.none) && lh.handNo > 0;
-  const remaining = useSecondsLeft(practice ? null : t.deadline);
+  const remaining = useSecondsLeft(clockOff ? null : t.deadline);
   const total = t.phase === PHASE.shuffle ? 60 : 30;
-  const expired = !practice && !ended && t.status === STATUS.live && remaining < -1;
+  const expired = !clockOff && !ended && t.status === STATUS.live && remaining < -1;
   const log = useHandLog(t, seat);
   const holes = useHoles(hole);
   const [logOpen, setLogOpen] = useState(false);
@@ -136,8 +140,8 @@ export function HoldemTable({ table: t, seat, hole, busy, ended, onAct, onClaim,
 
   const level = `${chips(t.smallBlind)} / ${chips(t.bigBlind)}`;
   const sbSeat = t.dealer;
-  const ringFraction = practice ? 1 : Math.min(1, Math.max(0, remaining / total));
-  const ringLow = !practice && remaining <= 10;
+  const ringFraction = clockOff ? 1 : Math.min(1, Math.max(0, remaining / total));
+  const ringLow = !clockOff && remaining <= 10;
   const bots = art.avatars;
   const logPlayers = useMemo(() => {
     const ps: [LogPlayer, LogPlayer] = [{ label: "Opponent" }, { label: "Opponent" }];
@@ -297,7 +301,7 @@ export function HoldemTable({ table: t, seat, hole, busy, ended, onAct, onClaim,
         {practice && <span className="cut cut-chip game-tag">Practice</span>}
         {!ended && t.status === STATUS.live && (
           <span className="sr-only" role="status">
-            {t.phase === PHASE.shuffle ? `Dealing hand ${t.handNo}` : myTurn ? "Your turn" : "Opponent's turn"}
+            {t.phase === PHASE.shuffle ? `Dealing hand ${t.handNo}` : showing ? "Showing the cards" : myTurn ? "Your turn" : "Opponent's turn"}
             {playing ? `, ${STREET[t.phase]}` : ""}
           </span>
         )}
@@ -339,7 +343,7 @@ export function HoldemTable({ table: t, seat, hole, busy, ended, onAct, onClaim,
               stack={t.stacks[opp] - (feed.settle?.award[opp] ?? 0n)}
               bet={t.bets[opp]}
               dealer={sbSeat === opp}
-              active={playing && t.toAct === opp}
+              active={turn === opp}
               fraction={ringFraction}
               low={ringLow}
               allIn={playing && t.stacks[opp] === 0n}

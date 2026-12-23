@@ -19,6 +19,7 @@ vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 type Game = "holdem" | "trading-duel" | "block-puzzle" | "vanguard";
 const IDLS = { holdem: holdemIdl, "trading-duel": duelIdl, "block-puzzle": blockPuzzleIdl, vanguard: vanguardIdl } as const;
+// The Hold'em Table is the devnet capture re-encoded in the layout with `reveal_owed` and `closed_slot` (784 bytes, none owed).
 const templates = JSON.parse(readFileSync(new URL("./fixtures/base-tables-devnet.json", import.meta.url), "utf8")) as Record<Game, { table: string; battle?: string; address: string }>;
 const delivery = JSON.parse(readFileSync(new URL("./fixtures/helius-delivery-real-2026-11-04.json", import.meta.url), "utf8")) as RawTx[];
 

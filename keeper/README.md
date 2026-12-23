@@ -11,6 +11,7 @@ Five systemd timers each start a command that runs once and exits. The four Type
 | Tournament run | `deploy/tesoro-tournament-run.timer` (1 min) | opens every Tournament that is due, then takes each Tournament as far as the chain allows: seal, draw, prizes, rollover, closes (`src/tournament-run.ts`, below) |
 | Safety sweep | `deploy/tesoro-safety-sweep.timer` (5 min) | refunds an Open Match nobody joined past its deadline, finalizes an Active Match whose committed Table holds a result, refunds a joined Match that got no table in 5 minutes, closes a Closed Match (`close_match`, rent back to its payer); hourly balance check |
 | Janitor | `deploy/tesoro-janitor.timer` (daily 03:30 UTC) | receipts, pair records, Assignments, Listings |
+| Hold'em reveal | `deploy/tesoro-holdem-reveal.timer` (1 min) | reads every Hold'em table of the current generation from the rollup in one call and does the steps anyone may send when no Player's page has (`src/holdem-reveal.ts`): the `reveal` a closed street is owed; `claim_timeout` for a turn clock 30 s over (it reads the table again and names that read's deadline; `KEEPER_HOLDEM_CLAIM_TIMEOUTS=0` turns it off); `commit_table` for a finished table whose result is not committed, once the Sponsor can pay, and again for a result whose commit never reached base (the rules of `src/recommit.ts`). Every call has a 5 s limit and a run reports within 30 s; work not tried yet goes before work that was tried and failed, and two of the eight workers take the tried work first. A real run happens only inside the unit: run one by hand with `systemctl --user start tesoro-holdem-reveal.service`; the CLI refuses a real run started any other way, so systemd's one instance and 45 s limit are the only run control. `--dry-run` runs anywhere, prints the generation and where its TableConfig came from, and writes nothing. The rollup login is kept in `tee-session.json` in the state folder (mode 600) and reused until an hour before it expires. It needs the base layer for the TableConfig, every 10 minutes (it runs on with the remembered one when base is down), and to look at base's copy of a table whose result may not have arrived. |
 | Table-pool repair | `deploy/tesoro-table-pool.timer` (15 min) | republishes each Table's live epoch to `table_pool`, Sponsor balance alerts |
 | Notify cron | `deploy/tesoro-notify-cron.timer` (5 min) | calls the app's `/api/cron/notify` |
 | Admin | by hand: `src/admin-cli.ts <tables\|refill>` | Tables, Sponsors, Fuel |
@@ -54,6 +55,7 @@ Alert emails go to both founders through the app (`POST <NOTIFY_URL>alert` with 
 | `TOURNAMENT_HEARTBEAT_URL` | the Tournament run (`ok` when nothing failed) | 5 min / 15 min |
 | `JANITOR_HEARTBEAT_URL` | the daily janitor | 1 day / 6 h |
 | `POOL_HEARTBEAT_URL` | the Table pool repair | 15 min / 45 min |
+| `REVEAL_HEARTBEAT_URL` | the Hold'em reveal job (`fail` when a reveal, a timeout claim or a commit stayed due for three runs, a table's bytes did not decode, or the tables could not be read) | 1 min / 5 min |
 
 ## Safety sweep
 

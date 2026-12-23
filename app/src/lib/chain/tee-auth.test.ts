@@ -1,6 +1,6 @@
 import { PublicKey } from "@solana/web3.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { TeeLoginError, TeeUnreachableError, teeLogin, clearTeeTokens, guardedFetch, invalidateTeeToken, resetTeeAuth, teeToken, type TeeAuthDeps } from "./tee-auth";
+import { TeeLoginError, TeeUnreachableError, teeLogin, clearTeeTokens, guardedFetch, installTeeSessionStore, invalidateTeeToken, resetTeeAuth, teeToken, type TeeAuthDeps } from "./tee-auth";
 
 const RPC = "https://tee.test";
 const pk = new PublicKey("11111111111111111111111111111112");
@@ -223,5 +223,77 @@ describe("ban detection with the real error shapes", () => {
     expect(login).toHaveBeenCalledTimes(3);
     for (let i = 0; i < 20; i++) await teeToken(RPC, pk, sign, d).catch(() => {});
     expect(login).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe("a session store installed by a process that is not a page (the keeper's one-shot jobs)", () => {
+  afterEach(() => installTeeSessionStore(null));
+
+  it("the next run reuses the login until shortly before it expires", async () => {
+    installTeeSessionStore(memStore());
+    const login = vi.fn(async () => ({ token: "tok", expiresAt: Date.now() + 30 * 24 * 3600_000 }));
+    // a run a minute for a day: one login
+    for (let run = 0; run < 1440; run++) {
+      resetTeeAuth();
+      await teeToken(RPC, pk, sign, { login });
+      vi.setSystemTime(Date.now() + 60_000);
+    }
+    expect(login).toHaveBeenCalledTimes(1);
+    // an hour before it expires the next run logs in again
+    vi.setSystemTime(Date.now() + 29 * 24 * 3600_000 - 3600_000);
+    resetTeeAuth();
+    await teeToken(RPC, pk, sign, { login });
+    expect(login).toHaveBeenCalledTimes(2);
+  });
+
+  it("a refused token is dropped from the store, and only then does the next run log in", async () => {
+    const store = memStore();
+    installTeeSessionStore(store);
+    const login = vi.fn().mockResolvedValueOnce(ok(1)).mockResolvedValueOnce(ok(2));
+    await teeToken(RPC, pk, sign, { login });
+    const f = guardedFetch(RPC, async () => new Response("", { status: 401 }), () => invalidateTeeToken(RPC, pk, undefined, "tok1"));
+    await f("https://tee.test");
+    resetTeeAuth();
+    expect((await teeToken(RPC, pk, sign, { login })).token).toBe("tok2");
+    expect(login).toHaveBeenCalledTimes(2);
+  });
+
+  it("a ban is waited out by the next run too, and a repeat doubles the wait", async () => {
+    installTeeSessionStore(memStore());
+    const login = vi.fn(async () => {
+      throw new TeeLoginError("login", 200, '{"error":{"code":-32005,"message":"client temporarily banned"}}');
+    });
+    await expect(teeToken(RPC, pk, sign, { login })).rejects.toBeInstanceOf(TeeUnreachableError);
+    // the runs of the next 45 seconds: no login
+    for (const later of [15_000, 30_000, 45_000]) {
+      vi.setSystemTime(Date.now() + 15_000);
+      resetTeeAuth();
+      await expect(teeToken(RPC, pk, sign, { login }), `${later}`).rejects.toBeInstanceOf(TeeUnreachableError);
+    }
+    expect(login).toHaveBeenCalledTimes(1);
+    // after the first pause (at most 60 s) one login is tried; banned again, the pause is now up to 120 s
+    vi.setSystemTime(Date.now() + 16_000);
+    resetTeeAuth();
+    const again = await teeToken(RPC, pk, sign, { login }).then(
+      () => null,
+      (e) => e as TeeUnreachableError,
+    );
+    expect(login).toHaveBeenCalledTimes(2);
+    expect(again!.retryAt - Date.now()).toBeGreaterThan(90_000);
+  });
+
+  it("a good answer ends the stored pause", async () => {
+    const store = memStore();
+    installTeeSessionStore(store);
+    const banned = vi.fn(async () => {
+      throw new TeeLoginError("login", 200, '{"error":{"code":-32005}}');
+    });
+    await expect(teeToken(RPC, pk, sign, { login: banned })).rejects.toBeInstanceOf(TeeUnreachableError);
+    vi.setSystemTime(Date.now() + 61_000);
+    resetTeeAuth();
+    await teeToken(RPC, pk, sign, { login: async () => ok() });
+    resetTeeAuth();
+    const first = await teeToken(RPC, pk, sign, { login: banned }).catch((e) => e);
+    expect(first.token, "the stored token is still used").toBe("tok1");
   });
 });

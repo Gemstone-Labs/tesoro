@@ -37,6 +37,7 @@ const RATE_MAX_MS = 20_000;
 const FAIL_BASE_MS = 5_000;
 const FAIL_MAX_MS = 60_000;
 const STORE_PREFIX = "tesoro:tee-token:v1:";
+const PAUSE_PREFIX = "tesoro:tee-pause:v1:";
 
 /**
  * The SDK's getAuthToken throws `Failed to authenticate: ${json.error}`, and a ban answers `error` with a JSON-RPC object
@@ -85,6 +86,53 @@ export async function teeLogin(rpc: string, publicKey: PublicKey, sign: (m: Uint
 
 type Cooldown = { until: number; failures: number };
 const cooldowns = new Map<string, Cooldown>();
+
+/**
+ * Where a process that is not a page keeps its session between runs (the keeper's one-shot jobs: a file only its user can
+ * read). With one installed, the login token and the server's "slow down" pauses outlive the process, so a job started every
+ * minute logs in once per token lifetime, and a ban is still waited out by the next run instead of being met with a new login.
+ */
+let sessionStore: TokenStore | null = null;
+export function installTeeSessionStore(store: TokenStore | null): void {
+  sessionStore = store;
+}
+const defaultStore = (): TokenStore | null => sessionStore ?? browserStore();
+
+function storedPause(rpc: string): Cooldown | null {
+  try {
+    const raw = sessionStore?.getItem(PAUSE_PREFIX + rpc);
+    if (!raw) return null;
+    const c = JSON.parse(raw) as Cooldown;
+    return typeof c.until === "number" && typeof c.failures === "number" ? c : null;
+  } catch {
+    return null;
+  }
+}
+/** The pause in force for `rpc`: this process's, else the one an earlier run left in the session store. */
+function cooldownOf(rpc: string): Cooldown | undefined {
+  const mem = cooldowns.get(rpc);
+  if (mem) return mem;
+  const kept = storedPause(rpc);
+  if (kept) cooldowns.set(rpc, kept);
+  return kept ?? undefined;
+}
+function setCooldown(rpc: string, c: Cooldown): void {
+  cooldowns.set(rpc, c);
+  try {
+    sessionStore?.setItem(PAUSE_PREFIX + rpc, JSON.stringify(c));
+  } catch {
+    /* the pause still holds for this process */
+  }
+}
+function clearCooldown(rpc: string): void {
+  if (!cooldownOf(rpc)) return;
+  cooldowns.delete(rpc);
+  try {
+    sessionStore?.removeItem?.(PAUSE_PREFIX + rpc);
+  } catch {
+    /* nothing kept */
+  }
+}
 const tokens = new Map<string, TeeToken>();
 const logins = new Map<string, Promise<TeeToken>>();
 const connections = new Map<string, Promise<Connection>>();
@@ -102,16 +150,16 @@ export function resetTeeAuth(): void {
 }
 
 function assertOpen(rpc: string): void {
-  const c = cooldowns.get(rpc);
+  const c = cooldownOf(rpc);
   if (c && Date.now() < c.until) throw new TeeUnreachableError(c.until);
 }
 
 type PauseKind = "ban" | "rate" | "fail";
 function pause(rpc: string, kind: PauseKind): TeeUnreachableError {
-  const failures = (cooldowns.get(rpc)?.failures ?? 0) + 1;
+  const failures = (cooldownOf(rpc)?.failures ?? 0) + 1;
   const [base, max] = kind === "ban" ? [BAN_BASE_MS, BAN_MAX_MS] : kind === "rate" ? [RATE_BASE_MS, RATE_MAX_MS] : [FAIL_BASE_MS, FAIL_MAX_MS];
   const until = Date.now() + Math.min(max, jitter(base * 2 ** (failures - 1)));
-  cooldowns.set(rpc, { until, failures });
+  setCooldown(rpc, { until, failures });
   return new TeeUnreachableError(until);
 }
 
@@ -129,7 +177,7 @@ function readStored(store: TokenStore | null, key: string): TeeToken | null {
 const fresh = (t: TeeToken | null | undefined): t is TeeToken => !!t && t.expiresAt - Date.now() > EXPIRY_MARGIN_MS;
 
 /** Drops the token for `pk` (and its connection). With `only`, drops it just when it is still that token, so a late 401 cannot kill a newer login. */
-export function invalidateTeeToken(rpc: string, pk: PublicKey, store: TokenStore | null = browserStore(), only?: string): void {
+export function invalidateTeeToken(rpc: string, pk: PublicKey, store: TokenStore | null = defaultStore(), only?: string): void {
   const key = tokenKey(rpc, pk);
   if (only !== undefined && tokens.get(key)?.token !== only && readStored(store, key)?.token !== only) return;
   tokens.delete(key);
@@ -166,7 +214,7 @@ export async function teeToken(
   deps: TeeAuthDeps = {},
 ): Promise<TeeToken> {
   const key = tokenKey(rpc, pk);
-  const store = deps.store === undefined ? browserStore() : deps.store;
+  const store = deps.store === undefined ? defaultStore() : deps.store;
   const mem = tokens.get(key);
   if (fresh(mem)) return mem;
   const stored = readStored(store, key);
@@ -182,7 +230,7 @@ export async function teeToken(
     for (let i = 0; ; i++) {
       try {
         const t = await login(rpc, pk, sign);
-        cooldowns.delete(rpc);
+        clearCooldown(rpc);
         tokens.set(key, t);
         try {
           store?.setItem(STORE_PREFIX + key, JSON.stringify(t));
@@ -223,8 +271,8 @@ export function guardedFetch(rpc: string, inner: typeof fetch = (...a) => fetch(
     if (!Number.isFinite(len) || len < 1000) {
       const text = await res.clone().text().catch(() => "");
       if (text.length < 1000 && /-32005|temporarily banned/i.test(text)) pause(rpc, "ban");
-      else cooldowns.delete(rpc);
-    } else cooldowns.delete(rpc);
+      else clearCooldown(rpc);
+    } else clearCooldown(rpc);
     return res;
   };
 }

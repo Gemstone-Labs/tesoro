@@ -177,6 +177,12 @@ pub struct GameMatch {
     /// Hole cards shown at the last showdown (`NO_CARD` when not shown).
     pub last_shown: [[u8; 2]; 2],
     pub last_board: [u8; 5],
+    /// A street closed and what it leads to is not shown yet: `reveal` is owed, nobody is to act
+    /// and no clock runs (`to_act` and `deadline` mean nothing until it lands).
+    pub reveal_owed: bool,
+    /// The rollup slot the street closed in; `reveal` runs only in a later one. Read only while
+    /// `reveal_owed`.
+    pub closed_slot: u64,
 }
 
 impl Default for GameMatch {
@@ -209,6 +215,8 @@ impl Default for GameMatch {
             last_showdown: false,
             last_shown: [[NO_CARD; 2]; 2],
             last_board: [NO_CARD; 5],
+            reveal_owed: false,
+            closed_slot: 0,
         }
     }
 }

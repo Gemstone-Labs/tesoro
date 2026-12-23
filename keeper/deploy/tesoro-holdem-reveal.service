@@ -1,0 +1,10 @@
+[Unit]
+Description=Tesoro Hold'em reveal (show the cards of a closed street no page revealed)
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/tesoro/repo
+EnvironmentFile=%h/.config/tesoro-keeper.env
+ExecStart=/usr/bin/env pnpm --filter @tesoro/keeper exec tsx src/holdem-reveal-cli.ts
+TimeoutStartSec=45s
+MemoryMax=1G

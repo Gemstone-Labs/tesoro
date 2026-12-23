@@ -14,6 +14,7 @@ const facts = (over: Partial<HoldemFacts> = {}): HoldemFacts => ({
   handPhase: PHASE.preflop,
   handDeadline: 2000,
   vrfReady: false,
+  revealOwed: false,
   finalizable: false,
   ...over,
 });
@@ -61,6 +62,11 @@ describe("Hold'em Match step: starting and playing", () => {
   it("leaves a running hand to the Players until its clock runs out, then claims the timeout", () => {
     assert.equal(holdemStep(facts(), 1999, 1000 + DAY).do, "wait");
     assert.equal(holdemStep(facts(), 2001, 1000 + DAY).do, "claim_timeout");
+  });
+
+  it("sends the reveal of a closed street first, never a timeout claim on the clock the closing decision beat", () => {
+    assert.equal(holdemStep(facts({ revealOwed: true }), 1999, 1000 + DAY).do, "reveal");
+    assert.equal(holdemStep(facts({ revealOwed: true }), 2001 + 3600, 1000 + DAY).do, "reveal");
   });
 
   it("deals a hand whose randomness arrived and nobody dealt", () => {

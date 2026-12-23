@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { Keypair, PublicKey, Transaction, type TransactionInstruction } from "@solana/web3.js";
+import { ComputeBudgetInstruction, ComputeBudgetProgram, Keypair, PublicKey, Transaction, type TransactionInstruction } from "@solana/web3.js";
 import coreIdl from "./idl/tesoro_core.json";
 import holdemIdl from "./idl/holdem.json";
 import duelIdl from "./idl/trading_duel.json";
 import vanguardIdl from "./idl/vanguard.json";
 import burstIdl from "./idl/block_puzzle.json";
-import { HoldemChain, keypairSigner as holdemSigner } from "../../games/holdem/chain";
+import { BEGIN_UNITS, HOLDEM_PROGRAM_ID, HoldemChain, keypairSigner as holdemSigner } from "../../games/holdem/chain";
 import { TradingDuelChain } from "../../games/trading-duel/chain";
 import { VanguardChain } from "../../games/vanguard/chain";
 import { BlockBurstChain } from "../../games/block-puzzle/live-chain";
@@ -79,6 +79,21 @@ describe("begin_match fits one transaction", () => {
       console.log(`${g.name}: begin ${bare} B bare, ${worst} B with ${MAX_BEGIN_RECEIPTS} receipts, room for ${fits} receipts`);
     });
   }
+
+  it("Hold'em asks for 400,000 units: a full ring needs more than the default 200,000", async () => {
+    const { chain, sent } = games()[0].make();
+    const player = holdemSigner(Keypair.generate());
+    const begin = (chain as { beginMatch: Begin }).beginMatch.bind(chain) as unknown as (p: unknown, a: unknown, t?: unknown) => Promise<unknown>;
+    await begin(player, assignment());
+    await begin(player, assignment(), worstTable());
+    for (const ixs of sent) {
+      expect(ixs).toHaveLength(2);
+      expect(ixs[0].programId.equals(ComputeBudgetProgram.programId)).toBe(true);
+      expect(ComputeBudgetInstruction.decodeSetComputeUnitLimit(ixs[0])).toEqual({ units: 400_000 });
+      expect(ixs[1].programId.equals(HOLDEM_PROGRAM_ID)).toBe(true);
+    }
+    expect(BEGIN_UNITS).toBe(400_000);
+  });
 
   it("the cap is a table's own Match plus one per ring slot", () => {
     expect(MAX_BEGIN_RECEIPTS).toBe(1 + worstTable().ring.length);
