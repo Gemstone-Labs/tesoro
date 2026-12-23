@@ -1,6 +1,7 @@
 import { PublicKey } from "@solana/web3.js";
 import { atAssignedEpoch } from "../../app/src/lib/chain/table-epoch.ts";
 import { PHASE, SLOT, TABLE_PHASE, canFinalizeTable, tableOf, type Assignment, type Table } from "../../app/src/games/holdem/chain.ts";
+import { owesReveal } from "../../app/src/games/holdem/reveal.ts";
 import { act, finalizeOrRaced, log, type Ctx } from "./act.ts";
 import { refund } from "./blockpuzzle.ts";
 import { shortKey } from "./env.ts";
@@ -31,12 +32,14 @@ export interface HoldemFacts {
   handPhase: number;
   handDeadline: number;
   vrfReady: boolean;
+  /** A closed street waits for `reveal`: nobody is on the clock and `handDeadline` means nothing. */
+  revealOwed: boolean;
   /** Base's committed copy of the table can settle the Match (a Done result, or the table is past the epoch). */
   finalizable: boolean;
 }
 
 export type HoldemStep = {
-  do: "assign" | "finalize" | "begin_match" | "seat_players" | "expire_start" | "deal" | "claim_timeout" | "commit_table" | "refund" | "wait";
+  do: "assign" | "finalize" | "begin_match" | "seat_players" | "expire_start" | "deal" | "reveal" | "claim_timeout" | "commit_table" | "refund" | "wait";
   why: string;
 };
 
@@ -46,6 +49,7 @@ export type HoldemStep = {
  *  - Base's committed table can settle it: `finalize`, whatever else is going on.
  *  - Idle at the Match's epoch: `begin_match`. Waiting: `seat_players` once, then both Players check in (their clients); past the
  *    start deadline with one missing: `expire_start`, which ends it in the ring (the Player who checked in wins; nobody did: a no-show).
+ *  - Live with a closed street: `reveal`, before anything else (the scheduled sender is holdem-reveal.ts; this hook has no timer).
  *  - Live, at the shuffle: when the oracle's answer is in, `deal` after a short grace; past the hand's clock, `claim_timeout`.
  *    Live, in a hand: past the turn clock, `claim_timeout` (checks or folds the idle Player, forfeits after three misses).
  *  - Over and not committed: the table scheduler commits it (`commit_table`; the table is `dirty` until then, so once per result).
@@ -71,6 +75,7 @@ export function holdemStep(d: HoldemFacts, now: number, deadline: number): Holde
     return { do: "wait", why: `waiting for check-ins until ${when(d.startDeadline, now)}` };
   }
   if (d.tablePhase === TABLE_PHASE.live) {
+    if (d.revealOwed) return { do: "reveal", why: "a street is closed and its cards are not shown" };
     if (now > d.handDeadline) return { do: "claim_timeout", why: "the hand's clock ran out" };
     if (d.handPhase === PHASE.shuffle && d.vrfReady) return { do: "deal", why: "the oracle answered, nobody dealt" };
     return { do: "wait", why: `hand clock until ${when(d.handDeadline, now)}` };
@@ -92,6 +97,7 @@ export function holdemFacts(a: Assignment | null, live: Table | null, base: Tabl
     handPhase: live?.phase ?? PHASE.none,
     handDeadline: live?.deadline ?? 0,
     vrfReady: live?.vrfReady ?? false,
+    revealOwed: !!live && owesReveal(live),
     finalizable: !!a && !!base && canFinalizeTable(base, a, nowS),
   };
 }
@@ -181,7 +187,16 @@ export async function holdem(ctx: Ctx, match: PublicKey, m: any, st: string, sub
   if (step.do === "seat_players") return actions + +(await send("seat_players", () => ctx.holdem.seatPlayers(ctx.hsigner, a))).ok;
   if (step.do === "expire_start") return actions + +(await send("expire_start", () => ctx.holdem.expireStart(ctx.hsigner, a))).ok;
   if (step.do === "deal") return actions + +(await send("deal", () => ctx.holdem.deal(ctx.hsigner, a))).ok;
-  if (step.do === "claim_timeout") return actions + +(await send("claim_timeout", () => ctx.holdem.claimTimeout(ctx.hsigner, a))).ok;
+  if (step.do === "reveal") return actions + +(await send("reveal", () => ctx.holdem.reveal(ctx.hsigner, a))).ok;
+  if (step.do === "claim_timeout") {
+    // Read again right before the send, and name that read's deadline: the program refuses the claim if the clock has moved since.
+    const fresh = await ctx.holdem.readTableStrict(ctx.hsigner, a).catch(() => null);
+    if (!fresh || holdemStep(holdemFacts(a, fresh, base, now), now, deadline).do !== "claim_timeout") {
+      log("match", subject, `${tag} wait: the hand's clock moved on before the claim`);
+      return actions;
+    }
+    return actions + +(await send("claim_timeout", () => ctx.holdem.claimTimeout(ctx.hsigner, a, fresh.deadline))).ok;
+  }
   log("match", subject, `${tag} wait: ${step.why}`);
   return actions;
 }

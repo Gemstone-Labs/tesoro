@@ -28,6 +28,7 @@ import {
 import { commitPhase, setCommitPending, type CommitState } from "@/lib/chain/commit-pending";
 import { plainError } from "@/lib/errors";
 import { timeoutClaimDue } from "./timeout";
+import { closedStreetId, owesReveal, readOrder, revealPacer, sendReveal, sharedReveal } from "./reveal";
 import { absenceLine } from "@/lib/absence-copy";
 import { atAssignedEpoch } from "@/lib/chain/table-epoch";
 import { atNextEpoch, startNote } from "@/lib/chain/table-clean";
@@ -66,10 +67,15 @@ export interface HoldemView {
 const errText = plainError;
 const now = () => Date.now();
 
-/** A key that changes whenever anything a Player can see changes. */
-function tableKey(t: Table): string {
-  return [t.status, t.tablePhase, t.seatsOpen, t.checkedIn, t.dirty, t.reqPending, t.vrfReady, t.handNo, t.phase, t.toAct, t.deadline, t.stacks, t.bets, t.committed, t.board, t.lastHand.handNo, t.winner, t.missed].join("|");
+/**
+ * A key that changes whenever anything a Player can see changes. A check that closes a street moves no chip, no turn and no
+ * deadline: only `revealOwed` and `closedSlot` say it happened.
+ */
+export function tableKey(t: Table): string {
+  return [t.status, t.tablePhase, t.seatsOpen, t.checkedIn, t.dirty, t.reqPending, t.vrfReady, t.handNo, t.phase, t.toAct, t.deadline, t.stacks, t.bets, t.committed, t.board, t.lastHand.handNo, t.winner, t.missed, t.revealOwed, t.closedSlot].join("|");
 }
+
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 /** How long the Player who does not settle at once waits before settling a still-open Match. */
 const FINALIZE_GRACE_MS = 20_000;
@@ -108,7 +114,6 @@ export function useHoldemMatch(id: string | null, signer: ChainSigner | null, on
   const working = useRef(false);
   const stage = useRef<Stage>("loading");
   const seatRef = useRef<0 | 1 | null>(null);
-  const shownKey = useRef("");
   const holeHand = useRef(-1);
   const activeSince = useRef(0);
   const closingSince = useRef(0);
@@ -145,12 +150,46 @@ export function useHoldemMatch(id: string | null, signer: ChainSigner | null, on
     if (sig) setView((v) => (v.sigs.some((x) => x.sig === sig) ? v : { ...v, sigs: [...v.sigs, { label, sig, layer }] }));
   }, []);
 
-  const applyTable = useCallback((t: Table) => {
-    const k = tableKey(t);
-    if (k === shownKey.current) return;
-    shownKey.current = k;
-    setView((v) => ({ ...v, table: t }));
-  }, []);
+  // Table reads reach the screen through the pacer: what a reveal brought waits for the pause before the cards turn.
+  const pacer = useMemo(() => revealPacer<Table>((t) => setView((v) => ({ ...v, table: t })), tableKey), []);
+  useEffect(() => pacer.stop, [pacer]);
+  // The driver, the reader and a decision read the table on their own: an older answer that arrives late is dropped.
+  const order = useMemo(() => readOrder(), []);
+  const applyTable = useCallback(
+    (t: Table, seq: number) => {
+      if (order.accept(t, seq)) pacer.apply(t);
+    },
+    [order, pacer],
+  );
+  /** Reads the table and shows it unless a newer read is already on screen. */
+  const readShown = useCallback(
+    async (a: Assignment): Promise<Table | null> => {
+      if (!p) return null;
+      const seq = order.begin();
+      const t = await getHoldem().readTable(p, a);
+      if (t && tableOf(a, t)) applyTable(t, seq);
+      return t;
+    },
+    [p, order, applyTable],
+  );
+
+  /** The reveal of a closed street: one in flight whoever asked, sent again when it lands in the slot the street closed in. */
+  const reveals = useMemo(
+    () =>
+      sharedReveal<Assignment>(async (a) => {
+        if (!p) return;
+        const hd = getHoldem();
+        await sendReveal({ reveal: () => hd.reveal(p, a), read: () => readShown(a), sleep });
+      }),
+    [p, readShown],
+  );
+  /** Starts the reveal `t` is owed and does not wait for it: nothing on the page depends on its confirmation. */
+  const reveal = useCallback(
+    (a: Assignment, t: Table) => {
+      if (owesReveal(t) && tableOf(a, t)) reveals.kick(closedStreetId(t), a);
+    },
+    [reveals],
+  );
 
   // Every confirmed step of this Match, with its layer, for the Transactions list.
   useEffect(() => {
@@ -215,13 +254,21 @@ export function useHoldemMatch(id: string | null, signer: ChainSigner | null, on
     }
     if (m.status === "settled" || m.status === "refunded") {
       setStage("settled");
+      // Settlement is final for the board: a rollup read still under way, and cards still waiting out the pause, are
+      // dropped, so nothing can replace the final board read from base below.
+      order.close();
+      pacer.stop();
       if (!finalRead.current) {
-        finalRead.current = true;
         // `finalize` closed the Assignment: the one this page saw while the Match ran names the table, which shows this Match
-        // only until the table runs its next one.
-        const a = assignRef.current ?? (await hd.readAssignment(mk!));
-        const t = a ? await hd.readTableOnBase(a) : null;
-        if (a && t && tableOf(a, t)) setView((v) => ({ ...v, table: t }));
+        // only until the table runs its next one. A read that fails is made again on the next tick.
+        try {
+          const a = assignRef.current ?? (await hd.readAssignment(mk!));
+          const t = a ? await hd.readTableOnBase(a) : null;
+          finalRead.current = true;
+          if (a && t && tableOf(a, t)) setView((v) => ({ ...v, table: t }));
+        } catch {
+          // base did not answer: the result is still announced below, and the board follows
+        }
       }
       if (!settledSeen.current) {
         settledSeen.current = true;
@@ -243,6 +290,7 @@ export function useHoldemMatch(id: string | null, signer: ChainSigner | null, on
       return;
     }
     assignRef.current = a;
+    const seq = order.begin();
     const t = await hd.readTable(p, a);
     if (!t) return setStage("setup", "Setting up the Match");
     const nowS = Date.now() / 1000;
@@ -265,7 +313,7 @@ export function useHoldemMatch(id: string | null, signer: ChainSigner | null, on
       setStage("closing", "Saving the result");
       return settle(a, seat, null);
     }
-    applyTable(t);
+    applyTable(t, seq);
     if (t.tablePhase === TABLE_PHASE.waiting) {
       if (nowS > t.startDeadline) {
         // Never both checked in: the Player who came wins, nobody coming is a no-show.
@@ -289,12 +337,15 @@ export function useHoldemMatch(id: string | null, signer: ChainSigner | null, on
 
     if (t.tablePhase === TABLE_PHASE.live) {
       setStage("live");
+      // A closed street comes first: nobody acts and no clock runs until its cards are shown. Either Player's page sends it.
+      if (owesReveal(t)) return reveal(a, t);
       if (timeoutClaimDue(t, seat, now(), lastClaim.current)) {
         // The opponent's clock ran out: claim it without waiting for a click (the button stays as a fallback).
         lastClaim.current = now();
-        // Read again first: a move made in the last moment moves the deadline.
+        // Read again first: a move made in the last moment moves the deadline. The claim names the deadline it saw, so
+        // the program refuses it if the clock moves once more before it lands.
         const fresh = await hd.readTable(p, a);
-        if (fresh && timeoutClaimDue(fresh, seat, now(), 0)) await hd.claimTimeout(p, a).catch(() => undefined);
+        if (fresh && tableOf(a, fresh) && timeoutClaimDue(fresh, seat, now(), 0)) await hd.claimTimeout(p, a, fresh.deadline).catch(() => undefined);
         return;
       }
       if (t.phase === PHASE.shuffle) await shuffle(a, t, seat);
@@ -354,7 +405,7 @@ export function useHoldemMatch(id: string | null, signer: ChainSigner | null, on
         }
       }
     }
-  }, [p, signer, id, mk, progress, setStage, applyTable, onSettled, settle]);
+  }, [p, signer, id, mk, progress, setStage, applyTable, order, pacer, onSettled, settle, reveal]);
 
   const tick = useCallback(async () => {
     if (working.current) return;
@@ -402,9 +453,12 @@ export function useHoldemMatch(id: string | null, signer: ChainSigner | null, on
       busy = true;
       try {
         const hd = getHoldem();
+        const seq = order.begin();
         const t = await hd.readTable(p, a);
         if (!t || stop || !tableOf(a, t)) return;
-        applyTable(t);
+        applyTable(t, seq);
+        // The reader is the first to see a closed street: it starts the reveal without waiting for the driver's base-layer reads.
+        reveal(a, t);
         if (t.phase >= PHASE.preflop && t.phase <= PHASE.river && holeHand.current !== t.handNo) {
           const h = await hd.readOwnHole(p, a, seat);
           if (h && !stop) {
@@ -423,7 +477,7 @@ export function useHoldemMatch(id: string | null, signer: ChainSigner | null, on
       stop = true;
       clearInterval(t);
     };
-  }, [p, id, mk, applyTable]);
+  }, [p, id, mk, applyTable, order, reveal]);
 
   // -- Player decisions -----------------------------------------------------------------------
 
@@ -436,8 +490,10 @@ export function useHoldemMatch(id: string | null, signer: ChainSigner | null, on
         if (sig) addSig(label, sig, "base");
         const a = assignRef.current;
         if (p && id !== null && a) {
-          const t = await getHoldem().readTable(p, a);
-          if (t) applyTable(t);
+          const t = await readShown(a);
+          // This Player's decision closed the street: its page starts the reveal at once. The decision is done when the
+          // table shows it; the reveal's confirmation is not waited for, so the controls are free for the next turn.
+          if (t) reveal(a, t);
         }
       } catch (e) {
         patch({ error: errText(e) });
@@ -445,11 +501,22 @@ export function useHoldemMatch(id: string | null, signer: ChainSigner | null, on
         patch({ busy: null });
       }
     },
-    [p, id, patch, addSig, applyTable],
+    [p, id, patch, addSig, readShown, reveal],
   );
 
   const act = useCallback((action: Action, label: string) => run(label, () => getHoldem().act(p!, assignRef.current!, action)), [p, run]);
-  const claimTimeout = useCallback(() => run("claim_timeout", () => getHoldem().claimTimeout(p!, assignRef.current!)), [p, run]);
+  const claimTimeout = useCallback(
+    () =>
+      run("claim_timeout", async () => {
+        const a = assignRef.current!;
+        // The same rule as the page's own claim, on a fresh read: the opponent's turn (or a stalled shuffle), past its
+        // deadline. The claim names that read's deadline: if the opponent moves first, the program refuses it.
+        const seat = seatRef.current;
+        const t = await getHoldem().readTable(p!, a);
+        if (t && seat !== null && tableOf(a, t) && timeoutClaimDue(t, seat, now(), 0)) return getHoldem().claimTimeout(p!, a, t.deadline);
+      }),
+    [p, run],
+  );
 
   return { view, act, claimTimeout, tick, run };
 }

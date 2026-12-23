@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { PHASE, STATUS } from "./chain";
-import { RAISE_BY, inPlay, legalMoves, raisePresets } from "./rules";
+import { RAISE_BY, inPlay, legalMoves, raisePresets, turnOf } from "./rules";
 
 const t = (bets: [bigint, bigint], stacks: [bigint, bigint], lastRaise = 100n) => ({ bets, stacks, lastRaise });
 
@@ -80,5 +80,18 @@ describe("inPlay", () => {
     expect(inPlay({ status: STATUS.live, phase: PHASE.flop })).toBe(true);
     expect(inPlay({ status: STATUS.live, phase: PHASE.shuffle })).toBe(false);
     expect(inPlay({ status: STATUS.over, phase: PHASE.none })).toBe(false);
+  });
+});
+
+describe("turnOf", () => {
+  const live = (over: Partial<{ status: number; phase: number; toAct: number; revealOwed: boolean }> = {}) => ({ status: STATUS.live, phase: PHASE.flop, toAct: 1, revealOwed: false, ...over });
+  it("is the seat to act while a hand is played", () => {
+    expect(turnOf(live())).toBe(1);
+    expect(turnOf(live({ toAct: 0 }))).toBe(0);
+  });
+  it("is nobody while a closed street waits for its reveal, during the shuffle and after the Match", () => {
+    expect(turnOf(live({ revealOwed: true }))).toBeNull();
+    expect(turnOf(live({ phase: PHASE.shuffle }))).toBeNull();
+    expect(turnOf(live({ status: STATUS.over }))).toBeNull();
   });
 });

@@ -1,7 +1,10 @@
 //! Heads-up No-Limit Hold'em rules on the public `GameMatch`. Pure state transitions: no
-//! accounts, no syscalls, so the whole rule set is unit-testable on the host. The program glue
-//! feeds it the hole cards and the board; the engine only reads them when it must reveal a board
-//! card or run a showdown.
+//! accounts, no syscalls, so the whole rule set is unit-testable on the host.
+//!
+//! A decision never shows what it leads to. `act`, `timeout` and `on_dealt` take no cards: when
+//! one of them closes a street it records that a reveal is owed and the rollup slot it closed in.
+//! `reveal` is the only function that receives the hole cards and the board, and it runs only in
+//! a later slot.
 
 // Fixed 2-seat heads-up poker state machine.
 #![allow(clippy::arithmetic_side_effects, clippy::indexing_slicing)]
@@ -117,16 +120,48 @@ impl GameMatch {
     }
 
     /// The hand is dealt and hole cards are in place: preflop betting begins.
-    pub fn on_dealt(&mut self, board: &[u8; 5], holes: &[[u8; 2]; 2], now: i64) -> Result<()> {
+    /// Blinds that leave no decision close the street at once: the hand is shown by `reveal`.
+    pub fn on_dealt(&mut self, now: i64, slot: u64) -> Result<()> {
         require!(self.status == STATUS_LIVE, HoldemError::NotLive);
         require!(self.phase == PHASE_SHUFFLE, HoldemError::WrongPhase);
         self.phase = PHASE_PREFLOP;
         self.to_act = self.dealer;
         self.deadline = add_time(now, TURN_SECS)?;
         if self.round_complete() {
-            self.finish_street(board, holes, now)?;
+            self.close_street(slot);
         }
         Ok(())
+    }
+
+    /// Betting on this street is done and what it leads to is not shown yet. The only place that
+    /// sets `reveal_owed`, so the flag never stands without the slot it was set in.
+    fn close_street(&mut self, slot: u64) {
+        self.reveal_owed = true;
+        self.closed_slot = slot;
+    }
+
+    /// Whether `reveal` may run in `slot`: a street is closed, and it closed in an earlier slot.
+    /// Reads public state only; the caller checks it before touching a card.
+    pub fn reveal_due(&self, slot: u64) -> Result<()> {
+        require!(self.status == STATUS_LIVE, HoldemError::NotLive);
+        require!(self.reveal_owed, HoldemError::NothingToReveal);
+        require!(slot > self.closed_slot, HoldemError::RevealTooSoon);
+        Ok(())
+    }
+
+    /// Shows what the closed street leads to: the next board cards, or both hands and the pot.
+    /// `board` is the full board, combined from the two seats' shares for the duration of the
+    /// call. The next clock starts at `now`.
+    pub fn reveal(
+        &mut self,
+        board: &[u8; 5],
+        holes: &[[u8; 2]; 2],
+        now: i64,
+        slot: u64,
+    ) -> Result<()> {
+        self.reveal_due(slot)?;
+        self.reveal_owed = false;
+        self.finish_street(board, holes, now)
     }
 
     fn all_in(&self, seat: usize) -> bool {
@@ -146,33 +181,20 @@ impl GameMatch {
     }
 
     /// A Player's decision. The caller has verified that `seat` is the signer's seat.
-    pub fn act(
-        &mut self,
-        seat: usize,
-        action: Action,
-        board: &[u8; 5],
-        holes: &[[u8; 2]; 2],
-        now: i64,
-    ) -> Result<()> {
-        self.apply(seat, action, board, holes, now)?;
+    pub fn act(&mut self, seat: usize, action: Action, now: i64, slot: u64) -> Result<()> {
+        self.apply(seat, action, now, slot)?;
         // A voluntary action clears the missed-turn streak, unless the hand just ended.
         self.missed[seat] = 0;
         Ok(())
     }
 
-    fn apply(
-        &mut self,
-        seat: usize,
-        action: Action,
-        board: &[u8; 5],
-        holes: &[[u8; 2]; 2],
-        now: i64,
-    ) -> Result<()> {
+    fn apply(&mut self, seat: usize, action: Action, now: i64, slot: u64) -> Result<()> {
         require!(self.status == STATUS_LIVE, HoldemError::NotLive);
         require!(
             (PHASE_PREFLOP..=PHASE_RIVER).contains(&self.phase),
             HoldemError::WrongPhase
         );
+        require!(!self.reveal_owed, HoldemError::RevealOwed);
         require!(
             seat < 2 && usize::from(self.to_act) == seat,
             HoldemError::NotYourTurn
@@ -210,7 +232,8 @@ impl GameMatch {
         }
 
         if self.round_complete() {
-            self.finish_street(board, holes, now)
+            self.close_street(slot);
+            Ok(())
         } else {
             self.to_act = u8::try_from(opp).map_err(|_| error!(HoldemError::Overflow))?;
             self.deadline = add_time(now, TURN_SECS)?;
@@ -218,7 +241,7 @@ impl GameMatch {
         }
     }
 
-    /// Betting on this street is done: return uncalled chips, then deal on or show down.
+    /// The closed street is shown: return uncalled chips, then deal on or show down.
     fn finish_street(&mut self, board: &[u8; 5], holes: &[[u8; 2]; 2], now: i64) -> Result<()> {
         if self.bets[0] != self.bets[1] {
             let (high, low) = if self.bets[0] > self.bets[1] {
@@ -337,20 +360,18 @@ impl GameMatch {
         self.phase = PHASE_NONE;
     }
 
-    /// Permissionless clock. `shuffle` is where the current hand's shuffle stands.
-    pub fn timeout(
-        &mut self,
-        shuffle: Shuffle,
-        board: &[u8; 5],
-        holes: &[[u8; 2]; 2],
-        now: i64,
-    ) -> Result<()> {
+    /// Permissionless clock. `shuffle` is where the current hand's shuffle stands. No clock runs
+    /// while a reveal is owed. `seen` is the deadline the caller read: a claim made for one clock
+    /// never lands on the next one, whose Player it was not meant for.
+    pub fn timeout(&mut self, seen: i64, shuffle: Shuffle, now: i64, slot: u64) -> Result<()> {
         require!(self.status == STATUS_LIVE, HoldemError::NotLive);
+        require!(!self.reveal_owed, HoldemError::RevealOwed);
+        require!(seen == self.deadline, HoldemError::ClockMoved);
         require!(now > self.deadline, HoldemError::NotTimedOut);
         if self.phase == PHASE_SHUFFLE {
             self.shuffle_timeout(shuffle, now)
         } else {
-            self.turn_timeout(board, holes, now)
+            self.turn_timeout(now, slot)
         }
     }
 
@@ -379,7 +400,7 @@ impl GameMatch {
         Ok(())
     }
 
-    fn turn_timeout(&mut self, board: &[u8; 5], holes: &[[u8; 2]; 2], now: i64) -> Result<()> {
+    fn turn_timeout(&mut self, now: i64, slot: u64) -> Result<()> {
         let seat = usize::from(self.to_act);
         self.missed[seat] = self.missed[seat].saturating_add(1);
         if self.missed[seat] >= MAX_MISSED {
@@ -390,7 +411,7 @@ impl GameMatch {
         } else {
             Action::Fold
         };
-        self.apply(seat, action, board, holes, now)
+        self.apply(seat, action, now, slot)
     }
 }
 
@@ -404,6 +425,8 @@ mod tests {
     use super::*;
 
     const NOW: i64 = 1_000;
+    /// The rollup slot every decision here lands in.
+    const SLOT: u64 = 7;
 
     /// The hand the test chooses: the board and each seat's two cards.
     fn deck_of(seat0: [u8; 2], seat1: [u8; 2], board: [u8; 5]) -> ([u8; 5], [[u8; 2]; 2]) {
@@ -437,8 +460,31 @@ mod tests {
         board: [&str; 5],
     ) -> ([u8; 5], [[u8; 2]; 2]) {
         let (deck, holes) = deck_of(cards(seat0), cards(seat1), cards(board));
-        m.on_dealt(&deck, &holes, NOW).expect("deal");
-        (deck, holes)
+        m.on_dealt(NOW, SLOT).expect("deal");
+        let c = (deck, holes);
+        shown(m, &c);
+        c
+    }
+
+    /// The code a refused call failed with.
+    fn refusal(r: Result<()>) -> u32 {
+        match r.expect_err("refused") {
+            Error::AnchorError(e) => e.error_code_number,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// Shows a closed street the way the program's `reveal` does: refused in the slot of the
+    /// decision, done in the next one. Nothing happens when no reveal is owed.
+    fn shown(m: &mut GameMatch, c: &Ctx) {
+        if !m.reveal_owed {
+            return;
+        }
+        let closed = *m;
+        assert!(m.reveal(&c.0, &c.1, NOW, SLOT).is_err(), "same slot");
+        assert_eq!(*m, closed, "a refused reveal changes nothing");
+        m.reveal(&c.0, &c.1, NOW, SLOT + 1).expect("reveal");
+        assert!(!m.reveal_owed);
     }
 
     fn chips(m: &GameMatch) -> u64 {
@@ -452,8 +498,11 @@ mod tests {
 
     type Ctx = ([u8; 5], [[u8; 2]; 2]);
 
+    /// A decision, then the reveal of the street if the decision closed it.
     fn act(m: &mut GameMatch, c: &Ctx, seat: usize, a: Action) -> Result<()> {
-        m.act(seat, a, &c.0, &c.1, NOW)
+        m.act(seat, a, NOW, SLOT)?;
+        shown(m, c);
+        Ok(())
     }
 
     #[test]
@@ -746,7 +795,10 @@ mod tests {
             cards(["Kc", "Kd"]),
             cards(["2h", "7s", "9c", "Jd", "3h"]),
         );
-        m.on_dealt(&deck, &holes, NOW).unwrap();
+        m.on_dealt(NOW, SLOT).unwrap();
+        assert!(m.reveal_owed, "the deal shows nothing");
+        assert_eq!((m.status, m.board), (STATUS_LIVE, [NO_CARD; 5]));
+        shown(&mut m, &(deck, holes));
         assert_eq!(m.status, STATUS_OVER);
         assert_eq!(m.winner, 0);
         assert_eq!(m.stacks, [120, 0]);
@@ -776,7 +828,7 @@ mod tests {
     #[test]
     fn timeouts_check_when_free_and_fold_when_facing_a_bet() {
         let mut m = table(SPEED_STANDARD);
-        let c = dealt(
+        dealt(
             &mut m,
             ["As", "Ad"],
             ["Kc", "Kd"],
@@ -784,12 +836,13 @@ mod tests {
         );
         let late = m.deadline + 1;
         assert!(
-            m.timeout(waiting([true, true]), &c.0, &c.1, m.deadline)
+            m.timeout(m.deadline, waiting([true, true]), m.deadline, SLOT)
                 .is_err(),
             "not late yet"
         );
         // Seat 0 (small blind) faces 25: the timeout folds.
-        m.timeout(waiting([true, true]), &c.0, &c.1, late).unwrap();
+        m.timeout(m.deadline, waiting([true, true]), late, SLOT)
+            .unwrap();
         assert_eq!(m.last_result, 1);
         assert_eq!(m.hand_no, 2);
         assert_eq!(m.missed, [1, 0]);
@@ -804,8 +857,14 @@ mod tests {
         act(&mut m, &c2, 1, Action::Call).unwrap();
         // Seat 0 (BB) is late with a free check.
         let late = m.deadline + 1;
-        m.timeout(waiting([true, true]), &c2.0, &c2.1, late)
+        m.timeout(m.deadline, waiting([true, true]), late, SLOT)
             .unwrap();
+        assert!(
+            m.reveal_owed,
+            "the clock's check closes the street and shows nothing"
+        );
+        assert_eq!((m.phase, m.board), (PHASE_PREFLOP, [NO_CARD; 5]));
+        shown(&mut m, &c2);
         assert_eq!(m.phase, PHASE_FLOP);
         assert_eq!(m.missed, [2, 0]);
     }
@@ -813,7 +872,7 @@ mod tests {
     #[test]
     fn three_missed_turns_forfeit_the_match() {
         let mut m = table(SPEED_STANDARD);
-        let c = dealt(
+        dealt(
             &mut m,
             ["As", "Ad"],
             ["Kc", "Kd"],
@@ -821,7 +880,8 @@ mod tests {
         );
         m.missed = [2, 0];
         let late = m.deadline + 1;
-        m.timeout(waiting([true, true]), &c.0, &c.1, late).unwrap();
+        m.timeout(m.deadline, waiting([true, true]), late, SLOT)
+            .unwrap();
         assert_eq!(m.status, STATUS_OVER);
         assert_eq!(m.winner, 1);
     }
@@ -849,26 +909,24 @@ mod tests {
 
     #[test]
     fn the_player_who_showed_up_at_the_start_wins_and_nobody_showing_is_a_no_show() {
-        let board = [0u8; 5];
-        let holes = [[0u8; 2]; 2];
         // A Player never contributes entropy to hand one.
         let mut m = table(SPEED_STANDARD);
         assert!(m
-            .timeout(waiting([true, false]), &board, &holes, m.deadline)
+            .timeout(m.deadline, waiting([true, false]), m.deadline, SLOT)
             .is_err());
-        m.timeout(waiting([true, false]), &board, &holes, m.deadline + 1)
+        m.timeout(m.deadline, waiting([true, false]), m.deadline + 1, SLOT)
             .unwrap();
         assert_eq!(m.status, STATUS_OVER);
         assert_eq!(m.winner, 0, "the Player who contributed wins");
         assert!(!m.no_show);
         let mut m = table(SPEED_STANDARD);
-        m.timeout(waiting([false, true]), &board, &holes, m.deadline + 1)
+        m.timeout(m.deadline, waiting([false, true]), m.deadline + 1, SLOT)
             .unwrap();
         assert_eq!((m.status, m.winner), (STATUS_OVER, 1));
 
         // Neither does: both checked in and nobody took part, a no-show.
         let mut m = table(SPEED_STANDARD);
-        m.timeout(waiting([false, false]), &board, &holes, m.deadline + 1)
+        m.timeout(m.deadline, waiting([false, false]), m.deadline + 1, SLOT)
             .unwrap();
         assert_eq!(m.status, STATUS_CANCELLED);
         assert!(m.no_show);
@@ -876,17 +934,15 @@ mod tests {
 
     #[test]
     fn a_lost_vrf_answer_ends_the_hand_in_a_refund_after_a_bounded_wait() {
-        let board = [0u8; 5];
-        let holes = [[0u8; 2]; 2];
         let mut m = table(SPEED_STANDARD);
         for n in 0..VRF_MAX_EXTENSIONS {
             let d = m.deadline;
-            m.timeout(waiting([true, true]), &board, &holes, d + 1)
+            m.timeout(m.deadline, waiting([true, true]), d + 1, SLOT)
                 .unwrap();
             assert_eq!(m.status, STATUS_LIVE, "extension {n}");
         }
         let d = m.deadline;
-        m.timeout(waiting([true, true]), &board, &holes, d + 1)
+        m.timeout(m.deadline, waiting([true, true]), d + 1, SLOT)
             .unwrap();
         assert_eq!(m.status, STATUS_CANCELLED);
         assert!(!m.no_show);
@@ -899,15 +955,13 @@ mod tests {
         };
         for _ in 0..(VRF_MAX_EXTENSIONS + 3) {
             let d = m.deadline;
-            m.timeout(ready, &board, &holes, d + 1).unwrap();
+            m.timeout(m.deadline, ready, d + 1, SLOT).unwrap();
         }
         assert_eq!(m.status, STATUS_LIVE);
     }
 
     #[test]
     fn absent_player_in_a_later_hand_forfeits_and_both_ready_only_extends() {
-        let deck = [0u8; 5];
-        let holes = [[0u8; 2]; 2];
         let mut m = table(SPEED_STANDARD);
         let c = dealt(
             &mut m,
@@ -918,15 +972,102 @@ mod tests {
         act(&mut m, &c, 0, Action::Fold).unwrap();
         assert_eq!(m.hand_no, 2);
         let d = m.deadline;
-        m.timeout(waiting([true, true]), &deck, &holes, d + 1)
+        m.timeout(m.deadline, waiting([true, true]), d + 1, SLOT)
             .unwrap();
         assert_eq!(m.status, STATUS_LIVE);
         assert!(m.deadline > d);
         let d = m.deadline;
-        m.timeout(waiting([false, true]), &deck, &holes, d + 1)
+        m.timeout(m.deadline, waiting([false, true]), d + 1, SLOT)
             .unwrap();
         assert_eq!(m.status, STATUS_OVER);
         assert_eq!(m.winner, 1);
+    }
+
+    #[test]
+    fn a_decision_that_closes_a_street_shows_nothing_and_stops_play_until_the_reveal() {
+        let mut m = table(SPEED_STANDARD);
+        let c = dealt(
+            &mut m,
+            ["As", "Ad"],
+            ["Kc", "Kd"],
+            ["2h", "7s", "9c", "Jd", "3h"],
+        );
+        m.act(0, Action::Raise { to: 1_500 }, NOW, SLOT).unwrap();
+        assert!(!m.reveal_owed, "the all-in is still to be answered");
+        m.act(1, Action::Call, NOW, SLOT).unwrap();
+        assert!(m.reveal_owed);
+        assert_eq!(m.closed_slot, SLOT);
+        assert_eq!(
+            (m.status, m.phase, m.hand_no),
+            (STATUS_LIVE, PHASE_PREFLOP, 1)
+        );
+        assert_eq!(m.board, [NO_CARD; 5]);
+        assert_eq!(m.last_result, NO_WINNER);
+        assert_eq!(m.committed, [1_500, 1_500]);
+        let closed = m;
+        for seat in 0..2 {
+            for a in [Action::Check, Action::Call, Action::Fold] {
+                assert_eq!(
+                    refusal(m.act(seat, a, NOW, SLOT + 1)),
+                    u32::from(HoldemError::RevealOwed)
+                );
+            }
+        }
+        // No clock runs, however late it is.
+        assert_eq!(
+            refusal(m.timeout(
+                m.deadline,
+                waiting([true, true]),
+                m.deadline + 3_600,
+                SLOT + 1
+            )),
+            u32::from(HoldemError::RevealOwed)
+        );
+        assert_eq!(
+            refusal(m.reveal(&c.0, &c.1, NOW, SLOT)),
+            u32::from(HoldemError::RevealTooSoon)
+        );
+        assert_eq!(m, closed);
+        // The reveal lands 25 s late: the next clock counts from then.
+        m.reveal(&c.0, &c.1, NOW + 25, SLOT + 1).unwrap();
+        assert_eq!((m.status, m.winner), (STATUS_OVER, 0));
+        assert_eq!(
+            refusal(m.reveal(&c.0, &c.1, NOW, SLOT + 2)),
+            u32::from(HoldemError::NotLive)
+        );
+    }
+
+    #[test]
+    fn a_reveal_needs_a_closed_street_and_starts_the_next_clock_when_it_lands() {
+        let mut m = table(SPEED_STANDARD);
+        let (deck, holes) = deck_of(
+            cards(["As", "Ad"]),
+            cards(["Kc", "Kd"]),
+            cards(["2h", "7s", "9c", "Jd", "3h"]),
+        );
+        assert_eq!(
+            refusal(m.reveal(&deck, &holes, NOW, SLOT)),
+            u32::from(HoldemError::NothingToReveal),
+            "during the shuffle"
+        );
+        m.on_dealt(NOW, SLOT).unwrap();
+        assert_eq!(
+            refusal(m.reveal(&deck, &holes, NOW, SLOT + 1)),
+            u32::from(HoldemError::NothingToReveal),
+            "with a Player to act"
+        );
+        m.act(0, Action::Call, NOW, SLOT).unwrap();
+        m.act(1, Action::Check, NOW, SLOT + 3).unwrap();
+        assert_eq!(m.closed_slot, SLOT + 3);
+        m.reveal(&deck, &holes, NOW + 25, SLOT + 4).unwrap();
+        assert_eq!(m.phase, PHASE_FLOP);
+        assert_eq!(m.deadline, NOW + 25 + TURN_SECS);
+        assert_eq!(m.missed, [0, 0]);
+        assert_eq!(
+            refusal(m.reveal(&deck, &holes, NOW, SLOT + 5)),
+            u32::from(HoldemError::NothingToReveal),
+            "a second time"
+        );
     }
 
     /// Plays random legal actions against random decks and checks the invariants that matter to
@@ -959,7 +1100,9 @@ mod tests {
                 let holes = [[deck[0], deck[2]], [deck[1], deck[3]]];
                 let deck: [u8; 5] = deck[4..9].try_into().expect("5");
                 let hand = m.hand_no;
-                m.on_dealt(&deck, &holes, NOW).unwrap();
+                let c = (deck, holes);
+                m.on_dealt(NOW, SLOT).unwrap();
+                shown(&mut m, &c);
                 while m.status == STATUS_LIVE && m.hand_no == hand {
                     assert_eq!(chips(&m), 3_000);
                     let seat = usize::from(m.to_act);
@@ -987,8 +1130,14 @@ mod tests {
                     } else {
                         Action::Call
                     };
-                    m.act(seat, action, &deck, &holes, NOW)
+                    m.act(seat, action, NOW, SLOT)
                         .unwrap_or_else(|e| panic!("{action:?} rejected: {e:?}\n{m:?}"));
+                    assert_eq!(chips(&m), 3_000, "while a reveal is owed too");
+                    assert_eq!(
+                        m.status, STATUS_LIVE,
+                        "no decision ends the Match: a folder has Chips left"
+                    );
+                    shown(&mut m, &c);
                 }
                 if m.status == STATUS_LIVE {
                     assert_eq!(m.phase, PHASE_SHUFFLE);

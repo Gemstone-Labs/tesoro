@@ -33,6 +33,22 @@ describe("accounts written by holdem", () => {
     expect(t.lastHand).toMatchObject({ handNo: 2, result: 2, pot: 1000n, showdown: true, shown: [[51, 49], [12, 25]], board: [1, 2, 3, 4, 5] });
   });
 
+  it("the reveal fields, between the last hand and the ring, with what follows them still in place", () => {
+    expect(fixtures.table).toHaveLength(784);
+    expect(fixtures.idle_table).toHaveLength(784);
+    const raw = coder.decode("table", fixtures.table);
+    const t = decodeTable(keyOf(1), raw);
+    expect([t.revealOwed, t.closedSlot]).toEqual([true, 0x010203040506]);
+    // before them: the last hand's board; after them: the ring and the commit guard at the end of the account
+    expect(t.lastHand.board).toEqual([1, 2, 3, 4, 5]);
+    expect(t.ring.map((x) => x.state)).toEqual([SLOT.free, SLOT.done, SLOT.free, SLOT.reserved, SLOT.free, SLOT.free, SLOT.free, SLOT.free]);
+    expect(t.ring[1].tesoroMatch.toBase58()).toBe(keyOf(9).toBase58());
+    expect([t.ring[1].epoch, t.ring[3].epoch]).toEqual([6, 7]);
+    expect([raw.commit.tries, raw.commit.lastAt.toNumber()]).toEqual([2, 1234]);
+    const idle = decodeTable(keyOf(1), coder.decode("table", fixtures.idle_table));
+    expect([idle.revealOwed, idle.closedSlot]).toEqual([false, 0]);
+  });
+
   it("the ring: a Done result keyed by Match and epoch, and a Reserved slot", () => {
     const t = decodeTable(keyOf(1), coder.decode("table", fixtures.table));
     expect(t.ring).toHaveLength(8);

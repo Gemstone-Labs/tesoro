@@ -15,7 +15,9 @@ export type Holdem = {
     {
       "name": "act",
       "docs": [
-        "Rollup. A Player acts on their turn."
+        "Rollup. A Player acts on their turn. A decision that closes the street shows nothing: the",
+        "table records that a reveal is owed. Under today's rules no decision ends the Match (a",
+        "Player who folds has Chips left); if one ever does, its result is committed here."
       ],
       "discriminator": [
         114,
@@ -966,7 +968,11 @@ export type Holdem = {
         "Rollup, permissionless. Once the current deadline has passed: an idle Player is checked",
         "(or folded when facing a bet); missing entropy cancels hand one (no-show, both entries",
         "refunded) or forfeits a later hand; an answer that never comes ends the hand in a refund;",
-        "three missed turns in a row forfeit the Match."
+        "three missed turns in a row forfeit the Match. A check that closes the street owes a",
+        "reveal like any other. Refused while a reveal is owed: nobody is on the clock then.",
+        "`deadline` is the one the caller saw on the table; when the table's has moved since (the",
+        "Player acted late, the next clock started), the claim is refused and nobody is charged a",
+        "miss for a clock the caller never looked at."
       ],
       "discriminator": [
         130,
@@ -1195,7 +1201,12 @@ export type Holdem = {
           "address": "MagicContext1111111111111111111111111111111"
         }
       ],
-      "args": []
+      "args": [
+        {
+          "name": "deadline",
+          "type": "i64"
+        }
+      ]
     },
     {
       "name": "closeAssignment",
@@ -1627,7 +1638,8 @@ export type Holdem = {
       "docs": [
         "Rollup, permissionless. Once the answer is in: derives the seed, draws the nine cards,",
         "writes each Player's hole cards and their shares of the board, zeroes every secret and",
-        "half, and opens preflop betting. The seed and the deck are never stored."
+        "half, and opens preflop betting. The seed and the deck are never stored. It shows no card:",
+        "blinds that leave no decision close the street, and `reveal` shows the hand."
       ],
       "discriminator": [
         128,
@@ -4449,6 +4461,243 @@ export type Holdem = {
       "args": []
     },
     {
+      "name": "reveal",
+      "docs": [
+        "Rollup, permissionless. Shows what a closed street leads to, in a slot after the one it",
+        "closed in: the next board cards, or both hands and the pot. The next clock starts now.",
+        "The three refusals depend on the public table and the clock alone and come before any",
+        "card is read. A showdown that ends the Match wipes the seats and commits the result."
+      ],
+      "discriminator": [
+        9,
+        35,
+        59,
+        190,
+        167,
+        249,
+        76,
+        115
+      ],
+      "accounts": [
+        {
+          "name": "caller",
+          "docs": [
+            "The acting Player for `act`; any payer otherwise."
+          ],
+          "signer": true
+        },
+        {
+          "name": "table",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  116,
+                  97,
+                  98,
+                  108,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "table.generation",
+                "account": "table"
+              },
+              {
+                "kind": "account",
+                "path": "table.index",
+                "account": "table"
+              }
+            ]
+          }
+        },
+        {
+          "name": "hole0",
+          "writable": true
+        },
+        {
+          "name": "hole1",
+          "writable": true
+        },
+        {
+          "name": "hole0Permission",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  101,
+                  114,
+                  109,
+                  105,
+                  115,
+                  115,
+                  105,
+                  111,
+                  110,
+                  58
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "hole0"
+              }
+            ],
+            "program": {
+              "kind": "const",
+              "value": [
+                136,
+                161,
+                10,
+                196,
+                33,
+                152,
+                1,
+                214,
+                246,
+                106,
+                29,
+                60,
+                6,
+                152,
+                192,
+                102,
+                169,
+                175,
+                212,
+                217,
+                180,
+                252,
+                231,
+                71,
+                151,
+                141,
+                209,
+                5,
+                168,
+                212,
+                103,
+                82
+              ]
+            }
+          }
+        },
+        {
+          "name": "hole1Permission",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  101,
+                  114,
+                  109,
+                  105,
+                  115,
+                  115,
+                  105,
+                  111,
+                  110,
+                  58
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "hole1"
+              }
+            ],
+            "program": {
+              "kind": "const",
+              "value": [
+                136,
+                161,
+                10,
+                196,
+                33,
+                152,
+                1,
+                214,
+                246,
+                106,
+                29,
+                60,
+                6,
+                152,
+                192,
+                102,
+                169,
+                175,
+                212,
+                217,
+                180,
+                252,
+                231,
+                71,
+                151,
+                141,
+                209,
+                5,
+                168,
+                212,
+                103,
+                82
+              ]
+            }
+          }
+        },
+        {
+          "name": "permissionProgram",
+          "address": "ACLseoPoyC3cBqoUtkbjZ4aDrkurZW86v19pXz2XQnp1"
+        },
+        {
+          "name": "ephemeralVault",
+          "writable": true,
+          "address": "MagicVau1t999999999999999999999999999999999"
+        },
+        {
+          "name": "sponsor",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  112,
+                  111,
+                  110,
+                  115,
+                  111,
+                  114
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "magicFeeVault",
+          "writable": true
+        },
+        {
+          "name": "magicProgram",
+          "address": "Magic11111111111111111111111111111111111111"
+        },
+        {
+          "name": "magicContext",
+          "writable": true,
+          "address": "MagicContext1111111111111111111111111111111"
+        }
+      ],
+      "args": []
+    },
+    {
       "name": "seatPlayers",
       "docs": [
         "Rollup, permissionless. Hands both seats to the Match's Players: each seat must be blank,",
@@ -5506,6 +5755,26 @@ export type Holdem = {
       "code": 6045,
       "name": "notLegacy",
       "msg": "Not an old per-Match record of an exact length this instruction retires"
+    },
+    {
+      "code": 6046,
+      "name": "revealOwed",
+      "msg": "The cards are being shown. Try again in a moment"
+    },
+    {
+      "code": 6047,
+      "name": "nothingToReveal",
+      "msg": "The cards are already shown"
+    },
+    {
+      "code": 6048,
+      "name": "revealTooSoon",
+      "msg": "The cards are not ready yet. Try again in a moment"
+    },
+    {
+      "code": 6049,
+      "name": "clockMoved",
+      "msg": "This turn has already moved on"
     }
   ],
   "types": [
@@ -5972,6 +6241,22 @@ export type Holdem = {
                 5
               ]
             }
+          },
+          {
+            "name": "revealOwed",
+            "docs": [
+              "A street closed and what it leads to is not shown yet: `reveal` is owed, nobody is to act",
+              "and no clock runs (`to_act` and `deadline` mean nothing until it lands)."
+            ],
+            "type": "bool"
+          },
+          {
+            "name": "closedSlot",
+            "docs": [
+              "The rollup slot the street closed in; `reveal` runs only in a later one. Read only while",
+              "`reveal_owed`."
+            ],
+            "type": "u64"
           }
         ]
       }

@@ -2,7 +2,7 @@
 
 Program `holdem` `CjhY1WkwetHYx56uvqRGGA3XuyShXrALSZkB3GjVusbE` (Solana devnet, upgradeable). One sit-and-go per tesoro_core Match: both Players start with 1,500 Chips, blinds rise on a hand-count schedule, hands repeat until one Player holds every Chip. Chips never leave the Match; the Pot is settled once in tesoro_core, as a win (Pot minus Fees) or a refund.
 
-Design basis: `docs/spikes/S1.md` (hidden Deck, private hole cards, settle round-trip) and ADR 0003. Code: `programs/holdem/src/{lib,state,engine,eval}.rs`. Client: `app/src/games/holdem/chain.ts`. Devnet driver: `programs/holdem/scripts/play.ts`.
+Design basis: `docs/spikes/S1.md` (hidden Deck, private hole cards, settle round-trip) and ADR 0003. Code: `programs/holdem/src/{lib,state,engine,eval}.rs`. Client: `app/src/games/holdem/chain.ts`. `programs/holdem/scripts/play.ts` is the devnet driver of the first version (one table per Match): it calls client methods that no longer exist and does not run against this program.
 
 ## Persistent tables (economy upgrade, ticket 12)
 
@@ -14,7 +14,8 @@ The per-Match accounts, `create_match`, `delegate_match` and `close_match` below
 | start, hand the seats over, check in | TEE | `begin_match`, `seat_players`, `check_in` x2 | anyone, anyone, each Player |
 | each hand: secret, request, answer, deal | TEE | `contribute_entropy(secret)` x2, `request_vrf`, oracle callback, `deal` | each Player, anyone, the oracle, anyone |
 | betting and clock | TEE | `act`, `claim_timeout` | Player to act, anyone |
-| result | TEE then base | the move that ends the Match (`act`, `deal`, `claim_timeout`, `expire_start`) wipes the seats and commits the result in the same transaction; `commit_table` repeats a lost commit; `finalize` reads the committed ring | anyone |
+| show the cards of a closed street | TEE | `reveal`, in a slot after the one the street closed in | anyone |
+| result | TEE then base | the move that ends the Match (`reveal`, `claim_timeout`, `expire_start`; `act` keeps the same path) wipes the seats and commits the result in the same transaction; `commit_table` repeats a lost commit; `finalize` reads the committed ring | anyone |
 | between Matches | TEE | `reset_table` (`wipe_seats` remains for a table that ended another way), `release_slot`, `void_table`, `refill_sponsor`; `init_seats` once per table, `retire_seats` at retirement | the table scheduler (ticket 19t) |
 
 **No Deck.** Each Player's secret is written only to their own `Hole` seat (an ephemeral account behind a private permission) and frozen before the one VRF request of the hand. The program chooses the request input: table, Match, epoch, hand, request number and the hashes of both secrets. The oracle's callback must name the address `["vrfreq", table, request number]`, so an answer to any other request (a late one after a reset, a replay) is refused. The answer is split into a half per seat. `deal` derives the seed from both secrets, both halves, the table epoch, the Match, the hand, the request number and a 32-byte `ext_entropy` slot per seat (zero today; no instruction writes it), draws the nine cards of the hand with a partial Fisher-Yates shuffle, writes each Player's hole cards, stores the board as two XOR shares (one per seat) and zeroes every secret and half. Nothing holds the deck or the seed afterwards. One request is made per hand and never repeated: if the answer does not come within three extensions of the shuffle clock the hand is cancelled and both entries are refunded.
@@ -46,6 +47,7 @@ The per-Match accounts, `create_match`, `delegate_match` and `close_match` below
 
 - Heads-up: the button posts the small blind and acts first preflop; the big blind acts first after the flop; the button alternates each hand.
 - Actions: fold, check, call, bet/raise (`Raise{to}` is the total for the street), all-in is `to = bet + stack`. Min raise = the last full raise (bets open at the big blind); a short all-in is allowed but does not change the minimum; no raising against an all-in opponent; uncalled chips are returned; both all-in runs the board out.
+- A decision and its cards are two steps. The call or check that closes a street, and a deal that leaves a blind all-in, record the decision and show nothing: the table is marked `reveal_owed` with the slot it happened in (`closed_slot`), nobody is on the clock, and `act` and `claim_timeout` are refused (`RevealOwed`). `reveal` (anyone, no arguments) then shows the next street, or runs the board out and shows the hands; it is refused in the slot the street closed in (`RevealTooSoon`) and when nothing is owed (`NothingToReveal`). So a transaction can never carry a decision together with a check on what that decision turned up. The next turn's clock starts when the reveal lands. No decision ends a Match: a Player who folds always has Chips left, so only a showdown (`reveal`) or the clock (`claim_timeout`, `expire_start`) does. Both Players' pages send `reveal`; the keeper's reveal job sends it within 105 s when neither does.
 - Board: flop, turn, river come off the hidden Deck and are copied into the public table as they are dealt. No burn cards (the deck is unknowable, so burning adds nothing).
 - Showdown: 7-card evaluator (`eval.rs`), ties split the pot. Only at a showdown are the two Players' hole cards copied into the public table (`last_shown`); a fold reveals nothing.
 - Blind schedules (`speed`): Standard = 25/50 rising every 4 hands to 800/1600; Turbo (demo) = 50/100 rising every hand to 800/1600. The last level repeats, so a Match always ends.
@@ -59,7 +61,7 @@ Devnet check (all PASS, `programs/holdem/scripts/evidence.json`): each Player re
 
 ## Clock and forfeits
 
-- `claim_timeout` (permissionless, TEE): an idle Player to act is checked, or folded when facing a bet. A missed-turn counter resets on any voluntary action; **three in a row forfeit the Match**.
+- `claim_timeout(deadline)` (permissionless, TEE): an idle Player to act is checked, or folded when facing a bet. The caller names the deadline it saw run out, and the claim is refused (`ClockMoved`) when the table's deadline is another one: a claim sent for one Player's clock cannot land on the next Player's after a late move. The opponent's page sends it; when that page is closed, the keeper's reveal job sends it for a turn clock 30 s over. A missed-turn counter resets on any voluntary action; **three in a row forfeit the Match**.
 - No-show: if the table was never started before `start_deadline` (5 min from creation), `finalize` refunds via tesoro_core. If only one Player checked in before `start_deadline`, `expire_start` gives that Player a normal win; if neither did it is a no-show (Platform Fee each). If a Player never contributes entropy to hand 1 and the other did, `claim_timeout` gives the Player who showed up a normal win (the founder's rule, 2026-10-23, `table_kit::absence_outcome`); neither contributing is a no-show. In a later hand the absent Player forfeits; both absent cancels (refund).
 - If both Players contributed but the VRF output is late, `claim_timeout` only extends the deadline (nobody forfeits) and `request_vrf` can be re-sent.
 

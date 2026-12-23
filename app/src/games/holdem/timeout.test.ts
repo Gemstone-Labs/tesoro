@@ -2,11 +2,12 @@ import { describe, expect, it } from "vitest";
 import { CLAIM_MARGIN_MS, CLAIM_RETRY_MS, timeoutClaimDue } from "./timeout";
 import { PHASE, STATUS } from "./chain";
 
-const live = (over: Partial<{ status: number; phase: number; toAct: number; deadline: number }> = {}) => ({
+const live = (over: Partial<{ status: number; phase: number; toAct: number; deadline: number; revealOwed: boolean }> = {}) => ({
   status: STATUS.live,
   phase: PHASE.flop,
   toAct: 1,
   deadline: 1_000,
+  revealOwed: false,
   ...over,
 });
 const at = (deadlineS: number, afterMs: number) => deadlineS * 1000 + afterMs;
@@ -27,6 +28,11 @@ describe("timeoutClaimDue", () => {
     const t = at(1_000, 10_000);
     expect(timeoutClaimDue(live(), 0, t, t - 1_500)).toBe(false);
     expect(timeoutClaimDue(live(), 0, t, t - CLAIM_RETRY_MS)).toBe(true);
+  });
+  it("never claims while a reveal is owed, however long ago the last deadline was", () => {
+    // `toAct` still names the opponent, whose call closed the street, and `deadline` is the one that call beat.
+    expect(timeoutClaimDue(live({ revealOwed: true }), 0, at(1_000, 3_600_000), 0)).toBe(false);
+    expect(timeoutClaimDue(live({ revealOwed: true, toAct: 0 }), 1, at(1_000, 3_600_000), 0)).toBe(false);
   });
   it("does nothing when the opponent acted (new deadline) or the table is not live", () => {
     expect(timeoutClaimDue(live({ deadline: 1_100 }), 0, at(1_000, 10_000), 0)).toBe(false);

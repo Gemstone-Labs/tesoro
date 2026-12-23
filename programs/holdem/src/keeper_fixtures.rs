@@ -34,7 +34,8 @@ fn bytes<T: AccountSerialize>(a: &T) -> String {
 
 #[test]
 fn holdem_fixtures_match_the_program() {
-    // A live table in epoch 7, hand 3 past the flop, a request answered, a Done result and a Reserved slot in the ring.
+    // A live table in epoch 7, hand 3 past the flop with a reveal owed, a request answered, a Done result and a Reserved slot in
+    // the ring, and two commit tries: values on both sides of the reveal fields.
     let mut table = Table::new(254, 1, 3);
     table.epoch = 7;
     table.phase = TABLE_LIVE;
@@ -81,7 +82,11 @@ fn holdem_fixtures_match_the_program() {
         last_showdown: true,
         last_shown: [[51, 49], [12, 25]],
         last_board: [1, 2, 3, 4, 5],
+        reveal_owed: true,
+        closed_slot: 0x0102_0304_0506,
     };
+    table.commit.tries = 2;
+    table.commit.last_at = 1_234;
     table.ring.slots[1] = Slot {
         state: SLOT_DONE,
         match_key: key(9),
