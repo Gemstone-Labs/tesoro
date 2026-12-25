@@ -174,8 +174,8 @@ export function Tagline({ F, size }: { F: CardFonts; size: number }) {
         gap: size * 0.3,
       }}
     >
-      <span style={{ color: FG }}>Play now,</span>
-      <span style={{ color: EMERALD }}>pay later.</span>
+      <span style={{ color: FG }}>Beat real players.</span>
+      <span style={{ color: EMERALD }}>Win real prizes.</span>
     </div>
   );
 }
@@ -295,7 +295,7 @@ function Lit({ gem, src, F, tags }: Props) {
         >
           <Lockup height={52} />
           <Title gem={gem} F={F} width={568} max={tags?.length ? 170 : 200} tags={tags} />
-          <Tagline F={F} size={44} />
+          <Tagline F={F} size={38} />
         </div>
       </div>
     </div>

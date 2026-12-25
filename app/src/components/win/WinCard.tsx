@@ -39,7 +39,7 @@ export function WinCard({ win, src, fonts = OG_FONTS }: { win: WinCardData; src:
                   : `${historyGameName(win.game)} · entry ${fmt(win.entry)} Gemas`}
               </div>
             </div>
-            <Tagline F={fonts} size={44} />
+            <Tagline F={fonts} size={38} />
           </div>
         </div>
       </div>
