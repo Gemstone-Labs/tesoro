@@ -2359,6 +2359,8 @@ fn a_player_who_never_contributes_to_hand_one_loses_the_match_to_the_one_who_did
         dcode(holdem::HoldemError::NotTimedOut)
     );
     env.set_time(d + 1);
+    env.claim_timeout().expect("15 s more for a late secret");
+    env.past_deadline();
     env.claim_timeout().unwrap();
     assert_eq!(
         env.table().ring.find(&env.tmatch, 0).unwrap().1.outcome,
@@ -2383,6 +2385,14 @@ fn a_player_who_skips_a_later_hands_secret_forfeits_it() {
     // Hand two: only Bob contributes.
     let s = env.fresh_secret();
     env.contribute(1, s).unwrap();
+    env.past_deadline();
+    env.claim_timeout().unwrap();
+    // The clock may have run while the rollup was down: the first claim gives Ana 15 s more.
+    let g = env.table().game;
+    assert_eq!(
+        (g.status, g.deadline),
+        (holdem::STATUS_LIVE, env.now + holdem::SHUFFLE_GRACE_SECS)
+    );
     env.past_deadline();
     env.claim_timeout().unwrap();
     let g = env.table().game;
