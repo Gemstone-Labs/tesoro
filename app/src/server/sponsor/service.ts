@@ -18,6 +18,7 @@ import {
   VersionedMessage,
   VersionedTransaction,
 } from "@solana/web3.js";
+import { freshKeys, type PresenceStore } from "../presence/lease";
 import { TABLE_WAIT_SECS, tableRefundBy } from "@/lib/chain/match-status";
 import { coreInstructionsOf } from "../open-match/core-ix";
 import type { RawTx } from "../history/webhook";
@@ -155,6 +156,8 @@ export interface SponsorDeps {
   alertOnboarding?(used: number, max: number): Promise<void>;
   /** Assigns a joined Match to a table in the join's own transaction (ticket 07); without it the keeper assigns. */
   assigner?: Assigner;
+  /** When each opener was last on their Match's page: no table goes to a Match whose opener is away. */
+  presence: Pick<PresenceStore, "rows">;
   /**
    * Entries are closed for a release (a core upgrade that needs no Match left open): no open, join or boarding is built,
    * sponsored or self-paid, and `status` says so, so the page sends none from the Player's own SOL either.
@@ -677,7 +680,15 @@ export class Sponsor {
     }
   }
 
-  /** The `assign_match` for the Match a join enters, or null (no free table, an unreadable Match, a Game we do not assign): the join then goes alone, flagged `table` so the page asks for the table once it confirms. */
+  /**
+   * Whether the opener was on the Match's page in the last 30 s. A table starts the check-in clock, and who misses it loses, so
+   * a Match whose opener is away waits for them; without a table in `TABLE_WAIT_SECS` both entries go back.
+   */
+  private async openerHere(matchKey: string): Promise<boolean> {
+    return freshKeys(await this.d.presence.rows([matchKey]), this.d.now()).length > 0;
+  }
+
+  /** The `assign_match` for the Match a join enters, or null (no free table, an absent opener, an unreadable Match, a Game we do not assign): the join then goes alone, flagged `table` so the page asks for the table once it confirms. */
   private async assignJoin(r: Reads, join: NonNullable<ReturnType<typeof joinOf>>, holder: string, who: string): Promise<Assignment | "busy" | "own" | null> {
     try {
       const m = await r.account(join.match);
@@ -686,7 +697,9 @@ export class Sponsor {
       // Trading Duel's assign_match refuses every asset but SOL, and the join with it: such a Match is left to the keeper's refund path.
       if (join.game === "trading-duel" && !assignableAsset((m && matchOf(m.data))?.asset ?? -1)) return null;
       if (opener?.equals(join.joiner)) return "own";
-      return opener && seed ? await this.d.assigner!.assign(join.game, join.match, opener, join.joiner, holder, `${seed.account}-${seed.n}`, who) : null;
+      if (!opener || !seed) return null;
+      const matchKey = `${seed.account}-${seed.n}`;
+      return (await this.openerHere(matchKey)) ? await this.d.assigner!.assign(join.game, join.match, opener, join.joiner, holder, matchKey, who) : null;
     } catch (e) {
       if (e instanceof PlayerBusy) return "busy";
       console.error("[sponsor] table assignment failed; the join travels alone", e);
@@ -870,7 +883,7 @@ export class Sponsor {
               return;
             }
           }
-          if (!(e instanceof DemoHttpError && ["no-table", "join-pending"].includes(e.code))) {
+          if (!(e instanceof DemoHttpError && ["no-table", "join-pending", "opener-absent"].includes(e.code))) {
             console.warn("[sponsor] retrying table", address, e);
           }
         }
@@ -909,10 +922,13 @@ export class Sponsor {
     const who = player.toBase58();
     const due = tableRefundBy(state.deadline, now / 1000);
     if (state.stage !== "active" || due === null || now >= due * 1000) throw new DemoHttpError(409, "table-window-ended", "This Match is no longer waiting for a table.");
+    const matchKey = `${state.opener}-${state.n}`;
+    // An opener who asks is here.
+    if (!account.equals(state.a.player) && !(await this.openerHere(matchKey))) throw new DemoHttpError(409, "opener-absent", "Your opponent is not on the page yet. The Match starts when they are back, or both entries return in a few minutes.");
     if (auth && !(await this.d.store.take(`table:${who}`, 1, this.d.limits.buildsPerDay, DAY, now))) throw new DemoHttpError(429, "account-limit", "Too many requests today.");
     let assignment: Assignment | null;
     try {
-      assignment = await assigner.assignJoined(game, matchAddress, state.a.player, state.b.player, randomUUID(), `${state.opener}-${state.n}`, auth ? who : undefined);
+      assignment = await assigner.assignJoined(game, matchAddress, state.a.player, state.b.player, randomUUID(), matchKey, auth ? who : undefined);
     } catch (e) {
       if (e instanceof PlayerBusy) throw new DemoHttpError(429, "join-pending", "You already have a table request waiting. Try again in a minute.");
       throw e;

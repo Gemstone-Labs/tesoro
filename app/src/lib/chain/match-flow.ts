@@ -109,8 +109,8 @@ export async function unfinishedMatches(me: PublicKey, game: GameId): Promise<Ch
 export function queueDeps(signer: ChainSigner, me: PublicKey, game: GameId, entry: number): Omit<QueueDeps, "join" | "open"> {
   const chain = getChain();
   const entrant = { player: me.toBase58(), funder: me.toBase58() };
-  // Block Burst: a Match whose opener left the Queue page would be a seat nobody sits in (Challenges are not in these lists).
-  const present = async (ids: string[]) => (game === "block-puzzle" ? filterByLease(ids, await freshLeases(ids)) : ids);
+  // A Match whose opener left its page gets no table: it would only hold the entry until the refund (Challenges are not in these lists).
+  const present = async (ids: string[]) => filterByLease(ids, await freshLeases(ids));
   return {
     game,
     entry,

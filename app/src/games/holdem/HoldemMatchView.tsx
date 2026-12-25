@@ -4,6 +4,7 @@ import { parseMatchKey } from "@/lib/chain/match-id";
 import { Busy, Button, Card, Chip, GemaAmount, Label, Notice } from "@/components/ui";
 import { useAccount } from "@/lib/account";
 import { useMatchSigner } from "@/lib/seat/useMatchSigner";
+import { useOpenerPresence } from "@/lib/chain/usePresence";
 import { commitCopy } from "@/lib/chain/commit-pending";
 import { matchDelta, settledOutcome } from "@/lib/chain/ledger";
 import { winOf } from "@/lib/tournament/win";
@@ -31,6 +32,7 @@ export function HoldemMatchView({ matchId }: { matchId: string }) {
   const { signer } = useMatchSigner(id);
   const { view, act, claimTimeout, run } = useHoldemMatch(id, signer, refresh);
   const { stage, match: m, table: t, seat } = view;
+  useOpenerPresence(m);
 
   if (id === null) return <Notice title="Match not found" body="That Match id is not valid." />;
   if (auth.status === "signed-out") return <MatchSpectate matchId={matchId} onSignIn={() => auth.openSignIn("Enter a Match")} />;

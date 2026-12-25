@@ -8,6 +8,7 @@ import { BRAND } from "@/lib/brand";
 import { BASE_RPC, relayerKey } from "../demo-advance";
 import { alertRecipients } from "../notify/alert";
 import { senderFromEnv } from "../notify/sender";
+import { presenceStore } from "../presence/supabase-store";
 import { DemoHttpError } from "../request-auth";
 import { DEFAULT_LIMITS, type Limits } from "./policy";
 import { readBehind, readListed } from "./listed";
@@ -124,6 +125,7 @@ export function sponsor(): Sponsor {
     // A sponsored new Account while the Invite gate is on is co-signed with the Invite key, for a wallet that redeemed an Invite.
     invite: inviteFromEnv(),
     assigner: assignerFromEnv(),
+    presence: presenceStore,
     alertOnboarding: async (used, max) => {
       const sender = senderFromEnv();
       const to = alertRecipients(process.env.ALERT_EMAILS);

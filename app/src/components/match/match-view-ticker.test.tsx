@@ -20,7 +20,7 @@ vi.mock("@/lib/account", () => ({
   }),
 }));
 vi.mock("@/lib/seat/useMatchSigner", () => ({ useMatchSigner: () => ({ signer: { publicKey: {} } }) }));
-vi.mock("@/lib/chain/usePresence", () => ({ useQueuePresence: () => {} }));
+vi.mock("@/lib/chain/usePresence", () => ({ useOpenerPresence: () => {} }));
 vi.mock("@/games/block-puzzle/useBurstMatch", () => ({ useBurstMatch: () => ({ view: h.view, tick: async () => {} }) }));
 // The board: counts its renders and shows what the Match page hands it.
 vi.mock("@/games/block-puzzle/BlockPuzzleGame", () => ({

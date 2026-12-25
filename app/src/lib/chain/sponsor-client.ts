@@ -236,7 +236,7 @@ async function confirmAssignment(meta: string, mac: string): Promise<void> {
 /**
  * Asks for the table of a Match whose join went out without one (`Built.table`, or the keeper is off): signed by the wallet or by
  * the Match's seat key. The server builds the operator's assignment alone and the relayer sends it. Retries while the join is
- * still confirming or no table is free; resolves true once assigned (or already assigned).
+ * still confirming, no table is free or the opener is away; resolves true once assigned (or already assigned).
  */
 export async function requestTable(signer: ChainSigner, getToken: GetToken, match: PublicKey, tries = 10, waitMs = 2_000): Promise<boolean> {
   const address = walletOf(signer).toBase58();
@@ -253,7 +253,7 @@ export async function requestTable(signer: ChainSigner, getToken: GetToken, matc
       return sig.length > 0;
     } catch (e) {
       if (e instanceof SponsorError && e.code === "assigned") return true;
-      if (!(e instanceof SponsorError) || (e.code !== "no-table" && e.code !== "join-pending")) throw e;
+      if (!(e instanceof SponsorError) || !["no-table", "join-pending", "opener-absent"].includes(e.code)) throw e;
       await new Promise((r) => setTimeout(r, waitMs));
     }
   }
