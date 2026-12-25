@@ -40,7 +40,7 @@ import { loadQueueCar } from "./queue-car";
 import { boardTarget } from "./board-target";
 import { boardWithRetry } from "./boarding";
 import { stepOffFor } from "./step-off";
-import { sendStepOff } from "./step-off-send";
+import { sendStepOff, stepOffSettled } from "./step-off-send";
 import { PENDING_SKIP_POLL_MS, checkPendingSkips, finishRide, type FinishResult, type PendingSkip } from "./finish";
 import { heldResult, mayFinish, nextRideStep, pageIntervalMs, poissonGapMs, queueChoice, rememberedCarGone, sendJump, watchedRide, withPushedTable } from "./flow";
 import type { RailcarWatch } from "./RailcarScreen";
@@ -652,6 +652,7 @@ export function useRailcar(): RailcarPage {
         const n = choice.kind === "open" ? nextMatchNo(await chain.base.getAccountInfo(accountPda(wallet.publicKey))) : 0n;
         const match = choice.kind === "join" ? choice.car : matchPda(me, n);
         checkTarget(choice.carNo, match.toBase58());
+        await stepOffSettled(match.toBase58(), wallet.publicKey);
         const key = choice.kind === "join" ? matchKeyOf({ opener: loaded!.car.opener.toBase58(), n: loaded!.car.n }) : matchKeyOf({ opener: me.toBase58(), n });
         countingFor(key);
         const seatKey = await seatKeys().forMatch(key, wallet.publicKey);
@@ -685,6 +686,7 @@ export function useRailcar(): RailcarPage {
         // The seat key signs it when the seat names it (no wallet signature); else the wallet, as the Player's own exit.
         const loaded = snap.loaded;
         await sendStepOff({
+          car: loaded.car.address.toBase58(),
           wallet,
           seat,
           seatSigner: s.signer,

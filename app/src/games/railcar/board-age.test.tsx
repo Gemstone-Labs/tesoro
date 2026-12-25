@@ -79,3 +79,22 @@ it("a confirmation that cannot be read is an error beside Board, not the questio
   expect(button(BOARD)).toBeTruthy();
   expect(button(YES)).toBeUndefined();
 });
+
+it("does not board a car while a step-off from it may still land", async () => {
+  const { sendStepOff } = await import("./step-off-send");
+  const { matchPda, accountPda } = await import("@/lib/chain/core/pdas");
+  const { SponsorSentError } = await import("@/lib/chain/sponsor-client");
+  const seat = { publicKey: Keypair.generate().publicKey } as never;
+  let calls = 0;
+  await sendStepOff({
+    car: matchPda(accountPda(wallet), 0n).toBase58(), wallet: auth.signer as never, seat, seatSigner: (seat as { publicKey: PublicKey }).publicKey,
+    build: async () => ({}) as never, selfPaid: async () => "sig",
+    sponsored: async () => { if (!calls++) throw new SponsorSentError("not confirmed", { tx: "tx", meta: "{}", mac: "" }); return "sig"; },
+  });
+  // No longer ours to the server: nobody can say what became of it.
+  vi.stubGlobal("fetch", async () => new Response("{}", { status: 400 }));
+  await press(BOARD);
+  vi.unstubAllGlobals();
+  expect(host.querySelector(".rc-error")?.textContent).toBe("Your step-off from this car is still finishing. Board again in a minute.");
+  expect(s.send).not.toHaveBeenCalled();
+});
