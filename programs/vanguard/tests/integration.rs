@@ -5123,6 +5123,24 @@ fn the_move_cap_ends_the_match_between_the_two_steps_of_a_two_step_turn() {
     );
 }
 
+#[test]
+fn an_assignment_for_another_table_cleans_nothing_up() {
+    let mut env = declared_env();
+    let deadline = env.load::<MatchState>(env.tmatch).inner.deadline;
+    env.set_time(deadline);
+    let caller = env.oracle.insecure_clone();
+    let refund = env.core_refund_ix(a(caller.pubkey()));
+    env.send(&[refund], &caller, &[]).expect("core refund");
+    env.set_time(env.now + vanguard::RELEASE_DELAY_SECS);
+    let assignment = assign_addr(env.tmatch);
+    let mut other: vanguard::Assignment = env.load(assignment);
+    other.index += 1;
+    env.store(assignment, &other, vanguard::ID);
+    let err = env.begin_with(&[env.tmatch]).unwrap_err();
+    assert_eq!(custom_code(&err), vcode(VanguardError::NotAssigned));
+    assert_eq!(env.table().phase, vanguard::TABLE_LIVE);
+}
+
 /// The start window: the first second after it, anyone cancels; at it, nobody can.
 #[test]
 fn a_match_nobody_started_is_cancelled_one_second_after_the_start_window() {

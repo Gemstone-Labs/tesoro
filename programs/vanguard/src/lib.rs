@@ -1037,6 +1037,10 @@ pub mod vanguard {
         let a = &ctx.accounts.assignment;
         let receipts = ctx.remaining_accounts;
         let ending = &mut ctx.accounts.ending;
+        require!(
+            a.generation == ending.table.generation && a.index == ending.table.index,
+            VanguardError::NotAssigned
+        );
         // A table stuck on a Match core froze: give it up, wipe its seats and commit it. That is
         // all this call does; the next `begin_match` resets the table.
         if matches!(ending.table.phase, TABLE_WAITING | TABLE_LIVE)
@@ -1067,10 +1071,7 @@ pub mod vanguard {
         }
         require!(table.phase == TABLE_IDLE, VanguardError::WrongPhase);
         require!(table.seats_created, VanguardError::SeatsMissing);
-        require!(
-            a.generation == table.generation && a.index == table.index && a.epoch == table.epoch,
-            VanguardError::NotAssigned
-        );
+        require!(a.epoch == table.epoch, VanguardError::NotAssigned);
         let tesoro = &ctx.accounts.tesoro_match;
         require!(
             tesoro.inner.stage() == Stage::Active && tesoro.inner.game == ID.to_bytes(),
