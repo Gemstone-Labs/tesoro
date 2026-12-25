@@ -143,7 +143,7 @@ it("a join refused for it at the table assignment is not sent alone", async () =
 
 it("cashing out never asks: with the record unreachable it still goes out, sponsored or from the wallet", async () => {
   const { cashOut } = await import("../wallet/send");
-  const out = { problem: null, quote: {}, amount: 1n, minReceived: 1n } as never;
+  const out = { problem: null, quote: { fee: 0n, received: 1n }, amount: 1n, minReceived: 1n } as never;
   let calls = routes({ "/api/sponsor": paying, "/api/sponsor/build": built, "/api/age": "unreachable" });
   expect(await cashOut(signer(), noToken, {} as never, out)).toBe("sponsored-sig");
   calls = routes({ "/api/sponsor": paused, "/api/age": "unreachable" });
