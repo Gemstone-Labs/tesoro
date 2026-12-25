@@ -50,6 +50,10 @@ export default function Page() {
           <b>Before the run.</b> Once you are paired, you have 60 seconds to check in, then the pieces are drawn, then a 10 second countdown. Stay on the
           page: a paired Player who does not check in loses the Match, and if neither does, both entries are refunded.
         </li>
+        <li>
+          <b>If the Player who opened the Match is away.</b> In every game the Match starts only once their page is open. If they are not back within 5
+          minutes, both entries are refunded. The same holds for Challenges.
+        </li>
         <li>The pieces are generated for the Match, and nobody, including you, can see them before the countdown ends.</li>
         <li>Your score is not something you report. It is what the game program calculates by replaying your moves, and an illegal move is rejected.</li>
         <li>You see your opponent&apos;s last seen score and number of moves, not their board. In the last 10 seconds both scores show as ?, and the final scores appear together at the end.</li>
