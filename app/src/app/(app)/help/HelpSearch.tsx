@@ -40,7 +40,7 @@ export function HelpSearch({ children }: { children: ReactNode }) {
 
   return (
     <>
-      <label className="cut cut-btn search help-search">
+      <label className="cut cut-btn help-search">
         <Search aria-hidden="true" />
         <input
           type="search"
@@ -51,7 +51,7 @@ export function HelpSearch({ children }: { children: ReactNode }) {
           aria-label="Search Help"
         />
         {value && (
-          <button type="button" className="search-clear" onClick={() => setValue("")} aria-label="Clear search">
+          <button type="button" className="search-clear tap-area" onClick={() => setValue("")} aria-label="Clear search">
             <X />
           </button>
         )}

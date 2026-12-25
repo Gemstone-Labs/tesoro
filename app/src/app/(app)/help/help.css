@@ -37,8 +37,16 @@
 .help-still { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 
 /* ——— Search: matches replace the page below while it has text ——— */
-.help-search { display: flex; grid-row: auto; grid-column: auto; height: 56px; margin-top: -16px; background: var(--surface); }
-.help-search input { font-size: var(--fs-17); }
+.help-search { display: flex; align-items: center; gap: 12px; min-width: 0; height: 56px; margin-top: -16px; padding: 0 16px; background: var(--surface); --edge: var(--edge-2); }
+.help-search > svg { width: 20px; height: 20px; flex: none; color: var(--fg); }
+.help-search input {
+  flex: 1; min-width: 0; height: 100%; background: transparent; border: 0; outline: 0; font-size: var(--fs-17); color: var(--fg);
+  -webkit-appearance: none; appearance: none;
+}
+.help-search input::placeholder { color: var(--fg-2); }
+.help-search input::-webkit-search-cancel-button { display: none; }
+.search-clear { display: grid; place-items: center; background: transparent; border: 0; padding: 4px; color: var(--fg-2); }
+.search-clear svg { width: 16px; height: 16px; }
 .help-hit { display: flex; flex-direction: column; gap: 4px; }
 .help-hit .label { font-size: var(--fs-10); }
 .help-q mark { background: color-mix(in srgb, var(--fg) 22%, transparent); color: var(--fg); padding: 0 1px; }
