@@ -1150,7 +1150,8 @@ describe("round trips of a sponsored join (runtime-perf 02)", () => {
 
   describe("tables held by joins that are never sent", () => {
     const SUB = "did:privy:ana";
-    const DAY = 24 * 3600 * 1000;
+    const HOUR = 3600 * 1000;
+    const DAY = 24 * HOUR;
     /** One Account, 64 free tables, and the four ways a page asks for a join: sponsored or self-paid, vouched for by the wallet or the login. */
     async function rig(limits: Partial<Limits> = {}) {
       const s = await joinRig();
@@ -1211,11 +1212,12 @@ describe("round trips of a sponsored join (runtime-perf 02)", () => {
     it("an Account that asks all day and sends nothing takes the day's few tables, and no more", async () => {
       const s = await rig();
       let most = 0;
-      // Every 91 s, as soon as a lease ends, by every way there is.
-      for (let t = 0; t < DAY - 91_000; t += 91_000) {
+      // By every way there is, as soon as a lease ends (91 s) until long after the day's few are gone, then on through the day.
+      for (let t = 0, gap; t < DAY - 91_000; t += gap) {
+        gap = t < HOUR ? 91_000 : HOUR / 2;
         for (const ask of Object.values(s.ways)) await ask().catch(() => null);
         most = Math.max(most, s.held());
-        s.pass(91_000);
+        s.pass(Math.min(gap, DAY - 91_000 - t));
       }
       expect([most, s.leases()]).toEqual([1, DEFAULT_LIMITS.unsentTablesPerDay]);
     });
