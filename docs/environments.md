@@ -153,6 +153,7 @@ The keeper loads `app/.env.local` for any variable its own env leaves unset (loc
 
 - `TESORO_CLUSTER=mainnet` with `NEXT_PUBLIC_SOLANA_RPC`, `NEXT_PUBLIC_ETHEREUM_RPC` or `NEXT_PUBLIC_HYPEREVM_RPC` unset fails the build or first page load with `<NAME> is not set; mainnet has no default RPC`.
 - `TESORO_BASE_RPC` / `TESORO_GPA_RPC` are read per request on the server; unset on mainnet they throw `... mainnet has no default RPC` on the first call.
+- A production build prepares and signs big-prize claims only when `TESORO_CLUSTER` or `NEXT_PUBLIC_TESORO_CLUSTER` is set, the two do not disagree, and `TESORO_BASE_RPC` is on that cluster's network.
 - On start the server logs `[cluster] ... is Solana mainnet-beta` or refuses spending routes with the genesis it found.
 
 ## Hand-off: what the founder does

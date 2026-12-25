@@ -148,7 +148,7 @@ describe("the Tournament run in LiteSVM", { skip: coreBuilt() ? false : "needs t
 
     const winner = players.find((p) => p.account.equals(drawn.bigWinners[0]!))!;
     const wallet = winner.wallet.publicKey;
-    const deps: CosignDeps = { kyc: w.kyc, provider: { name: "test" }, nullifierSecret: new Uint8Array(32).fill(3), store: new MemoryKycStore(), kycBalance: async () => Number(w.lamports(w.kyc.publicKey)), now: () => w.now };
+    const deps: CosignDeps = { kyc: w.kyc, provider: { name: "test" }, nullifierSecret: new Uint8Array(32).fill(3), store: new MemoryKycStore(), confirmNetwork: async () => undefined, kycBalance: async () => Number(w.lamports(w.kyc.publicKey)), now: () => w.now };
     await deps.store.putSession("bot", wallet.toBase58(), "test");
     await deps.store.result("bot", "verified", "bot", null);
     const prep = await prepareClaim(deps, wallet.toBase58(), 1n);
@@ -288,7 +288,7 @@ describe("the Tournament run in LiteSVM", { skip: coreBuilt() ? false : "needs t
 
     // A big-prize winner claims through the server's co-sign check (server/kyc/cosign.ts); the same person through
     // another winning Account is refused on chain by the nullifier.
-    const kycDeps: CosignDeps = { kyc: w.kyc, provider: { name: "test" }, nullifierSecret: new Uint8Array(32).fill(3), store: new MemoryKycStore(), kycBalance: async () => Number(w.lamports(w.kyc.publicKey)), now: () => w.now };
+    const kycDeps: CosignDeps = { kyc: w.kyc, provider: { name: "test" }, nullifierSecret: new Uint8Array(32).fill(3), store: new MemoryKycStore(), confirmNetwork: async () => undefined, kycBalance: async () => Number(w.lamports(w.kyc.publicKey)), now: () => w.now };
     const byAccount = new Map([ana, ben, cy, dee, ...crowd].map((p) => [p.account.toBase58(), p]));
     const winners = [...new Set(drawn.bigWinners.filter((a): a is PublicKey => a !== null).map((a) => a.toBase58()))].map((a) => byAccount.get(a)!);
     assert.ok(winners.length >= 2, "two Accounts won big prizes");
@@ -395,7 +395,7 @@ describe("the Tournament run in LiteSVM", { skip: coreBuilt() ? false : "needs t
         return id ? Response.json({ session_id: id, ...decisions.get(id) }) : Response.json({ session_id: `didit-session-${++sessions}`, url: "https://verify.didit.me/s" }, { status: 201 });
       }) as typeof fetch,
     });
-    const kycDeps: CosignDeps = { kyc: w.kyc, provider: didit, nullifierSecret: new Uint8Array(32).fill(3), store, kycBalance: async () => 0, now: () => w.now };
+    const kycDeps: CosignDeps = { kyc: w.kyc, provider: didit, nullifierSecret: new Uint8Array(32).fill(3), store, confirmNetwork: async () => undefined, kycBalance: async () => 0, now: () => w.now };
     const start = async (p: Player) => {
       const { session } = await didit.start({ wallet: p.wallet.publicKey.toBase58(), returnUrl: "https://app.test/tournament/claim" });
       await store.putSession(session, p.wallet.publicKey.toBase58(), didit.name);

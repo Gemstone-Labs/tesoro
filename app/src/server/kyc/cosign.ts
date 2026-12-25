@@ -26,6 +26,8 @@ export interface CosignDeps {
    * cluster, never from env: on mainnet the check always runs.
    */
   skipIdCheck?: boolean;
+  /** Throws unless the server's cluster is named and its RPC is on that network. Asked before a nullifier is issued or a claim signed. */
+  confirmNetwork(): Promise<void>;
   /** The KYC key's balance in lamports: a warning when it holds any. */
   kycBalance(): Promise<number>;
   now(): number;
@@ -135,6 +137,7 @@ export async function cosignClaim(deps: CosignDeps, txBase64: string): Promise<{
   } catch {
     return refuse("malformed", "That is not a transaction.");
   }
+  await deps.confirmNetwork();
   const claim = await checkClaimTransaction(deps, tx);
   // Anyone can send it lamports, so a balance never blocks claims: it signs read-only and pays nothing (checked above).
   if ((await deps.kycBalance().catch(() => 0)) > 0) console.warn(`kyc: the ID-check key ${deps.kyc.publicKey.toBase58()} holds SOL; it should hold none`);
@@ -143,6 +146,7 @@ export async function cosignClaim(deps: CosignDeps, txBase64: string): Promise<{
 }
 
 /** What a winner's client needs to build the claim: this person's nullifier for Tournament `n` and an expiry. */
-export async function prepareClaim(deps: NullifierDeps & Pick<CosignDeps, "kyc" | "now">, wallet: string, n: bigint): Promise<{ nullifier: string; expiry: number; kyc: string }> {
+export async function prepareClaim(deps: NullifierDeps & Pick<CosignDeps, "kyc" | "now" | "confirmNetwork">, wallet: string, n: bigint): Promise<{ nullifier: string; expiry: number; kyc: string }> {
+  await deps.confirmNetwork();
   return { nullifier: await personNullifier(deps, wallet, n), expiry: deps.now() + MAX_EXPIRY_SECS - 60, kyc: deps.kyc.publicKey.toBase58() };
 }

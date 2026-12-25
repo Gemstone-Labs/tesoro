@@ -604,12 +604,13 @@ Apply these BEFORE the app deploy (the age route and notify routes read them at 
 
 ### Env vars
 
-App (Vercel project `tesoro`, Production; names and shapes in `docs/environments.md`). Test mode is the default, so none is required to boot; set what the smoke checks need:
+App (Vercel project `tesoro`, Production; names and shapes in `docs/environments.md`). Test mode is the default, so none is required to boot (big-prize claims need the cluster named, below); set what the smoke checks need:
 - `NEXT_PUBLIC_SITE_URL=https://www.playtesoro.com` (explicit; already set).
 - Emails: `RESEND_API_KEY`, `NOTIFY_FROM`, `NOTIFY_SECRET` (32+ random bytes; the same value on the keeper), `ALERT_EMAILS` (founder addresses for keeper alerts).
 - `ADMIN_WALLETS` (base58, comma separated; the `/admin/review` suspicious-play page refuses everyone while empty).
 - Waitlist CAPTCHA: `NEXT_PUBLIC_TURNSTILE_SITE_KEY` + `TURNSTILE_SECRET_KEY` (enforced only when both are set).
-- Do NOT set `TESORO_CLUSTER`, `INVITE_SECRET_KEY`, `NEXT_PUBLIC_WSTETH_VAULT` and the other mainnet vars on the test project. Leave `NEXT_PUBLIC_DEV_WALLET` unset on production.
+- `TESORO_CLUSTER=test` and `NEXT_PUBLIC_TESORO_CLUSTER=test`: a production build prepares and signs big-prize claims only with its cluster named.
+- Do NOT set `INVITE_SECRET_KEY`, `NEXT_PUBLIC_WSTETH_VAULT` and the other mainnet vars on the test project. Leave `NEXT_PUBLIC_DEV_WALLET` unset on production.
 
 Keeper (VPS, `~/.config/tesoro-keeper.env`, mode 600; all optional for test mode):
 - `NOTIFY_URL=https://www.playtesoro.com/api/notify/` (trailing slash) and `NOTIFY_SECRET` equal to the app's, for the keeper alerts (Players are never emailed).

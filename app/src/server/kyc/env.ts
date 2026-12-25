@@ -3,6 +3,7 @@ import { Connection, type Keypair } from "@solana/web3.js";
 import { activeCluster } from "@/lib/cluster-settings";
 import { baseRpc } from "@/lib/chain/rpc-config";
 import { solanaKeypair } from "../keys";
+import { requireNamedNetwork } from "../cluster";
 import { DemoHttpError, NonceStore } from "../request-auth";
 import { kycProviderFromEnv } from "./provider-env";
 import type { KycDeps } from "./routes";
@@ -16,7 +17,8 @@ import { MemoryKycStore, rpcKycStore, type KycStore } from "./store";
  * - `KYC_PERSON_SECRET`: 64 hex characters, keying Didit's person references. Never change it: a person verified before
  *   and after the change would count as two and could win two big prizes in one Tournament.
  * - `TESORO_KYC_SECRET_KEY` (or the file at `TESORO_KYC_KEYPAIR`, default `~/.config/tesoro/kyc.json`): Config `kyc_authority`.
- *   It must hold no SOL: the co-sign route signs nothing while it does.
+ *   It should hold no SOL: the co-sign route warns when it does.
+ * - Claims are prepared and signed only once `requireNamedNetwork` has confirmed the cluster and the RPC's network.
  */
 const shared = globalThis as { tesoroKycMemory?: MemoryKycStore; tesoroKycNonces?: NonceStore };
 
@@ -63,6 +65,7 @@ export function kycDeps(origin: string): KycDeps {
     },
     store: store(),
     skipIdCheck: activeCluster().id === "test",
+    confirmNetwork: () => requireNamedNetwork(baseRpc(process.env.TESORO_BASE_RPC)),
     kycBalance: async () => connection().getBalance(kycKey().publicKey, "confirmed"),
     now: () => Math.floor(Date.now() / 1000),
   };
