@@ -679,7 +679,7 @@ export class TradingDuelChain {
     return this.sendTee("tick", [ix], payer);
   }
 
-  /** Rollup, permissionless. After the window: carries the line through any column it missed, scores every column, decides the Match, writes the result into the ring, then closes the Books and commits the table to Solana in the same transaction. Reads no price. */
+  /** Rollup, permissionless. After the window: scores every column, decides the Match, writes the result into the ring, then closes the Books and commits the table to Solana in the same transaction. Reads no price. */
   async end(payer: PlayerSigner, a: TableRef): Promise<string> {
     const ix = await this.endInstruction(payer.publicKey, a);
     return this.sendTee("end_match", [ComputeBudgetProgram.setComputeUnitLimit({ units: 400_000 }), ix], payer);

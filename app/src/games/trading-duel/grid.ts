@@ -105,37 +105,22 @@ function extend(tr: Track, c: number, price: bigint) {
 }
 
 /**
- * Records a price sample at time `t`. A sample inside column `c` first gives every column that
- * got no sample of its own (and has a line to carry) the last price recorded before it, then
- * starts `c` from that price (the line enters the column there) and extends it. Samples during
- * the head start only set the carried price; samples at or after the end are ignored.
- * Returns a new track.
+ * Records a price sample at time `t`. The first sample inside column `c` also counts the last price
+ * recorded in the column before it (the head start for column 0): the line entered `c` there. After a
+ * gap of whole columns the column starts from its own sample, and a column nobody sampled keeps no data
+ * and is hit by nobody. Samples during the head start only set the price carried into column 0; samples
+ * at or after the end are ignored. Returns a new track.
  */
 export function record(track: Track, t: number, price: bigint): Track {
   const tr: Track = { lo: [...track.lo], hi: [...track.hi], seen: [...track.seen], last: track.last, lastCol: track.lastCol };
   const c = columnAt(t);
   if (t >= MATCH_SECS) return tr;
   if (c >= 0) {
-    if (tr.last !== null) {
-      for (let k = tr.lastCol + 1; k < c; k++) if (!tr.seen[k]) extend(tr, k, tr.last);
-      if (!tr.seen[c]) extend(tr, c, tr.last);
-    }
+    if (tr.last !== null && !tr.seen[c] && tr.lastCol === c - 1) extend(tr, c, tr.last);
     extend(tr, c, price);
   }
   tr.last = price;
   tr.lastCol = c;
-  return tr;
-}
-
-/**
- * Closes the window: every column still without a sample takes the last price recorded before it as
- * both bounds. No end price is added, so the result is the same whoever ends the Match and when. A
- * column with no line behind it at all (no sample before its window) stays without data.
- */
-export function finish(track: Track): Track {
-  const tr: Track = { lo: [...track.lo], hi: [...track.hi], seen: [...track.seen], last: track.last, lastCol: track.lastCol };
-  if (tr.last === null) return tr;
-  for (let k = tr.lastCol + 1; k < COLUMNS; k++) if (!tr.seen[k]) extend(tr, k, tr.last);
   return tr;
 }
 

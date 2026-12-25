@@ -95,45 +95,26 @@ impl Track {
         }
     }
 
-    /// Records a price sample at time `t`. A sample inside column `c` first gives every column that
-    /// got no sample of its own (and has a line to carry) the last price recorded before it, then
-    /// starts `c` from that price (the line enters the column there) and extends it. Samples during
-    /// the head start only set the carried price; samples at or after the end are ignored.
+    /// Records a price sample at time `t`. The first sample inside column `c` also counts the last
+    /// price recorded in the column before it (the head start for column 0): the line entered `c`
+    /// there. A price from further back is not where the line entered, so after a gap the column
+    /// starts from its own sample, and a column nobody sampled keeps no data and is hit by nobody:
+    /// otherwise a Player alone at the table could choose the prices by not ticking. Samples during
+    /// the head start only set the price carried into column 0; samples at or after the end are
+    /// ignored.
     pub fn record(&mut self, t: i64, price: u64) {
         if t >= MATCH_SECS {
             return;
         }
         let c = column_at(t);
         if let Some(c) = c {
-            if self.last != 0 {
-                let from = (i32::from(self.last_col) + 1).max(0) as usize;
-                for k in from..c {
-                    if !self.has(k) {
-                        self.extend(k, self.last);
-                    }
-                }
-                if !self.has(c) {
-                    self.extend(c, self.last);
-                }
+            if self.last != 0 && !self.has(c) && i32::from(self.last_col) + 1 == c as i32 {
+                self.extend(c, self.last);
             }
             self.extend(c, price);
         }
         self.last = price;
         self.last_col = c.map_or(-1, |c| c as i8);
-    }
-
-    /// Closes the window: every column without data of its own takes the last price recorded.
-    /// No end price is added, so the result is the same whoever ends the Match and when.
-    pub fn finish(&mut self) {
-        if self.last == 0 {
-            return;
-        }
-        let from = (i32::from(self.last_col) + 1).max(0) as usize;
-        for k in from..COLUMNS {
-            if !self.has(k) {
-                self.extend(k, self.last);
-            }
-        }
     }
 
     /// True when `band` lies within the bands the line crossed in column `c`.
@@ -236,7 +217,6 @@ mod tests {
             for s in v["samples"].as_array().expect("samples") {
                 tr.record(s[0].as_i64().expect("t"), num(&s[1]));
             }
-            tr.finish();
             let e = &v["expected"];
             for c in 0..COLUMNS {
                 let (lo, hi) = (&e["lo"][c], &e["hi"][c]);

@@ -3,7 +3,7 @@ import { call, check, raise, PHASE, STATUS as HD_STATUS, type Action } from "@/g
 import type { HoldemView } from "@/games/holdem/useHoldemMatch";
 import { act, deal, newPractice, type Practice } from "@/games/holdem/practice/engine";
 import { ASSETS, NO_WINNER, STATUS, type Book, type Duel } from "@/games/trading-duel/chain";
-import { COLUMNS, MATCH_SECS, NO_PICK, STEP_PPM, finish, hits, lockAt, newTrack, record, stepFor, type Track } from "@/games/trading-duel/grid";
+import { COLUMNS, MATCH_SECS, NO_PICK, STEP_PPM, hits, lockAt, newTrack, record, stepFor, type Track } from "@/games/trading-duel/grid";
 import { usdToMid } from "@/games/trading-duel/feed";
 import type { DuelView } from "@/games/trading-duel/useDuelMatch";
 import { backed, match } from "@/lib/chain/fixture";
@@ -99,7 +99,7 @@ function trackAt(t: number): Track {
   let tr = record(newTrack(), 0, ANCHOR);
   const price = (sec: number) => ANCHOR + BigInt(Math.round((Math.sin(sec / 9) * 1.6 + Math.sin(sec / 3.1) * 0.5) * Number(STEP)));
   for (let sec = 1; sec < Math.min(t, MATCH_SECS); sec++) tr = record(tr, sec, price(sec));
-  return t >= MATCH_SECS ? finish(tr) : tr;
+  return tr;
 }
 
 /** Everyone's picks `t` seconds in: yours for the columns you filled, the opponent's only for locked columns. */

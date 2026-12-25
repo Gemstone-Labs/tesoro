@@ -1620,7 +1620,7 @@ fn a_column_is_revealed_to_both_when_it_locks_and_not_before() {
 }
 
 #[test]
-fn ticks_fill_the_columns_the_line_crosses_and_carry_skipped_ones() {
+fn ticks_fill_only_the_columns_they_land_in() {
     let mut env = live();
     assert_eq!(env.table().track.last, ANCHOR as u64);
     env.tick_at(10, 100.0).unwrap();
@@ -1632,9 +1632,9 @@ fn ticks_fill_the_columns_the_line_crosses_and_carry_skipped_ones() {
     assert_eq!(d.track.seen, 1);
     env.tick_at(55, 100.10).unwrap();
     let d = env.table();
-    assert_eq!((d.track.lo[1], d.track.hi[1]), (99_99000000, 99_99000000));
-    assert_eq!((d.track.lo[2], d.track.hi[2]), (99_99000000, 100_10000000));
-    assert_eq!(d.track.seen, 0b111);
+    // Nobody watched column 1, and the price from before it is not where the line entered 2.
+    assert_eq!((d.track.lo[2], d.track.hi[2]), (100_10000000, 100_10000000));
+    assert_eq!(d.track.seen, 0b101);
     assert_eq!(d.track.last, 100_10000000);
     assert_eq!(d.track.last_col, 2);
 }
@@ -1672,15 +1672,88 @@ fn the_match_cannot_end_early() {
 }
 
 #[test]
-fn a_match_with_no_ticks_still_scores_from_the_anchor() {
+fn a_player_alone_at_the_table_cannot_win_on_prices_nobody_sampled() {
+    // Ana picks the anchor's band everywhere, Ben's page is closed, and Ana never ticks.
     let mut env = live();
     pick_all(&mut env, 0, 0);
     pick_all(&mut env, 1, 1);
     env.finish().expect("end");
     let d = env.table();
-    assert_eq!(d.track.seen, 0xfff);
-    assert_eq!(d.scores, [1200, 0]);
-    assert_eq!(d.winner, 0);
+    assert_eq!((d.track.seen, d.scores), (0, [0, 0]));
+    assert_eq!(d.winner, trading_duel::DRAW, "both entries go back");
+}
+
+#[test]
+fn one_late_tick_does_not_hit_every_band_the_price_passed_in_the_gap() {
+    let mut env = live();
+    env.pick(0, 11, 4).unwrap();
+    // The price moved eight bands since the anchor, and nobody ticked on the way.
+    env.tick_at(145, 100.10).unwrap();
+    env.finish().expect("end");
+    assert_eq!(env.table().scores, [0, 0]);
+}
+
+#[test]
+fn a_feed_outage_over_the_start_window_refunds_both_players() {
+    let mut env = ready();
+    env.begin().unwrap();
+    env.open_seats_standin();
+    let old = env.now - 60;
+    env.feed(env.table().asset, ANCHOR, old);
+    env.check_in(0).expect("Ana is in");
+    env.check_in(1)
+        .expect("Ben is in: the feed is not his fault");
+    let t = env.table();
+    assert_eq!(
+        (t.checked_in, t.phase),
+        ([true; 2], trading_duel::PHASE_WAITING)
+    );
+    let before = (env.gemas(&env.alice), env.gemas(&env.bob));
+    env.set_time(t.start_deadline + 1);
+    let ixn = env.expire_ix();
+    env.rollup(ixn).expect("the deadline ends it");
+    env.commit_standin();
+    env.finalize().expect("refund");
+    assert_eq!(
+        (env.gemas(&env.alice), env.gemas(&env.bob)),
+        (before.0 + ENTRY, before.1 + ENTRY)
+    );
+}
+
+#[test]
+fn the_match_starts_when_the_feed_comes_back() {
+    use trading_duel::DuelError::*;
+    let mut env = ready();
+    env.begin().unwrap();
+    env.open_seats_standin();
+    let asset = env.table().asset;
+    let old = env.now - 60;
+    env.feed(asset, ANCHOR, old);
+    env.check_in(0).unwrap();
+    env.check_in(1).unwrap();
+    // Another account in the feed's place is still refused.
+    let (bob, key) = env.person_of(1);
+    let mut other = env.check_in_ix(key);
+    other.accounts[2].pubkey = s(env.alice.account);
+    let err = env.send(&[other], &bob, &[]).unwrap_err();
+    assert_eq!(custom_code(&err), dcode(BadPriceFeed));
+    env.set_time(env.now + 20);
+    env.price(100.0);
+    env.check_in(0).expect("either Player starts it");
+    let t = env.table();
+    assert_eq!((t.phase, t.starts_at), (trading_duel::PHASE_LIVE, env.now));
+}
+
+#[test]
+fn a_pick_costs_the_same_whatever_the_book_already_holds() {
+    let mut env = live();
+    let mut cost = Vec::new();
+    for (column, band) in [(0, 1), (0, 2), (0, NO_PICK), (0, NO_PICK), (1, 3)] {
+        env.pick(0, column, band).unwrap();
+        cost.push(env.last_cu);
+    }
+    assert_eq!(env.book(0).pick_count, 1);
+    assert!(cost.iter().all(|c| *c == cost[0]), "{cost:?}");
 }
 
 #[test]
@@ -1700,7 +1773,8 @@ fn the_end_is_the_same_whenever_and_whoever_ends_it() {
         let mut env = live();
         env.pick(0, 11, 1).unwrap();
         env.pick(1, 11, 0).unwrap();
-        env.tick_at(140, 100.03).unwrap();
+        env.tick_at(140, 100.0).unwrap();
+        env.tick_at(145, 100.03).unwrap();
         let ends = env.table().ends_at;
         env.set_time(ends + delay);
         env.price(feed_usd);

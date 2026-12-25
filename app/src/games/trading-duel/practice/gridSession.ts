@@ -1,4 +1,4 @@
-import { COLUMNS, MATCH_SECS, NO_PICK, STEP_PPM, canPick, finish, lockAt, newTrack, record, settle, stepFor, type GridAsset, type GridResult, type Track } from "../grid";
+import { COLUMNS, MATCH_SECS, NO_PICK, STEP_PPM, canPick, lockAt, newTrack, record, settle, stepFor, type GridAsset, type GridResult, type Track } from "../grid";
 import { botBand, botPickTimes } from "./gridBot";
 
 /** A practice game against the local bot: seat 0 is you, seat 1 the bot. Pure state, driven by `stepGridSession`. */
@@ -48,10 +48,7 @@ export function stepGridSession(s: GridSession, mid: bigint, nowMs: number, rng:
   if (s.final) return s;
   const t = elapsed(s, nowMs);
   if (t < 0) return s;
-  if (t >= MATCH_SECS) {
-    const track = finish(s.track);
-    return { ...s, track, final: settle(track, s.picks, s.anchor, s.step) };
-  }
+  if (t >= MATCH_SECS) return { ...s, final: settle(s.track, s.picks, s.anchor, s.step) };
   const bot = [...s.picks[1]];
   for (let c = 0; c < COLUMNS; c++) {
     if (bot[c] === NO_PICK && t >= s.botAt[c] && t < lockAt(c)) bot[c] = botBand(prices, columnAtMid(c) - t, s.anchor, s.step, rng);

@@ -1025,11 +1025,11 @@ pub mod trading_duel {
         Ok(())
     }
 
-    /// Rollup, permissionless. Once the window has closed: carries the line forward through any
-    /// column it did not reach, scores every column and decides the Match: more points wins,
-    /// equal points is a draw, and a Match in which neither Player picked is a no-show. The
-    /// result goes into the ring slot reserved at the start, which is the only thing `finalize`
-    /// reads. It reads no price, so the result is the same whoever ends the Match and whenever.
+    /// Rollup, permissionless. Once the window has closed: scores every column (one nobody
+    /// sampled scores for nobody) and decides the Match: more points wins, equal points is a draw,
+    /// and a Match in which neither Player picked is a no-show. The result goes into the ring slot
+    /// reserved at the start, which is the only thing `finalize` reads. It reads no price, so the
+    /// result is the same whoever ends the Match and whenever.
     pub fn end_match(ctx: Context<Concluding>) -> Result<()> {
         let now = Clock::get()?.unix_timestamp;
         let table = &mut ctx.accounts.table;
@@ -1042,7 +1042,6 @@ pub mod trading_duel {
             read_book(&ctx.accounts.book_0)?,
             read_book(&ctx.accounts.book_1)?,
         ];
-        table.track.finish();
         reveal(table, [&books[0], &books[1]], MATCH_SECS);
         rescore(table, MATCH_SECS);
         table.winner = engine::winner(table.scores);
