@@ -8,10 +8,16 @@ on:
 permissions:
   contents: read
 
+# A newer push to a pull request replaces the run it makes out of date. Every push to main keeps its own run.
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   solana-security-standard:
     name: Solana Security Standard
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
       security-events: write
@@ -27,6 +33,7 @@ jobs:
   rust:
     name: Rust fmt, clippy & unit tests
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@master
@@ -43,9 +50,10 @@ jobs:
       - name: Railcar engine & parity vector tests
         run: cargo test -p railcar --test engine
 
-  typescript:
-    name: ast-grep, App & Keeper lint/typecheck/tests, and hook tests
+  app:
+    name: ast-grep, App lint, typecheck & Railcar parity
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -65,6 +73,20 @@ jobs:
         run: pnpm --filter @tesoro/app typecheck
       - name: Railcar TypeScript parity tests
         run: pnpm --filter @tesoro/app exec vitest run src/games/railcar/engine.test.ts
+
+  keeper:
+    name: Keeper typecheck & tests, and hook tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
       - name: Keeper typecheck (matches lefthook pre-push)
         run: pnpm --filter @tesoro/keeper typecheck
       - name: Keeper unit tests
