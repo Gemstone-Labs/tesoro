@@ -507,8 +507,8 @@ export function move(g00: Game, a: MoveAction): Result {
   }
 
   g = { ...g, pieces, movedThisTurn: [...g.movedThisTurn, id], stepsLeft: g.stepsLeft - 1, deadline: turnEnd(g, countedAt(g, at, a.resolvedAt ?? at)) };
-  // a Two-Step Turn continues while there is a second step to make
-  if (g.stepsLeft > 0 && hasStep(g, army)) return done(g, events);
+  // a Two-Step Turn continues while there is a second step to make and the move cap allows it
+  if (g.stepsLeft > 0 && g.moves < MOVE_CAP && hasStep(g, army)) return done(g, events);
   return endTurn(g, events, false);
 }
 

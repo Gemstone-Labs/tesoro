@@ -1710,8 +1710,11 @@ impl Game {
         self.moved |= 1 << id;
         self.steps_left -= 1;
         self.deadline = self.turn_end(at);
-        // a Two-Step Turn continues while there is a second step to make
-        if self.steps_left > 0 && self.any_move(army, self.moved, self.two_step_active) {
+        // a Two-Step Turn continues while there is a second step to make and the move cap allows it
+        if self.steps_left > 0
+            && self.moves < self.move_cap
+            && self.any_move(army, self.moved, self.two_step_active)
+        {
             return;
         }
         self.end_turn(out, false);

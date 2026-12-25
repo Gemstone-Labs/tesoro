@@ -5103,6 +5103,26 @@ fn a_move_at_the_cap_is_accepted_and_the_move_cap_ends_the_match_on_the_tiebreak
     assert!(env.mv(0, id_of(70), 50).is_err());
 }
 
+#[test]
+fn the_move_cap_ends_the_match_between_the_two_steps_of_a_two_step_turn() {
+    let mut env = declared_env();
+    env.patch_battle(|b| {
+        b.two_step[0] = 1;
+        b.moves = engine::MOVE_CAP - 1;
+    });
+    env.two_step(0).expect("spend");
+    env.mv(0, id_of(70), 60).expect("move 200");
+    let b = env.battle();
+    assert_eq!(
+        (b.status, b.reason, b.moves),
+        (
+            vanguard::STATUS_OVER,
+            vanguard::reason_code(EndReason::Cap),
+            engine::MOVE_CAP
+        )
+    );
+}
+
 /// The start window: the first second after it, anyone cancels; at it, nobody can.
 #[test]
 fn a_match_nobody_started_is_cancelled_one_second_after_the_start_window() {
