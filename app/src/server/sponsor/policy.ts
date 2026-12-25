@@ -39,6 +39,11 @@ export interface Limits {
    * building: a build costs the server its reads, and a built join holds a table until it is sent or its lease ends.
    */
   admissionBuildsPerDay: number;
+  /**
+   * Tables an Account may hold per day for joins it never sends (each for `BUILD_LEASE_MS`), across all Games. A sent join gives
+   * its place back. Past this a join is still built, without its table: the page asks for that once the join confirmed.
+   */
+  unsentTablesPerDay: number;
   /** Profile saves the relayer pays for per Account per day. */
   profileSavesPerDay: number;
   /**
@@ -74,6 +79,8 @@ export const DEFAULT_LIMITS: Limits = {
   cyclesPerDay: 20,
   buildsPerDay: 2_000,
   admissionBuildsPerDay: 300,
+  // 15 minutes of one table a day.
+  unsentTablesPerDay: 10,
   // A profile save costs 10,200 lamports of fees and a plain Game step 10,400; a whole Match was measured at 20,800 to 88,140.
   profileSavesPerDay: 10,
   // 10 profile saves (102,000) and 38 plain steps, or the fees of 5 whole Matches at the highest measure.
@@ -103,6 +110,8 @@ const k = {
   profile: (a: string) => `profile:${a}`,
   cont: (a: string) => `cont:${a}`,
   contAll: () => "cont:all",
+  unsent: (a: string) => `unsent:${a}`,
+  gaveBack: (holder: string) => `gave-back:${holder}`,
   sent: (signature: string) => `sent:${signature}`,
   /** One sponsored Account per user: the Privy user id, or the address where there is no Privy (local dev). */
   onboardUser: (u: string) => `v2:onboard-user:${u}`,
@@ -208,6 +217,18 @@ export async function admit(store: UsageStore, limits: Limits, quota: Quota, pla
       return kept === null;
     },
   };
+}
+
+/** Counts a table about to be held for a join of `player`; false when the day's places are gone. */
+export const takeTablePlace = (store: UsageStore, limits: Limits, player: string, now: number) => store.take(k.unsent(player), 1, limits.unsentTablesPerDay, DAY, now);
+/** The build ended without that table. */
+export const returnTablePlace = (store: UsageStore, player: string, now: number) => store.refund(k.unsent(player), 1, now);
+/** The join holding the table as `holder` was sent. Counts once, however often its page or its transaction comes back. */
+export async function settleTablePlace(store: UsageStore, player: string, holder: string, now: number): Promise<void> {
+  await store.admit([], [
+    { key: k.gaveBack(holder), cost: 1, max: 1, windowMs: DAY, code: "given-back" },
+    { key: k.unsent(player), cost: -1, max: Number.MAX_SAFE_INTEGER, windowMs: DAY, code: "given-back" },
+  ], now);
 }
 
 export const onboardUserOf = (sub: string | null, address: string) => k.onboardUser(sub ?? `addr:${address}`);

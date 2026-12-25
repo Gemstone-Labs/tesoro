@@ -1136,11 +1136,119 @@ describe("round trips of a sponsored join (runtime-perf 02)", () => {
       await refusedWith(s.assign(), "opener-away");
       expect(s.db.get("tables")).toBeUndefined();
     });
-    it("builds count against the same daily limit as sponsored entries' builds, in a counter of their own", async () => {
-      const s = await selfPaid(0n);
-      s.deps.limits.admissionBuildsPerDay = 1;
-      await refusedWith(s.assign(), "no-gemas");
-      await refusedWith(s.assign(), "account-limit");
+  });
+
+  describe("tables held by joins that are never sent", () => {
+    const SUB = "did:privy:ana";
+    const DAY = 24 * 3600 * 1000;
+    /** One Account, 64 free tables, and the four ways a page asks for a join: sponsored or self-paid, vouched for by the wallet or the login. */
+    async function rig(limits: Partial<Limits> = {}) {
+      const s = await joinRig();
+      Object.assign(s.deps.limits, limits);
+      let now = s.deps.now();
+      s.deps.now = () => now;
+      s.deps.presence = openerStays(s.deps);
+      const pool = new MemoryTablePool(s.deps.now);
+      pool.publish("holdem", Array.from({ length: 64 }, (_, index) => ({ generation: 1, index, epoch: 3n })));
+      const until = new Map<string, number>();
+      let leases = 0;
+      const store = new MemoryLeaseStore();
+      s.deps.assigner = new Assigner({
+        operator: Keypair.generate(), now: s.deps.now, tables: (g) => pool.tables(g), claim: (g, pick, id) => pool.claim(g, pick, id),
+        leases: {
+          take: async (k, h, ttl, at) => {
+            const ok = await store.take(k, h, ttl, at);
+            if (ok && k.startsWith("holdem/")) {
+              leases++;
+              until.set(k, at + ttl);
+            }
+            return ok;
+          },
+          extend: (...a) => store.extend(...a),
+          release: async (k, h) => (until.delete(k), store.release(k, h)),
+        },
+      });
+      const own = joinMatchIx(s.p, s.p, s.game, { opener: s.opener, n: 2n, seat: s.seat.publicKey });
+      const ways = {
+        "sponsored, by the wallet": () => build(s, [s.join], SUB),
+        "sponsored, by the login": () => build(s, [s.join], SUB, { kind: "token" }),
+        "self-paid, by the wallet": () => s.sponsor.buildSelfPaid(s.p, wire([own])),
+        "self-paid, by the login": () => s.sponsor.buildSelfPaid(s.p, wire([own]), { kind: "token" }),
+      };
+      const land = (index: number) => {
+        const match = matchPda(s.opener, 2n);
+        const data = Buffer.alloc(300);
+        match.toBuffer().copy(data, 9);
+        data.writeUInt16LE(1, 41);
+        data.writeUInt16LE(index, 43);
+        data.writeBigUInt64LE(3n, 45);
+        s.accounts.set(PublicKey.findProgramAddressSync([Buffer.from("assign"), match.toBuffer()], s.game)[0].toBase58(), { owner: s.game, data });
+      };
+      return { ...s, ways, land, pass: (ms: number) => (now += ms), leases: () => leases, held: () => [...until.values()].filter((t) => t > now).length, unsent: () => s.deps.store.used(`unsent:${s.p.toBase58()}`, DAY, now) };
+    }
+
+    it("an Account holds one table at a time, whichever way it asks", async () => {
+      const s = await rig();
+      for (const ask of Object.values(s.ways)) await ask().catch(() => null);
+      expect(s.held()).toBe(1);
+    });
+    it("all four ways spend the Account's one count of builds", async () => {
+      const s = await rig({ admissionBuildsPerDay: 3 });
+      const [a, b, c, d] = Object.values(s.ways);
+      for (const ask of [a, b, c]) await ask().catch(() => null);
+      for (const ask of [a, b, c, d]) await refusedWith(ask(), "account-limit");
+    });
+    it("an Account that asks all day and sends nothing takes the day's few tables, and no more", async () => {
+      const s = await rig();
+      let most = 0;
+      // Every 91 s, as soon as a lease ends, by every way there is.
+      for (let t = 0; t < DAY - 91_000; t += 91_000) {
+        for (const ask of Object.values(s.ways)) await ask().catch(() => null);
+        most = Math.max(most, s.held());
+        s.pass(91_000);
+      }
+      expect([most, s.leases()]).toEqual([1, DEFAULT_LIMITS.unsentTablesPerDay]);
+    });
+    it("past the day's few the Player still joins: the join goes without its table and the page asks for it afterwards", async () => {
+      const s = await rig({ unsentTablesPerDay: 0 });
+      const built = await s.ways["sponsored, by the login"]();
+      expect(built).toMatchObject({ class: "admission", table: true });
+      await expect(s.sponsor.submit(signed(built, s.player, s.seat), built.meta, built.mac)).resolves.toMatchObject({ signature: "sig1" });
+      // the page then sends a self-paid join alone, as when no table is free
+      await refusedWith(s.ways["self-paid, by the wallet"](), "no-table");
+      s.deps.now = () => (T7_END - CORE_WINDOW_SECS) * 1000;
+      s.put(matchPda(s.opener, 2n), await matchData({ opener: s.opener, n: 2n, game: s.game, b: { player: accountPda(s.p), signer: key() } }));
+      await expect(s.sponsor.buildTable(s.p, matchPda(s.opener, 2n))).resolves.toMatchObject({ class: "exit" });
+    });
+    it("a sent join gives its place back once, however often it is sent", async () => {
+      const s = await rig();
+      await s.ways["sponsored, by the wallet"]();
+      s.pass(91_000);
+      const built = await s.ways["sponsored, by the wallet"]();
+      expect(await s.unsent()).toBe(2);
+      const tx = signed(built, s.player, s.seat);
+      for (let i = 0; i < 3; i++) await s.sponsor.submit(tx, built.meta, built.mac);
+      expect(await s.unsent()).toBe(1);
+    });
+    it("a self-paid join gives its place back once its Assignment is on chain, once however often the page says so", async () => {
+      const s = await rig();
+      await s.ways["self-paid, by the wallet"]();
+      s.pass(91_000);
+      const { meta, mac } = await s.ways["self-paid, by the wallet"]();
+      expect(await s.sponsor.confirmSelfPaid(meta, mac)).toBe(false);
+      expect(await s.unsent()).toBe(2);
+      s.land(0);
+      for (let i = 0; i < 3; i++) expect(await s.sponsor.confirmSelfPaid(meta, mac)).toBe(true);
+      expect(await s.unsent()).toBe(1);
+    });
+    it("a build that ends without a table, or fails after taking one, uses up no place", async () => {
+      const s = await rig();
+      s.deps.lookupTables = async () => Promise.reject(new Error("rpc down"));
+      for (const ask of Object.values(s.ways)) await expect(ask()).rejects.toThrow("rpc down");
+      s.deps.lookupTables = async () => [];
+      s.deps.presence = { rows: async () => [] };
+      await expect(s.ways["sponsored, by the wallet"]()).resolves.toMatchObject({ table: true });
+      expect([await s.unsent(), s.held()]).toEqual([0, 0]);
     });
   });
 
@@ -1250,7 +1358,7 @@ describe("round trips of a sponsored join (runtime-perf 02)", () => {
           "held": 1,
           "rows": 1,
           "tables": 1,
-          "take": 3,
+          "take": 4,
         },
       }
     `);

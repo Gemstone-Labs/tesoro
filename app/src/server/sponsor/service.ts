@@ -38,7 +38,7 @@ import { DemoHttpError } from "../request-auth";
 import type { SentOutcome } from "@/lib/chain/sponsor-client";
 import { carNamesSeatKey, isManySeat, matchNamesSeatKey } from "../seat-keys";
 import { TxTooLarge, checkedV0 } from "@/lib/chain/tx-size";
-import { admissionFits, admit, checkOnboarding, checkQuota, exitFits, exitsBlocked, rentExitFits, onboardingAlertDue, onboardUserOf, quotaOf, recordCycle, recordFailure, takeOnboarding, type Admission, type Balance, type Limits, type Quota } from "./policy";
+import { admissionFits, admit, checkOnboarding, checkQuota, exitFits, exitsBlocked, rentExitFits, onboardingAlertDue, onboardUserOf, quotaOf, recordCycle, recordFailure, returnTablePlace, settleTablePlace, takeOnboarding, takeTablePlace, type Admission, type Balance, type Limits, type Quota } from "./policy";
 import { listingKeys } from "./listed";
 import { GAME_UPDATING } from "@/lib/chain/game-listing";
 import { ENTRIES_CLOSED } from "@/lib/chain/entries-closed";
@@ -263,6 +263,7 @@ interface SelfPaidMeta {
   match: string;
   game: GameId;
   exp: number;
+  player: string;
   assign: LeaseRef;
 }
 
@@ -729,8 +730,16 @@ export class Sponsor {
     return freshKeys(await this.d.presence.rows([matchKey]), this.d.now()).length > 0;
   }
 
-  /** The `assign_match` for the Match a join enters, or null (no free table, an absent opener, an unreadable Match, a Game we do not assign): the join then goes alone, flagged `table` so the page asks for the table once it confirms. */
+  /** A build that took a table for a join of `who` fails or leaves without it. */
+  private async dropTable(a: Assignment, who: string): Promise<void> {
+    await this.d.assigner?.release(a).catch(() => undefined);
+    await returnTablePlace(this.d.store, who, this.d.now()).catch(() => undefined);
+  }
+
+  /** The `assign_match` for the Match a join of the wallet `who` enters, or null (no free table, an absent opener, an unreadable Match, a Game we do not assign, too many tables held today for joins never sent): the join then goes alone, flagged `table` so the page asks for the table once it confirms. */
   private async assignJoin(r: Reads, join: NonNullable<ReturnType<typeof joinOf>>, holder: string, who: string): Promise<Assignment | "busy" | "own" | null> {
+    let counted = false;
+    let got: Assignment | null = null;
     try {
       const m = await r.account(join.match);
       const opener = m && m.owner.equals(CORE_ID) ? openerAccountOf(m.data) : null;
@@ -740,11 +749,16 @@ export class Sponsor {
       if (opener?.equals(join.joiner)) return "own";
       if (!opener || !seed) return null;
       const matchKey = `${seed.account}-${seed.n}`;
-      return (await this.openerHere(matchKey)) ? await this.d.assigner!.assign(join.game, join.match, opener, join.joiner, holder, matchKey, who) : null;
+      if (!(await this.openerHere(matchKey))) return null;
+      counted = await takeTablePlace(this.d.store, this.d.limits, who, this.d.now());
+      if (counted) got = await this.d.assigner!.assign(join.game, join.match, opener, join.joiner, holder, matchKey, who);
+      return got;
     } catch (e) {
       if (e instanceof PlayerBusy) return "busy";
       console.error("[sponsor] table assignment failed; the join travels alone", e);
       return null;
+    } finally {
+      if (counted && !got) await returnTablePlace(this.d.store, who, this.d.now()).catch(() => undefined);
     }
   }
 
@@ -769,7 +783,7 @@ export class Sponsor {
       return await this.buildWith(player, raw, sub, held, auth);
     } catch (e) {
       await held.undo?.();
-      if (held.assignment) await this.d.assigner?.release(held.assignment).catch(() => undefined);
+      if (held.assignment) await this.dropTable(held.assignment, player.toBase58());
       throw e;
     }
   }
@@ -798,10 +812,9 @@ export class Sponsor {
     const joining = this.d.assigner && plan.class === "admission" ? joinOf(ixs) : null;
     if (joining) plan.cu += ASSIGN_CU;
     const bucket = plan.class === "admission" ? "build" : "buildx";
-    // A token-only request names its Account without proving it owns it, so it spends its own user's count, never the Account's.
-    const counted = auth.kind === "token" && sub ? `user:${sub}` : who;
+    // By wallet however the request was vouched for: a login-only one proved the wallet is its user's (`verifySignedRequest`).
     const buildLimit = plan.class === "admission" ? this.d.limits.admissionBuildsPerDay : this.d.limits.buildsPerDay;
-    if (!(await this.d.store.take(`${bucket}:${counted}`, 1, buildLimit, DAY, now))) throw new DemoHttpError(429, "account-limit", "Too many requests today.");
+    if (!(await this.d.store.take(`${bucket}:${who}`, 1, buildLimit, DAY, now))) throw new DemoHttpError(429, "account-limit", "Too many requests today.");
 
     const fee = SIGNATURE_LAMPORTS * BigInt(1 + plan.signers.length + (joining ? 1 : 0)) + (BigInt(plan.cu) * BigInt(PRIORITY_MICROLAMPORTS)) / 1_000_000n;
     const enters = opensOrJoins(plan);
@@ -890,7 +903,7 @@ export class Sponsor {
     // goes alone and the page asks for the table once it confirms (`buildTable`).
     let compiled = compile(held.assignment);
     if (!compiled && held.assignment) {
-      await this.d.assigner?.release(held.assignment).catch(() => undefined);
+      await this.dropTable(held.assignment, who);
       held.assignment = null;
       compiled = compile(null);
     }
@@ -1012,7 +1025,7 @@ export class Sponsor {
    * message and sends it. Only a lone `join_match` is accepted, with the Player as the only other signer and as fee payer, and
    * no instruction may name the operator: the operator's signature then can authorize nothing but the `assign_match` we add.
    */
-  async buildSelfPaid(player: PublicKey, raw: unknown, sub: string | null = null, auth: BuildAuth = { kind: "wallet" }): Promise<{ tx: string; expiresAt: number; meta: string; mac: string }> {
+  async buildSelfPaid(player: PublicKey, raw: unknown, auth: BuildAuth = { kind: "wallet" }): Promise<{ tx: string; expiresAt: number; meta: string; mac: string }> {
     if (auth.kind === "seat") throw new DemoHttpError(403, "wallet-only", "This needs your wallet.");
     this.refuseWhileClosed();
     const assigner = this.d.assigner;
@@ -1030,8 +1043,9 @@ export class Sponsor {
     const signers = lone ? joinIx.keys.filter((k) => k.isSigner).map((k) => k.pubkey.toBase58()) : [];
     const payerOk = lone && joinIx.keys[0].pubkey.equals(player) && joinIx.keys[1].pubkey.equals(player) && join.joiner.equals(accountPda(player));
     if (!lone || named || !payerOk || signers.some((k) => k !== player.toBase58() && k !== seat)) throw new DemoHttpError(400, "bad-request", "That is not a join we can assign a table to.");
-    const who = auth.kind === "token" && sub ? `user:${sub}` : player.toBase58();
-    if (!(await this.d.store.take(`assignb:${who}`, 1, this.d.limits.admissionBuildsPerDay, DAY, now))) throw new DemoHttpError(429, "account-limit", "Too many requests today.");
+    // The count of builds and the lock on tables are the sponsored join's own: one of each per wallet, whichever way it asks.
+    const who = player.toBase58();
+    if (!(await this.d.store.take(`build:${who}`, 1, this.d.limits.admissionBuildsPerDay, DAY, now))) throw new DemoHttpError(429, "account-limit", "Too many requests today.");
     await this.requireAccount(r, player);
     await this.requireAge(player);
     // The Player pays for this join: it is not built while core would refuse it for a record that is behind the program.
@@ -1066,11 +1080,11 @@ export class Sponsor {
       tx.sign([assigner.keypair]);
       // The Player's page sends this join itself, so only the short build lease holds the table. The pool claim waits for
       // `confirmSelfPaid`, which asks base whether the Assignment exists.
-      const confirms: SelfPaidMeta = { match: join.match.toBase58(), game: join.game, exp: now + SELF_CONFIRM_TTL_MS, assign: { leaseKey: assignment.leaseKey, holder: assignment.holder, lockKey: assignment.lockKey, claim: assignment.claim } };
+      const confirms: SelfPaidMeta = { player: who, match: join.match.toBase58(), game: join.game, exp: now + SELF_CONFIRM_TTL_MS, assign: { leaseKey: assignment.leaseKey, holder: assignment.holder, lockKey: assignment.lockKey, claim: assignment.claim } };
       const meta = JSON.stringify(confirms);
       return { tx: Buffer.from(tx.serialize()).toString("base64"), expiresAt: now + BUILD_TTL_MS, meta, mac: mac(this.d.macKey, SELF_CONFIRM, meta) };
     } catch (e) {
-      await assigner.release(assignment).catch(() => undefined);
+      await this.dropTable(assignment, who);
       throw e;
     }
   }
@@ -1094,6 +1108,7 @@ export class Sponsor {
     const table = a && a.owner.equals(program) ? assignedTable(a.data) : null;
     if (!table || table.generation !== claim.generation || table.index !== claim.index || table.epoch.toString() !== claim.epoch) return false;
     await assigner.confirm(meta.assign);
+    if (meta.player) await settleTablePlace(this.d.store, meta.player, meta.assign.holder, this.d.now());
     return true;
   }
 
@@ -1228,6 +1243,8 @@ export class Sponsor {
     // Neither changes the answer. A sent transaction is rarely final yet, so its journal is mostly the keeper's to reconcile;
     // accounting failures here leave durable work for it, without refunding admission holds.
     await schedule(async () => {
+      // A table request (`tableForJoin`) took no place: its join is on chain.
+      if (meta.assign && meta.admission) await settleTablePlace(this.d.store, meta.player, meta.assign.holder, now).catch((e) => console.error("[sponsor] table place not given back", e));
       if (input) await recoverCompletions(this.d.store, this.d.chain, 1).catch((e) => console.error("[sponsor] completion recovery pending", e));
       await this.checkLow(await this.d.chain.balance(this.relayer)).catch((e) => console.error("[sponsor] low-balance check failed", e));
     });
