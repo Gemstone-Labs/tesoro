@@ -213,7 +213,7 @@ for (const move of ["purchase", "cash-out"] as const) {
     });
 
     for (const outcome of ["down", "not-ours"] as const) {
-      it(`is not held back for ever by a first one nobody can settle (${outcome}): the Player is told to check, once`, async () => {
+      it(`is not held back for ever by a first one nobody can settle (${outcome}): the Player is told to check, and the wallet pays only when they press again`, async () => {
         const ana = player();
         Object.assign(net, { answers: false, outcome });
         void (await tab())[move](ana);
@@ -221,8 +221,11 @@ for (const move of ["purchase", "cash-out"] as const) {
         const page = await tab();
         expect(await done(page[move](ana))).toEqual(stillGoing);
         vi.setSystemTime(Date.now() + 5 * MIN);
-        expect((await done(page[move](ana))).says).toMatch(new RegExp(`^We can’t tell whether your last ${move} went through. Check your (Gemas|USDC) before trying again.$`));
-        expect(submits).toHaveLength(1);
+        // It may have landed, so this press sends nothing at all.
+        expect(await done(page[move](ana))).toEqual({ says: `We can’t tell whether your last ${move} went through. Check your ${move === "purchase" ? "Gemas" : "USDC"} first. If you try again, your wallet pays the network fee.` });
+        expect([submits.length, sendBase.mock.calls.length]).toEqual([1, 0]);
+        expect(await done((await tab())[move](ana))).toEqual({ sig: "own-sig" });
+        expect([submits.length, sendBase.mock.calls.length]).toEqual([1, 1]);
         net.answers = true;
         expect(await done(page[move](ana))).toEqual({ sig: "sig-2" });
       });
