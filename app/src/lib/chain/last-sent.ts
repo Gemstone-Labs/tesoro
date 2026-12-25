@@ -110,7 +110,7 @@ export async function sendAfterLast(move: PaidMove, wallet: string, amount: bigi
   const giveWay = () => {
     const last = read(key);
     // Another tab's, sent while this one was being signed.
-    if (last && last.id !== id && last.id !== before?.id) throw last.state === "landed" ? wentThrough(move) : stillGoing(move);
+    if (last && last.id !== id && (last.state === "sent" || last.id !== before?.id)) throw last.state === "landed" ? wentThrough(move) : stillGoing(move);
   };
   try {
     const sig = await send({

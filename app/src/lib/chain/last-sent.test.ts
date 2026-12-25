@@ -161,6 +161,25 @@ for (const move of ["purchase", "cash-out"] as const) {
       });
     }
 
+    it("is not sent when another tab's goes out just as this one starts", async () => {
+      // After this one looked for a last one, and after it noted what it found. Any later, both tabs look again.
+      for (const reads of [1, 2]) {
+        kept = storage();
+        const [ana, page] = [player(), await tab()];
+        const theirs = JSON.stringify({ id: "theirs", at: Date.now(), state: "sent", amount: "1", tx: { tx: "", meta: "", mac: "" } });
+        const { getItem } = localStorage;
+        let n = 0;
+        localStorage.getItem = (k) => {
+          const seen = getItem(k);
+          if (++n === reads) kept.set(k, theirs);
+          return seen;
+        };
+        net.outcome = "down";
+        expect(await done(page[move](ana)), `after read ${reads}`).toEqual(stillGoing);
+        expect(submits).toHaveLength(0);
+      }
+    });
+
     it("that was still being signed when the first landed is not sent either", async () => {
       const ana = player();
       const slow = { ...ana, signSerialized: async (raw: Uint8Array) => (await new Promise((r) => setTimeout(r, 30_000)), ana.signSerialized(raw)) };
