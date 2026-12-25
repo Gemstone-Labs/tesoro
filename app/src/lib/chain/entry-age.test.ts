@@ -95,7 +95,7 @@ for (const [name, send] of Object.entries(ways)) {
     });
 
     it("paid by the Player: the server is asked first, and nothing is sent when it is missing or cannot be read", async () => {
-      for (const sponsor of [{ "/api/sponsor": paused }, { "/api/sponsor": paying, "/api/sponsor/build": refusal("account-limit", 429) }]) {
+      for (const sponsor of [{ "/api/sponsor": paused }, { "/api/sponsor": paying, "/api/sponsor/build": refusal("account-limit", 429) }] as Record<string, Answer>[]) {
         (await import("./entry")).resetRelayerCacheForTest();
         const calls = routes({ ...sponsor, "/api/age": ok({ confirmed: false }) });
         await expect(send(signer())).rejects.toBeInstanceOf(AgeRequiredError);
