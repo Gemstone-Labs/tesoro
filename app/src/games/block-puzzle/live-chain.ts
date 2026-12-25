@@ -473,10 +473,17 @@ export const scoresHidden = (t: Table, slot: number) => {
 };
 
 /**
- * How many moves a batch landing at `slot` may bring the Player to, given the pace: 4 a second plus a burst of 6. The client
- * keeps below it so a held-back batch is never refused for speed.
+ * The most moves the program lets `seat` have landed by `slot`: 4 a second since the start plus a burst of 6, and from the
+ * freeze no more than that pace again on top of what the seat had shown.
  */
-export const paceLimit = (t: Table, slot: number) => Math.floor((MOVES_PER_SEC * Math.max(0, slot - t.startSlot)) / SLOTS_PER_SEC) + MOVE_BURST;
+export const paceLimit = (t: Table, seat: 0 | 1, slot: number) => {
+  const paced = (from: number) => Math.floor((MOVES_PER_SEC * Math.max(0, slot - from)) / SLOTS_PER_SEC) + MOVE_BURST;
+  const freeze = t.startSlot + FREEZE_OFFSET_SLOTS;
+  return slot < freeze ? paced(t.startSlot) : Math.min(paced(t.startSlot), t.shownMoves[seat] + paced(freeze));
+};
+
+/** A random number nobody can guess, never 0: what `begin` stores and every play names. */
+const newPass = (): bigint => crypto.getRandomValues(new BigUint64Array(1))[0] || 1n;
 
 // ---------------------------------------------------------------------------------------------
 // Client

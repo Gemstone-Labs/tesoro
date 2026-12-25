@@ -340,7 +340,7 @@ export class BurstDriver {
           send: (moves, expected, hidden, beat) => chain.play(this.p, this.tableRef ?? t, seat, board.pass, expected, moves, hidden, beat),
           movesOnChain: async () => (await chain.readOwnBoard(this.p, a, seat).catch(() => null))?.moves ?? null,
           slot: () => (this.clockRef ? slotNow(this.clockRef, performance.now()) : 0),
-          paceLimit: (slot) => paceLimit(this.tableRef ?? t, slot),
+          paceLimit: (slot) => paceLimit(this.tableRef ?? t, seat, slot),
         },
         { startCount, freezeSlot: t.startSlot + FREEZE_OFFSET_SLOTS },
       );

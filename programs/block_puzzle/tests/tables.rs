@@ -2979,6 +2979,31 @@ fn naming_the_opponent_as_signer_tells_nothing_about_their_board() {
 }
 
 #[test]
+fn a_run_kept_back_until_the_freeze_cannot_land_all_at_once() {
+    let mut env = begun();
+    let freeze = env.table().freeze_slot().unwrap();
+    // Ben saw no move for 80 seconds, so Ana's shown count is 0.
+    env.set_slot(freeze + 1);
+    let err = env.play_hidden(0, 8).unwrap_err();
+    assert_eq!(custom_code(&err), dcode(E::TooFast));
+    env.play_hidden(0, 6).expect("the burst");
+    // Ben's page reconnects: what he showed counts, and 4 a second come on top.
+    let mut env = begun();
+    let start = env.table().start_slot;
+    for i in 0..2 {
+        env.set_slot(start + (4 + i) * SPS);
+        env.play(1, 5).unwrap();
+    }
+    env.set_slot(freeze + SPS);
+    env.play_hidden(1, 8).expect("shown 10, then 6 + 4 more");
+    env.play_hidden(1, 2).expect("exactly the cap");
+    assert_eq!(
+        custom_code(&env.play_hidden(1, 1).unwrap_err()),
+        dcode(E::TooFast)
+    );
+}
+
+#[test]
 fn a_wiped_seat_is_blank_and_the_reset_forgets_the_match_but_not_the_ring() {
     let mut env = Env::new();
     env.next_match_on(0);
@@ -4357,8 +4382,12 @@ fn the_public_play_still_refuses_an_empty_batch_and_hidden_beats_keep_the_pace()
     let freeze = env.table().freeze_slot().unwrap();
     env.set_slot(freeze);
     let m = env.moves(0, 8);
-    assert!(u64::from(8u8) * SPS <= 4 * (freeze - start) + 6 * SPS);
-    beat(&mut env, 0, 0, 0, &m).expect("eight moves are well inside the pace at 80 s");
+    assert_eq!(
+        custom_code(&beat(&mut env, 0, 0, 0, &m).unwrap_err()),
+        dcode(E::TooFast)
+    );
+    env.set_slot(freeze + SPS / 2);
+    beat(&mut env, 0, 0, 1, &m).expect("the burst of six and half a second's two");
 }
 
 #[test]
