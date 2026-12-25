@@ -12,7 +12,7 @@ The keeper ran 22 jobs in one 20-second loop plus a 1-second fast lane. Most pas
 
 1. **Keeper rule.** A step belongs in the keeper only if no Player transaction can carry it. A step a Player can carry goes into that Player's next transaction (join and Table assignment, finalize, `match_chunk`, `close_match`, `begin_match` that cleans its Table, the Lock that lands on Solana, Sponsor release, Hold'em timeout). Hold'em has two scheduled backstops since the reveal step (founder, 2026-12-23): when no page does, the keeper's reveal job sends an owed `reveal` and claims a turn clock 30 s over, because a Player who stalls against a closed page could otherwise hold a lost hand until the refund. A step nobody can carry runs on a schedule, and does one pass and exits.
 2. **What the keeper is.** Four scheduled runs plus a heartbeat, each a systemd timer under `keeper/deploy/`:
-   - Season run (Monday, Wednesday, hourly retry): settle, redeem, harvest, batches, pools, record, pay;
+   - Tournament run (every minute): opens, seals, draws, pays small prizes, rolls over and closes each Tournament. It replaced the weekly Season run on 2026-12-16 (ADR 0017);
    - safety sweep (every 5 minutes): finishes a Match a Player left after 10 minutes, refunds a joined Match that got no table in 5 minutes (the pages send it first), refunds a Backer-funded Match nobody joined;
    - janitor (daily): closes spent tickets, receipts, pair records and Assignments, refreshes Listings;
    - table-pool repair (every 15 minutes): republishes each Table's live epoch to `table_pool`;
