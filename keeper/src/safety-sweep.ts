@@ -296,6 +296,12 @@ export interface SweepDeps {
    * backed off, ticket 59), or null.
    */
   waiting?(head: Head): Promise<"untabled" | "unbegun" | null>;
+  /**
+   * Repeats the commit of an Active Match whose result is on the rollup and not on base (with both pages closed nobody else
+   * would, and the winner would be refunded at the deadline). True while such a result is on its way: it is looked at again
+   * every 5 minutes, not backed off. Not run on a dry run.
+   */
+  resend?(head: Head): Promise<boolean>;
   /** The Game's `refund_untabled`. */
   refundUntabled?(head: Head): Promise<void>;
   /**
@@ -552,8 +558,9 @@ export async function safetySweep(deps: SweepDeps, store: SweepStore, opts: Swee
           log("sweep", id, `ERROR reading why it waits: ${String((e as Error).message ?? e).split("\n")[0].slice(0, 200)}`);
         }
         if (why !== "untabled") {
+          const onItsWay = deps.resend && !dryRun ? await deps.resend(head).catch((e) => (log("sweep", id, `ERROR repeating the commit of its result: ${firstLine(e)}`), true)) : false;
           const asked = (q?.asked ?? 0) + 1;
-          const wait = why === "unbegun" ? QUIET_BACKOFF_SECS[0] : QUIET_BACKOFF_SECS[Math.min(asked, QUIET_BACKOFF_SECS.length) - 1];
+          const wait = why === "unbegun" || onItsWay ? QUIET_BACKOFF_SECS[0] : QUIET_BACKOFF_SECS[Math.min(asked, QUIET_BACKOFF_SECS.length) - 1];
           // The back-off never reaches past the last sweep that can still settle: a result that commits late is still met.
           next.quiet![id] = { key: quietKey, asked, next: Math.min(now + wait, Math.max(now, head.deadline - LAST_CHANCE_SECS)) };
           delete next.seen[id];
