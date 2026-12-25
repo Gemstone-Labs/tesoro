@@ -120,6 +120,30 @@ function fake(heads: Head[], opts: { committed?: Set<string>; failing?: Set<stri
 }
 const run = (deps: SweepDeps, store: ReturnType<typeof memorySweepStore>, now: number, dryRun = false) => safetySweep(deps, store, { now, dryRun });
 
+describe("the safety sweep: a Match whose result never reached base", () => {
+  it("has its commit repeated every 5 minutes, without backing off, until base holds it", async () => {
+    const h = head(1);
+    const committed = new Set<string>();
+    const { deps, sent } = fake([h], { committed });
+    const asked: number[] = [];
+    let now = T0;
+    deps.dbMatches = async () => [h.address];
+    deps.readHeads = async () => ({ heads: [h], gone: [] });
+    deps.markGone = async () => {};
+    deps.resend = async () => (asked.push(now - T0), true);
+    const store = memorySweepStore();
+    for (const at of [0, 300, 600, 900]) await run(deps, store, (now = T0 + at));
+    assert.deepEqual(asked, [0, 300, 600, 900]);
+    await run(deps, store, T0 + 1200, true);
+    assert.equal(asked.length, 4, "a dry run sends nothing");
+    deps.resend = async () => { throw new Error("the Sponsor cannot pay"); };
+    await run(deps, store, T0 + 1500);
+    committed.add(h.address.toBase58());
+    for (const at of [1800, 1800 + GRACE_SECS]) await run(deps, store, T0 + at);
+    assert.deepEqual(sent, [`finalize ${h.address.toBase58().slice(0, 4)}`, `finish ${h.address.toBase58().slice(0, 4)}`]);
+  });
+});
+
 describe("the safety sweep: a Match whose result is committed", () => {
   it("waits out the grace after first seeing the commit, then finalizes and finishes it", async () => {
     const h = head(1);

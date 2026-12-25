@@ -6,6 +6,7 @@ import { usePlayerLabel } from "@/components/account/Player";
 import { shownIdentity } from "@/lib/identity/display";
 import { useAccount } from "@/lib/account";
 import { useMatchSigner } from "@/lib/seat/useMatchSigner";
+import { useOpenerPresence } from "@/lib/chain/usePresence";
 import { matchDelta, settledOutcome } from "@/lib/chain/ledger";
 import { winOf } from "@/lib/tournament/win";
 import { refundMatch } from "@/lib/chain/match-flow";
@@ -43,6 +44,7 @@ export function TradingDuelMatchView({ matchId }: { matchId: string }) {
   const { signer } = useMatchSigner(id);
   const { view, pick, run } = useDuelMatch(id, signer, refresh);
   const { stage, match: m, duel, book, seat, asset } = view;
+  useOpenerPresence(m);
   const started = !!duel && duel.status !== STATUS.created && duel.startsAt > 0;
   const showScreen = started && seat !== null && (stage === "live" || stage === "closing");
   const feed = usePriceFeed(asset, showScreen);

@@ -7,7 +7,7 @@
  */
 import { botMove, type BotAction, type Policy } from "./practice/bot";
 import {
-  CAP_MS, CHAIN_CLOCK, DEPOTS, MOVE_CAP, ROSTER, RULES_VERSION, SIZE, STORM_WINDOW, TIMEOUTS_TO_LOSE, TRUCK_FUEL, act, hasAction, hasStep, isWadi, move, newGame, pass, rankOf, seeded, startGame, startIndex, startTwoStep, targets, timeout,
+  CAP_MS, CHAIN_CLOCK, DEPOTS, MIN_TURN_MS, MOVE_CAP, ROSTER, RULES_VERSION, SIZE, STORM_WINDOW, TIMEOUTS_TO_LOSE, TRUCK_FUEL, act, hasAction, hasStep, isWadi, move, newGame, pass, rankOf, seeded, startGame, startIndex, startTwoStep, targets, timeout,
   type Army, type Game, type GameEvent, type Piece, type Rank, type Refusal, type Result, type Square,
 } from "./rules";
 
@@ -98,6 +98,7 @@ export function constants() {
     GRACE_SECS: CHAIN_CLOCK.graceMs / 1000,
     OPENING_GRACE_SECS: CHAIN_CLOCK.openingGraceMs / 1000,
     RESOLVE_SLACK_SECS: CHAIN_CLOCK.resolveSlackMs / 1000,
+    MIN_TURN_SECS: MIN_TURN_MS / 1000,
     RULES_VERSION,
     CAP_SECS: CAP_MS / 1000,
     MOVE_CAP,

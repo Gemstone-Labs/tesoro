@@ -51,7 +51,7 @@ The per-Match accounts, `create_match`, `delegate_match` and `close_match` below
 - Board: flop, turn, river come off the hidden Deck and are copied into the public table as they are dealt. No burn cards (the deck is unknowable, so burning adds nothing).
 - Showdown: 7-card evaluator (`eval.rs`), ties split the pot. Only at a showdown are the two Players' hole cards copied into the public table (`last_shown`); a fold reveals nothing.
 - Blind schedules (`speed`): Standard = 25/50 rising every 4 hands to 800/1600; Turbo (demo) = 50/100 rising every hand to 800/1600. The last level repeats, so a Match always ends.
-- Turn clock: 30 s per action, 60 s to contribute entropy at the start of a hand.
+- Turn clock: 30 s per action, 60 s to contribute entropy at the start of a hand. When only one secret is missing at the end of it, the first `claim_timeout` gives the late Player 15 s more, once per hand (a rollup that stopped would otherwise decide the Match).
 
 ## Hidden information (as S1 proved, now per hand)
 
@@ -62,7 +62,7 @@ Devnet check (all PASS, `programs/holdem/scripts/evidence.json`): each Player re
 ## Clock and forfeits
 
 - `claim_timeout(deadline)` (permissionless, TEE): an idle Player to act is checked, or folded when facing a bet. The caller names the deadline it saw run out, and the claim is refused (`ClockMoved`) when the table's deadline is another one: a claim sent for one Player's clock cannot land on the next Player's after a late move. The opponent's page sends it; when that page is closed, the keeper's reveal job sends it for a turn clock 30 s over. A missed-turn counter resets on any voluntary action; **three in a row forfeit the Match**.
-- No-show: if the table was never started before `start_deadline` (5 min from creation), `finalize` refunds via tesoro_core. If only one Player checked in before `start_deadline`, `expire_start` gives that Player a normal win; if neither did it is a no-show (Platform Fee each). If a Player never contributes entropy to hand 1 and the other did, `claim_timeout` gives the Player who showed up a normal win (the founder's rule, 2026-10-23, `table_kit::absence_outcome`); neither contributing is a no-show. In a later hand the absent Player forfeits; both absent cancels (refund).
+- No-show: if the table was never started before `start_deadline` (5 min from creation), `finalize` refunds via tesoro_core. If only one Player checked in before `start_deadline`, `expire_start` gives that Player a normal win; if neither did it is a no-show (Platform Fee each). If a Player never contributes entropy to hand 1 and the other did, the second `claim_timeout` (after the 15 s) gives the Player who showed up a normal win (the founder's rule, 2026-10-23, `table_kit::absence_outcome`); neither contributing is a no-show. In a later hand the absent Player forfeits; both absent cancels (refund).
 - If both Players contributed but the VRF output is late, `claim_timeout` only extends the deadline (nobody forfeits) and `request_vrf` can be re-sent.
 
 ## Evaluator tests (`eval.rs`)

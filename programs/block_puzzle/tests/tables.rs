@@ -39,6 +39,8 @@ const T0: i64 = 1_000_000;
 /// The rollup slot at `T0`.
 const SLOT0: u64 = 5_000_000;
 const SPS: u64 = block_puzzle::SLOTS_PER_SEC;
+/// Seat 0's pass; seat 1 has the next number.
+const PASS: u64 = 0x5eed_0000_0000_0001;
 /// The entry of every Match here: one Gema.
 const ENTRY: u64 = flow::ONE_GEMA;
 /// Gemas Alice and Bob each buy at setup.
@@ -962,6 +964,7 @@ impl Env {
     }
 
     fn begin_run_ix(&self, seat: usize, binding: Binding) -> Instruction {
+        let pass = PASS + seat as u64;
         let (_, key) = self.person_of(seat);
         ix(
             block_puzzle::ID,
@@ -971,7 +974,7 @@ impl Env {
                 seed_vault: vault_addr(self.table),
                 board: board_addr(self.table, seat as u8),
             },
-            block_puzzle::instruction::Begin { binding },
+            block_puzzle::instruction::Begin { binding, pass },
             vec![],
         )
     }
@@ -995,6 +998,18 @@ impl Env {
         moves: Vec<MoveArg>,
         hidden: bool,
     ) -> Instruction {
+        self.play_ix_with(seat, PASS + seat as u64, binding, expected, moves, hidden)
+    }
+
+    fn play_ix_with(
+        &self,
+        seat: usize,
+        pass: u64,
+        binding: Binding,
+        expected: u16,
+        moves: Vec<MoveArg>,
+        hidden: bool,
+    ) -> Instruction {
         let (_, key) = self.person_of(seat);
         if hidden {
             ix(
@@ -1004,7 +1019,7 @@ impl Env {
                     table: self.table,
                     board: board_addr(self.table, seat as u8),
                 },
-                hidden_args(binding, expected, 0, &moves),
+                hidden_args(binding, pass, expected, 0, &moves),
                 vec![],
             )
         } else {
@@ -1017,6 +1032,7 @@ impl Env {
                 },
                 block_puzzle::instruction::Play {
                     binding,
+                    pass,
                     expected_count: expected,
                     moves,
                 },
@@ -1583,6 +1599,53 @@ fn begin_refuses_a_wrong_table_epoch_or_late_start_a_frozen_match_and_a_table_wi
 }
 
 #[test]
+fn begin_on_a_full_ring_fits_the_limit_the_app_sends_with_every_receipt_it_names() {
+    // What the client sends with `begin_match` (`BEGIN_UNITS` in app/src/lib/chain/table-clean.ts).
+    const APP_BEGIN_UNITS: u32 = 400_000;
+    let mut most = 0;
+    // The cost moves with the addresses the program derives, so several tables.
+    for _ in 0..6 {
+        let mut env = Env::new();
+        env.next_match_on(1);
+        let old = env.tmatch;
+        env.set_time(T0 + block_puzzle::TABLE_WINDOW_SECS + 1);
+        core_refund(&mut env).expect("core refund");
+        let refunded_at = env.now;
+        env.open_and_join(ENTRY);
+        env.assign(0, 0, 0).expect("assign");
+        env.patch_table(|t| {
+            for (i, slot) in t.ring.slots.iter_mut().enumerate() {
+                *slot = table_kit::Slot {
+                    state: table_kit::SLOT_DONE,
+                    match_key: if i == 3 { old } else { APk::new_unique() },
+                    epoch: 0,
+                    outcome: table_kit::OUTCOME_WIN0,
+                    at: 1,
+                };
+            }
+        });
+        env.set_time(refunded_at + block_puzzle::RELEASE_DELAY_SECS);
+        let named = env.table().ring.slots.map(|s| s.match_key);
+        let mut ixn = env.begin_ix();
+        ixn.accounts.extend(
+            named.iter().map(|m| {
+                AccountMeta::new_readonly(s(tpda(&[V2, RECEIPT_SEED, m.as_ref()])), false)
+            }),
+        );
+        let caller = env.oracle.insecure_clone();
+        env.send(&[cu_limit(APP_BEGIN_UNITS), ixn], &caller, &[])
+            .expect("one slot is freed and the Match begins inside the app's limit");
+        assert_eq!(env.table().slot, 3);
+        most = most.max(env.last_cu);
+    }
+    println!("MEASURE CU begin on a full ring with 8 receipts, most of 6: {most}");
+    assert!(
+        most > 200_000 && most < u64::from(APP_BEGIN_UNITS) * 9 / 10,
+        "{most} units"
+    );
+}
+
+#[test]
 fn a_full_ring_refuses_a_new_match() {
     let mut env = ready();
     env.patch_table(|t| {
@@ -1892,7 +1955,7 @@ fn begin_waits_for_the_start_slot_and_copies_the_seed_without_touching_anything_
     let vault_before = env.svm.get_account(&s(vault_addr(env.table))).unwrap();
     env.begin_run(0).expect("begin");
     let b = env.board(0);
-    assert!(b.began);
+    assert!(b.began());
     assert_eq!(b.seed, seed);
     assert_eq!((b.last_slot, b.last_ts), (env.slot, env.now));
     assert_eq!(env.board(1).seed, 0, "the other seat does not get it");
@@ -2157,6 +2220,7 @@ fn the_hidden_play_has_no_public_account_and_no_other_instruction_writes_one_aft
 /// The fixed-shape hidden beat: `moves` padded to 8 entries, `count` real.
 fn hidden_args(
     binding: Binding,
+    pass: u64,
     expected: u16,
     beat: u8,
     moves: &[MoveArg],
@@ -2170,6 +2234,7 @@ fn hidden_args(
     padded[..moves.len()].copy_from_slice(moves);
     block_puzzle::instruction::PlayHidden {
         binding,
+        pass,
         expected_count: expected,
         beat,
         count: moves.len() as u8,
@@ -2319,7 +2384,7 @@ fn a_player_cannot_play_another_players_board_or_before_beginning() {
             table: env.table,
             board: board_addr(env.table, 1),
         },
-        hidden_args(binding, 0, 0, &moves),
+        hidden_args(binding, PASS, 0, 0, &moves),
         vec![],
     );
     assert_eq!(
@@ -2907,6 +2972,82 @@ fn error_codes_do_not_depend_on_the_hidden_seed_or_board() {
         codes.push((illegal, wrong_count));
     }
     assert!(codes.windows(2).all(|w| w[0] == w[1]), "{codes:?}");
+}
+
+/// What a stranger who names Ben as the signer gets back: a simulation runs unsigned, over the hidden
+/// Board, and returns the program's own error (and whether it ran out of a chosen compute limit).
+fn probe(env: &mut Env, expected: u16, moves: Vec<MoveArg>, hidden: bool) -> (Option<u32>, u64) {
+    let (ben, _) = env.person_of(1);
+    // Ana knows everything public and nothing Ben's app made up.
+    let ixn = env.play_ix_with(1, PASS, env.binding(), expected, moves, hidden);
+    let before = env.svm.get_account(&s(board_addr(env.table, 1))).unwrap();
+    let code = env.send(&[ixn], &ben, &[]).err().map(|e| custom_code(&e));
+    let after = env.svm.get_account(&s(board_addr(env.table, 1))).unwrap();
+    assert_eq!(before.data, after.data, "a probe moves nothing");
+    (code, env.last_cu)
+}
+
+#[test]
+fn naming_the_opponent_as_signer_tells_nothing_about_their_board() {
+    let mut env = begun();
+    let start = env.table().start_slot;
+    let mut answers = Vec::new();
+    for hidden in [false, true] {
+        for step in 0..3 {
+            if hidden {
+                let freeze = env.table().freeze_slot().unwrap();
+                env.set_slot(freeze + 30 + step * SPS);
+            } else {
+                env.set_slot(start + (2 + step) * SPS);
+            }
+            // Ben's Board has moved on since the last step: another count, other free cells.
+            let moves = env.moves(1, 1);
+            let mut illegal = moves.clone();
+            illegal[0].piece = 200;
+            for expected in [0, env.board(1).moves, 119] {
+                answers.push((hidden, probe(&mut env, expected, illegal.clone(), hidden)));
+            }
+            if hidden {
+                env.play_hidden(1, 1).unwrap();
+            } else {
+                env.play(1, 1).unwrap();
+            }
+        }
+    }
+    for hidden in [false, true] {
+        let mut of: Vec<_> = answers
+            .iter()
+            .filter(|a| a.0 == hidden)
+            .map(|a| a.1)
+            .collect();
+        of.dedup();
+        assert_eq!(of.len(), 1, "hidden {hidden}: the answers differ: {of:?}");
+    }
+}
+
+#[test]
+fn a_run_kept_back_until_the_freeze_cannot_land_all_at_once() {
+    let mut env = begun();
+    let freeze = env.table().freeze_slot().unwrap();
+    // Ben saw no move for 80 seconds, so Ana's shown count is 0.
+    env.set_slot(freeze + 1);
+    let err = env.play_hidden(0, 8).unwrap_err();
+    assert_eq!(custom_code(&err), dcode(E::TooFast));
+    env.play_hidden(0, 6).expect("the burst");
+    // Ben's page reconnects: what he showed counts, and 4 a second come on top.
+    let mut env = begun();
+    let start = env.table().start_slot;
+    for i in 0..2 {
+        env.set_slot(start + (4 + i) * SPS);
+        env.play(1, 5).unwrap();
+    }
+    env.set_slot(freeze + SPS);
+    env.play_hidden(1, 8).expect("shown 10, then 6 + 4 more");
+    env.play_hidden(1, 2).expect("exactly the cap");
+    assert_eq!(
+        custom_code(&env.play_hidden(1, 1).unwrap_err()),
+        dcode(E::TooFast)
+    );
 }
 
 #[test]
@@ -3901,6 +4042,46 @@ fn a_rollup_that_halts_after_the_window_does_not_turn_a_decided_match_into_a_ref
     assert_eq!(outcome_of(&env), (OUTCOME_DRAW, block_puzzle::REASON_VOID));
 }
 
+#[test]
+fn a_halt_after_both_runs_ended_leaves_the_winner() {
+    // Both runs end 20 s in, Ana ahead; the rollup halts for five minutes before anyone closes.
+    let halted = |over: [bool; 2]| {
+        let mut env = ready();
+        env.begun();
+        env.set_slot(env.table().start_slot + 20 * SPS);
+        env.play(0, 4).unwrap();
+        env.play(1, 2).unwrap();
+        for (seat, over) in over.into_iter().enumerate() {
+            env.patch_board(seat, |b| b.over = over);
+        }
+        let end = env.table().play_end().unwrap();
+        env.set_clock(end + 1, env.table().ready_ts + 300);
+        env.close().expect("close");
+        outcome_of(&env)
+    };
+    assert_eq!(
+        halted([true, true]),
+        (OUTCOME_WIN0, block_puzzle::REASON_PLAYED)
+    );
+    // Ben could still have moved: nobody can tell whether the halt took that from him.
+    assert_eq!(
+        halted([true, false]),
+        (OUTCOME_DRAW, block_puzzle::REASON_VOID)
+    );
+}
+
+#[test]
+fn an_ended_run_is_not_marked_by_a_halt_between_its_empty_beats() {
+    let mut env = begun();
+    env.set_slot(env.table().freeze_slot().unwrap());
+    env.play_any(0, 1).unwrap();
+    env.patch_board(0, |b| b.over = true);
+    let (slot, ts, moves) = (env.slot, env.now, env.board(0).moves);
+    env.set_clock(slot + SPS, ts + 60);
+    beat(&mut env, 0, moves, 1, &[]).unwrap();
+    assert!(!env.board(0).stalled);
+}
+
 // --- Fast refunds (ticket 35) ----------------------------------------------------------------
 
 impl Env {
@@ -3939,6 +4120,7 @@ impl Env {
             block_puzzle::accounts::SkipEpoch {
                 caller: a(self.oracle.pubkey()),
                 assignment: assign_addr(self.tmatch),
+                tesoro_match: self.tmatch,
                 table: self.table,
             },
             block_puzzle::instruction::SkipEpoch {},
@@ -3950,6 +4132,70 @@ impl Env {
         let ixn = self.skip_ix();
         self.rollup(ixn)
     }
+}
+
+#[test]
+fn a_refunded_match_cannot_be_skipped_over_and_over_to_drain_the_sponsor() {
+    let mut env = Env::new();
+    env.next_match_on(0);
+    let m = env.tmatch;
+    let deadline = env.load::<MatchState>(m).inner.deadline;
+    env.set_time(deadline);
+    core_refund(&mut env).expect("core refund");
+    env.set_time(env.now + block_puzzle::RELEASE_DELAY_SECS);
+    // Each round owes the Sponsor one commit, and the release makes room for the next round.
+    let mut owed = 0;
+    while owed < 3 && env.skip().is_ok() {
+        let slot = env.table().ring.find(&m, 0).expect("slot").0;
+        env.commit_standin();
+        env.release(slot, m).expect("the receipt frees the slot");
+        owed += 1;
+    }
+    assert_eq!(
+        owed, 0,
+        "commits the Sponsor pays for a Match already refunded"
+    );
+    assert_eq!(
+        custom_code(&env.skip().unwrap_err()),
+        dcode(E::BadTesoroMatch)
+    );
+}
+
+#[test]
+fn a_skipped_match_does_not_settle_with_the_run_log_of_the_match_before_it() {
+    use tesoro_core::ledger::lifecycle::RunKind;
+    let mut env = Env::new();
+    env.next_match_on(0);
+    env.play_out(5, 5);
+    assert_eq!(outcome_of(&env), (OUTCOME_DRAW, block_puzzle::REASON_DRAW));
+    settle(&mut env);
+    let (played, slot) = (env.tmatch, env.table().slot);
+    env.set_time(env.now + block_puzzle::RELEASE_DELAY_SECS);
+    env.release(slot, played).expect("release");
+    env.reset().expect("reset");
+    // The next Match never begins and takes the ring slot the played draw left.
+    env.next_match_on(0);
+    env.set_time(env.now + block_puzzle::START_WINDOW_SECS + 1);
+    env.skip().expect("skip");
+    assert_eq!(env.table().ring.find(&env.tmatch, 1).expect("slot").0, slot);
+    settle(&mut env);
+    assert_eq!(core_kind(&env), RunKind::ByGame, "never played: refunded");
+    let log = env.table().logs[slot as usize].clone();
+    assert_eq!((log.reason, log.scores, log.counts), (0, [0; 2], [0; 2]));
+}
+
+#[test]
+fn lamports_on_a_vanished_matchs_address_do_not_keep_its_slot() {
+    let mut env = ready();
+    env.play_out(4, 2);
+    let slot = env.table().slot;
+    let at = env.now;
+    let ghost = APk::new_unique();
+    env.patch_table(|t| t.ring.slots[slot as usize].match_key = ghost);
+    env.svm.airdrop(&s(ghost), 890_880).expect("dust");
+    env.set_time(at + block_puzzle::STALE_SLOT_SECS);
+    env.release(slot, ghost).expect("freed after the long wait");
+    assert_eq!(env.table().ring.used(), 0);
 }
 
 #[test]
@@ -4114,7 +4360,7 @@ fn beat(env: &mut Env, seat: usize, expected: u16, n: u8, moves: &[MoveArg]) -> 
             table: env.table,
             board: board_addr(env.table, seat as u8),
         },
-        hidden_args(binding, expected, n, moves),
+        hidden_args(binding, PASS + seat as u64, expected, n, moves),
         vec![],
     );
     env.send(&[ixn], &kp, &[])
@@ -4165,7 +4411,7 @@ fn every_hidden_beat_has_the_same_size_and_the_same_accounts() {
                 table: env.table,
                 board: board_addr(env.table, 0),
             },
-            hidden_args(binding, 0, n, m),
+            hidden_args(binding, PASS, 0, n, m),
             vec![],
         )
     };
@@ -4223,8 +4469,12 @@ fn the_public_play_still_refuses_an_empty_batch_and_hidden_beats_keep_the_pace()
     let freeze = env.table().freeze_slot().unwrap();
     env.set_slot(freeze);
     let m = env.moves(0, 8);
-    assert!(u64::from(8u8) * SPS <= 4 * (freeze - start) + 6 * SPS);
-    beat(&mut env, 0, 0, 0, &m).expect("eight moves are well inside the pace at 80 s");
+    assert_eq!(
+        custom_code(&beat(&mut env, 0, 0, 0, &m).unwrap_err()),
+        dcode(E::TooFast)
+    );
+    env.set_slot(freeze + SPS / 2);
+    beat(&mut env, 0, 0, 1, &m).expect("the burst of six and half a second's two");
 }
 
 #[test]

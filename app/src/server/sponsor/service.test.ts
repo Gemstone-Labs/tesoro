@@ -1,3 +1,4 @@
+import { MemoryPresenceStore } from "../presence/lease";
 import { Assigner, MemoryLeaseStore, MemoryTablePool } from "./assign";
 import { GAME_IDS } from "@/lib/chain/games";
 import { CORE_WINDOW_SECS, TABLE_WAIT_SECS } from "@/lib/chain/match-status";
@@ -55,6 +56,7 @@ async function setup(over: { balance?: bigint; limits?: Partial<Limits>; paused?
       return "sig" + sent.length;
     },
   };
+  const presence = new MemoryPresenceStore();
   const deps: SponsorDeps & { store: MemoryUsageStore } = {
     relayer,
     macKey: Buffer.from("test-mac-key"),
@@ -69,10 +71,13 @@ async function setup(over: { balance?: bigint; limits?: Partial<Limits>; paused?
     invite: over.invite ? { key: inviteKey, redeemed: async () => over.invite!.redeemed } : undefined,
     alertOnboarding: async () => undefined,
     now: () => 1_000_000,
+    presence,
   };
-  return { accounts, put, sponsor: new Sponsor(deps), deps, relayer, player, game, sent, inviteKey, r: relayer.publicKey, p: player.publicKey, setBalance: (b: bigint) => (balance = b) };
+  return { presence, accounts, put, sponsor: new Sponsor(deps), deps, relayer, player, game, sent, inviteKey, r: relayer.publicKey, p: player.publicKey, setBalance: (b: bigint) => (balance = b) };
 }
 type Rig = Awaited<ReturnType<typeof setup>>;
+/** An opener whose page stays open: every Match reads as touched just now. */
+const openerStays = (deps: SponsorDeps): SponsorDeps["presence"] => ({ rows: async (keys) => keys.map((k) => ({ match_key: k, seen_at: new Date(deps.now()).toISOString() })) });
 
 /** The wallet's part: deserialise the message we built, sign it with the given keys when they are required signers. */
 function signed(built: { message: string }, ...keys: Keypair[]): string {
@@ -213,6 +218,33 @@ describe("an entry", () => {
     s.put(matchPda(sides.a.player, 4n), await matchData({ opener: sides.a.player, n: 4n, game: s.game, asset: 0, ...sides }));
     await refusedWith(s.sponsor.buildTable(s.p, matchPda(sides.a.player, 4n)), "no-table");
     expect(asked).toBe(1);
+  });
+  it("gives a joined Match no table while its opener's page is gone, so nobody can beat an empty seat", async () => {
+    const s = await setup();
+    const now = (T7_END - CORE_WINDOW_SECS) * 1000;
+    s.deps.now = () => now;
+    let asked = 0;
+    s.deps.assigner = { assign: async () => (asked++, null), assignJoined: async () => (asked++, null) } as unknown as Assigner;
+    const opener = { player: accountPda(key()), signer: key() };
+    const joined = (n: bigint) => matchData({ opener: opener.player, n, game: s.game, a: opener, b: { player: accountPda(s.p), signer: s.p } });
+    const seen = (n: number, agoMs: number) => s.presence.touch(`${opener.player.toBase58()}-${n}`, new Date(now - agoMs).toISOString());
+    s.put(matchPda(opener.player, 2n), await joined(2n));
+    // The joiner asks: the opener never touched the Match, then last did so a minute ago.
+    await refusedWith(s.sponsor.buildTable(s.p, matchPda(opener.player, 2n)), "opener-absent");
+    await seen(2, 60_000);
+    await refusedWith(s.sponsor.buildTable(s.p, matchPda(opener.player, 2n)), "opener-absent");
+    expect(asked).toBe(0);
+    // The opener is back on the page.
+    await seen(2, 5_000);
+    await refusedWith(s.sponsor.buildTable(s.p, matchPda(opener.player, 2n)), "no-table");
+    expect(asked).toBe(1);
+    // A join in flight: it travels without a table while the opener is away.
+    s.put(matchPda(opener.player, 3n), await matchData({ opener: opener.player, n: 3n, game: s.game }));
+    await expect(build(s, [joinMatchIx(s.r, s.p, s.game, { opener: opener.player, n: 3n })])).resolves.toMatchObject({ table: true });
+    expect(asked).toBe(1);
+    await seen(3, 5_000);
+    await build(s, [joinMatchIx(s.r, s.p, s.game, { opener: opener.player, n: 3n })]);
+    expect(asked).toBe(2);
   });
   it("holds a completion reserve until the Match's address is gone and its opener's counter is past it", async () => {
     const s = await setup();
@@ -589,6 +621,7 @@ describe("confirmed join backstop", () => {
     const joinedAt = T7_END - CORE_WINDOW_SECS;
     let elapsed = 0;
     s.deps.now = () => (joinedAt + elapsed) * 1000;
+    s.deps.presence = openerStays(s.deps);
     const pool = new MemoryTablePool(s.deps.now);
     pool.publish("holdem", [0, 1].map((index) => ({ generation: 1, index, epoch: 3n })));
     s.deps.assigner = new Assigner({
@@ -666,6 +699,7 @@ describe("round trips of a sponsored join (runtime-perf 02)", () => {
     const order: string[] = [];
     s.deps.chain = counting(s.deps.chain, chain, order);
     s.deps.store = counting(s.deps.store, db, order);
+    s.deps.presence = counting(openerStays(s.deps), db);
     const listed = s.deps.isListed;
     s.deps.isListed = async (p) => (chain.set("isListed", (chain.get("isListed") ?? 0) + 1), listed(p));
     s.deps.assigner = new Assigner({
@@ -758,6 +792,7 @@ describe("round trips of a sponsored join (runtime-perf 02)", () => {
         "db": {
           "admit": 1,
           "held": 1,
+          "rows": 1,
           "tables": 1,
           "take": 3,
         },

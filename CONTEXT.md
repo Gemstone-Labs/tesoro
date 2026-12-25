@@ -190,7 +190,7 @@ The Gemas a Player puts into one Match: the same amount for every Player in it, 
 _Avoid_: bond, stake, buy-in, bet
 
 **Queue**:
-The waiting line for one game at one entry size, where Players are paired with the next entrant. An entry that is not paired waits 1 hour before it can be refunded. The opener of a Block Burst Queue Match tells the Queue their page is there (a presence lease); a Match whose opener has been gone for 30 seconds is skipped by the Queue and the Play now count (Challenges ignore it).
+The waiting line for one game at one entry size, where Players are paired with the next entrant. An entry that is not paired waits 1 hour before it can be refunded. The opener of a Block Burst Queue Match tells the Queue their page is there (a presence lease); a Match whose opener has been gone for 30 seconds is skipped by the Queue and the Play now count (Challenges ignore it). In every head-to-head game, Challenges included, a joined Match gets no Table while its opener's page has been gone for 30 seconds; without a Table within 5 minutes both entries are refunded.
 _Avoid_: lobby, matchmaking pool
 
 **Quick play**:

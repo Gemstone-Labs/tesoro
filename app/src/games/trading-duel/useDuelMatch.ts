@@ -301,6 +301,12 @@ export function useDuelMatch(id: string | null, signer: ChainSigner | null, onSe
         await td.checkIn(p, a, d.asset);
         return;
       }
+      if (t.checkedIn[0] && t.checkedIn[1]) {
+        // Both are in and the feed had no fresh price: either Player's next check-in starts the Match.
+        setStage("setup", "Waiting for a live price");
+        await td.checkIn(p, a, d.asset).catch(() => undefined);
+        return;
+      }
       setStage("setup", "Waiting for your opponent");
       return;
     }

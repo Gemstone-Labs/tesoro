@@ -1,6 +1,6 @@
 import anchor from "@coral-xyz/anchor";
 import { Connection, PublicKey } from "@solana/web3.js";
-import { canFinalizeTable as burstCanFinalize } from "../../app/src/games/block-puzzle/live-chain.ts";
+import { TABLE_PHASE as BURST_PHASE, canFinalizeTable as burstCanFinalize } from "../../app/src/games/block-puzzle/live-chain.ts";
 import { BLOCK_PUZZLE_PROGRAM_ID } from "../../app/src/games/block-puzzle/chain.ts";
 import { HOLDEM_PROGRAM_ID, canFinalizeTable as holdemCanFinalize } from "../../app/src/games/holdem/chain.ts";
 import { TRADING_DUEL_PROGRAM_ID, canFinalizeTable as duelCanFinalize } from "../../app/src/games/trading-duel/chain.ts";
@@ -21,9 +21,10 @@ import { historyRpc } from "./history.ts";
 import { Deferred, SLICE_LEN, anyHeadOf, carHeadAt, headOf, type Head, type ListingFinding, type SweepDeps } from "./safety-sweep.ts";
 import { RAILCAR_PROGRAM_ID, configPda as railcarConfigPda, decodeConfig as decodeRailcarConfig } from "../../app/src/games/railcar/chain.ts";
 import { decodeCar, refundCarIx } from "../../app/src/lib/chain/many-seat.ts";
-import { awayOpeners } from "./away.ts";
+import { awayOpeners, stepOffAway } from "./away.ts";
 import { buildAlert, recordBuilds, type BuildDeps } from "./build.ts";
 import { connReader } from "./reader.ts";
+import { lostCommit } from "./recommit.ts";
 import { finishCarOf, railcarRideStep, reconcileRailcarTables, rideProgress } from "./railcar-sweep.ts";
 import { sendIxs } from "./send.ts";
 
@@ -36,6 +37,8 @@ function gameOf(ctx: Ctx, game: PublicKey) {
   const adapters: {
     id: PublicKey;
     chain: Pick<GameChain, "readAssignment" | "readTableOnBase" | "refundUntabled"> & {
+      readTable(viewer: Ctx["hsigner"], a: Assignment): Promise<Table | null>;
+      commitTable(payer: Ctx["hsigner"], a: Assignment): Promise<string>;
       finalize(payer: Ctx["hsigner"], a: Assignment): Promise<string>;
       finalizeIx(caller: PublicKey, a: Assignment): Promise<unknown>;
     };
@@ -213,7 +216,7 @@ export function realSweepDeps(ctx: Ctx, env: NodeJS.ProcessEnv = process.env): S
   if (!db) log("sweep", "-", "no SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY: every run scans the chain");
 
   // Assignments read by `committed` this run, so `waiting` does not read them again.
-  const assignments = new Map<string, { startDeadline: number } | null>();
+  const assignments = new Map<string, Assignment | null>();
 
   // The spend cap needs the balance before the first send, not on a run that sends nothing.
   let observed = false;
@@ -249,6 +252,12 @@ export function realSweepDeps(ctx: Ctx, env: NodeJS.ProcessEnv = process.env): S
       readHeads: (addresses: PublicKey[]) => readHeadsByAddress(rpc, addresses),
       markGone: (addresses: PublicKey[]) => markGone(db, addresses),
     }),
+    stepOffAway: async (car) => {
+      await stepOffAway(buildDeps.read, ctx.payer.publicKey, car, ctx.now, async (seat, ix) => {
+        const r = await act(ctx, "sweep", subject(car), `step_off_many_seat_match (seat ${seat.index}: the rider is on a Break)`, () => sendIxs(ctx.conn, ctx.payer, [ix], { units: 300_000 }));
+        if (!r.ok) throw new Error(r.detail);
+      });
+    },
     boardingCars: async () => {
       const info = await ctx.conn.getAccountInfo(railcarConfigPda());
       if (!info) return [];
@@ -307,6 +316,23 @@ export function realSweepDeps(ctx: Ctx, env: NodeJS.ProcessEnv = process.env): S
       const id = head.address.toBase58();
       const a = assignments.has(id) ? assignments.get(id)! : await game.chain.readAssignment(head.address);
       return waitingOf(a ?? null, head.deadline, ctx.now);
+    },
+    resend: async (head) => {
+      const game = gameOf(ctx, head.game);
+      // Hold'em's own timer repeats its commits every minute (holdem-reveal.ts).
+      if (!game || !head.joined || head.game.equals(HOLDEM_PROGRAM_ID)) return false;
+      const id = head.address.toBase58();
+      const a = assignments.has(id) ? assignments.get(id)! : await game.chain.readAssignment(head.address);
+      const live = a && (await game.chain.readTable(ctx.hsigner, a));
+      if (!live) return false;
+      const lost = lostCommit(live, await game.chain.readTableOnBase(a), head.address, ctx.now);
+      if (lost !== "unsent") return lost === "sent";
+      // The table already plays its next Match: in Block Burst's hidden seconds nothing of ours may touch it.
+      if (head.game.equals(BLOCK_PUZZLE_PROGRAM_ID) && live.phase === BURST_PHASE.getReady) return true;
+      await observeBalance();
+      const r = await act(ctx, "sweep", subject(head.address), "commit_table (the result is on the rollup and not on base)", () => game.chain.commitTable(ctx.hsigner, a));
+      if (!r.ok) throw new Error(r.detail);
+      return true;
     },
     refundUntabled: async (head) => {
       await observeBalance();

@@ -24,7 +24,7 @@ use crate::ledger::many_seat::{
 };
 use crate::ledger::Build;
 use crate::state::*;
-use crate::util::{acts_for, now, release_entry};
+use crate::util::{acts_for, is_away, now, release_entry};
 use anchor_lang::prelude::*;
 use anchor_lang::system_program;
 use anchor_lang::Discriminator;
@@ -462,7 +462,7 @@ pub(crate) fn join_many_seat_match(
 
 /// Steps the Player off seat `seat` before departure: the entry comes back at once, the Entry
 /// Limit count is released, the seat is free and the mark closes. Signed by the seat's wallet or
-/// its seat key.
+/// its seat key; by anyone while the Player is on a Break or Self-Excluded, who must not ride.
 #[event_cpi]
 #[derive(Accounts)]
 #[instruction(seat: u8)]
@@ -521,7 +521,8 @@ pub(crate) fn step_off_many_seat_match(ctx: Context<StepOffManySeatMatch>, seat:
     );
     let caller = a.caller.key();
     require!(
-        acts_for(&player, &caller, &Pubkey::new_from_array(s.signer())),
+        acts_for(&player, &caller, &Pubkey::new_from_array(s.signer()))
+            || is_away(&a.protections.to_account_info())?,
         TesoroError::Unauthorized
     );
     car.inner.leave_seat().map_err(seat_err)?;

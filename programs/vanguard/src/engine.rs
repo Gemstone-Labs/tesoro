@@ -48,9 +48,12 @@ pub const GRACE_SECS: i64 = 1;
 /// Army. One constant here and in the app's `CHAIN_CLOCK`.
 pub const OPENING_GRACE_SECS: i64 = 10;
 /// How long after a declare a resolve still counts as "now" for the next deadline. A client that holds back the
-/// resolve gets no more thinking time than this: the next deadline counts from
-/// `min(resolve time, declare time + RESOLVE_SLACK_SECS)`.
+/// resolve gets no more thinking time than this (or `MIN_TURN_SECS`, when that is later): the next deadline counts
+/// from `min(resolve time, declare time + RESOLVE_SLACK_SECS)`.
 pub const RESOLVE_SLACK_SECS: i64 = 2;
+/// The least a turn ever has left when the action before it resolves: a rollup that stopped between a declare and its
+/// resolve does not cost the next Player their turn.
+pub const MIN_TURN_SECS: i64 = 5;
 /// The time cap: 15 minutes from the start.
 pub const CAP_SECS: i64 = 15 * 60;
 pub const MOVE_CAP: u16 = 200;
@@ -932,9 +935,14 @@ impl Game {
         )
     }
 
-    /// The time the next deadline counts from, for an action declared at `declared` and resolved at `resolved`.
+    /// The time the next deadline counts from, for an action declared at `declared` and resolved at `resolved`: the
+    /// resolve, but no later than the slack after the declare, and never so early that less than `MIN_TURN_SECS` is
+    /// left of the next turn.
     pub fn counted(&self, declared: i64, resolved: i64) -> i64 {
-        resolved.min(declared.saturating_add(self.clock.resolve_slack_secs))
+        let shortest = self.turn_end(0).saturating_sub(MIN_TURN_SECS);
+        resolved
+            .min(declared.saturating_add(self.clock.resolve_slack_secs))
+            .max(resolved.saturating_sub(shortest))
     }
 
     fn turn_end(&self, at: i64) -> i64 {
@@ -1702,8 +1710,11 @@ impl Game {
         self.moved |= 1 << id;
         self.steps_left -= 1;
         self.deadline = self.turn_end(at);
-        // a Two-Step Turn continues while there is a second step to make
-        if self.steps_left > 0 && self.any_move(army, self.moved, self.two_step_active) {
+        // a Two-Step Turn continues while there is a second step to make and the move cap allows it
+        if self.steps_left > 0
+            && self.moves < self.move_cap
+            && self.any_move(army, self.moved, self.two_step_active)
+        {
             return;
         }
         self.end_turn(out, false);

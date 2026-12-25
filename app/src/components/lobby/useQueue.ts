@@ -8,15 +8,14 @@ import type { GameId } from "@/lib/mock";
 export type QueueSeats = Record<GameId, QueueSeat[]>;
 
 /**
- * Block Burst seats whose opener has no fresh presence lease are not counted (their page is closed). A seat without a
- * `match` key, or a failed lease check, is kept. Challenges are never in the Queue list.
+ * Seats whose opener has no fresh presence lease are not counted (their page is closed). A seat without a `match` key, or a
+ * failed lease check, is kept. Challenges are never in the Queue list.
  */
 export async function withoutAbsent(seats: QueueSeats): Promise<QueueSeats> {
-  const bb = seats["block-puzzle"];
-  const keys = bb.flatMap((s) => (s.match ? [s.match] : []));
+  const keys = Object.values(seats).flatMap((list) => list.flatMap((s) => (s.match ? [s.match] : [])));
   if (keys.length === 0) return seats;
   const kept = new Set(filterByLease(keys, await freshLeases(keys)));
-  return { ...seats, "block-puzzle": bb.filter((s) => !s.match || kept.has(s.match)) };
+  return Object.fromEntries(Object.entries(seats).map(([game, list]) => [game, list.filter((s) => !s.match || kept.has(s.match))])) as QueueSeats;
 }
 
 /** Open Queue Matches per Game, read from Solana devnet; null until the read lands. */

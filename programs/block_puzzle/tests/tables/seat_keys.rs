@@ -251,7 +251,8 @@ fn the_seat_check_keeps_the_heaviest_player_instructions_in_budget() {
     as_signer(&mut env, &ak, ixn).unwrap();
     let public_play = env.last_cu;
     let freeze = env.table().freeze_slot().unwrap();
-    env.set_slot(freeze);
+    // Eight moves the public count does not show yet fit half a second into the freeze.
+    env.set_slot(freeze + SPS / 2);
     let before = env.board(0).moves;
     let moves = env.moves(0, block_puzzle::MAX_PLAY_BATCH);
     let ixn = env.play_ix(0, b, before, moves, true);

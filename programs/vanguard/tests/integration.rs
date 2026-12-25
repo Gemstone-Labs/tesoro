@@ -1819,6 +1819,55 @@ fn begin_refuses_a_wrong_table_epoch_or_late_start_a_frozen_match_and_a_table_wi
 }
 
 #[test]
+fn begin_on_a_full_ring_fits_the_limit_the_app_sends_with_every_receipt_it_names() {
+    // What the client sends with `begin_match` (`BEGIN_UNITS` in app/src/lib/chain/table-clean.ts).
+    const APP_BEGIN_UNITS: u32 = 400_000;
+    let mut most = 0;
+    // The cost moves with the addresses the program derives, so several tables.
+    for _ in 0..6 {
+        let mut env = Env::new();
+        env.next_match_on(1);
+        let old = env.tmatch;
+        env.set_time(T0 + vanguard::TABLE_WINDOW_SECS + 1);
+        let caller = env.oracle.insecure_clone();
+        let refund = env.core_refund_ix(a(caller.pubkey()));
+        env.send(&[refund], &caller, &[]).expect("core refund");
+        let refunded_at = env.now;
+        env.open_and_join(ENTRY);
+        env.assign(0, 0, 0).expect("assign");
+        env.patch_table(|t| {
+            for (i, slot) in t.ring.slots.iter_mut().enumerate() {
+                *slot = table_kit::Slot {
+                    state: table_kit::SLOT_DONE,
+                    match_key: if i == 3 { old } else { APk::new_unique() },
+                    epoch: 0,
+                    outcome: table_kit::OUTCOME_WIN0,
+                    at: 1,
+                };
+            }
+        });
+        env.set_time(refunded_at + vanguard::RELEASE_DELAY_SECS);
+        let named = env.table().ring.slots.map(|s| s.match_key);
+        let mut ixn = env.begin_ix();
+        ixn.accounts.extend(
+            named.iter().map(|m| {
+                AccountMeta::new_readonly(s(tpda(&[V2, RECEIPT_SEED, m.as_ref()])), false)
+            }),
+        );
+        let caller = env.oracle.insecure_clone();
+        env.send(&[cu_limit(APP_BEGIN_UNITS), ixn], &caller, &[])
+            .expect("one slot is freed and the Match begins inside the app's limit");
+        assert_eq!(env.table().slot, 3);
+        most = most.max(env.last_cu);
+    }
+    println!("MEASURE CU begin on a full ring with 8 receipts, most of 6: {most}");
+    assert!(
+        most > 200_000 && most < u64::from(APP_BEGIN_UNITS) * 9 / 10,
+        "{most} units"
+    );
+}
+
+#[test]
 fn a_full_ring_refuses_a_new_match() {
     let mut env = Env::new();
     env.next_match_on(0);
@@ -4820,8 +4869,8 @@ fn the_clock_is_decided_at_the_declare_and_the_next_deadline_counts_from_the_res
     assert_eq!(b.sq[id_of(70) as usize], 60);
     assert_eq!(
         b.deadline,
-        deadline + engine::RESOLVE_SLACK_SECS + engine::TURN_SECS + engine::GRACE_SECS,
-        "a stalled resolve is counted from the declare plus the slack, with no extra grace"
+        deadline + 500 + engine::MIN_TURN_SECS,
+        "a stalled resolve leaves the next Player the shortest turn, no more"
     );
     // One second past the edge is refused at the declare.
     let bob = env.bob.kp.insecure_clone();
@@ -4928,10 +4977,7 @@ fn the_opening_grace_is_consumed_exactly_once() {
         .expect("declared at the edge");
     env.set_time(opening + 300);
     env.resolve(&caller).expect("delayed resolve");
-    assert_eq!(
-        env.battle().deadline,
-        opening + engine::RESOLVE_SLACK_SECS + engine::TURN_SECS + engine::GRACE_SECS
-    );
+    assert_eq!(env.battle().deadline, opening + 300 + engine::MIN_TURN_SECS);
 }
 
 // --- tesoro_core fixtures ------------------------------------------------------------------------
@@ -4960,14 +5006,14 @@ fn the_next_deadline_counts_from_the_resolve_but_a_stalled_resolve_gains_at_most
         let next = resolved_after(&mut env, after);
         assert_eq!(
             next,
-            declared + after.min(slack) + turn,
+            (declared + after.min(slack) + turn).max(declared + after + engine::MIN_TURN_SECS),
             "resolved {after} s after the declare"
         );
     }
 }
 
 #[test]
-fn a_stalled_timeout_resolve_gains_at_most_the_slack_too() {
+fn a_stalled_timeout_resolve_leaves_the_shortest_turn_too() {
     let mut env = declared_env();
     let caller = env.bob.kp.insecure_clone();
     env.set_time(env.battle().deadline + 1);
@@ -4977,8 +5023,22 @@ fn a_stalled_timeout_resolve_gains_at_most_the_slack_too() {
     env.resolve(&caller).expect("resolve");
     assert_eq!(
         env.battle().deadline,
-        declared + engine::RESOLVE_SLACK_SECS + engine::TURN_SECS + engine::GRACE_SECS
+        declared + 600 + engine::MIN_TURN_SECS
     );
+}
+
+#[test]
+fn a_rollup_stall_after_the_opponents_move_does_not_cost_the_next_player_their_turn() {
+    // Ana declares, the rollup stops for 14 s, and her move resolves when it comes back.
+    let mut env = declared_env();
+    resolved_after(&mut env, 14);
+    // A claim right behind the resolve finds Ben still on the clock, and Ben can move.
+    let caller = env.oracle.insecure_clone();
+    let err = env.claim_timeout_declare(&caller).unwrap_err();
+    assert_eq!(custom_code(&err), vcode(VanguardError::NotTimedOut));
+    env.set_time(env.now + engine::MIN_TURN_SECS);
+    env.mv(1, id_of(5), 15).expect("Ben moves");
+    assert_eq!(env.battle().timeouts, [0, 0]);
 }
 
 #[test]
@@ -5090,6 +5150,44 @@ fn a_move_at_the_cap_is_accepted_and_the_move_cap_ends_the_match_on_the_tiebreak
         (vanguard::STATUS_OVER, vanguard::reason_code(EndReason::Cap))
     );
     assert!(env.mv(0, id_of(70), 50).is_err());
+}
+
+#[test]
+fn the_move_cap_ends_the_match_between_the_two_steps_of_a_two_step_turn() {
+    let mut env = declared_env();
+    env.patch_battle(|b| {
+        b.two_step[0] = 1;
+        b.moves = engine::MOVE_CAP - 1;
+    });
+    env.two_step(0).expect("spend");
+    env.mv(0, id_of(70), 60).expect("move 200");
+    let b = env.battle();
+    assert_eq!(
+        (b.status, b.reason, b.moves),
+        (
+            vanguard::STATUS_OVER,
+            vanguard::reason_code(EndReason::Cap),
+            engine::MOVE_CAP
+        )
+    );
+}
+
+#[test]
+fn an_assignment_for_another_table_cleans_nothing_up() {
+    let mut env = declared_env();
+    let deadline = env.load::<MatchState>(env.tmatch).inner.deadline;
+    env.set_time(deadline);
+    let caller = env.oracle.insecure_clone();
+    let refund = env.core_refund_ix(a(caller.pubkey()));
+    env.send(&[refund], &caller, &[]).expect("core refund");
+    env.set_time(env.now + vanguard::RELEASE_DELAY_SECS);
+    let assignment = assign_addr(env.tmatch);
+    let mut other: vanguard::Assignment = env.load(assignment);
+    other.index += 1;
+    env.store(assignment, &other, vanguard::ID);
+    let err = env.begin_with(&[env.tmatch]).unwrap_err();
+    assert_eq!(custom_code(&err), vcode(VanguardError::NotAssigned));
+    assert_eq!(env.table().phase, vanguard::TABLE_LIVE);
 }
 
 /// The start window: the first second after it, anyone cancels; at it, nobody can.
@@ -6692,6 +6790,7 @@ impl Env {
             vanguard::accounts::SkipEpoch {
                 caller: a(self.oracle.pubkey()),
                 assignment: assign_addr(self.tmatch),
+                tesoro_match: self.tmatch,
                 table: self.table,
             },
             vanguard::instruction::SkipEpoch {},
@@ -6703,6 +6802,35 @@ impl Env {
         let ixn = self.skip_ix();
         self.rollup(ixn)
     }
+}
+
+#[test]
+fn a_refunded_match_cannot_be_skipped_over_and_over_to_drain_the_sponsor() {
+    let mut env = Env::new();
+    env.next_match_on(0);
+    let m = env.tmatch;
+    let deadline = env.load::<MatchState>(m).inner.deadline;
+    env.set_time(deadline);
+    let caller = env.oracle.insecure_clone();
+    let refund = env.core_refund_ix(a(caller.pubkey()));
+    env.send(&[refund], &caller, &[]).expect("core refund");
+    env.set_time(env.now + vanguard::RELEASE_DELAY_SECS);
+    // Each round owes the Sponsor one commit, and the release makes room for the next round.
+    let mut owed = 0;
+    while owed < 3 && env.skip().is_ok() {
+        let slot = env.table().ring.find(&m, 0).expect("slot").0;
+        env.commit_standin();
+        env.release(slot, m).expect("the receipt frees the slot");
+        owed += 1;
+    }
+    assert_eq!(
+        owed, 0,
+        "commits the Sponsor pays for a Match already refunded"
+    );
+    assert_eq!(
+        custom_code(&env.skip().unwrap_err()),
+        vcode(VanguardError::BadTesoroMatch)
+    );
 }
 
 #[test]

@@ -672,7 +672,10 @@ pub struct Board {
     /// The Match and epoch the seat was handed over for.
     pub tesoro_match: Pubkey,
     pub epoch: u64,
-    pub began: bool,
+    /// 0 until the run began, then what the Player's app chose in `begin` and names in every play.
+    /// Anybody can simulate a play that names this Player as the signer; without the pass every one
+    /// is refused alike, so the answers say nothing about how this run stands.
+    pub pass: u64,
     pub seed: u64,
     pub occ: u64,
     pub gems: u64,
@@ -702,7 +705,7 @@ impl Board {
             signer: Pubkey::default(),
             tesoro_match: Pubkey::default(),
             epoch: 0,
-            began: false,
+            pass: 0,
             seed: 0,
             occ: 0,
             gems: 0,
@@ -725,6 +728,10 @@ impl Board {
 
     pub fn is_blank(&self) -> bool {
         *self == Self::blank(self.bump, self.table, self.seat)
+    }
+
+    pub fn began(&self) -> bool {
+        self.pass != 0
     }
 
     pub fn engine_state(&self) -> engine::State {

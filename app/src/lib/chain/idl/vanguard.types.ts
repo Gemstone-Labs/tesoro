@@ -4348,9 +4348,9 @@ export type Vanguard = {
         "rules allow, then runs the rank rules, the fight, the Spotted and raid bookkeeping, the turn pass, the storm, the",
         "caps, the no-legal-action check, the end reveal and the events. It never fails on hidden state: an action the",
         "rank rules refuse costs the turn, and every value of a sealed byte decodes to something defined. The next",
-        "deadline counts from the resolve time, but never from later than the declare time plus `RESOLVE_SLACK_SECS`: a",
-        "slow resolve never eats the next Player's time, and a held-back one buys none. A decided game writes its",
-        "result into the ring."
+        "deadline counts from the resolve time, but never from later than the declare time plus `RESOLVE_SLACK_SECS`, so a",
+        "held-back resolve buys no thinking time; however late the resolve, the next Player has `MIN_TURN_SECS`. A decided",
+        "game writes its result into the ring."
       ],
       "discriminator": [
         246,
@@ -5257,7 +5257,8 @@ export type Vanguard = {
         "Writes a Draw for it into the ring (the way `expire_start` writes one) and marks the table",
         "for a commit, so `finalize` refunds the Match from a committed result without waiting for the",
         "table's next Match. The epoch is untouched, so a later Assignment for it can still begin. At",
-        "most once per Match (the ring refuses a second slot)."
+        "most once per Match (the ring refuses a second slot), and only while core still holds it Active:",
+        "after a refund the slot is freed again, and each new skip would owe the Sponsor a commit."
       ],
       "discriminator": [
         188,
@@ -5295,6 +5296,80 @@ export type Vanguard = {
                 "account": "assignment"
               }
             ]
+          }
+        },
+        {
+          "name": "tesoroMatch",
+          "docs": [
+            "Must still be Active: a Match core already froze has nothing left to refund."
+          ],
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
+                  109,
+                  97,
+                  116,
+                  99,
+                  104
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "tesoro_match.inner.id.opener",
+                "account": "matchState"
+              },
+              {
+                "kind": "account",
+                "path": "tesoro_match.inner.id.n",
+                "account": "matchState"
+              }
+            ],
+            "program": {
+              "kind": "const",
+              "value": [
+                139,
+                232,
+                217,
+                200,
+                195,
+                196,
+                42,
+                210,
+                40,
+                249,
+                196,
+                130,
+                26,
+                66,
+                171,
+                32,
+                36,
+                239,
+                175,
+                140,
+                108,
+                61,
+                148,
+                110,
+                71,
+                7,
+                159,
+                115,
+                202,
+                186,
+                136,
+                218
+              ]
+            }
           }
         },
         {

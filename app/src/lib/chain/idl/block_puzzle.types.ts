@@ -335,7 +335,9 @@ export type BlockPuzzle = {
       "name": "begin",
       "docs": [
         "Rollup, the Player. The first instruction once the run has started: copies the Seed from",
-        "the Vault into the Player's own Board. Writes nothing public."
+        "the Vault into the Player's own Board, with the `pass` every later play must name (a random",
+        "number the app makes up; it reads it back from the Board after a reload). Writes nothing",
+        "public."
       ],
       "discriminator": [
         35,
@@ -413,6 +415,10 @@ export type BlockPuzzle = {
               "name": "binding"
             }
           }
+        },
+        {
+          "name": "pass",
+          "type": "u64"
         }
       ]
     },
@@ -2940,6 +2946,10 @@ export type BlockPuzzle = {
           }
         },
         {
+          "name": "pass",
+          "type": "u64"
+        },
+        {
           "name": "expectedCount",
           "type": "u16"
         },
@@ -3023,6 +3033,10 @@ export type BlockPuzzle = {
               "name": "binding"
             }
           }
+        },
+        {
+          "name": "pass",
+          "type": "u64"
         },
         {
           "name": "expectedCount",
@@ -4632,7 +4646,8 @@ export type BlockPuzzle = {
         "Writes a Draw for it into the ring (the way `expire_start` writes one) and marks the table",
         "for a commit, so `finalize` refunds the Match from a committed result without waiting for the",
         "table's next Match. The epoch is untouched, so a later Assignment for it can still begin. At",
-        "most once per Match (the ring refuses a second slot)."
+        "most once per Match (the ring refuses a second slot), and only while core still holds it Active:",
+        "after a refund the slot is freed again, and each new skip would owe the Sponsor a commit."
       ],
       "discriminator": [
         188,
@@ -4670,6 +4685,80 @@ export type BlockPuzzle = {
                 "account": "assignment"
               }
             ]
+          }
+        },
+        {
+          "name": "tesoroMatch",
+          "docs": [
+            "Must still be Active: a Match core already froze has nothing left to refund."
+          ],
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
+                  109,
+                  97,
+                  116,
+                  99,
+                  104
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "tesoro_match.inner.id.opener",
+                "account": "matchState"
+              },
+              {
+                "kind": "account",
+                "path": "tesoro_match.inner.id.n",
+                "account": "matchState"
+              }
+            ],
+            "program": {
+              "kind": "const",
+              "value": [
+                139,
+                232,
+                217,
+                200,
+                195,
+                196,
+                42,
+                210,
+                40,
+                249,
+                196,
+                130,
+                26,
+                66,
+                171,
+                32,
+                36,
+                239,
+                175,
+                140,
+                108,
+                61,
+                148,
+                110,
+                71,
+                7,
+                159,
+                115,
+                202,
+                186,
+                136,
+                218
+              ]
+            }
           }
         },
         {
@@ -5266,7 +5355,7 @@ export type BlockPuzzle = {
     {
       "code": 6012,
       "name": "notBegan",
-      "msg": "The Player has not begun the run"
+      "msg": "The Player has not begun the run, or the pass is not the one of their run"
     },
     {
       "code": 6013,
@@ -5623,8 +5712,13 @@ export type BlockPuzzle = {
             "type": "u64"
           },
           {
-            "name": "began",
-            "type": "bool"
+            "name": "pass",
+            "docs": [
+              "0 until the run began, then what the Player's app chose in `begin` and names in every play.",
+              "Anybody can simulate a play that names this Player as the signer; without the pass every one",
+              "is refused alike, so the answers say nothing about how this run stands."
+            ],
+            "type": "u64"
           },
           {
             "name": "seed",

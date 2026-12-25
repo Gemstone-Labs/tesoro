@@ -32,6 +32,12 @@ export function atNextEpoch(assignment: TableEpoch, table: TableEpoch): boolean 
 }
 
 /**
+ * The compute limit every Game's `begin_match` is sent with. On a full ring the program checks the receipt of every slot's
+ * Match, which was measured at up to 312,588 units, over the default 200,000 (each Game's Rust tests assert this limit).
+ */
+export const BEGIN_UNITS = 400_000;
+
+/**
  * The settlement receipts `begin_match` may use: the receipt of the Match the table holds (it voids a table stuck on a
  * Match tesoro_core froze) and, when the ring has no free slot, the receipt of each slot's Match (it frees the ones
  * that are a minute old). A receipt that does not exist yet is simply not used.

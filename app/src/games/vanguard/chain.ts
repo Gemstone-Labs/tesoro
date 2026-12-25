@@ -38,7 +38,7 @@ import {
 import { decodeArmy, decodeBattle, type ArmyAccount, type Battle } from "./decode";
 import { gameAccounts } from "../../lib/chain/game-record";
 import { closingAccounts, sendLegacyFinalize, type FinalizeInstructions } from "../../lib/chain/core/closing";
-import { beginSettled, receiptMetas } from "../../lib/chain/table-clean";
+import { BEGIN_UNITS, beginSettled, receiptMetas } from "../../lib/chain/table-clean";
 
 export { keypairSigner, tesoroAccountPda, type PlayerSigner };
 
@@ -503,7 +503,7 @@ export class VanguardChain {
   async skipEpoch(caller: PlayerSigner, a: Assignment): Promise<string> {
     const ix = await this.program.methods
       .skipEpoch()
-      .accountsPartial({ caller: caller.publicKey, assignment: a.address, table: tablePda(a.generation, a.index) } as any)
+      .accountsPartial({ caller: caller.publicKey, assignment: a.address, tesoroMatch: a.tesoroMatch, table: tablePda(a.generation, a.index) } as any)
       .instruction();
     return this.sendTee("skip_epoch", [ix], caller);
   }
@@ -565,7 +565,7 @@ export class VanguardChain {
       .accountsPartial({ assignment: a.address, tesoroMatch: a.tesoroMatch, ending: await this.concludingAccounts(payer.publicKey, a) } as any)
       .remainingAccounts(table ? receiptMetas(beginSettled(table)) : [])
       .instruction();
-    return this.sendTee("begin_match", [ix], payer);
+    return this.sendTee("begin_match", [ComputeBudgetProgram.setComputeUnitLimit({ units: BEGIN_UNITS }), ix], payer);
   }
 
   /** Rollup, permissionless. Hands each seat to its Player (the seat becomes readable by that Player only). */

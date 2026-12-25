@@ -40,7 +40,7 @@ import { MAGICBLOCK } from "../../lib/cluster-settings";
 import { COLUMNS, type Track } from "./grid";
 import { gameAccounts } from "../../lib/chain/game-record";
 import { closingAccounts, sendLegacyFinalize, type FinalizeInstructions } from "../../lib/chain/core/closing";
-import { beginSettled, receiptMetas } from "../../lib/chain/table-clean";
+import { BEGIN_UNITS, beginSettled, receiptMetas } from "../../lib/chain/table-clean";
 
 export { keypairSigner, type PlayerSigner } from "../holdem/chain";
 
@@ -581,7 +581,7 @@ export class TradingDuelChain {
   async skipEpoch(caller: PlayerSigner, a: Assignment): Promise<string> {
     const ix = await this.program.methods
       .skipEpoch()
-      .accountsPartial({ caller: caller.publicKey, assignment: a.address, table: tablePda(a.generation, a.index) } as any)
+      .accountsPartial({ caller: caller.publicKey, assignment: a.address, tesoroMatch: a.tesoroMatch, table: tablePda(a.generation, a.index) } as any)
       .instruction();
     return this.sendTee("skip_epoch", [ix], caller);
   }
@@ -610,7 +610,7 @@ export class TradingDuelChain {
       .accountsPartial({ assignment: a.address, tesoroMatch: a.tesoroMatch, ending: this.concludingAccounts(payer.publicKey, a) } as any)
       .remainingAccounts(table.tesoroMatch && table.ring ? receiptMetas(beginSettled({ tesoroMatch: table.tesoroMatch, ring: table.ring })) : [])
       .instruction();
-    return this.sendTee("begin_match", [booksWritable(ix, a, table.seatsOpen)], payer);
+    return this.sendTee("begin_match", [ComputeBudgetProgram.setComputeUnitLimit({ units: BEGIN_UNITS }), booksWritable(ix, a, table.seatsOpen)], payer);
   }
 
   private seatAccounts(caller: PublicKey, a: TableRef) {
@@ -679,7 +679,7 @@ export class TradingDuelChain {
     return this.sendTee("tick", [ix], payer);
   }
 
-  /** Rollup, permissionless. After the window: carries the line through any column it missed, scores every column, decides the Match, writes the result into the ring, then closes the Books and commits the table to Solana in the same transaction. Reads no price. */
+  /** Rollup, permissionless. After the window: scores every column, decides the Match, writes the result into the ring, then closes the Books and commits the table to Solana in the same transaction. Reads no price. */
   async end(payer: PlayerSigner, a: TableRef): Promise<string> {
     const ix = await this.endInstruction(payer.publicKey, a);
     return this.sendTee("end_match", [ComputeBudgetProgram.setComputeUnitLimit({ units: 400_000 }), ix], payer);

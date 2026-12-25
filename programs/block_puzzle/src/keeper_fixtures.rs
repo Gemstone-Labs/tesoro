@@ -114,7 +114,7 @@ fn block_puzzle_fixtures_match_the_program() {
     board.signer = key(14);
     board.tesoro_match = key(2);
     board.epoch = 7;
-    board.began = true;
+    board.pass = 0x0102_0304_0506_0708;
     board.seed = 0x1122_3344_5566_7788;
     board.occ = 0x0000_00ff_00ff_0000;
     board.score = 77;

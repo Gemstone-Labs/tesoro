@@ -100,7 +100,7 @@ pub enum BlockPuzzleError {
     NotStarted,
     #[msg("The run already began for this Player")]
     AlreadyBegan,
-    #[msg("The Player has not begun the run")]
+    #[msg("The Player has not begun the run, or the pass is not the one of their run")]
     NotBegan,
     #[msg("The run is over for this Player")]
     RunOver,
@@ -318,6 +318,7 @@ fn require_board(table: &impl Seating, board: &Board, signer: &Pubkey) -> Result
 /// What a Player sent: the move count they expect the Board to hold, the real moves, and whether it is
 /// the hidden beat (which may be empty and may repeat moves already applied).
 struct Batch<'a> {
+    pass: u64,
     expected_count: u16,
     moves: &'a [MoveArg],
     beat: bool,
@@ -334,6 +335,7 @@ fn run_moves(
     clock: &Clock,
 ) -> Result<usize> {
     let Batch {
+        pass,
         expected_count,
         moves,
         beat,
@@ -341,7 +343,8 @@ fn run_moves(
     require_binding(table, binding)?;
     require!(table.phase == TABLE_GET_READY, BlockPuzzleError::WrongPhase);
     let seat = require_board(table, board, player)?;
-    require!(board.began, BlockPuzzleError::NotBegan);
+    // Before any check that depends on how the run stands: see `Board::pass`.
+    require!(pass != 0 && board.pass == pass, BlockPuzzleError::NotBegan);
     // Only the hidden beat is answered by a finished run, and only with nothing to apply.
     require!(!board.over || beat, BlockPuzzleError::RunOver);
     let slot = clock.slot;
@@ -382,10 +385,28 @@ fn run_moves(
         total.saturating_mul(SLOTS_PER_SEC) <= allowed,
         BlockPuzzleError::TooFast
     );
-    // Outage rule: a long gap with too few slots in it marks the seat.
+    // The moves a Player shows before the freeze cannot be held back and landed after it: from the
+    // freeze only what is new since the last shown count fits, at the same pace.
+    let freeze = ov(table.freeze_slot())?;
+    if slot >= freeze {
+        let shown = table
+            .shown_moves
+            .get(seat)
+            .ok_or(BlockPuzzleError::NotAPlayer)?;
+        let allowed = MOVES_PER_SEC
+            .checked_mul(slot.saturating_sub(freeze))
+            .and_then(|v| v.checked_add(MOVE_BURST * SLOTS_PER_SEC))
+            .and_then(|v| v.checked_add(u64::from(*shown).checked_mul(SLOTS_PER_SEC)?))
+            .ok_or(BlockPuzzleError::Overflow)?;
+        require!(
+            total.saturating_mul(SLOTS_PER_SEC) <= allowed,
+            BlockPuzzleError::TooFast
+        );
+    }
+    // Outage rule: a long gap with too few slots in it marks the seat, unless its run had ended.
     let gap_slots = slot.saturating_sub(board.last_slot);
     let gap_secs = clock.unix_timestamp.saturating_sub(board.last_ts);
-    if stalled(gap_slots, gap_secs) {
+    if !board.over && stalled(gap_slots, gap_secs) {
         board.stalled = true;
     }
     board.last_slot = slot;
@@ -1126,7 +1147,8 @@ pub mod block_puzzle {
     /// Writes a Draw for it into the ring (the way `expire_start` writes one) and marks the table
     /// for a commit, so `finalize` refunds the Match from a committed result without waiting for the
     /// table's next Match. The epoch is untouched, so a later Assignment for it can still begin. At
-    /// most once per Match (the ring refuses a second slot).
+    /// most once per Match (the ring refuses a second slot), and only while core still holds it Active:
+    /// after a refund the slot is freed again, and each new skip would owe the Sponsor a commit.
     pub fn skip_epoch(ctx: Context<SkipEpoch>) -> Result<()> {
         let now = Clock::get()?.unix_timestamp;
         let a = &ctx.accounts.assignment;
@@ -1145,8 +1167,18 @@ pub mod block_puzzle {
             ),
             BlockPuzzleError::CannotSkip
         );
+        let tesoro = &ctx.accounts.tesoro_match;
+        require!(
+            tesoro.inner.stage() == Stage::Active && tesoro.inner.game == ID.to_bytes(),
+            BlockPuzzleError::BadTesoroMatch
+        );
         let (key, epoch) = (a.tesoro_match, table.epoch);
-        kit(table.ring.record_never_begun(key, epoch, now))?;
+        let slot = kit(table.ring.record_never_begun(key, epoch, now))?;
+        // The slot keeps the log of the Match it held before; `finalize` reads it as this one's.
+        *table
+            .logs
+            .get_mut(usize::from(slot))
+            .ok_or(BlockPuzzleError::BadSlot)? = RunLog::blank();
         table.dirty = true;
         table.commit.on_result();
         Ok(())
@@ -1365,8 +1397,10 @@ pub mod block_puzzle {
     }
 
     /// Rollup, the Player. The first instruction once the run has started: copies the Seed from
-    /// the Vault into the Player's own Board. Writes nothing public.
-    pub fn begin(ctx: Context<Begin>, binding: Binding) -> Result<()> {
+    /// the Vault into the Player's own Board, with the `pass` every later play must name (a random
+    /// number the app makes up; it reads it back from the Board after a reload). Writes nothing
+    /// public.
+    pub fn begin(ctx: Context<Begin>, binding: Binding, pass: u64) -> Result<()> {
         let clock = Clock::get()?;
         let table: &Table = &ctx.accounts.table;
         require_binding(table, &binding)?;
@@ -1379,13 +1413,14 @@ pub mod block_puzzle {
             clock.slot <= ov(table.play_end())?,
             BlockPuzzleError::PlayWindowClosed
         );
-        require!(!board.began, BlockPuzzleError::AlreadyBegan);
+        require!(!board.began(), BlockPuzzleError::AlreadyBegan);
+        require!(pass != 0, BlockPuzzleError::NotBegan);
         require!(
             ctx.accounts.seed_vault.ready,
             BlockPuzzleError::SeedNotReady
         );
         board.seed = ctx.accounts.seed_vault.seed;
-        board.began = true;
+        board.pass = pass;
         board.last_slot = clock.slot;
         board.last_ts = clock.unix_timestamp;
         Ok(())
@@ -1397,6 +1432,7 @@ pub mod block_puzzle {
     pub fn play(
         ctx: Context<Play>,
         binding: Binding,
+        pass: u64,
         expected_count: u16,
         moves: Vec<MoveArg>,
     ) -> Result<()> {
@@ -1414,6 +1450,7 @@ pub mod block_puzzle {
             &player,
             &binding,
             Batch {
+                pass,
                 expected_count,
                 moves: &moves,
                 beat: false,
@@ -1440,6 +1477,7 @@ pub mod block_puzzle {
     pub fn play_hidden(
         ctx: Context<PlayHidden>,
         binding: Binding,
+        pass: u64,
         expected_count: u16,
         beat: u8,
         count: u8,
@@ -1460,6 +1498,7 @@ pub mod block_puzzle {
             &player,
             &binding,
             Batch {
+                pass,
                 expected_count,
                 moves: moves.get(..count).ok_or(BlockPuzzleError::BadBatch)?,
                 beat: true,
@@ -1517,13 +1556,15 @@ pub mod block_puzzle {
                         || (b0.over && b1.over && slot < ov(table.freeze_slot())?),
                     BlockPuzzleError::NotClosable
                 );
-                // Seats marked during play always count; the aggregate rate only for a prompt close.
+                // Seats marked during play always count; the aggregate rate only for a prompt close,
+                // and not when both runs had ended: a halt after that cost nobody a move.
                 let stall = b0.stalled
                     || b1.stalled
-                    || (slot
-                        <= ov(table
-                            .play_end()
-                            .and_then(|e| e.checked_add(CLOSE_GRACE_SLOTS)))?
+                    || (!(b0.over && b1.over)
+                        && slot
+                            <= ov(table
+                                .play_end()
+                                .and_then(|e| e.checked_add(CLOSE_GRACE_SLOTS)))?
                         && stalled(
                             slot.saturating_sub(table.ready_slot),
                             now.saturating_sub(table.ready_ts),
@@ -1536,7 +1577,7 @@ pub mod block_puzzle {
                     outcome::played(counts, scores)
                 };
                 let mut log = blank_log(reason);
-                log.seed = if b0.began { b0.seed } else { b1.seed };
+                log.seed = if b0.began() { b0.seed } else { b1.seed };
                 log.seed_hash = seed_hash(log.seed, &table.tesoro_match, table.epoch);
                 log.start_slot = table.start_slot;
                 log.scores = scores;
@@ -2149,6 +2190,14 @@ pub struct SkipEpoch<'info> {
     pub caller: Signer<'info>,
     #[account(seeds = [ASSIGN_SEED, assignment.tesoro_match.as_ref()], bump = assignment.bump)]
     pub assignment: Account<'info, Assignment>,
+    /// Must still be Active: a Match core already froze has nothing left to refund.
+    #[account(
+        address = assignment.tesoro_match,
+        seeds = [V2, CORE_MATCH_SEED, tesoro_match.inner.id.opener.as_ref(), &tesoro_match.inner.id.n.to_le_bytes()],
+        bump = tesoro_match.bump,
+        seeds::program = tesoro_core::ID
+    )]
+    pub tesoro_match: Box<Account<'info, MatchState>>,
     #[account(
         mut,
         seeds = [TABLE_SEED, &table.generation.to_le_bytes(), &table.index.to_le_bytes()],

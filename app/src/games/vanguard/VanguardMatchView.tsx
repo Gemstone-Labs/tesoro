@@ -4,6 +4,7 @@ import { parseMatchKey } from "@/lib/chain/match-id";
 import { Busy, Button, Card, Label, Notice } from "@/components/ui";
 import { useAccount } from "@/lib/account";
 import { useMatchSigner } from "@/lib/seat/useMatchSigner";
+import { useOpenerPresence } from "@/lib/chain/usePresence";
 import { commitCopy } from "@/lib/chain/commit-pending";
 import { matchDelta, settledOutcome } from "@/lib/chain/ledger";
 import { winOf } from "@/lib/tournament/win";
@@ -31,6 +32,7 @@ export function VanguardMatchView({ matchId }: { matchId: string }) {
   const { signer } = useMatchSigner(id);
   const { view, move, power, twoStep, run } = useVanguardMatch(id, signer, refresh);
   const { stage, match: m, battle, army, seat } = view;
+  useOpenerPresence(m);
   const me = snapshot?.accountKey.toBase58() ?? null;
 
   if (id === null) return <Notice title="Match not found" body="That Match id is not valid." />;

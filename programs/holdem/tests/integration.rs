@@ -2359,6 +2359,8 @@ fn a_player_who_never_contributes_to_hand_one_loses_the_match_to_the_one_who_did
         dcode(holdem::HoldemError::NotTimedOut)
     );
     env.set_time(d + 1);
+    env.claim_timeout().expect("15 s more for a late secret");
+    env.past_deadline();
     env.claim_timeout().unwrap();
     assert_eq!(
         env.table().ring.find(&env.tmatch, 0).unwrap().1.outcome,
@@ -2383,6 +2385,14 @@ fn a_player_who_skips_a_later_hands_secret_forfeits_it() {
     // Hand two: only Bob contributes.
     let s = env.fresh_secret();
     env.contribute(1, s).unwrap();
+    env.past_deadline();
+    env.claim_timeout().unwrap();
+    // The clock may have run while the rollup was down: the first claim gives Ana 15 s more.
+    let g = env.table().game;
+    assert_eq!(
+        (g.status, g.deadline),
+        (holdem::STATUS_LIVE, env.now + holdem::SHUFFLE_GRACE_SECS)
+    );
     env.past_deadline();
     env.claim_timeout().unwrap();
     let g = env.table().game;
@@ -3467,6 +3477,7 @@ impl Env {
             holdem::accounts::SkipEpoch {
                 caller: a(self.oracle.pubkey()),
                 assignment: assign_addr(self.tmatch),
+                tesoro_match: self.tmatch,
                 table: self.table,
             },
             holdem::instruction::SkipEpoch {},
@@ -3478,6 +3489,33 @@ impl Env {
         let ixn = self.skip_ix();
         self.rollup(ixn)
     }
+}
+
+#[test]
+fn a_refunded_match_cannot_be_skipped_over_and_over_to_drain_the_sponsor() {
+    let mut env = Env::new();
+    env.next_match_on(0);
+    let m = env.tmatch;
+    let deadline = env.load::<MatchState>(m).inner.deadline;
+    env.set_time(deadline);
+    core_refund(&mut env).expect("core refund");
+    env.set_time(env.now + holdem::RELEASE_DELAY_SECS);
+    // Each round owes the Sponsor one commit, and the release makes room for the next round.
+    let mut owed = 0;
+    while owed < 3 && env.skip().is_ok() {
+        let slot = env.table().ring.find(&m, 0).expect("slot").0;
+        env.commit_standin();
+        env.release(slot, m).expect("the receipt frees the slot");
+        owed += 1;
+    }
+    assert_eq!(
+        owed, 0,
+        "commits the Sponsor pays for a Match already refunded"
+    );
+    assert_eq!(
+        custom_code(&env.skip().unwrap_err()),
+        dcode(holdem::HoldemError::BadTesoroMatch)
+    );
 }
 
 #[test]
@@ -3811,8 +3849,7 @@ fn full_ring_with_one_freeable_slot() -> (Env, u8, Vec<APk>) {
     (env, slot, named)
 }
 
-/// What the Hold'em client sends with `begin_match` (`BEGIN_UNITS` in
-/// app/src/games/holdem/chain.ts).
+/// What the client sends with `begin_match` (`BEGIN_UNITS` in app/src/lib/chain/table-clean.ts).
 const APP_BEGIN_UNITS: u32 = 400_000;
 
 #[test]

@@ -38,7 +38,7 @@ import { type PlayerSigner, keypairSigner } from "../holdem/chain";
 import type { BlockPuzzle } from "../../lib/chain/idl/block_puzzle.types";
 import * as engine from "./engine";
 import { watchAccount } from "./table-feed";
-import { beginSettled, receiptMetas } from "../../lib/chain/table-clean";
+import { BEGIN_UNITS, beginSettled, receiptMetas } from "../../lib/chain/table-clean";
 
 export { keypairSigner, type PlayerSigner };
 
@@ -366,6 +366,8 @@ export interface OwnBoard {
   tesoroMatch: PublicKey;
   epoch: number;
   began: boolean;
+  /** Names this run in every play: the program refuses a play without it whatever the run holds. 0 until it began. Keep it private. */
+  pass: bigint;
   seed: bigint;
   occ: bigint;
   gems: bigint;
@@ -389,7 +391,8 @@ export function decodeBoard(b: any): OwnBoard {
     signer: b.signer,
     tesoroMatch: b.tesoroMatch,
     epoch: b.epoch.toNumber(),
-    began: b.began,
+    began: bigOf(b.pass) !== 0n,
+    pass: bigOf(b.pass),
     seed: bigOf(b.seed),
     occ: bigOf(b.occ),
     gems: bigOf(b.gems),
@@ -470,10 +473,17 @@ export const scoresHidden = (t: Table, slot: number) => {
 };
 
 /**
- * How many moves a batch landing at `slot` may bring the Player to, given the pace: 4 a second plus a burst of 6. The client
- * keeps below it so a held-back batch is never refused for speed.
+ * The most moves the program lets `seat` have landed by `slot`: 4 a second since the start plus a burst of 6, and from the
+ * freeze no more than that pace again on top of what the seat had shown.
  */
-export const paceLimit = (t: Table, slot: number) => Math.floor((MOVES_PER_SEC * Math.max(0, slot - t.startSlot)) / SLOTS_PER_SEC) + MOVE_BURST;
+export const paceLimit = (t: Table, seat: 0 | 1, slot: number) => {
+  const paced = (from: number) => Math.floor((MOVES_PER_SEC * Math.max(0, slot - from)) / SLOTS_PER_SEC) + MOVE_BURST;
+  const freeze = t.startSlot + FREEZE_OFFSET_SLOTS;
+  return slot < freeze ? paced(t.startSlot) : Math.min(paced(t.startSlot), t.shownMoves[seat] + paced(freeze));
+};
+
+/** A random number nobody can guess, never 0: what `begin` stores and every play names. */
+const newPass = (): bigint => crypto.getRandomValues(new BigUint64Array(1))[0] || 1n;
 
 // ---------------------------------------------------------------------------------------------
 // Client
@@ -740,7 +750,7 @@ export class BlockBurstChain {
   async skipEpoch(caller: PlayerSigner, a: Assignment): Promise<string> {
     const ix = await this.program.methods
       .skipEpoch()
-      .accountsPartial({ caller: caller.publicKey, assignment: a.address, table: tablePda(a.generation, a.index) } as any)
+      .accountsPartial({ caller: caller.publicKey, assignment: a.address, tesoroMatch: a.tesoroMatch, table: tablePda(a.generation, a.index) } as any)
       .instruction();
     return this.sendTee("skip_epoch", [ix], caller);
   }
@@ -794,7 +804,7 @@ export class BlockBurstChain {
       .accountsPartial({ assignment: a.address, tesoroMatch: a.tesoroMatch, ending: this.closeAccounts(payer.publicKey, a) } as any)
       .remainingAccounts(table ? receiptMetas(beginSettled(table)) : [])
       .instruction();
-    return this.sendTee("begin_match", [ix], payer);
+    return this.sendTee("begin_match", [ComputeBudgetProgram.setComputeUnitLimit({ units: BEGIN_UNITS }), ix], payer);
   }
 
   /** Rollup, permissionless. Hands each Board to its Player (the seat becomes readable by that Player only). */
@@ -830,30 +840,31 @@ export class BlockBurstChain {
 
   // -- rollup: playing -----------------------------------------------------------------------
 
-  /** Rollup. The first instruction once the run has started: copies the Seed into your own Board (nothing public is written). */
+  /** Rollup. The first instruction once the run has started: copies the Seed into your own Board, with a fresh random `pass` every play must name (read it back with `readOwnBoard`). Nothing public is written. */
   async begin(player: PlayerSigner, table: Pick<Table, "tesoroMatch" | "generation" | "epoch" | "index">, seat: 0 | 1): Promise<string> {
     const t = tablePda(table.generation, table.index);
     const ix = await this.program.methods
-      .begin(bindingArg(bindingOf(table)))
+      .begin(bindingArg(bindingOf(table)), new anchor.BN(newPass().toString()))
       .accountsPartial({ player: player.publicKey, table: t, seedVault: vaultPda(t), board: boardPda(t, seat) } as any)
       .instruction();
     return this.sendTee("begin", [ix], player);
   }
 
   /**
-   * Rollup. 1 to 8 moves (0 to 8 in a hidden beat, which pads to a fixed size and carries `beat`, the beat's number, only so
+   * Rollup. `pass` is your Board's. 1 to 8 moves (0 to 8 in a hidden beat, which pads to a fixed size and carries `beat`, the beat's number, only so
    * its bytes differ from the last beat's). `expectedCount` is your move count on chain before this batch (a resent batch is then refused as
    * `WrongCount` and changes nothing). `hidden` sends `play_hidden`, which touches nothing public: required from the freeze
    * (`canPlayPublic(table, slot)` is false), allowed before it. A `play` that lands after the freeze fails with `Frozen`:
    * resend it hidden.
    */
-  async play(player: PlayerSigner, table: Pick<Table, "tesoroMatch" | "generation" | "epoch" | "index">, seat: 0 | 1, expectedCount: number, moves: MoveArg[], hidden: boolean, beat = 0): Promise<string> {
+  async play(player: PlayerSigner, table: Pick<Table, "tesoroMatch" | "generation" | "epoch" | "index">, seat: 0 | 1, pass: bigint, expectedCount: number, moves: MoveArg[], hidden: boolean, beat = 0): Promise<string> {
     const t = tablePda(table.generation, table.index);
     const accounts = { player: player.publicKey, table: t, board: boardPda(t, seat) } as any;
     const binding = bindingArg(bindingOf(table));
+    const key = new anchor.BN(pass.toString());
     const ix = hidden
-      ? await this.program.methods.playHidden(binding, expectedCount, beat & 0xff, moves.length, hiddenMoves(moves)).accountsPartial(accounts).instruction()
-      : await this.program.methods.play(binding, expectedCount, moves).accountsPartial(accounts).instruction();
+      ? await this.program.methods.playHidden(binding, key, expectedCount, beat & 0xff, moves.length, hiddenMoves(moves)).accountsPartial(accounts).instruction()
+      : await this.program.methods.play(binding, key, expectedCount, moves).accountsPartial(accounts).instruction();
     return this.sendTee(hidden ? "play_hidden" : "play", [ix], player);
   }
 
