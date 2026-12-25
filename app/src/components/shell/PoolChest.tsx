@@ -8,6 +8,7 @@ import { useAccount } from "@/lib/account";
 import { art } from "@/lib/art";
 import { USDO } from "@/lib/tournament/rules";
 import { useTournament } from "@/lib/tournament/useTournament";
+import { waitingInPool } from "@/lib/tournament/waiting";
 import { usd } from "@/lib/tournament/words";
 import "./tournament-plate.css";
 
@@ -110,6 +111,8 @@ export function PoolChest() {
   const { data, error } = useTournament();
   const c = error ? null : data?.current ?? null;
   const prizes = c ? Number(BigInt(c.promised) / USDO) : null;
+  // Planned prizes that read $0 say "Prizes" instead; what is waiting is on the Tournament page.
+  const waiting = c ? waitingInPool(c) : null;
   const myTxp = c && wallet?.tournament && Number(wallet.tournament.n) === c.n ? Number(wallet.txp) : null;
   const youPending = myTxp === null && !error && (auth.status === "loading" || (auth.status === "signed-in" && !wallet));
   const [pop, setPop] = useState(0);
@@ -135,18 +138,24 @@ export function PoolChest() {
     <Link
       href="/tournament"
       className={`cut cut-card pchest${pop ? " pop" : ""}`}
-      aria-label={`Prizes this Tournament: ${usd(c.promised)}. ${PRIZE}.${you} Open the Tournament`}
+      aria-label={`Prizes this Tournament: ${waiting !== null ? `${usd(waiting)} waiting in the Pool` : usd(c.promised)}. ${PRIZE}.${you} Open the Tournament`}
       title={PRIZE}
     >
       <Image key={`pool-${pop}`} className={`pc-chest-image${pop ? " pop" : ""}`} src={art.poolChestCut} alt="" width={40} height={40} sizes="(max-width: 639px) 28px, (min-width: 1024px) 40px, 34px" />
       <div className="pc-pool">
-        <b className="pc-full">
-          <CountUp value={prizes} duration={1200} format={dollars} />
-        </b>
-        <b className="pc-short">
-          <CountUp value={prizes} duration={1200} format={compact} />
-        </b>
-        <span>Prizes · Tournament {c.n}</span>
+        {waiting !== null ? (
+          <b>Prizes</b>
+        ) : (
+          <>
+            <b className="pc-full">
+              <CountUp value={prizes} duration={1200} format={dollars} />
+            </b>
+            <b className="pc-short">
+              <CountUp value={prizes} duration={1200} format={compact} />
+            </b>
+          </>
+        )}
+        <span>{waiting !== null ? "" : "Prizes · "}Tournament {c.n}</span>
       </div>
       {youPending && <YouSkeleton />}
       {myTxp !== null && myTxp > 0 && (

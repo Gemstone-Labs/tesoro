@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { CLIP_IDS } from "./clips";
+import { CLIP_GAMES, CLIP_IDS } from "./clips";
 import { DRIFT_SPEED, buildHoneycomb, chooseHighlight, isHighlightCandidate, sameHoneycomb } from "./honeycomb";
+
+const gameOf = (clip: number) => CLIP_GAMES[clip - 1];
 
 describe("diagonal honeycomb", () => {
   it("recognizes equal layouts across viewport changes and detects row or width changes", () => {
@@ -25,16 +27,16 @@ describe("diagonal honeycomb", () => {
       const leading = grid.loopTiles.filter((tile) => tile.x < 0);
       expect(leading).toHaveLength(grid.rows);
       expect(leading.every((tile) => tile.x === -grid.columnStep)).toBe(true);
-      // Even column counts preserve stagger at the wrap; neighbors must not repeat a clip there either.
+      // Even column counts preserve stagger at the wrap; neighbors must not show the same Game there either.
       for (const tile of grid.tiles) {
         expect(CLIP_IDS).toContain(tile.clip);
         const sameColumn = grid.tiles.find((t) => t.column === tile.column && t.row === tile.row + 1);
-        if (sameColumn) expect(tile.clip).not.toBe(sameColumn.clip);
+        if (sameColumn) expect(gameOf(tile.clip)).not.toBe(gameOf(sameColumn.clip));
         const nextColumn = (tile.column + 1) % grid.columns;
         const wrap = tile.column === grid.columns - 1 ? grid.riseRows : 0;
         for (const row of [tile.row + wrap, tile.row + wrap + (tile.column % 2 ? 1 : -1)]) {
           const neighbor = grid.tiles.find((t) => t.column === nextColumn && t.row === row);
-          if (neighbor) expect(tile.clip).not.toBe(neighbor.clip);
+          if (neighbor) expect(gameOf(tile.clip)).not.toBe(gameOf(neighbor.clip));
         }
       }
       for (const tile of grid.tiles) {

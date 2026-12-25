@@ -8,7 +8,7 @@ const BEATS = [
         1 Gema = <span className="lp-money">$1</span>.
       </>
     ),
-    support: "Buy Gemas with USDC or USDO on Solana.",
+    support: "Buy with USDC or USDO on Solana. Gemas are for playing: you can’t sell them or cash them out.",
   },
   {
     line: "Enter with 1, 5 or 10 Gemas.",

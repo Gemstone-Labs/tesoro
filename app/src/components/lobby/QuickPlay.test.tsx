@@ -39,7 +39,13 @@ describe("QuickPlayButtonView", () => {
     const html = view(ready(["holdem"]), 5);
     expect(html).toMatch(/<section[^>]*class="[^"]*quick-play[^"]*"[^>]*aria-labelledby="quick-play-h"/);
     expect(html).toMatch(/<h2 id="quick-play-h"[^>]*>Quick play<\/h2>/);
-    expect(html).toContain("win 500 TXP");
+    expect(html).toContain("a win = 500 chances at every prize");
+  });
+
+  it("offers free Practice to a visitor with no Account, and only to them", () => {
+    const signedOut = renderToStaticMarkup(<QuickPlayButtonView read={ready(["holdem"])} entry={1} onEntry={() => {}} onRetry={() => {}} changeHref={null} signedOut />);
+    expect(signedOut).toMatch(/<a[^>]*class="[^"]*neutral[^"]*"[^>]*href="\/play\/practice"[^>]*>Practice free · no account<\/a>/);
+    expect(view(ready(["holdem"]))).not.toContain("Practice free");
   });
 
   it("holds the button back while the Games are read", () => {

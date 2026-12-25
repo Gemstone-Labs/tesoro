@@ -57,6 +57,9 @@ export const GrandPrizeToClaimPhone: Story = {
 /** Sealed: the review before the draw, counting down to it. */
 export const ReviewBeforeTheDraw: Story = { parameters: { screen: { tournament: "review" } } };
 
+/** Nobody has won TXP yet, but the last Tournament rolled money over: what waits in the Pool, and what starts the prizes. */
+export const WaitingInThePool: Story = { parameters: { screen: { tournament: "waiting" }, auth: "signed-out" } };
+
 /** The first Tournament, with no TXP yet and nothing drawn. */
 export const FirstTournament: Story = { parameters: { screen: { tournament: "first" } } };
 

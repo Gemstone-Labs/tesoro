@@ -23,7 +23,7 @@ import { ageGate, readAgeCache, writeAgeCache } from "@/lib/age-gate";
 import { AgeConfirm } from "./AgeConfirm";
 import { rememberEntered } from "@/lib/chain/entered-hint";
 import { fmtGemas } from "@/lib/format";
-import { practiceHref } from "@/lib/game-params";
+import { PRACTICE_FREE, practiceHref } from "@/lib/game-params";
 import { GAME_NAMES } from "@/lib/mock";
 import type { GameId } from "@/lib/mock";
 import { plainError } from "@/lib/errors";
@@ -78,8 +78,8 @@ export function EnterMatch(props: EnterKind) {
   const [picked, setPicked] = useState<string | null>(props.kind === "challenge-new" ? (props.opponent ?? null) : null);
   const [picking, setPicking] = useState(false);
   const [confirmed, setConfirmed] = useState(props.kind === "queue");
-  // A Challenge link: the Challenge as read for this Player, "failed" when the read failed.
-  const [offer, setOffer] = useState<ChallengeOffer | "failed" | null>(null);
+  // A Challenge link: the Challenge, "failed" when the read failed, and the viewer it was read for (null: signed out).
+  const [read, setRead] = useState<OfferRead | null>(null);
   const pickedName = usePlayerLabel(picked);
   const pickedFriend = picked !== null && friends.relation(picked) === "friend";
   /**
@@ -112,9 +112,12 @@ export function EnterMatch(props: EnterKind) {
   const [ageBusy, setAgeBusy] = useState(false);
   const [ageError, setAgeError] = useState<string | null>(null);
   const seats = useQueue();
-  const game = enterGame(props, offer);
   const signer = auth.signer;
   const signedOut = auth.status === "signed-out";
+  const me = snapshot?.accountKey ?? null;
+  const viewer = signedOut ? null : me?.toBase58();
+  const offer = offerFor(read, viewer);
+  const game = enterGame(props, offer);
   const key = props.kind === "challenge-join" ? props.id : String(props.entry);
   // Own Gemas cover a new entry or Challenge; a joined Challenge is checked on chain.
   // Only before the entry starts: it takes the Gemas and would trip this check itself.
@@ -139,26 +142,26 @@ export function EnterMatch(props: EnterKind) {
     };
   }, [rechecking, refresh]);
 
-  const me = snapshot?.accountKey ?? null;
   const challengeId = props.kind === "challenge-join" ? props.id : null;
+  // Signed out, the Challenge is read as anyone can read it; signing in reads it again, now checking who it was sent to.
   useEffect(() => {
-    if (challengeId === null || !snapshot) return;
+    if (challengeId === null || viewer === undefined) return;
     let stopped = false;
-    void fetchMatch(challengeId, me).then(
+    void fetchMatch(challengeId, viewer === null ? null : me).then(
       (m) => {
         if (stopped) return;
         const o = challengeOffer(m);
-        setOffer(o);
+        setRead({ viewer, offer: o });
         // Already in this Match: nothing to accept, the join step just goes on to it.
         if (o.kind === "yours") setConfirmed(true);
       },
-      () => !stopped && setOffer("failed"),
+      () => !stopped && setRead({ viewer, offer: "failed" }),
     );
     return () => {
       stopped = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [challengeId, me?.toBase58()]);
+  }, [challengeId, viewer]);
   const offered = offer !== null && offer !== "failed" && offer.kind === "offer" ? offer : null;
   const openerName = usePlayerLabel(offered?.opener ?? null);
 
@@ -240,7 +243,8 @@ export function EnterMatch(props: EnterKind) {
   }, [signer, key, loading, needsGemas, rechecking, gate, confirmed]);
 
   const quickGames = props.kind === "queue" ? props.games : undefined;
-  const title = quickGames ? "Quick play" : props.kind === "queue" ? "Play now" : props.kind === "challenge-new" ? "New Challenge" : "Challenge";
+  const invited = signedOut && offered !== null;
+  const title = invited ? `${openerName} challenged you` : quickGames ? "Quick play" : props.kind === "queue" ? "Play now" : props.kind === "challenge-new" ? "New Challenge" : "Challenge";
   const meKey = me?.toBase58() ?? null;
   // Players waiting at this entry you can be paired with (the opponent seat cycles through them while the Queue runs).
   // A Player you back never is: tesoro_core refuses that join.
@@ -264,7 +268,7 @@ export function EnterMatch(props: EnterKind) {
           {quickGames ? quickGames.map((g) => GAME_NAMES[g]).join(" · ") : game && GAME_NAMES[game]}
           {!quickGames && game === "trading-duel" ? " · SOL" : ""}
         </span>
-        <h1 className="enter-title">{found ? "Opponent found" : title}</h1>
+        <h1 className={`enter-title${invited ? " invited" : ""}`}>{found ? "Opponent found" : title}</h1>
       </header>
       <div className="enter-arena">
         <figure className="enter-seat">
@@ -307,10 +311,11 @@ export function EnterMatch(props: EnterKind) {
         </figure>
       </div>
       <div className="enter-foot">
-        {signedOut ? (
+        {signedOut && props.kind !== "challenge-join" ? (
           <>
             <p className="meta">Sign in to play a Match.</p>
             <Button block onClick={() => auth.openSignIn("Enter a Match")}>Sign in</Button>
+            {props.kind === "queue" && game && <Button block href={practiceHref(game)}>{PRACTICE_FREE}</Button>}
           </>
         ) : gate === "ask" ? (
           <AgeConfirm busy={ageBusy} error={ageError} onConfirm={() => void confirmAge()} onDecline={() => router.replace("/play")} />
@@ -339,7 +344,7 @@ export function EnterMatch(props: EnterKind) {
               <Button href="/play">Back to games</Button>
             </div>
           </>
-        ) : !confirmed && props.kind === "challenge-join" ? (
+        ) : (!confirmed || signedOut) && props.kind === "challenge-join" ? (
           offer === null ? (
             <Busy>Reading the Challenge…</Busy>
           ) : offer === "failed" ? (
@@ -353,8 +358,16 @@ export function EnterMatch(props: EnterKind) {
           ) : offer.kind === "gone" ? (
             <>
               <p className="status err" role="alert">{offer.text}</p>
+              {signedOut && offer.problem === "taken" && (
+                <>
+                  <p className="meta">If it was you, sign in to go on to the Match.</p>
+                  <Button block onClick={() => auth.openSignIn("go on to your Match")}>Sign in</Button>
+                </>
+              )}
               <Button href="/play">Back to games</Button>
             </>
+          ) : offered && signedOut ? (
+            <ChallengeInvite offer={offered} onSignIn={() => auth.openSignIn("accept this Challenge")} />
           ) : offered ? (
             <ChallengeAccept opener={openerName} offer={offered} onAccept={() => setConfirmed(true)} />
           ) : null
@@ -388,8 +401,43 @@ export function EnterMatch(props: EnterKind) {
   );
 }
 
+type OpenOffer = Extract<ChallengeOffer, { kind: "offer" }>;
+export interface OfferRead {
+  viewer: string | null;
+  offer: ChallengeOffer | "failed";
+}
+
+/**
+ * The Challenge as read for the current viewer (null: signed out, undefined: not known yet). A read made for someone else
+ * is no answer: one made signed out never checked who the Challenge was sent to.
+ */
+export function offerFor(read: OfferRead | null, viewer: string | null | undefined): ChallengeOffer | "failed" | null {
+  return read !== null && read.viewer === viewer ? read.offer : null;
+}
+
+/**
+ * A Challenge link opened signed out: only what anyone can read on chain, then signing in or free Practice. Whether the
+ * visitor is the Player it was sent to is checked once they sign in.
+ */
+export function ChallengeInvite({ offer, onSignIn }: { offer: OpenOffer; onSignIn: () => void }) {
+  const name = GAME_NAMES[offer.game];
+  return (
+    <>
+      <p className="enter-terms">
+        {name} · {fmtGemas(offer.entry)} {offer.entry === 1 ? "Gema" : "Gemas"} each · winner takes both
+      </p>
+      <Button variant="light" block onClick={onSignIn}>
+        Sign in to accept
+      </Button>
+      <Button block href={practiceHref(offer.game)}>
+        Practice {name} free
+      </Button>
+    </>
+  );
+}
+
 /** What a Challenge link asks before any Gemas are spent: who sent it, in which Game, for what entry. */
-export function ChallengeAccept({ opener, offer, onAccept }: { opener: string; offer: Extract<ChallengeOffer, { kind: "offer" }>; onAccept: () => void }) {
+export function ChallengeAccept({ opener, offer, onAccept }: { opener: string; offer: OpenOffer; onAccept: () => void }) {
   return (
     <>
       <p className="meta">
