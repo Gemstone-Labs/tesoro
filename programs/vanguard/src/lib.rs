@@ -996,7 +996,8 @@ pub mod vanguard {
     /// Writes a Draw for it into the ring (the way `expire_start` writes one) and marks the table
     /// for a commit, so `finalize` refunds the Match from a committed result without waiting for the
     /// table's next Match. The epoch is untouched, so a later Assignment for it can still begin. At
-    /// most once per Match (the ring refuses a second slot).
+    /// most once per Match (the ring refuses a second slot), and only while core still holds it Active:
+    /// after a refund the slot is freed again, and each new skip would owe the Sponsor a commit.
     pub fn skip_epoch(ctx: Context<SkipEpoch>) -> Result<()> {
         let now = Clock::get()?.unix_timestamp;
         let a = &ctx.accounts.assignment;
@@ -1015,6 +1016,11 @@ pub mod vanguard {
             ),
             VanguardError::CannotSkip
         );
+        let tesoro = &ctx.accounts.tesoro_match;
+        require!(
+            tesoro.inner.stage() == Stage::Active && tesoro.inner.game == ID.to_bytes(),
+            VanguardError::BadTesoroMatch
+        );
         let (key, epoch) = (a.tesoro_match, table.epoch);
         kit(table.ring.record_never_begun(key, epoch, now))?;
         table.dirty = true;
@@ -1031,6 +1037,10 @@ pub mod vanguard {
         let a = &ctx.accounts.assignment;
         let receipts = ctx.remaining_accounts;
         let ending = &mut ctx.accounts.ending;
+        require!(
+            a.generation == ending.table.generation && a.index == ending.table.index,
+            VanguardError::NotAssigned
+        );
         // A table stuck on a Match core froze: give it up, wipe its seats and commit it. That is
         // all this call does; the next `begin_match` resets the table.
         if matches!(ending.table.phase, TABLE_WAITING | TABLE_LIVE)
@@ -1061,10 +1071,7 @@ pub mod vanguard {
         }
         require!(table.phase == TABLE_IDLE, VanguardError::WrongPhase);
         require!(table.seats_created, VanguardError::SeatsMissing);
-        require!(
-            a.generation == table.generation && a.index == table.index && a.epoch == table.epoch,
-            VanguardError::NotAssigned
-        );
+        require!(a.epoch == table.epoch, VanguardError::NotAssigned);
         let tesoro = &ctx.accounts.tesoro_match;
         require!(
             tesoro.inner.stage() == Stage::Active && tesoro.inner.game == ID.to_bytes(),
@@ -1554,9 +1561,9 @@ pub mod vanguard {
     /// rules allow, then runs the rank rules, the fight, the Spotted and raid bookkeeping, the turn pass, the storm, the
     /// caps, the no-legal-action check, the end reveal and the events. It never fails on hidden state: an action the
     /// rank rules refuse costs the turn, and every value of a sealed byte decodes to something defined. The next
-    /// deadline counts from the resolve time, but never from later than the declare time plus `RESOLVE_SLACK_SECS`: a
-    /// slow resolve never eats the next Player's time, and a held-back one buys none. A decided game writes its
-    /// result into the ring.
+    /// deadline counts from the resolve time, but never from later than the declare time plus `RESOLVE_SLACK_SECS`, so a
+    /// held-back resolve buys no thinking time; however late the resolve, the next Player has `MIN_TURN_SECS`. A decided
+    /// game writes its result into the ring.
     pub fn resolve(mut ctx: Context<Concluding>) -> Result<()> {
         let now = Clock::get()?.unix_timestamp;
         let slot = Clock::get()?.slot;
@@ -2312,6 +2319,14 @@ pub struct SkipEpoch<'info> {
     pub caller: Signer<'info>,
     #[account(seeds = [ASSIGN_SEED, assignment.tesoro_match.as_ref()], bump = assignment.bump)]
     pub assignment: Account<'info, Assignment>,
+    /// Must still be Active: a Match core already froze has nothing left to refund.
+    #[account(
+        address = assignment.tesoro_match,
+        seeds = [V2, CORE_MATCH_SEED, tesoro_match.inner.id.opener.as_ref(), &tesoro_match.inner.id.n.to_le_bytes()],
+        bump = tesoro_match.bump,
+        seeds::program = tesoro_core::ID
+    )]
+    pub tesoro_match: Box<Account<'info, MatchState>>,
     #[account(
         mut,
         seeds = [TABLE_SEED, &table.generation.to_le_bytes(), &table.index.to_le_bytes()],

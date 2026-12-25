@@ -166,7 +166,8 @@ pub(crate) fn propose_game_change(
 }
 
 /// Applies the waiting change. The key that proposed it must still be the one in control: if the
-/// upgrade authority moved during the wait, the new holder has to propose again.
+/// upgrade authority moved during the wait, the new holder has to propose again. The Game is
+/// unlisted: the admin approved it with the old settle authority.
 pub(crate) fn apply_game_change(ctx: Context<ChangeGame>) -> Result<()> {
     let a = &ctx.accounts;
     let r = &a.game_record;
@@ -183,6 +184,7 @@ pub(crate) fn apply_game_change(ctx: Context<ChangeGame>) -> Result<()> {
     require_keys_eq!(a.control.key(), r.pending_by, TesoroError::NotGameControl);
     let r = &mut ctx.accounts.game_record;
     r.settle_authority = r.pending_settle_authority;
+    r.listed_until = 0;
     clear_pending(r);
     Ok(())
 }

@@ -46,7 +46,7 @@ function setup(pages = 0, entries = { closed: false }) {
     simulate: async () => ({ err: null, lamports: balance - 5_000n }),
     send: async (raw) => VersionedTransaction.deserialize(raw) && "sig",
   };
-  const sponsor = new Sponsor({ relayer, macKey: Buffer.from("k"), store: new MemoryUsageStore(), limits: DEFAULT_LIMITS, chain, isListed: async (p) => p.equals(RAILCAR_PROGRAM_ID), lookupTables: async () => [], paused: async () => false, closed: () => entries.closed, alertLowBalance: async () => undefined, lowBalance: 1n * SOL, now: () => 1_000_000 });
+  const sponsor = new Sponsor({ relayer, macKey: Buffer.from("k"), store: new MemoryUsageStore(), limits: DEFAULT_LIMITS, chain, isListed: async (p) => p.equals(RAILCAR_PROGRAM_ID), lookupTables: async () => [], paused: async () => false, closed: () => entries.closed, alertLowBalance: async () => undefined, lowBalance: 1n * SOL, now: () => 1_000_000, presence: { rows: async () => [] } });
   return { sponsor, relayer, player, accounts, car };
 }
 

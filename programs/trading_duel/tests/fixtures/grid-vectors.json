@@ -1,5 +1,5 @@
 {
- "description": "Shared vectors for the price grid: TypeScript grid.ts and Rust engine.rs must both reproduce them. The Match ends with no end price: columns without a sample carry the last recorded price forward. Prices are integer strings in 1e-8 USD; times are integer seconds since the Match started; picks are signed bands per seat (band k = [anchor + k*step, anchor + (k+1)*step), clamped to +-32767; -32768 = no pick); lo/hi null = column without data (cannot be hit). Expected values come from an independent naive reference (python), not from either implementation.",
+ "description": "Shared vectors for the price grid: TypeScript grid.ts and Rust engine.rs must both reproduce them. The Match ends with no end price. A column without a sample of its own has no data; the first sample in a column also counts the last price recorded in the column before it (the head start for column 0), where the line entered. Prices are integer strings in 1e-8 USD; times are integer seconds since the Match started; picks are signed bands per seat (band k = [anchor + k*step, anchor + (k+1)*step), clamped to +-32767; -32768 = no pick); lo/hi null = column without data (cannot be hit). Expected values come from an independent naive reference (python), not from either implementation.",
  "constants": {
   "COLUMNS": 12,
   "COLUMN_SECS": 10,
@@ -400,10 +400,10 @@
      "9992500000",
      "9992500000",
      "9992499999",
-     "9992499999",
-     "9992499999",
-     "9992499999",
-     "9992499999"
+     null,
+     null,
+     null,
+     null
     ],
     "hi": [
      "10002500000",
@@ -414,10 +414,10 @@
      "10007500000",
      "10007499999",
      "10007499999",
-     "9992499999",
-     "9992499999",
-     "9992499999",
-     "9992499999"
+     null,
+     null,
+     null,
+     null
     ],
     "hits": [
      [
@@ -429,7 +429,7 @@
       true,
       false,
       true,
-      true,
+      false,
       false,
       false,
       false
@@ -450,10 +450,10 @@
      ]
     ],
     "scores": [
-     800,
+     700,
      700
     ],
-    "winner": 0
+    "winner": "draw"
    }
   },
   {
@@ -521,28 +521,28 @@
      "1",
      "1",
      "5000000000",
-     "5000000000",
-     "5000000000",
-     "5000000000",
-     "5000000000",
-     "5000000000",
-     "5000000000",
-     "5000000000",
-     "5000000000"
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null
     ],
     "hi": [
      "100000000000",
      "100000000000",
      "30000000000",
      "30000000000",
-     "5000000000",
-     "5000000000",
-     "5000000000",
-     "5000000000",
-     "5000000000",
-     "5000000000",
-     "5000000000",
-     "5000000000"
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null
     ],
     "hits": [
      [
@@ -583,7 +583,7 @@
   },
   {
    "name": "empty-columns",
-   "note": "carry-over: columns without samples take the last price before their window",
+   "note": "columns without samples have no data, whatever was recorded before them",
    "asset": "HYPE",
    "stepPpm": 270,
    "anchor": "10000000000",
@@ -630,32 +630,32 @@
    ],
    "expected": {
     "lo": [
-     "10005000000",
-     "10005000000",
-     "10005000000",
-     "10005000000",
+     null,
+     null,
+     null,
+     null,
      "9997500000",
-     "9997500000",
-     "9997500000",
-     "9997500000",
-     "9997500000",
-     "9997500000",
-     "9997500000",
-     "9997500000"
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null
     ],
     "hi": [
-     "10005000000",
-     "10005000000",
-     "10005000000",
-     "10005000000",
-     "10005000000",
+     null,
+     null,
+     null,
+     null,
      "9997500000",
-     "9997500000",
-     "9997500000",
-     "9997500000",
-     "9997500000",
-     "9997500000",
-     "9997500000"
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null
     ],
     "hits": [
      [
@@ -665,19 +665,19 @@
       false,
       false,
       false,
-      true,
-      true,
-      true,
-      true,
-      true,
-      true
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
      ],
      [
       false,
       false,
       false,
       false,
-      true,
+      false,
       false,
       false,
       false,
@@ -688,10 +688,10 @@
      ]
     ],
     "scores": [
-     600,
-     100
+     0,
+     0
     ],
-    "winner": 0
+    "winner": "draw"
    }
   },
   {
@@ -847,28 +847,28 @@
      null,
      null,
      "10002500000",
-     "10002500000",
-     "10002500000",
-     "10002500000",
-     "10002500000",
-     "10002500000",
-     "10002500000",
-     "10002500000",
-     "10002500000"
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null
     ],
     "hi": [
      null,
      null,
      null,
      "10002500000",
-     "10002500000",
-     "10002500000",
-     "10002500000",
-     "10002500000",
-     "10002500000",
-     "10002500000",
-     "10002500000",
-     "10002500000"
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null
     ],
     "hits": [
      [
@@ -876,33 +876,33 @@
       false,
       false,
       true,
-      true,
-      true,
-      true,
-      true,
-      true,
-      true,
-      true,
-      true
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
      ],
      [
       false,
       false,
       false,
       true,
-      true,
-      true,
-      true,
-      true,
-      true,
-      true,
-      true,
-      true
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
      ]
     ],
     "scores": [
-     900,
-     900
+     100,
+     100
     ],
     "winner": "draw"
    }
@@ -962,45 +962,45 @@
     "lo": [
      "10000000000",
      "10005000000",
-     "10005000000",
-     "10005000000",
-     "10005000000",
-     "10005000000",
-     "10005000000",
-     "10005000000",
-     "10005000000",
-     "10005000000",
-     "10005000000",
-     "10005000000"
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null
     ],
     "hi": [
      "10005000000",
      "10005000000",
-     "10005000000",
-     "10005000000",
-     "10005000000",
-     "10005000000",
-     "10005000000",
-     "10005000000",
-     "10005000000",
-     "10005000000",
-     "10005000000",
-     "10005000000"
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null
     ],
     "hits": [
      [
       true,
       true,
-      true,
-      true,
-      true,
-      true,
-      true,
-      true,
-      true,
-      true,
-      true,
-      true
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
      ],
      [
       true,
@@ -1018,7 +1018,7 @@
      ]
     ],
     "scores": [
-     1200,
+     200,
      100
     ],
     "winner": 0
@@ -1643,31 +1643,31 @@
    ],
    "expected": {
     "lo": [
-     "10000000000",
-     "10000000000",
-     "10000000000",
-     "10000000000",
-     "10000000000",
-     "10000000000",
-     "10000000000",
-     "10000000000",
-     "10000000000",
-     "10000000000",
-     "10000000000",
-     "10000000000"
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     "10005000000"
     ],
     "hi": [
-     "10000000000",
-     "10000000000",
-     "10000000000",
-     "10000000000",
-     "10000000000",
-     "10000000000",
-     "10000000000",
-     "10000000000",
-     "10000000000",
-     "10000000000",
-     "10000000000",
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
      "10005000000"
     ],
     "hits": [
@@ -1762,30 +1762,30 @@
     "lo": [
      "5000",
      "4999",
-     "4999",
-     "4999",
-     "4999",
-     "4999",
-     "4999",
-     "4999",
-     "4999",
-     "4999",
-     "4999",
-     "4999"
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null
     ],
     "hi": [
      "5002",
      "5002",
-     "4999",
-     "4999",
-     "4999",
-     "4999",
-     "4999",
-     "4999",
-     "4999",
-     "4999",
-     "4999",
-     "4999"
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null
     ],
     "hits": [
      [
@@ -1805,23 +1805,23 @@
      [
       false,
       true,
-      true,
-      true,
-      true,
-      true,
-      true,
-      true,
-      true,
-      true,
-      true,
-      true
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
      ]
     ],
     "scores": [
      200,
-     1100
+     100
     ],
-    "winner": 1
+    "winner": 0
    }
   },
   {
@@ -5859,28 +5859,28 @@
      "1",
      "1",
      "999990",
-     "999990",
-     "999990",
-     "999990",
-     "999990",
-     "999990",
-     "999990",
-     "999990",
-     "999990"
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null
     ],
     "hi": [
      "1000000000",
      "1000000000",
      "1000000",
      "1000000",
-     "999990",
-     "999990",
-     "999990",
-     "999990",
-     "999990",
-     "999990",
-     "999990",
-     "999990"
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null
     ],
     "hits": [
      [
@@ -5917,6 +5917,228 @@
      100
     ],
     "winner": 0
+   }
+  },
+  {
+   "name": "nobody-ticked",
+   "note": "only the anchor was ever recorded: no column was watched, so none is hit",
+   "asset": "SOL",
+   "stepPpm": 250,
+   "anchor": "10000000000",
+   "step": "2500000",
+   "samples": [
+    [
+     0,
+     "10000000000"
+    ]
+   ],
+   "picks": [
+    [
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0
+    ],
+    [
+     -32768,
+     -32768,
+     -32768,
+     -32768,
+     -32768,
+     -32768,
+     -32768,
+     -32768,
+     -32768,
+     -32768,
+     -32768,
+     -32768
+    ]
+   ],
+   "expected": {
+    "lo": [
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null
+    ],
+    "hi": [
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null
+    ],
+    "hits": [
+     [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+     ],
+     [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+     ]
+    ],
+    "scores": [
+     0,
+     0
+    ],
+    "winner": "draw"
+   }
+  },
+  {
+   "name": "gap-does-not-stretch",
+   "note": "after a gap of whole columns the line starts at the new price, not at the one before the gap",
+   "asset": "SOL",
+   "stepPpm": 250,
+   "anchor": "10000000000",
+   "step": "2500000",
+   "samples": [
+    [
+     0,
+     "10000000000"
+    ],
+    [
+     95,
+     "10025000000"
+    ]
+   ],
+   "picks": [
+    [
+     5,
+     5,
+     5,
+     5,
+     5,
+     5,
+     5,
+     5,
+     5,
+     5,
+     5,
+     5
+    ],
+    [
+     10,
+     10,
+     10,
+     10,
+     10,
+     10,
+     10,
+     10,
+     10,
+     10,
+     10,
+     10
+    ]
+   ],
+   "expected": {
+    "lo": [
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     "10025000000",
+     null,
+     null,
+     null,
+     null,
+     null
+    ],
+    "hi": [
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     "10025000000",
+     null,
+     null,
+     null,
+     null,
+     null
+    ],
+    "hits": [
+     [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+     ],
+     [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false
+     ]
+    ],
+    "scores": [
+     0,
+     100
+    ],
+    "winner": 1
    }
   }
  ],

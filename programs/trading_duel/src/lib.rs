@@ -247,15 +247,20 @@ pub fn table_address(generation: u16, index: u16) -> Pubkey {
     .0
 }
 
+/// `feed` is the asset's own price account.
+fn check_feed(feed: &AccountInfo, asset: u8) -> Result<()> {
+    require!(
+        FEEDS.get(asset as usize) == Some(feed.key) && feed.owner == &PRICE_PROGRAM,
+        DuelError::BadPriceFeed
+    );
+    Ok(())
+}
+
 /// Reads a price from a MagicBlock Pyth Lazer feed account (a Pyth `PriceUpdateV2` image):
 /// `feed_id` 41..73 (equals the account key), `price` i64 at 73, `conf` u64 at 81, `exponent` i32
 /// at 89 (the pusher writes 8 for 1e-8), `publish_time` i64 at 93. Returns the price in 1e-8 USD.
 pub fn read_price(feed: &AccountInfo, asset: u8, now: i64) -> Result<u64> {
-    require!(
-        FEEDS.get(asset as usize) == Some(feed.key),
-        DuelError::BadPriceFeed
-    );
-    require!(feed.owner == &PRICE_PROGRAM, DuelError::BadPriceFeed);
+    check_feed(feed, asset)?;
     let data = feed.try_borrow_data()?;
     require!(data.len() >= 101, DuelError::BadPrice);
     require!(
@@ -472,6 +477,13 @@ fn require_book(table: &Table, book: &Book, signer: &Pubkey) -> Result<usize> {
         DuelError::NotAPlayer
     );
     Ok(seat)
+}
+
+/// 1 when `pick` is `NO_PICK`, else 0, in arithmetic alone: a comparison compiles to a branch, and
+/// a transaction's compute is public.
+fn empty(pick: i16) -> u8 {
+    let differs = u32::from((pick ^ NO_PICK).cast_unsigned());
+    (differs.wrapping_sub(1) >> 31) as u8
 }
 
 #[ephemeral]
@@ -771,7 +783,8 @@ pub mod trading_duel {
     /// Writes a Draw for it into the ring (the way `expire_start` writes one) and marks the table
     /// for a commit, so `finalize` refunds the Match from a committed result without waiting for the
     /// table's next Match. The epoch is untouched, so a later Assignment for it can still begin. At
-    /// most once per Match (the ring refuses a second slot).
+    /// most once per Match (the ring refuses a second slot), and only while core still holds it Active:
+    /// after a refund the slot is freed again, and each new skip would owe the Sponsor a commit.
     pub fn skip_epoch(ctx: Context<SkipEpoch>) -> Result<()> {
         let now = Clock::get()?.unix_timestamp;
         let a = &ctx.accounts.assignment;
@@ -789,6 +802,11 @@ pub mod trading_duel {
                 now
             ),
             DuelError::CannotSkip
+        );
+        let tesoro = &ctx.accounts.tesoro_match;
+        require!(
+            tesoro.inner.stage() == Stage::Active && tesoro.inner.game == ID.to_bytes(),
+            DuelError::BadTesoroMatch
         );
         let (key, epoch) = (a.tesoro_match, table.epoch);
         kit(table.ring.record_never_begun(key, epoch, now))?;
@@ -930,7 +948,8 @@ pub mod trading_duel {
 
     /// Rollup. A Player checks in. When both have, the Match starts: the anchor price is read
     /// from the feed and recorded as the first sample, the line enters the grid after the head
-    /// start, and the Match runs for 2.5 minutes.
+    /// start, and the Match runs for 2.5 minutes. While the feed has no fresh price both stay
+    /// checked in and either may call this again.
     pub fn check_in(ctx: Context<CheckIn>) -> Result<()> {
         let now = Clock::get()?.unix_timestamp;
         let table = &mut ctx.accounts.table;
@@ -943,8 +962,13 @@ pub mod trading_duel {
             .get_mut(seat)
             .ok_or(DuelError::NotAPlayer)?;
         *checked = true;
-        if table.checked_in == [true; 2] {
-            let anchor = read_price(&ctx.accounts.price_feed, table.asset, now)?;
+        check_feed(&ctx.accounts.price_feed, table.asset)?;
+        if table.checked_in != [true; 2] {
+            return Ok(());
+        }
+        // A bad price is the feed's fault, not the second Player's: they are checked in, and either
+        // Player's next `check_in` tries again. With no price by the deadline, both are refunded.
+        if let Ok(anchor) = read_price(&ctx.accounts.price_feed, table.asset, now) {
             table.phase = PHASE_LIVE;
             table.starts_at = now;
             table.grid_at = now
@@ -981,11 +1005,11 @@ pub mod trading_duel {
             .picks
             .get(usize::from(column))
             .ok_or(DuelError::InvalidColumn)?;
-        match (slot == NO_PICK, band == NO_PICK) {
-            (true, false) => book.pick_count = book.pick_count.saturating_add(1),
-            (false, true) => book.pick_count = book.pick_count.saturating_sub(1),
-            _ => {}
-        }
+        // No branch on what the Book holds: the compute a pick uses is visible, the pick is not.
+        book.pick_count = book
+            .pick_count
+            .wrapping_add(empty(slot))
+            .wrapping_sub(empty(band));
         *book
             .picks
             .get_mut(usize::from(column))
@@ -1008,11 +1032,11 @@ pub mod trading_duel {
         Ok(())
     }
 
-    /// Rollup, permissionless. Once the window has closed: carries the line forward through any
-    /// column it did not reach, scores every column and decides the Match: more points wins,
-    /// equal points is a draw, and a Match in which neither Player picked is a no-show. The
-    /// result goes into the ring slot reserved at the start, which is the only thing `finalize`
-    /// reads. It reads no price, so the result is the same whoever ends the Match and whenever.
+    /// Rollup, permissionless. Once the window has closed: scores every column (one nobody
+    /// sampled scores for nobody) and decides the Match: more points wins, equal points is a draw,
+    /// and a Match in which neither Player picked is a no-show. The result goes into the ring slot
+    /// reserved at the start, which is the only thing `finalize` reads. It reads no price, so the
+    /// result is the same whoever ends the Match and whenever.
     pub fn end_match(ctx: Context<Concluding>) -> Result<()> {
         let now = Clock::get()?.unix_timestamp;
         let table = &mut ctx.accounts.table;
@@ -1025,7 +1049,6 @@ pub mod trading_duel {
             read_book(&ctx.accounts.book_0)?,
             read_book(&ctx.accounts.book_1)?,
         ];
-        table.track.finish();
         reveal(table, [&books[0], &books[1]], MATCH_SECS);
         rescore(table, MATCH_SECS);
         table.winner = engine::winner(table.scores);
@@ -1052,13 +1075,15 @@ pub mod trading_duel {
 
     /// Rollup, permissionless. A table whose Players did not both check in before the start
     /// deadline ends the Match so it can be settled from the ring like any other: the Player who
-    /// checked in wins, and if neither did it is a no-show (`table_kit::absence_outcome`).
+    /// checked in wins, if neither did it is a no-show (`table_kit::absence_outcome`), and if both
+    /// did but no price ever came it is a refund.
     pub fn expire_start(ctx: Context<Concluding>) -> Result<()> {
         let now = Clock::get()?.unix_timestamp;
         let table = &mut ctx.accounts.table;
         require!(table.phase == PHASE_WAITING, DuelError::WrongPhase);
         require!(now > table.start_deadline, DuelError::NotTimedOut);
-        let outcome = absence_outcome(table.checked_in).ok_or(DuelError::WrongPhase)?;
+        // Both came and the feed never gave a price to start from: nobody is absent, so refund both.
+        let outcome = absence_outcome(table.checked_in).unwrap_or(OUTCOME_DRAW);
         let (slot, key, epoch) = (table.slot, table.tesoro_match, table.epoch);
         kit(table.ring.record(slot, &key, epoch, outcome, now))?;
         table.winner = match outcome {
@@ -1505,6 +1530,14 @@ pub struct SkipEpoch<'info> {
     pub caller: Signer<'info>,
     #[account(seeds = [ASSIGN_SEED, assignment.tesoro_match.as_ref()], bump = assignment.bump)]
     pub assignment: Account<'info, Assignment>,
+    /// Must still be Active: a Match core already froze has nothing left to refund.
+    #[account(
+        address = assignment.tesoro_match,
+        seeds = [V2, CORE_MATCH_SEED, tesoro_match.inner.id.opener.as_ref(), &tesoro_match.inner.id.n.to_le_bytes()],
+        bump = tesoro_match.bump,
+        seeds::program = tesoro_core::ID
+    )]
+    pub tesoro_match: Box<Account<'info, MatchState>>,
     #[account(
         mut,
         seeds = [TABLE_SEED, &table.generation.to_le_bytes(), &table.index.to_le_bytes()],

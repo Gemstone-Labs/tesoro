@@ -572,6 +572,17 @@ fn draw_request(
     ))
 }
 
+/// No draw is taken any more: its window of rollup slots passed, or core's deadline for this car
+/// did (a rollup that stopped for hours counts few slots, and core refunds the car from then on).
+fn draw_window_over(t: &Table, clock: &Clock) -> Result<bool> {
+    let window_end = t
+        .started_slot()
+        .checked_add(DRAW_WINDOW_SLOTS)
+        .ok_or(RailcarError::Overflow)?;
+    Ok(clock.slot > window_end
+        || (t.deadline_abs() != 0 && clock.unix_timestamp >= t.deadline_abs()))
+}
+
 #[ephemeral]
 #[program]
 pub mod railcar {
@@ -1061,23 +1072,21 @@ pub mod railcar {
     /// Rollup, anyone. Asks again when no answer came within `DRAW_RETRY_SLOTS`, at most
     /// `MAX_DRAW_REQUESTS` in all, never once the draw is in.
     pub fn request_draw(ctx: Context<RequestDraw>) -> Result<()> {
-        let slot = Clock::get()?.slot;
+        let clock = Clock::get()?;
         let ix = {
             let mut t = ctx.accounts.table.load_mut()?;
             require!(
                 t.phase == PHASE_DRAWING && !ctx.accounts.vault.ready,
                 RailcarError::DrawNotDue
             );
-            let window_end = t
-                .started_slot()
-                .checked_add(DRAW_WINDOW_SLOTS)
-                .ok_or(RailcarError::Overflow)?;
             let retry_at = t
                 .req_slot()
                 .checked_add(DRAW_RETRY_SLOTS)
                 .ok_or(RailcarError::Overflow)?;
             require!(
-                t.req_count < MAX_DRAW_REQUESTS && slot >= retry_at && slot <= window_end,
+                t.req_count < MAX_DRAW_REQUESTS
+                    && clock.slot >= retry_at
+                    && !draw_window_over(&t, &clock)?,
                 RailcarError::DrawNotDue
             );
             draw_request(
@@ -1086,7 +1095,7 @@ pub mod railcar {
                 &ctx.accounts.vault.key(),
                 &ctx.accounts.payer.key(),
                 &ctx.accounts.oracle_queue.key(),
-                slot,
+                clock.slot,
             )?
         };
         ctx.accounts
@@ -1101,16 +1110,12 @@ pub mod railcar {
         let clock = Clock::get()?;
         let mut t = ctx.accounts.table.load_mut()?;
         let vault = &mut ctx.accounts.vault;
-        let window_end = t
-            .started_slot()
-            .checked_add(DRAW_WINDOW_SLOTS)
-            .ok_or(RailcarError::Overflow)?;
         require!(
             t.phase == PHASE_DRAWING
                 && t.req_pending == 1
                 && !vault.ready
                 && vault.car_no == t.car_no()
-                && clock.slot <= window_end,
+                && !draw_window_over(&t, &clock)?,
             RailcarError::StaleRequest
         );
         vault.store(randomness);
@@ -1147,11 +1152,7 @@ pub mod railcar {
                     }
                 }
                 PHASE_DRAWING => {
-                    let window_end = t
-                        .started_slot()
-                        .checked_add(DRAW_WINDOW_SLOTS)
-                        .ok_or(RailcarError::Overflow)?;
-                    if clock.slot > window_end {
+                    if draw_window_over(&t, &clock)? {
                         ride::void(&mut t, None, REASON_NO_DRAW, clock.unix_timestamp);
                         true
                     } else {

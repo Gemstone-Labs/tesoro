@@ -71,7 +71,7 @@ describe("BlockBurstChain TEE confirmation", () => {
       vi.spyOn(console, method).mockImplementation(() => {}),
     );
 
-    await expect(chain.play(signer, blankTable(), 0, 0, [{ piece: 1, x: 2, y: 3 }], true)).resolves.toBe(sig);
+    await expect(chain.play(signer, blankTable(), 0, 7n, 0, [{ piece: 1, x: 2, y: 3 }], true)).resolves.toBe(sig);
     expect(sent).toHaveLength(1);
     expect(onTx.mock.calls).toEqual([["play_hidden", "tee", sig]]);
     for (const log of logs) expect(log).not.toHaveBeenCalled();

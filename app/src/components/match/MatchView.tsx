@@ -16,7 +16,7 @@ import { resultOf } from "@/lib/chain/read";
 import { parseMatchKey } from "@/lib/chain/match-id";
 import { refundMatch } from "@/lib/chain/match-flow";
 import { CANCELLING_NOTE, UNBEGUN_NOTE, delayedOf, unbegunLine } from "@/lib/chain/match-status";
-import { useQueuePresence } from "@/lib/chain/usePresence";
+import { useOpenerPresence } from "@/lib/chain/usePresence";
 import { useNowSecs } from "@/lib/chain/useNowSecs";
 import { plainError } from "@/lib/errors";
 import { BurstOpponentStrip } from "./BurstOpponentStrip";
@@ -110,8 +110,7 @@ export function MatchView({ matchId }: { matchId: string }) {
   // The live run keeps its clock below the board (RunPanel, RunOverNote); the stages before it show it here.
   const perf = useTicker(250, !live && (stage === "setup" || stage === "getReady" || stage === "playing" || stage === "closing"));
 
-  // The Queue lease: while you sit alone in the Queue the page tells the Queue it is here.
-  useQueuePresence(m?.id ?? null, !!m && m.status === "open" && !m.challenge && m.seat === 0);
+  useOpenerPresence(m);
 
   if (id === null) return <Notice title="Match not found" body="That Match id is not valid." />;
   if (auth.status === "signed-out") return <MatchSpectate matchId={matchId} onSignIn={() => auth.openSignIn("Enter a Match")} />;

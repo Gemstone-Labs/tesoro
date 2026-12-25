@@ -381,8 +381,10 @@ impl GameMatch {
                 // Both Players are ready: the delay is the oracle's, nobody forfeits. The request
                 // is made once per hand and never repeated, so a hand whose answer does not come
                 // is refunded rather than re-rolled.
-                if shuffle.vrf_ready || self.extensions < VRF_MAX_EXTENSIONS {
-                    self.extensions = self.extensions.saturating_add(1);
+                let used = self.extensions & !SHUFFLE_GRACE_GIVEN;
+                if shuffle.vrf_ready || used < VRF_MAX_EXTENSIONS {
+                    self.extensions = (self.extensions & SHUFFLE_GRACE_GIVEN)
+                        | used.saturating_add(1).min(!SHUFFLE_GRACE_GIVEN);
                     self.deadline = add_time(now, ENTROPY_SECS)?;
                 } else {
                     self.cancel();
@@ -394,7 +396,13 @@ impl GameMatch {
                 }
                 self.cancel();
             }
-            // One Player took part and the other never did: the one who showed up wins a normal Match.
+            // One Player took part. The other gets a last 15 s: if the rollup stopped, the clock
+            // ran while they could not send. A Player who is really gone loses at the next claim.
+            _ if self.extensions & SHUFFLE_GRACE_GIVEN == 0 => {
+                self.extensions |= SHUFFLE_GRACE_GIVEN;
+                self.deadline = add_time(now, SHUFFLE_GRACE_SECS)?;
+            }
+            // The other never took part: the one who showed up wins a normal Match.
             [seat0, _] => self.forfeit(if seat0 { 0 } else { 1 })?,
         }
         Ok(())
@@ -914,14 +922,19 @@ mod tests {
         assert!(m
             .timeout(m.deadline, waiting([true, false]), m.deadline, SLOT)
             .is_err());
-        m.timeout(m.deadline, waiting([true, false]), m.deadline + 1, SLOT)
-            .unwrap();
+        for _ in 0..2 {
+            assert_eq!(m.status, STATUS_LIVE, "the first claim gives 15 s more");
+            m.timeout(m.deadline, waiting([true, false]), m.deadline + 1, SLOT)
+                .unwrap();
+        }
         assert_eq!(m.status, STATUS_OVER);
         assert_eq!(m.winner, 0, "the Player who contributed wins");
         assert!(!m.no_show);
         let mut m = table(SPEED_STANDARD);
-        m.timeout(m.deadline, waiting([false, true]), m.deadline + 1, SLOT)
-            .unwrap();
+        for _ in 0..2 {
+            m.timeout(m.deadline, waiting([false, true]), m.deadline + 1, SLOT)
+                .unwrap();
+        }
         assert_eq!((m.status, m.winner), (STATUS_OVER, 1));
 
         // Neither does: both checked in and nobody took part, a no-show.
@@ -979,8 +992,31 @@ mod tests {
         let d = m.deadline;
         m.timeout(m.deadline, waiting([false, true]), d + 1, SLOT)
             .unwrap();
+        assert_eq!(
+            (m.status, m.deadline),
+            (STATUS_LIVE, d + 1 + SHUFFLE_GRACE_SECS)
+        );
+        let d = m.deadline;
+        m.timeout(m.deadline, waiting([false, true]), d + 1, SLOT)
+            .unwrap();
         assert_eq!(m.status, STATUS_OVER);
         assert_eq!(m.winner, 1);
+    }
+
+    #[test]
+    fn the_last_seconds_for_a_late_secret_take_nothing_from_the_oracles_waits() {
+        let mut m = table(SPEED_STANDARD);
+        let claim = |m: &mut GameMatch, shuffle| {
+            let d = m.deadline;
+            m.timeout(d, shuffle, d + 1, SLOT).unwrap();
+        };
+        claim(&mut m, waiting([true, false]));
+        for n in 0..VRF_MAX_EXTENSIONS {
+            claim(&mut m, waiting([true, true]));
+            assert_eq!(m.status, STATUS_LIVE, "wait {n}");
+        }
+        claim(&mut m, waiting([true, true]));
+        assert_eq!(m.status, STATUS_CANCELLED);
     }
 
     #[test]

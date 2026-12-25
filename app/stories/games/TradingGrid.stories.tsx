@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from "@storybook/nextjs-vite";
 import { useState } from "react";
 import { art } from "@/lib/art";
 import { GridScreen, type GridPoint } from "@/games/trading-duel/GridScreen";
-import { COLUMNS, MATCH_SECS, NO_PICK, STEP_PPM, finish, newTrack, record, revealed, bandOf, stepFor, type Track } from "@/games/trading-duel/grid";
+import { COLUMNS, MATCH_SECS, NO_PICK, STEP_PPM, newTrack, record, revealed, bandOf, stepFor, type Track } from "@/games/trading-duel/grid";
 import { seededRng } from "@/games/trading-duel/practice/bot";
 import { TradingDuelPractice } from "@/games/trading-duel/practice/TradingDuelPractice";
 
@@ -22,7 +22,7 @@ function walk(seed: number, secs: number, trend = 0) {
     p *= 1 + drift + (rng() - 0.5) * 0.00012;
     const mid = BigInt(Math.round(p * 1e8));
     series.push({ t: START + s * 1000, p });
-    track = s >= MATCH_SECS ? finish(track) : record(track, s, mid);
+    track = record(track, s, mid);
   }
   return { series, track, price: BigInt(Math.round(p * 1e8)) };
 }

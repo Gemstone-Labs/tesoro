@@ -54,7 +54,7 @@ export default function Page() {
         <li>The car waits, with no time limit, until {MIN_PLAYERS} Players have boarded. The {COUNTDOWN_SECONDS} second countdown starts when the {MIN_PLAYERS}th boards, and anyone can still board until it ends.</li>
         <li>A car with {MAX_PLAYERS} Players leaves at once. The next Player boards the next car.</li>
         <li>You can step off any time before the car leaves and get your full entry back. The departure time is fixed when the {MIN_PLAYERS}th Player first boards and never restarts. If stepping off leaves fewer than {MIN_PLAYERS} aboard at that time, the car waits and leaves the moment another Player boards.</li>
-        <li>You hold one seat per car. A Player on a Break or under Self-Exclusion cannot board, and boarding counts against an Entry Limit.</li>
+        <li>Each Account holds one seat per car. One person may ride with several Accounts, each with its own Brake. A Player on a Break or under Self-Exclusion cannot board, and boarding counts against an Entry Limit.</li>
         <li>Starting a Break or Self-Exclusion while your car is still boarding steps you off it at once, with your full entry back.</li>
       </ul>
 

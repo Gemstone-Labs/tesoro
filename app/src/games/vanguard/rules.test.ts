@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CAP_MS, CHAIN_CLOCK, RULES_VERSION, OPENING_GRACE_MS, PRACTICE_CLOCK, DEPOTS, ROSTER, START_SQUARES, fight, startGame, startIndex, isWadi, move, newGame, placeArmy, seeded, REFUSALS, startTwoStep, storm, targets, timeout, TURN_MS, type Game, type Piece, type Rank } from "./rules";
+import { MIN_TURN_MS, CAP_MS, CHAIN_CLOCK, RULES_VERSION, OPENING_GRACE_MS, PRACTICE_CLOCK, DEPOTS, ROSTER, START_SQUARES, fight, startGame, startIndex, isWadi, move, newGame, placeArmy, seeded, REFUSALS, startTwoStep, storm, targets, timeout, TURN_MS, type Game, type Piece, type Rank } from "./rules";
 
 const T0 = 1_000_000;
 
@@ -278,6 +278,8 @@ describe("turn clock", () => {
     expect(resolvedAfter(1000)).toBe(T0 + 3000 + TURN_MS);
     expect(resolvedAfter(2000)).toBe(T0 + 4000 + TURN_MS);
     expect(resolvedAfter(7000)).toBe(T0 + 4000 + TURN_MS);
+    // a rollup that stopped for 14 s leaves the next side the shortest turn
+    expect(resolvedAfter(14_000)).toBe(T0 + 16_000 + MIN_TURN_MS);
     const late = timeout(g, g.deadline + 1, g.deadline + 4000);
     if (!late.ok) throw new Error(late.reason);
     expect(late.game.deadline).toBe(g.deadline + 1 + 2000 + TURN_MS);

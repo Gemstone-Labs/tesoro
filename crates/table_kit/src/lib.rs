@@ -73,12 +73,12 @@ pub fn receipt_at(receipt: &AccountInfo, match_key: &Pubkey) -> Option<i64> {
     (parsed.match_key == *match_key).then_some(parsed.receipt.at)
 }
 
-/// The core Match account reads as gone: system-owned, no lamports, no data. A Match account
-/// closes only after the Match is Closed, and Match ids never repeat.
+/// The core Match account reads as gone: system-owned and empty. A Match account closes only after
+/// the Match is Closed, and Match ids never repeat. Lamports are not checked, since anyone may send
+/// some to the address and nobody could take them out again.
 pub fn match_state_gone(state: &AccountInfo, match_key: &Pubkey) -> bool {
     state.key == match_key
         && state.owner == &anchor_lang::system_program::ID
-        && state.lamports() == 0
         && state.data_is_empty()
 }
 
@@ -95,4 +95,29 @@ pub fn read_table<T: AccountDeserialize>(
     }
     let data = info.try_borrow_data().map_err(|_| KitError::BadTable)?;
     T::try_deserialize(&mut &data[..]).map_err(|_| KitError::BadTable)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn gone(lamports: u64, data: &mut [u8], owner: &Pubkey, at: &Pubkey, key: &Pubkey) -> bool {
+        let mut lamports = lamports;
+        match_state_gone(
+            &AccountInfo::new(at, false, false, &mut lamports, data, owner, false, 0),
+            key,
+        )
+    }
+
+    #[test]
+    fn a_closed_match_address_counts_as_gone_whatever_lamports_it_is_sent() {
+        let sys = anchor_lang::system_program::ID;
+        let key = Pubkey::new_unique();
+        assert!(gone(0, &mut [], &sys, &key, &key));
+        assert!(gone(890_880, &mut [], &sys, &key, &key));
+        // a live Match, another address, or bytes of any kind are not proof
+        assert!(!gone(1, &mut [], &tesoro_core::ID, &key, &key));
+        assert!(!gone(1, &mut [0], &sys, &key, &key));
+        assert!(!gone(0, &mut [], &sys, &Pubkey::new_unique(), &key));
+    }
 }

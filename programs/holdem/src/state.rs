@@ -36,6 +36,11 @@ pub const ENTROPY_SECS: i64 = 60;
 /// the VRF request is outstanding or not yet made, before the hand is cancelled and refunded. The
 /// request is made once per hand and never repeated, so a lost answer ends the Match.
 pub const VRF_MAX_EXTENSIONS: u8 = 3;
+/// What a Player who is the only one without a secret gets, once per hand, when the shuffle clock
+/// runs out: a rollup that stopped during the shuffle ran the clock without them.
+pub const SHUFFLE_GRACE_SECS: i64 = 15;
+/// Set in `GameMatch::extensions` once this hand's `SHUFFLE_GRACE_SECS` was given.
+pub const SHUFFLE_GRACE_GIVEN: u8 = 0x80;
 /// Consecutive missed turns after which a Player forfeits the Match.
 pub const MAX_MISSED: u8 = 3;
 
@@ -166,7 +171,8 @@ pub struct GameMatch {
     pub last_raise: u64,
     pub board: [u8; 5],
     pub deadline: i64,
-    /// Times the shuffle clock was extended this hand while both Players were ready.
+    /// Times the shuffle clock was extended this hand while both Players were ready, beside the
+    /// `SHUFFLE_GRACE_GIVEN` bit.
     pub extensions: u8,
     pub missed: [u8; 2],
     pub last_hand_no: u32,

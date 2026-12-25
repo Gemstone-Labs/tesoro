@@ -92,7 +92,6 @@ describe("shared vectors", () => {
     const step = BigInt(v.step);
     let tr = G.newTrack();
     for (const [t, p] of v.samples) tr = G.record(tr, t, BigInt(p));
-    tr = G.finish(tr);
     expect(tr.lo.map((x, c) => (tr.seen[c] ? String(x) : null))).toEqual(v.expected.lo);
     expect(tr.hi.map((x, c) => (tr.seen[c] ? String(x) : null))).toEqual(v.expected.hi);
     const r = G.settle(tr, v.picks, anchor, step);
@@ -112,15 +111,17 @@ describe("rules in isolation", () => {
     expect(tr.last).toBe(A);
   });
 
-  it("finishing adds no end price: later columns carry the last recorded price", () => {
+  it("a column nobody sampled has no data, and a gap does not stretch the next one", () => {
     let tr = G.record(G.newTrack(), 0, A);
     tr = G.record(tr, 125, A + 3n * S);
-    const done = G.finish(tr);
-    expect(done.lo[11]).toBe(A + 3n * S);
-    expect(done.hi[11]).toBe(A + 3n * S);
-    expect(done.lo[9]).toBe(A);
-    expect(done.hi[9]).toBe(A + 3n * S);
-    expect(G.finish(G.newTrack()).seen.some(Boolean)).toBe(false);
+    expect(tr.seen.map((x, c) => (x ? c : -1)).filter((c) => c >= 0)).toEqual([9]);
+    expect([tr.lo[9], tr.hi[9]]).toEqual([A + 3n * S, A + 3n * S]);
+  });
+
+  it("the line enters a column at the last price of the column before it", () => {
+    let tr = G.record(G.newTrack(), 0, A);
+    tr = G.record(tr, 30, A + 3n * S);
+    expect([tr.lo[0], tr.hi[0]]).toEqual([A, A + 3n * S]);
   });
 
   it("does not mutate the track it was given", () => {
@@ -130,7 +131,7 @@ describe("rules in isolation", () => {
   });
 
   it("an unpicked column never scores; far bands hit only where the line went", () => {
-    const tr = G.finish(G.record(G.newTrack(), 0, A));
+    const tr = G.record(G.record(G.newTrack(), 0, A), 30, A);
     expect(G.hits(tr, 0, 8, A, S)).toBe(false);
     expect(G.hits(tr, 0, -1, A, S)).toBe(false);
     expect(G.settle(tr, [Array(12).fill(G.NO_PICK), Array(12).fill(0)], A, S).winner).toBe(1);
@@ -139,7 +140,6 @@ describe("rules in isolation", () => {
   it("a climb through many bands hits each of them", () => {
     let tr = G.newTrack();
     for (let t = 0; t < 150; t++) tr = G.record(tr, t, A + BigInt(t) * S);
-    tr = G.finish(tr);
     expect([28, 29, 34, 39, 40].map((k) => G.hits(tr, 0, k, A, S))).toEqual([false, true, true, true, false]);
   });
 });

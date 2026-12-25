@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { NO_PICK, STEP_PPM, columnStart, finish, newTrack, record, settle, stepFor } from "../grid";
+import { NO_PICK, STEP_PPM, columnStart, newTrack, record, settle, stepFor } from "../grid";
 import { botPickTimes, botBand } from "./gridBot";
 import { seededRng } from "./bot";
 
@@ -46,7 +46,6 @@ describe("grid bot", () => {
       const step = stepFor(a, STEP_PPM.SOL);
       let tr = newTrack();
       p.forEach((v, t) => (tr = record(tr, t, BigInt(Math.round(v * 1e8)))));
-      tr = finish(tr);
       const at = botPickTimes(rng);
       const picks = at.map((when, c) => botBand(p.slice(0, Math.max(3, Math.floor(when) + 1)), columnStart(c) + 5 - when, a, step, rng));
       const r = settle(tr, [picks, Array(12).fill(NO_PICK)], a, step);

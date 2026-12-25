@@ -31,3 +31,14 @@ export function needsRecommit(live: Ringed, base: Ringed | null, nowS: number, l
       !base?.ring.some((b) => b.state === DONE && b.epoch === s.epoch && b.tesoroMatch.equals(s.tesoroMatch)),
   );
 }
+
+/**
+ * Whether the result of `match` has to be sent to base again: it is finished in the rollup table's ring and base's copy does
+ * not hold it. `unsent` asks for the commit now (the Sponsor could not pay the first one, or it was probably lost), `sent`
+ * waits for one that is still young, null is no result yet.
+ */
+export function lostCommit(live: Ringed & { dirty: boolean }, base: Ringed | null, match: PublicKey, nowS: number): "unsent" | "sent" | null {
+  const ring = live.ring.filter((s) => s.state === DONE && s.tesoroMatch.equals(match));
+  if (!ring.length || base?.ring.some((b) => b.state === DONE && b.tesoroMatch.equals(match))) return null;
+  return live.dirty || needsRecommit({ ring }, null, nowS, 0) ? "unsent" : "sent";
+}

@@ -392,7 +392,7 @@ export interface QueueSeat {
   /** Account key that paid the entry: the Player, or their Backer. */
   funder: string;
   entry: number;
-  /** The Match key (`<opener>-<n>`): Block Burst seats are counted only while their opener's presence lease is fresh. */
+  /** The Match key (`<opener>-<n>`): seats are counted only while their opener's presence lease is fresh. */
   match?: string;
 }
 

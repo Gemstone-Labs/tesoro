@@ -1,6 +1,8 @@
-import type { PublicKey } from "@solana/web3.js";
+import type { PublicKey, TransactionInstruction } from "@solana/web3.js";
+import { stepOffFor } from "../../app/src/games/railcar/step-off.ts";
 import { isAwayAt } from "../../app/src/lib/chain/away-plan.ts";
 import { protectionsPda } from "../../app/src/lib/chain/core/pdas.ts";
+import { decodeCar, decodeSeatPage, seatPagePda, type SeatView } from "../../app/src/lib/chain/many-seat.ts";
 import type { Reader } from "./reader.ts";
 
 /**
@@ -18,4 +20,33 @@ export async function awayOpeners(read: Reader, open: { address: PublicKey; open
   const infos = await read.many(openers.map(protectionsPda));
   const away = new Set(openers.filter((_, i) => isAwayAt(infos[i]?.data, now)).map((k) => k.toBase58()));
   return new Set(rows.filter((m) => away.has(m.opener.toBase58())).map((m) => m.address.toBase58()));
+}
+
+/**
+ * The same job for a Railcar car that is still boarding: a rider who went on a Break or Self-Excluded is stepped off, so the
+ * car does not leave with them. Core lets anyone send `step_off_many_seat_match` for a rider who is away; the entry comes
+ * back at once. A rider whose Break starts after departure rides on.
+ */
+export async function awayRiders(read: Reader, car: PublicKey, now: number): Promise<SeatView[]> {
+  const [info] = await read.many([car]);
+  if (!info) return [];
+  const c = decodeCar(car, info.data);
+  if (c.stage !== "boarding" || c.pages === 0) return [];
+  const pages = await read.many(Array.from({ length: c.pages }, (_, i) => seatPagePda(car, i)));
+  const seats = pages.flatMap((p) => (p ? decodeSeatPage(p.data).seats.filter((s) => s.seated) : []));
+  const infos = await read.many(seats.map((s) => protectionsPda(s.player)));
+  return seats.filter((_, i) => isAwayAt(infos[i]?.data, now));
+}
+
+/** Steps every away rider off `car`, one transaction each: one that fails does not keep the others aboard. */
+export async function stepOffAway(read: Reader, caller: PublicKey, car: PublicKey, now: number, send: (seat: SeatView, ix: TransactionInstruction) => Promise<void>): Promise<void> {
+  const failed: string[] = [];
+  for (const seat of await awayRiders(read, car, now)) {
+    try {
+      await send(seat, await stepOffFor(read, { caller, car: { address: car }, seat }));
+    } catch (e) {
+      failed.push(`seat ${seat.index}: ${String((e as Error).message ?? e).split("\n")[0].slice(0, 160)}`);
+    }
+  }
+  if (failed.length) throw new Error(failed.join("; "));
 }
