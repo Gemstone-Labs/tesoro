@@ -4,6 +4,10 @@
   --fg: #eaefec; --fg-2: rgba(234, 239, 236, 0.68);
   --line: rgba(234, 239, 236, 0.13); --line-2: rgba(234, 239, 236, 0.22);
   --raised: #11161a; --raised-2: #171e25;
+  --edge-1: linear-gradient(180deg, rgba(234, 239, 236, 0.24) 0, rgba(234, 239, 236, 0.1) 32%, rgba(234, 239, 236, 0.06) 100%);
+  --edge-2: linear-gradient(180deg, rgba(234, 239, 236, 0.4) 0, rgba(234, 239, 236, 0.16) 36%, rgba(234, 239, 236, 0.1) 100%);
+  --surface: linear-gradient(180deg, #161d22 0, #11171b 44%, #0f1418 100%);
+  --surface-2: linear-gradient(180deg, #1d252c 0, #171e25 50%, #151b21 100%);
   display: grid; gap: 16px; margin-top: 16px; color: var(--fg);
 }
 
