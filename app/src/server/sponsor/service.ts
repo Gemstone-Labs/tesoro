@@ -52,7 +52,7 @@ import { completionEffects, completionInput, holdSeeds, recoverCompletions, type
 import { holdAdded, releaseClosedHolds, type ClosureReads } from "./closure";
 import { TRADING_DUEL_PROGRAM_ID, assignableAsset } from "@/games/trading-duel/chain";
 import { enterable } from "@/lib/chain/queue";
-import { canAssign } from "./assign-ix";
+import { assignedTable, canAssign } from "./assign-ix";
 import { joinOf, PlayerBusy, type Assigner, type Assignment, type LeaseRef } from "./assign";
 
 const HOUR = 3_600_000;
@@ -242,6 +242,15 @@ interface Meta {
   ataGrant?: string | null;
   /** The table lease taken for the `assign_match` that rides with the join; the operator signs the transaction too. */
   assign?: LeaseRef;
+}
+
+/** How long a self-paid join can be confirmed: its blockhash's 90 s and the page's 24 s of tries, with room to spare. */
+export const SELF_CONFIRM_TTL_MS = 180_000;
+interface SelfPaidMeta {
+  match: string;
+  game: GameId;
+  exp: number;
+  assign: LeaseRef;
 }
 
 /** What a self-paid build's MAC covers besides its meta: that meta only proves the build to `confirmSelfPaid`, never a transaction. */
@@ -1019,7 +1028,8 @@ export class Sponsor {
       tx.sign([assigner.keypair]);
       // The Player's page sends this join itself, so only the short build lease holds the table. The pool claim waits for
       // `confirmSelfPaid`, which asks base whether the Assignment exists.
-      const meta = JSON.stringify({ match: join.match.toBase58(), game: join.game, assign: { leaseKey: assignment.leaseKey, holder: assignment.holder, lockKey: assignment.lockKey, claim: assignment.claim } });
+      const confirms: SelfPaidMeta = { match: join.match.toBase58(), game: join.game, exp: now + SELF_CONFIRM_TTL_MS, assign: { leaseKey: assignment.leaseKey, holder: assignment.holder, lockKey: assignment.lockKey, claim: assignment.claim } };
+      const meta = JSON.stringify(confirms);
       return { tx: Buffer.from(tx.serialize()).toString("base64"), expiresAt: now + BUILD_TTL_MS, meta, mac: mac(this.d.macKey, SELF_CONFIRM, meta) };
     } catch (e) {
       await assigner.release(assignment).catch(() => undefined);
@@ -1030,16 +1040,21 @@ export class Sponsor {
   /**
    * The Player sent the join `buildSelfPaid` made: when its Assignment exists on base (only the operator's `assign_match`, in a
    * landed transaction, creates it) the table is claimed in the pool and the build lease runs on through the start window.
-   * False while the Assignment is not there yet, or when the meta is not ours.
+   * False while the Assignment is not there yet, when it names another table than this build's, or when the meta is not ours or
+   * too old.
    */
   async confirmSelfPaid(metaText: string, given: string): Promise<boolean> {
     const assigner = this.d.assigner;
     if (!assigner || !macOk(this.d.macKey, SELF_CONFIRM, metaText, given)) return false;
-    const meta = JSON.parse(metaText) as { match: string; game: GameId; assign: LeaseRef };
+    const meta = JSON.parse(metaText) as SelfPaidMeta;
+    const claim = meta.assign.claim;
+    // A meta from before the expiry existed has none and is refused too.
+    if (!claim || !(this.d.now() <= meta.exp)) return false;
     const program = GAME_IDS[meta.game];
     const [assignment] = PublicKey.findProgramAddressSync([Buffer.from("assign"), new PublicKey(meta.match).toBuffer()], program);
     const a = await this.d.chain.account(assignment);
-    if (!a || !a.owner.equals(program)) return false;
+    const table = a && a.owner.equals(program) ? assignedTable(a.data) : null;
+    if (!table || table.generation !== claim.generation || table.index !== claim.index || table.epoch.toString() !== claim.epoch) return false;
     await assigner.confirm(meta.assign);
     return true;
   }

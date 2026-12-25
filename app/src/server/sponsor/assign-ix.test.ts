@@ -1,12 +1,17 @@
+import { BN, BorshAccountsCoder, type Idl } from "@coral-xyz/anchor";
 import { Keypair, SystemProgram } from "@solana/web3.js";
 import { describe, expect, it } from "vitest";
 import { GAME_IDS } from "@/lib/chain/games";
+import burstIdl from "@/lib/chain/idl/block_puzzle.json";
+import holdemIdl from "@/lib/chain/idl/holdem.json";
+import duelIdl from "@/lib/chain/idl/trading_duel.json";
+import vanguardIdl from "@/lib/chain/idl/vanguard.json";
 import * as burst from "@/games/block-puzzle/live-chain";
 import * as holdem from "@/games/holdem/chain";
 import * as vanguard from "@/games/vanguard/chain";
 import * as duel from "@/games/trading-duel/chain";
 import { CORE_ID } from "./rules";
-import { assignMatchIx, canAssign, tableGenerationOf } from "./assign-ix";
+import { assignMatchIx, assignedTable, canAssign, tableGenerationOf } from "./assign-ix";
 
 const k = () => Keypair.generate().publicKey;
 
@@ -51,5 +56,16 @@ describe("tableGenerationOf", () => {
     data.writeUInt16LE(7, 8 + 1 + 32);
     data.writeUInt16LE(50, 8 + 1 + 32 + 2);
     expect(tableGenerationOf(data)).toBe(7);
+  });
+});
+
+describe("assignedTable", () => {
+  it.each([["block-puzzle", burstIdl], ["holdem", holdemIdl], ["trading-duel", duelIdl], ["vanguard", vanguardIdl]] as const)("%s: reads the table its Assignment names", async (_, idl) => {
+    const names = (idl.accounts as { name: string }[]).map((a) => a.name);
+    expect(names).toContain("Assignment");
+    const [p, s] = [[k(), k()], [k(), k()]];
+    const data = await new BorshAccountsCoder(idl as unknown as Idl).encode("Assignment", { bump: 254, tesoro_match: k(), generation: 513, index: 7, epoch: new BN("12345678901"), players: p, signers: s, speed: 1, asset: 1, start_deadline: new BN(5), payer: k() });
+    expect(assignedTable(data)).toEqual({ generation: 513, index: 7, epoch: 12345678901n });
+    expect(assignedTable(data.subarray(0, 52))).toBeNull();
   });
 });

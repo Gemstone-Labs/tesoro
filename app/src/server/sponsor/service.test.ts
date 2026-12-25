@@ -10,7 +10,7 @@ import bs58 from "bs58";
 import { accountData, accountPda, buyIxs, cashOutIx, closeIx, config, configData, createAccountIx, ENTRY, GEMA, gameStepIx, joinMatchIx, key, matchData, openMatchIx, openTournament, T7_END } from "./fixtures";
 import { DEFAULT_LIMITS, type Limits } from "./policy";
 import { CORE_ID, type Ix } from "./rules";
-import { Sponsor, type ChainReads, type SponsorDeps, type WireIx } from "./service";
+import { SELF_CONFIRM_TTL_MS, Sponsor, type ChainReads, type SponsorDeps, type WireIx } from "./service";
 import { MemoryUsageStore } from "./store";
 import { ChainTransactionFailed } from "./chain-send";
 import { matchPda, pairPda, protectionsPda, shardOf, shardPda, tournamentPda, txpRecordPda, configPda } from "@/lib/chain/core/pdas";
@@ -903,6 +903,64 @@ describe("round trips of a sponsored join (runtime-perf 02)", () => {
       s.deps.limits.admissionBuildsPerDay = 1;
       await refusedWith(s.assign(), "no-gemas");
       await refusedWith(s.assign(), "account-limit");
+    });
+  });
+
+  describe("confirming a join the Player paid for", () => {
+    /** The Assignment the Game keeps for the Match, naming one table (the head every Game's Assignment shares). */
+    const assignmentData = (match: PublicKey, t: { generation: number; index: number; epoch: bigint }) => {
+      const data = Buffer.alloc(300);
+      match.toBuffer().copy(data, 9);
+      data.writeUInt16LE(t.generation, 41);
+      data.writeUInt16LE(t.index, 43);
+      data.writeBigUInt64LE(t.epoch, 45);
+      return data;
+    };
+    async function built() {
+      const s = await joinRig();
+      let now = s.deps.now();
+      s.deps.now = () => now;
+      const claimed: string[] = [];
+      s.deps.assigner = new Assigner({
+        operator: Keypair.generate(), leases: new MemoryLeaseStore(), now: s.deps.now,
+        tables: async () => [{ generation: 1, index: 0, epoch: 3n }],
+        claim: async (g, pick, match) => (claimed.push(`${g}/${pick.generation}/${pick.index}/${pick.epoch} ${match}`), true),
+      });
+      const match = matchPda(s.opener, 2n);
+      const { meta, mac } = await s.sponsor.buildSelfPaid(s.p, wire([joinMatchIx(s.p, s.p, s.game, { opener: s.opener, n: 2n, seat: s.seat.publicKey })]));
+      const [address] = PublicKey.findProgramAddressSync([Buffer.from("assign"), match.toBuffer()], s.game);
+      const land = (t: { generation: number; index: number; epoch: bigint }) => s.accounts.set(address.toBase58(), { owner: s.game, data: assignmentData(match, t) });
+      return { ...s, claimed, land, wait: (ms: number) => (now += ms), confirm: () => s.sponsor.confirmSelfPaid(meta, mac) };
+    }
+
+    it("claims the table once the Match's Assignment names it", async () => {
+      const s = await built();
+      expect(await s.confirm()).toBe(false);
+      s.land({ generation: 1, index: 0, epoch: 3n });
+      expect(await s.confirm()).toBe(true);
+      expect(s.claimed).toEqual([`holdem/1/0/3 ${s.opener.toBase58()}-2`]);
+    });
+    it("claims nothing when the Assignment names another table, generation or epoch", async () => {
+      for (const other of [{ generation: 1, index: 1, epoch: 3n }, { generation: 2, index: 0, epoch: 3n }, { generation: 1, index: 0, epoch: 4n }]) {
+        const s = await built();
+        s.land(other);
+        expect(await s.confirm()).toBe(false);
+        expect(s.claimed).toEqual([]);
+      }
+    });
+    it("claims nothing from an account too short to be an Assignment", async () => {
+      const s = await built();
+      s.accounts.set(PublicKey.findProgramAddressSync([Buffer.from("assign"), matchPda(s.opener, 2n).toBuffer()], s.game)[0].toBase58(), { owner: s.game, data: Buffer.alloc(20) });
+      expect(await s.confirm()).toBe(false);
+    });
+    it("is good for a slow wallet and the page's retries, then expires", async () => {
+      const s = await built();
+      s.land({ generation: 1, index: 0, epoch: 3n });
+      s.wait(120_000);
+      expect(await s.confirm()).toBe(true);
+      s.wait(SELF_CONFIRM_TTL_MS);
+      expect(await s.confirm()).toBe(false);
+      expect(s.claimed).toHaveLength(1);
     });
   });
 
