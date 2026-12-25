@@ -61,15 +61,16 @@ const player = (o: { signsIn?: number } = {}) => {
 };
 type Player = ReturnType<typeof player>;
 const plan = { problem: null, quote: { amount: 20_000_000n, received: 20_000_000n }, amount: 20_000_000n, minReceived: 1n, freeUsdc: 0n, payWith: "usdc", maxFeeBps: 1_500 } as never;
-/** A page of the app: its own copy of every module, the browser's shared storage. */
+/** A page of the app: its own copy of every module, the browser's shared storage. Like a sheet, it says which warning it has shown. */
 async function tab() {
   vi.resetModules();
   const { buyGemas, cashOut } = await import("../wallet/send");
   const { plainError } = await import("../errors");
-  const run = (p: Promise<string>) => p.then((sig) => ({ sig }), (e: unknown) => ({ says: plainError(e) })) as Promise<{ sig?: string; says?: string }>;
+  let warned: string | undefined;
+  const run = (p: Promise<string>) => p.then((sig) => ({ sig }), (e: { note?: string }) => ((warned = e.note ?? warned), { says: plainError(e) })) as Promise<{ sig?: string; says?: string }>;
   return {
-    purchase: (who: Player) => run(buyGemas(who as never, async () => null, { config: null, tournament: null, account: {} } as never, plan)),
-    "cash-out": (who: Player) => run(cashOut(who as never, async () => null, {} as never, plan)),
+    purchase: (who: Player) => run(buyGemas(who as never, async () => null, { config: null, tournament: null, account: {} } as never, plan, undefined, warned)),
+    "cash-out": (who: Player) => run(cashOut(who as never, async () => null, {} as never, plan, warned)),
   };
 }
 /** The browser's storage; `blocked` throws on every use, as a page with site data turned off does. `shows`: ms until a write is seen. */
@@ -222,9 +223,15 @@ for (const move of ["purchase", "cash-out"] as const) {
         expect(await done(page[move](ana))).toEqual(stillGoing);
         vi.setSystemTime(Date.now() + 5 * MIN);
         // It may have landed, so this press sends nothing at all.
-        expect(await done(page[move](ana))).toEqual({ says: `We can’t tell whether your last ${move} went through. Check your ${move === "purchase" ? "Gemas" : "USDC"} first. If you try again, your wallet pays the network fee.` });
+        const check = { says: `We can’t tell whether your last ${move} went through. Check your ${move === "purchase" ? "Gemas" : "USDC"} first. If you try again, your wallet pays the network fee.` };
+        expect(await done(page[move](ana))).toEqual(check);
+        // Nor does one in a tab that has not said so itself, however long after.
+        for (const later of [0, 11 * MIN]) {
+          vi.setSystemTime(Date.now() + later);
+          expect(await done((await tab())[move](ana))).toEqual(check);
+        }
         expect([submits.length, sendBase.mock.calls.length]).toEqual([1, 0]);
-        expect(await done((await tab())[move](ana))).toEqual({ sig: "own-sig" });
+        expect(await done(page[move](ana))).toEqual({ sig: "own-sig" });
         expect([submits.length, sendBase.mock.calls.length]).toEqual([1, 1]);
         net.answers = true;
         expect(await done(page[move](ana))).toEqual({ sig: "sig-2" });

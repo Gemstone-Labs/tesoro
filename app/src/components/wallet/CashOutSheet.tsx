@@ -138,12 +138,12 @@ function CashOutForm({ onClose }: { onClose: () => void }) {
   }, refresh);
 
   const submit = async () => {
-    if (!auth.signer || !config || plan.problem || !plan.quote || (await lastCashOut())) return;
+    if (!auth.signer || !config || plan.problem || !plan.quote || (await lastCashOut.check())) return;
     setEarlier(false);
     setStep("working");
     setError(null);
     try {
-      await cashOut(auth.signer, auth.getAccessToken, config, plan);
+      await cashOut(auth.signer, auth.getAccessToken, config, plan, lastCashOut.warned.current);
       setReceived(plan.quote.received);
       setStep("done");
       await refresh();

@@ -202,12 +202,12 @@ function BuyGemasForm({ onClose, intent }: { onClose: () => void; intent: Deposi
     const fresh = buyingFor(account, at);
     setCheckedAt(at);
     setChanged(!sameBuying(fresh, buying));
-    if (!sameBuying(fresh, buying) || (await lastPurchase())) return;
+    if (!sameBuying(fresh, buying) || (await lastPurchase.check())) return;
     setEarlier(false);
     setStep("working");
     setError(null);
     try {
-      await buyGemas(auth.signer, auth.getAccessToken, wallet, plan, at);
+      await buyGemas(auth.signer, auth.getAccessToken, wallet, plan, at, lastPurchase.warned.current);
       setBought(plan.quote.amount / GEMA);
       setStep("done");
       await refresh();

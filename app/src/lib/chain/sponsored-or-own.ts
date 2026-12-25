@@ -6,7 +6,7 @@ import { stopForAge } from "./age-client";
 import { getChain } from "./client";
 import { MIN_SOL_LAMPORTS } from "./config";
 import { ensureSol, type GetToken } from "./demo-client";
-import { sendAfterLast, type PaidMove, type Sending } from "./last-sent";
+import { sendAfterLast, type Paid, type Sending } from "./last-sent";
 import { SponsorError, settled, sponsorStatus, sponsoredSend } from "./sponsor-client";
 
 export interface SponsoredOrOwnOptions {
@@ -14,7 +14,7 @@ export interface SponsoredOrOwnOptions {
   /** Runs before the wallet is asked to pay, and stops that by throwing. */
   beforeOwn?: () => Promise<void>;
   /** A purchase or cash-out, which the Player could make twice: it waits for this wallet's last one (`sendAfterLast`). */
-  paid?: { move: PaidMove; amount: bigint };
+  paid?: Paid;
   /** The relayer's copy of this very step expired already: it is not asked again. */
   walletPays?: boolean;
 }
@@ -44,5 +44,5 @@ export async function sendSponsoredOrOwn(signer: ChainSigner, getToken: GetToken
     await ensureSol(signer, getToken, MIN_SOL_LAMPORTS, opts.onFund);
     return getChain().sendBase(signer, await build(signer.publicKey, false), last && ((sig, lastValid) => last.before({ sig, lastValid })));
   };
-  return opts.paid ? sendAfterLast(opts.paid.move, signer.publicKey.toBase58(), opts.paid.amount, send) : send();
+  return opts.paid ? sendAfterLast(opts.paid, signer.publicKey.toBase58(), send) : send();
 }
