@@ -1,7 +1,7 @@
 /**
  * What the relayer is willing to spend, and on whom. Admissions (new Accounts, Matches, purchases) are limited per Account,
  * per Account pair and per day, counted when they are sent; failed transactions and repeated cycles count against the Account.
- * Profile saves and a Game's plain steps have a daily cost, and like admissions leave the SOL kept for exits alone. Exits
+ * Profile saves have a daily number and cost, and like admissions leave the SOL kept for exits alone. Exits
  * (a Game's finalize and refunds, closes, cash-outs) are never limited by any of this: they are
  * authorised by the obligation, and their fees come out of the balance the admissions had to leave untouched.
  *
@@ -47,8 +47,8 @@ export interface Limits {
   /** Profile saves the relayer pays for per Account per day. */
   profileSavesPerDay: number;
   /**
-   * Lamports an Account may cost the relayer per day in profile saves and a Game's plain steps (`continue`). No Match needs one
-   * to finish, to be refunded or to be left: those are exits, which this never counts.
+   * Lamports an Account may cost the relayer per day in profile saves (`continue`). No Match needs one to finish, to be refunded
+   * or to be left: those are exits, which this never counts.
    */
   continueCostPerAccount: number;
   /** The same across all Accounts per day. */
@@ -81,9 +81,9 @@ export const DEFAULT_LIMITS: Limits = {
   admissionBuildsPerDay: 300,
   // 15 minutes of one table a day.
   unsentTablesPerDay: 10,
-  // A profile save costs 10,200 lamports of fees and a plain Game step 10,400; a whole Match was measured at 20,800 to 88,140.
+  // A profile save costs 10,200 lamports of fees.
   profileSavesPerDay: 10,
-  // 10 profile saves (102,000) and 38 plain steps, or the fees of 5 whole Matches at the highest measure.
+  // 10 profile saves (102,000), with room for a higher network fee.
   continueCostPerAccount: 500_000,
   // 9,800 profile saves: five for each of 2,000 daily Players.
   continueCostPerDay: 100_000_000,
@@ -128,12 +128,12 @@ export type Quota =
       /** Lamports it costs the relayer for good. */
       sunk: number;
     }
-  | { kind: "continue"; profile: boolean; /** Lamports of network fee. */ fee: number };
+  | { kind: "continue"; /** Lamports of network fee. */ fee: number };
 
 /** The quota of a plan whose network fee is `fee`; null for an exit, which has none. A new Profile's rent is repaid by core, so only its fee counts. */
 export function quotaOf(plan: Pick<Plan, "class" | "names" | "pair" | "spend">, fee: bigint): Quota | null {
   if (plan.class === "exit") return null;
-  if (plan.class === "continue") return { kind: "continue", profile: plan.names.includes("set_profile"), fee: Number(fee) };
+  if (plan.class === "continue") return { kind: "continue", fee: Number(fee) };
   return { kind: "admission", pair: plan.pair?.toBase58() ?? null, sunk: Number(plan.spend.sunk) };
 }
 
@@ -158,7 +158,7 @@ function quotaLimits(limits: Limits, quota: Quota, player: string): { checks: Ad
     return {
       checks: [],
       takes: [
-        ...(quota.profile ? [{ key: k.profile(player), cost: 1, max: limits.profileSavesPerDay, windowMs: DAY, code: "account-limit" }] : []),
+        { key: k.profile(player), cost: 1, max: limits.profileSavesPerDay, windowMs: DAY, code: "account-limit" },
         { key: k.cont(player), cost: quota.fee, max: limits.continueCostPerAccount, windowMs: DAY, code: "cost-limit" },
         { key: k.contAll(), cost: quota.fee, max: limits.continueCostPerDay, windowMs: DAY, code: "global-limit" },
       ],

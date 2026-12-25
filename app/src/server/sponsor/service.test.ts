@@ -403,7 +403,6 @@ describe("the 18+ confirmation", () => {
       s.put(joined, await matchData({ opener: me, n: 2n, game: s.game, a: { player: me, signer: key() }, b: { player: accountPda(key()), signer: key() } }));
       const ways: Ix[][] = [
         [toIx(await setProfileIx(s.p, "Ana", { kind: "default" }, { payer: s.r, sponsored: true }))],
-        [{ programId: s.game, keys: [{ pubkey: s.p, isSigner: true, isWritable: true }], data: new Uint8Array([1]) }],
         [closeIx("refund_match", s.r, open)],
         [gameStepIx(s.game, "finalize", joined, s.r)],
         [gameStepIx(s.game, "refund_untabled", joined, s.r)],
@@ -676,11 +675,9 @@ describe("what the page hears of a transaction it asked us to send", () => {
   });
 });
 
-describe("profile saves and a Game's plain steps", () => {
+describe("profile saves", () => {
   const DAY = 24 * 3600 * 1000;
   const save = async (s: Rig, name = "Ana") => toIx(await setProfileIx(s.p, name, { kind: "default" }, { payer: s.r, sponsored: true }));
-  /** A Player's own base-layer move in the Game. */
-  const step = (s: Rig, move = 1): Ix => ({ programId: s.game, keys: [{ pubkey: s.p, isSigner: true, isWritable: true }], data: new Uint8Array([move]) });
   const send = async (s: Rig, ixs: Ix[]) => {
     const built = await build(s, ixs);
     return s.sponsor.submit(signed(built, s.player), built.meta, built.mac);
@@ -701,27 +698,32 @@ describe("profile saves and a Game's plain steps", () => {
     await send(s, [await save(s, "Ana B")]);
     const e = await build(s, [await save(s, "Ana C")]).catch((x) => x);
     expect([e.status, e.code]).toEqual([429, "account-limit"]);
-    await expect(build(s, [step(s)])).resolves.toMatchObject({ class: "continue" });
+  });
+  it("share their lamports with nothing else: a Player's own move in a Game is not paid for", async () => {
+    const s = await setup();
+    const move: Ix = { programId: s.game, keys: [{ pubkey: s.p, isSigner: true, isWritable: true }], data: new Uint8Array([1]) };
+    await refusedWith(build(s, [move]), "unknown-instruction");
+    expect(await s.deps.store.used("cont:all", DAY, s.deps.now())).toBe(0);
   });
   it("cost each Account no more than its lamports a day, and all Accounts no more than theirs", async () => {
     const s = await setup();
-    const { fee } = JSON.parse((await build(s, [step(s)])).meta) as { fee: string };
-    // the two fees the default limits are worked out from
-    expect([fee, JSON.parse((await build(s, [await save(s)])).meta).fee]).toEqual(["10400", "10200"]);
+    const { fee } = JSON.parse((await build(s, [await save(s)])).meta) as { fee: string };
+    // the fee the default limits are worked out from
+    expect(fee).toBe("10200");
     s.deps.limits.continueCostPerAccount = 2 * Number(fee);
-    await send(s, [step(s, 1)]);
-    await send(s, [step(s, 2)]);
-    await refusedWith(build(s, [step(s, 3)]), "cost-limit");
+    await send(s, [await save(s, "Ana 1")]);
+    await send(s, [await save(s, "Ana 2")]);
+    await refusedWith(build(s, [await save(s, "Ana 3")]), "cost-limit");
     expect(await s.deps.store.used("cont:all", DAY, s.deps.now())).toBe(2 * Number(fee));
     s.deps.limits.continueCostPerAccount = DEFAULT_LIMITS.continueCostPerAccount;
     s.deps.limits.continueCostPerDay = 2 * Number(fee);
-    await refusedWith(build(s, [step(s, 3)]), "global-limit");
+    await refusedWith(build(s, [await save(s, "Ana 3")]), "global-limit");
   });
   it("two at once for the last of the day's lamports: one is sent", async () => {
     const s = await setup();
-    const { fee } = JSON.parse((await build(s, [step(s)])).meta) as { fee: string };
+    const { fee } = JSON.parse((await build(s, [await save(s)])).meta) as { fee: string };
     s.deps.limits.continueCostPerAccount = Number(fee);
-    const built = await Promise.all([build(s, [step(s, 1)]), build(s, [step(s, 2)])]);
+    const built = await Promise.all([build(s, [await save(s, "Ana 1")]), build(s, [await save(s, "Ana 2")])]);
     const results = await Promise.allSettled(built.map((b) => s.sponsor.submit(signed(b, s.player), b.meta, b.mac)));
     expect(results.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
     expect(s.sent).toHaveLength(1);
@@ -732,10 +734,9 @@ describe("profile saves and a Game's plain steps", () => {
     const entry = await build(s, [openMatchIx(s.r, s.p, s.game, { n: 5n, seat: seat.publicKey })]);
     await s.sponsor.submit(signed(entry, s.player, seat), entry.meta, entry.mac);
     const kept = DEFAULT_LIMITS.floor + DEFAULT_LIMITS.completionReserve;
-    const ready = await build(s, [step(s)]);
+    const ready = await build(s, [await save(s)]);
     const cost = BigInt(JSON.parse(ready.meta).cost);
     s.setBalance(kept + cost - 1n);
-    await refusedWith(build(s, [step(s)]), "sponsor-empty");
     await refusedWith(build(s, [await save(s)]), "sponsor-empty");
     await refusedWith(s.sponsor.submit(signed(ready, s.player), ready.meta, ready.mac), "sponsor-empty");
     for (const ixs of Object.values(await waysOut(s))) await expect(send(s, ixs)).resolves.toMatchObject({ signature: expect.any(String) });
@@ -743,8 +744,8 @@ describe("profile saves and a Game's plain steps", () => {
     await s.sponsor.submit(signed(ready, s.player), ready.meta, ready.mac);
   });
   it("a Player with nothing left of these limits still cancels, finishes, is refunded and cashes out", async () => {
-    const s = await setup({ limits: { profileSavesPerDay: 0, continueCostPerAccount: 0, continueCostPerDay: 0, accountPerDay: 0, admissionBuildsPerDay: 0 } });
-    await refusedWith(build(s, [step(s)]), "cost-limit");
+    const s = await setup({ limits: { profileSavesPerDay: 1, continueCostPerAccount: 0, continueCostPerDay: 0, accountPerDay: 0, admissionBuildsPerDay: 0 } });
+    await refusedWith(build(s, [await save(s)]), "cost-limit");
     await refusedWith(build(s, [openMatchIx(s.r, s.p, s.game)]), "account-limit");
     for (const ixs of Object.values(await waysOut(s))) await expect(send(s, ixs)).resolves.toMatchObject({ signature: expect.any(String) });
     expect(s.sent).toHaveLength(5);

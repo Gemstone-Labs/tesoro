@@ -5,7 +5,7 @@
  * the Player signs the message we built and sends it back with our MAC, and we sign (only) after the bytes match. The quota
  * is taken then, so a build that is never sent uses up none of it.
  *
- * Exits are not limited and not paused. Profile saves and a Game's plain steps are limited by what they cost. Admissions hold a completion reserve for the exits they make possible.
+ * Exits are not limited and not paused. Profile saves are limited in number and by what they cost. Admissions hold a completion reserve for the exits they make possible.
  */
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import {
@@ -860,7 +860,7 @@ export class Sponsor {
       const gameStep = plan.kind === "game" && plan.obligations.length > 0;
       if (gameStep) held.undo = await this.admitGameStep(r, plan, player, now);
       const cost = fee + plan.spend.sunk + plan.spend.refundable;
-      // Only an exit may spend the SOL kept for exits: a profile save or a plain Game step finishes nothing.
+      // Only an exit may spend the SOL kept for exits: a profile save finishes nothing.
       if (plan.class === "continue") fronted = cost;
       const fits =
         plan.class === "continue"

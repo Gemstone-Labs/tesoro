@@ -106,7 +106,7 @@ describe("admission limits", () => {
 
 it("the defaults: ten profile saves fit an Account's day, and five for each of 2,000 Players nearly fit everyone's", () => {
   const save = quotaOf(plan({ class: "continue", names: ["set_profile"] }), 10_200n);
-  expect(save).toEqual({ kind: "continue", profile: true, fee: 10_200 });
+  expect(save).toEqual({ kind: "continue", fee: 10_200 });
   expect(DEFAULT_LIMITS.profileSavesPerDay * 10_200).toBeLessThan(DEFAULT_LIMITS.continueCostPerAccount);
   expect(Math.floor(DEFAULT_LIMITS.continueCostPerDay / 10_200)).toBe(9_803);
   expect(quotaOf(plan({ class: "exit", names: ["refund_match"] }), 10_200n)).toBeNull();
