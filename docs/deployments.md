@@ -26,6 +26,30 @@ Run `python3 scripts/test-predeploy-size-check.py` to exercise the manifest and 
 
 A Railcar upgrade is not done until `pnpm --filter @tesoro/keeper exec tsx scripts/railcar-setup.ts --check` passes (exit 0, every setup step done). tesoro_core lists a Game by the deploy slot and hash of the build it approved, so every upgrade leaves `list-game` to do until the admin re-lists the new build (`railcar-setup.ts --send`, the founder's word on devnet); the upgrades of 2026-11-11 and 2026-11-24 skipped it and Railcar earned no Points, sponsored nothing and took no Backing for 13 days (ticket 38). The check sends nothing; a nonzero exit names the steps left.
 
+## Second audit release · six programs, devnet 2026-12-25 (UTC)
+
+Founder approved the window 2026-12-24. Built from `int/audit-fixes-23-12-2026` at `7b05c5da` with the deployment keys (`scripts/build-programs.sh`, SBPFv3; account sizes sealed, IDLs equal to the app's). What the release fixes: `docs/security/audit-2026-12-24.md`.
+
+| Program | Upgrade slot | Signature | New `.so` sha256 | Size |
+|---|---|---|---|---|
+| tesoro_core | 536786246 | `3PAdGhyf...` | `ac8f5ea81b3160c06ed56922be6f02c73c74509cb993e120f7bee600eaf2eeab` | 1,178,240 B (was 1,179,088) |
+| block_puzzle | 536786443 | `39rKBXE5...` | `15be50a70b836799f88cba6f75438a6456648401c04b3211f02d4112132b6335` | 963,664 B (was 961,288) |
+| holdem | 536786492 | `5CiNpqjW...` | `439a18a7b6a6f4b00f550ec35fb20c415e772fe5323be2ac0832017d31db459e` | 927,568 B (was 927,472) |
+| trading_duel | 536786442 | `3vQSAUtL...` | `a585986707b402e73c1272b0ffb84ac4becd7938075aa74ca08d6b4b1b625f51` | 711,480 B (was 710,888) |
+| vanguard | 536786492 | `2C6UsrmD...` | `b834c00347b6b69267dc9ba1fda4a1f45315fe9999e5f48a43d60f46fc3ee912` | 1,053,032 B (was 1,052,088) |
+| railcar | 536786417 | `4NGBVi6n...` | `675842a083552a5ba1ecd24d8c9db3734dca9e5cb5ad7750c59c89b96fb41775` | 846,224 B (was 849,040) |
+
+- Closed first: production and staging redeployed with `TESORO_ENTRIES_CLOSED=1`, all five Games unlisted, keeper timers stopped, every Table at rest with no reserved ring slot. `account-inventory.ts` exit 0 before the core upgrade (slot 536786232) and after it (slot 536786353): 0 Matches, 0 cars, 865 unknown accounts both times.
+- Verified: each on-chain ProgramData dump equals the build. Buffers consumed.
+- Block Burst's Board changed layout: TableConfig generation 2 to 3 (`4qp1xA7g...`), 12 new Tables created, delegated and seated. All 48 new Table, Board and Vault addresses held 0 lamports before. The generation 2 Tables are abandoned with their rent.
+- All five Games listed for the new builds until 2027-12-25, Block Burst last, after three settled Matches. `railcar-setup.ts --check` passed (14 of 14).
+- Keeper on nave: `7b05c5da`, 559 tests passed there, units reinstalled with the 3 s connection setting.
+- Staging `476023de` (same tree as `7b05c5da`).
+- **Shared devnet:** Helius sends every confirmed join to production's webhook. While production runs an older release it assigns Tables by the older rules, to staging's Matches too. Production was therefore redeployed on its own commit with an empty `TESORO_TABLE_OPERATOR_SECRET_KEY` for the window. The next production release must be a normal deployment without that override.
+- Proven live with test wallets on the release commit: Block Burst (Pots, a reload mid-Match, moves in the hidden last 10 s), Trading Duel, Hold'em, Vanguard (turn clock, capture, a Two-Step Turn), a five-rider Railcar ride, a rider on a Break stepped off with the entry back, and an absent opener: no table, both entries back after 5 min, or a table 14 s after the opener's return.
+- A table for an opener who returns more than about 20 s after the join comes from the webhook, which reaches production only. Staging refunds that Match at 5 min until production runs this release.
+- Rollback: `rollback-<program>.so` in `~/.cache/tesoro-tmp/audit-27/deploy2/`; a Block Burst rollback also needs a generation above 3 with Tables from the old build. Programs that shrank (core, railcar) need an extend first if the CLI does not resize them.
+
 ## Runtime perf 09 and 10 · vanguard and block_puzzle, devnet 2026-12-20
 
 Founder approved 2026-12-20. Built from `feat/runtime-perf-int-19-12-2026` at `a6f79f98` with the deployment keys on the VPS (`scripts/build-programs.sh`, SBPFv3; keys removed after); `check-sbf-deployable.sh` OK against devnet. The built IDLs equal the app's (`block_puzzle.json` sha256 `e364935d...6407`, `vanguard.json` `e99d3972...fd13`). Deployer `7zr1j185...qh7M` via `https://rpc.magicblock.app/devnet`, send CLI 4.0.3. Deployer balance 46.122 SOL before, 46.093 after.
