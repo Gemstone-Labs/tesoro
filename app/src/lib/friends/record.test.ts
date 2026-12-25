@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { HistoryRow } from "@/lib/chain/history";
-import { recordAgainst, recordIncluding, recordText, sortFriends } from "./record";
+import { recordAgainst, recordText, sortFriends } from "./record";
 
 const row = (opp: string, result: HistoryRow["result"], at: number, role: HistoryRow["role"] = "player"): HistoryRow => ({
   id: String(at),
