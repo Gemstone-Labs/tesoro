@@ -662,7 +662,8 @@ export type TradingDuel = {
       "docs": [
         "Rollup. A Player checks in. When both have, the Match starts: the anchor price is read",
         "from the feed and recorded as the first sample, the line enters the grid after the head",
-        "start, and the Match runs for 2.5 minutes."
+        "start, and the Match runs for 2.5 minutes. While the feed has no fresh price both stay",
+        "checked in and either may call this again."
       ],
       "discriminator": [
         209,
@@ -1908,11 +1909,11 @@ export type TradingDuel = {
     {
       "name": "endMatch",
       "docs": [
-        "Rollup, permissionless. Once the window has closed: carries the line forward through any",
-        "column it did not reach, scores every column and decides the Match: more points wins,",
-        "equal points is a draw, and a Match in which neither Player picked is a no-show. The",
-        "result goes into the ring slot reserved at the start, which is the only thing `finalize`",
-        "reads. It reads no price, so the result is the same whoever ends the Match and whenever."
+        "Rollup, permissionless. Once the window has closed: scores every column (one nobody",
+        "sampled scores for nobody) and decides the Match: more points wins, equal points is a draw,",
+        "and a Match in which neither Player picked is a no-show. The result goes into the ring slot",
+        "reserved at the start, which is the only thing `finalize` reads. It reads no price, so the",
+        "result is the same whoever ends the Match and whenever."
       ],
       "discriminator": [
         34,
@@ -2141,7 +2142,8 @@ export type TradingDuel = {
       "docs": [
         "Rollup, permissionless. A table whose Players did not both check in before the start",
         "deadline ends the Match so it can be settled from the ring like any other: the Player who",
-        "checked in wins, and if neither did it is a no-show (`table_kit::absence_outcome`)."
+        "checked in wins, if neither did it is a no-show (`table_kit::absence_outcome`), and if both",
+        "did but no price ever came it is a refund."
       ],
       "discriminator": [
         99,
@@ -3861,7 +3863,8 @@ export type TradingDuel = {
         "Writes a Draw for it into the ring (the way `expire_start` writes one) and marks the table",
         "for a commit, so `finalize` refunds the Match from a committed result without waiting for the",
         "table's next Match. The epoch is untouched, so a later Assignment for it can still begin. At",
-        "most once per Match (the ring refuses a second slot)."
+        "most once per Match (the ring refuses a second slot), and only while core still holds it Active:",
+        "after a refund the slot is freed again, and each new skip would owe the Sponsor a commit."
       ],
       "discriminator": [
         188,
@@ -3899,6 +3902,80 @@ export type TradingDuel = {
                 "account": "assignment"
               }
             ]
+          }
+        },
+        {
+          "name": "tesoroMatch",
+          "docs": [
+            "Must still be Active: a Match core already froze has nothing left to refund."
+          ],
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
+                  109,
+                  97,
+                  116,
+                  99,
+                  104
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "tesoro_match.inner.id.opener",
+                "account": "matchState"
+              },
+              {
+                "kind": "account",
+                "path": "tesoro_match.inner.id.n",
+                "account": "matchState"
+              }
+            ],
+            "program": {
+              "kind": "const",
+              "value": [
+                139,
+                232,
+                217,
+                200,
+                195,
+                196,
+                42,
+                210,
+                40,
+                249,
+                196,
+                130,
+                26,
+                66,
+                171,
+                32,
+                36,
+                239,
+                175,
+                140,
+                108,
+                61,
+                148,
+                110,
+                71,
+                7,
+                159,
+                115,
+                202,
+                186,
+                136,
+                218
+              ]
+            }
           }
         },
         {

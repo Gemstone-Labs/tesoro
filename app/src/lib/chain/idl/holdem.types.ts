@@ -4977,7 +4977,8 @@ export type Holdem = {
         "Writes a Draw for it into the ring (the way `expire_start` writes one) and marks the table",
         "for a commit, so `finalize` refunds the Match from a committed result without waiting for the",
         "table's next Match. The epoch is untouched, so a later Assignment for it can still begin. At",
-        "most once per Match (the ring refuses a second slot)."
+        "most once per Match (the ring refuses a second slot), and only while core still holds it Active:",
+        "after a refund the slot is freed again, and each new skip would owe the Sponsor a commit."
       ],
       "discriminator": [
         188,
@@ -5015,6 +5016,80 @@ export type Holdem = {
                 "account": "assignment"
               }
             ]
+          }
+        },
+        {
+          "name": "tesoroMatch",
+          "docs": [
+            "Must still be Active: a Match core already froze has nothing left to refund."
+          ],
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
+                  109,
+                  97,
+                  116,
+                  99,
+                  104
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "tesoro_match.inner.id.opener",
+                "account": "matchState"
+              },
+              {
+                "kind": "account",
+                "path": "tesoro_match.inner.id.n",
+                "account": "matchState"
+              }
+            ],
+            "program": {
+              "kind": "const",
+              "value": [
+                139,
+                232,
+                217,
+                200,
+                195,
+                196,
+                42,
+                210,
+                40,
+                249,
+                196,
+                130,
+                26,
+                66,
+                171,
+                32,
+                36,
+                239,
+                175,
+                140,
+                108,
+                61,
+                148,
+                110,
+                71,
+                7,
+                159,
+                115,
+                202,
+                186,
+                136,
+                218
+              ]
+            }
           }
         },
         {
@@ -6184,7 +6259,8 @@ export type Holdem = {
           {
             "name": "extensions",
             "docs": [
-              "Times the shuffle clock was extended this hand while both Players were ready."
+              "Times the shuffle clock was extended this hand while both Players were ready, beside the",
+              "`SHUFFLE_GRACE_GIVEN` bit."
             ],
             "type": "u8"
           },
