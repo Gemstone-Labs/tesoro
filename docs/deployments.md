@@ -26,6 +26,14 @@ Run `python3 scripts/test-predeploy-size-check.py` to exercise the manifest and 
 
 A Railcar upgrade is not done until `pnpm --filter @tesoro/keeper exec tsx scripts/railcar-setup.ts --check` passes (exit 0, every setup step done). tesoro_core lists a Game by the deploy slot and hash of the build it approved, so every upgrade leaves `list-game` to do until the admin re-lists the new build (`railcar-setup.ts --send`, the founder's word on devnet); the upgrades of 2026-11-11 and 2026-11-24 skipped it and Railcar earned no Points, sponsored nothing and took no Backing for 13 days (ticket 38). The check sends nothing; a nonzero exit names the steps left.
 
+## App release · production 2026-12-25 (UTC)
+
+Founder accepted `6179fb68` on staging; `main` moved from `114b9096` to it (fast-forward), Vercel deployment `tesoro-arui744mo`. It holds the first-visit fixes, the lighter front page, the server limits and 18+ check, and the fix for a purchase or cash-out that could be paid twice after a slow confirmation.
+
+- New on Production and Preview: `TESORO_CLUSTER` and `NEXT_PUBLIC_TESORO_CLUSTER`, both `test`. The public one is fixed at build time.
+- No program or migration change. The keeper stays on `7b05c5da`.
+- Checked live signed out only: 12 pages answer 200, no page errors on the front page, Play, Tournament and Help at 390 px.
+
 ## Second audit release · six programs, devnet 2026-12-25 (UTC)
 
 Founder approved the window 2026-12-24. Built from `int/audit-fixes-23-12-2026` at `7b05c5da` with the deployment keys (`scripts/build-programs.sh`, SBPFv3; account sizes sealed, IDLs equal to the app's). What the release fixes: `docs/security/audit-2026-12-24.md`.
