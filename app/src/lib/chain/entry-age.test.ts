@@ -1,6 +1,7 @@
 import { Keypair, PublicKey, TransactionMessage } from "@solana/web3.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AGE_UNREAD_TEXT, AgeRequiredError } from "../age";
+import { plainError } from "../errors";
 
 /**
  * The 18+ confirmation on the page's real send paths, for an entry (`sendEntryTx`) and a purchase (`buyGemas`), with the real
@@ -54,6 +55,29 @@ beforeEach(async () => {
 afterEach(() => vi.unstubAllGlobals());
 
 const nothingSent = () => expect([sendBase.mock.calls.length, sendSignedRaw.mock.calls.length, ensureSol.mock.calls.length]).toEqual([0, 0, 0]);
+
+describe("what the Player reads when their own check does not go through", () => {
+  const status = { "/api/sponsor": paused } as Record<string, Answer>;
+  const reads = async (s: unknown, answers: Record<string, Answer>) => {
+    routes({ ...status, ...answers });
+    const e = await ways["a purchase"](s as never).then(() => null, (x: unknown) => x);
+    nothingSent();
+    return plainError(e);
+  };
+  it("they declined the signature: that they cancelled it", async () => {
+    const declined = async () => Promise.reject(Object.assign(new Error("User rejected the request."), { code: 4001 }));
+    expect(await reads({ ...(signer() as object), signMessage: declined }, { "/api/age": ok({ confirmed: true }) })).toBe("You cancelled the request in your wallet.");
+  });
+  it("their clock is off: to look at the clock", async () => {
+    expect(await reads(signer(), { "/api/age": { status: 401, body: { code: "stale", error: "Request expired. Try again." } } })).toMatch(/clock/);
+  });
+  it("another refusal: the server's own words", async () => {
+    expect(await reads(signer(), { "/api/age": { status: 401, body: { code: "signed-out", error: "Sign in to continue." } } })).toBe("Sign in to continue.");
+  });
+  it("no answer, or one that says nothing: that it could not be checked", async () => {
+    for (const answer of ["unreachable", { status: 500, body: { error: "That didn’t go through. Try again in a moment." } }, { status: 429 }, ok({})] as Answer[]) expect(await reads(signer(), { "/api/age": answer })).toBe(AGE_UNREAD_TEXT);
+  });
+});
 
 for (const [name, send] of Object.entries(ways)) {
   describe(`${name} and the 18+ confirmation`, () => {
