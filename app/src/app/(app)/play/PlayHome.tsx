@@ -6,6 +6,7 @@ import { continueMotion, continuePlaceholder, readHadContinue, writeHadContinue 
 import { GameGrid } from "@/components/lobby/GameGrid";
 import { QuickPlay } from "@/components/lobby/QuickPlay";
 import { LiveWins } from "@/components/lobby/LiveWins";
+import { ClaimCards } from "@/components/tournament/ClaimCards";
 import { useAccount } from "@/lib/account";
 import { accountKeyOf } from "@/lib/chain/account-key";
 import { useFriends } from "@/lib/friends/FriendsProvider";
@@ -14,7 +15,7 @@ import "@/components/lobby/play-home.css";
 const subscribeNothing = () => () => {};
 
 /**
- * Play is home: what's open for you, recent wins, then Quick play above every Game. A Game's tile opens its page (entry, Play now).
+ * Play is home: a prize to claim, what's open for you, recent wins, then Quick play above every Game. A Game's tile opens its page (entry, Play now).
  * Continue shows nothing while it loads, so a Player with nothing open never sees a placeholder come and go. A Player whose last
  * read found something open sees a same-height placeholder, since the row is likely to come back; it folds away if it doesn't.
  */
@@ -60,6 +61,7 @@ export function PlayHome() {
     <div className="play-home">
       {/* phones show no page title: the heading is for screen readers */}
       <h1 className="sr-only">Play</h1>
+      <ClaimCards />
       {slot}
       <LiveWins />
       <QuickPlay />

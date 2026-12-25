@@ -18,7 +18,7 @@ function tournamentLine(b: Buying): string {
 }
 
 /**
- * The Wallet: the Player's Gemas, their USDO, this Tournament's TXP and the Pool, with Buy Gemas and Cash out.
+ * The Wallet: the Player's Gemas, their USDO and this Tournament's TXP, with Buy Gemas and Cash out.
  * `buying` (from `useBuying`) decides what shows: only Gemas are readable before setup.
  */
 export function WalletScreen({ wallet, buying, onRetry, onBuy, onCashOut }: {
@@ -80,11 +80,6 @@ export function WalletScreen({ wallet, buying, onRetry, onBuy, onCashOut }: {
                 <h2>{t ? `Your TXP, Tournament ${t.n}` : "Your TXP"}</h2>
                 <b className="tnum">{loading ? "—" : (wallet?.txp ?? 0n).toLocaleString("en-US")}</b>
                 {!loading && <p>{tournamentLine(buying)}</p>}
-              </div>
-              <div className="pw-tile cut">
-                <h2>Pool</h2>
-                <b className="tnum">{loading ? "—" : fmtUsd6(t?.pool ?? 0n)}</b>
-                <p>Prizes are paid from this Tournament’s Pool.</p>
               </div>
             </div>
           )}

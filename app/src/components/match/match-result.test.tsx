@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 const acct = vi.hoisted(() => ({ snapshot: null as { matches: unknown[]; accountKey: { toBase58(): string } } | null, rows: [] as unknown[] }));
 vi.mock("@/lib/account", async (orig) => ({ ...(await orig<typeof import("@/lib/account")>()), useAccount: () => ({ auth: { status: "signed-in", addresses: { solana: "6qPLGMP5pY9KXQ8PVr8V8cjiWNdy3tzfKnf85e5wQmoZ" } }, snapshot: acct.snapshot }) }));
-vi.mock("@/lib/friends/useRecordRows", () => ({ useRecordRows: () => (acct.snapshot ? acct.rows : null) }));
+vi.mock("@/lib/chain/useMyHistory", () => ({ useMyHistory: () => (acct.snapshot ? acct.rows : null) }));
 const fr = vi.hoisted(() => ({ status: "ready" as string, relation: "none" as string }));
 vi.mock("@/lib/friends/FriendsProvider", async (orig) => ({ ...(await orig<typeof import("@/lib/friends/FriendsProvider")>()), useFriends: () => ({ status: fr.status, relation: () => fr.relation, act: async () => ({}) }) }));
 import { MatchResult, resultShareText, type MatchResultProps } from "./MatchResult";

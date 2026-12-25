@@ -25,6 +25,15 @@ const eslintConfig = defineConfig([
       ],
     },
   },
+  {
+    // Screens that listed finished Matches from the live chain list showed "none yet" to Players with many: a finished
+    // Match's account is closed, and only the Match history still has it.
+    files: ["src/app/**", "src/components/**"],
+    ignores: ["**/*.test.ts", "**/*.test.tsx", "src/app/api/**"],
+    rules: {
+      "no-restricted-imports": ["error", { paths: [{ name: "@/lib/chain/history", importNames: ["accountHistory"], message: "The live list misses closed Matches. Use useMyHistory() from @/lib/chain/useMyHistory." }] }],
+    },
+  },
   // Override default ignores of eslint-config-next.
   globalIgnores([
     // Default ignores of eslint-config-next:

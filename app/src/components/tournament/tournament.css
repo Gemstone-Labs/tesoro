@@ -1,5 +1,5 @@
 /* ——— Tournament (/tournament), pick A: the prizes first ——— */
-.tn { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; max-width: 1040px; width: 100%; margin: 0 auto; }
+.tn { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
 .tn-cols, .tn-col { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-content: start; min-width: 0; }
 @media (min-width: 900px) { .tn-cols { grid-template-columns: minmax(0, 1fr) minmax(0, 0.87fr); gap: 20px; } }
 .tn-h { font-family: var(--f-display); font-size: 26px; font-weight: 800; line-height: 1; word-spacing: 0; text-transform: uppercase; }
@@ -60,8 +60,6 @@
 .tn-how dd { margin: 0; font-weight: 700; }
 
 /* a big prize to claim */
-.tn-claim { --edge: var(--edge-gold); display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 14px 18px; background: var(--surface-2); }
-.tn-claim p { margin: 0; flex: 1 1 260px; }
 
 /* all winners: a row per Player, opening onto each prize */
 dialog.tn-sheet { max-width: 560px; }

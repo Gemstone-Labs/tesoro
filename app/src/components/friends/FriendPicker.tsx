@@ -7,7 +7,7 @@ import { Button, Sheet } from "@/components/ui";
 import type { HistoryRow } from "@/lib/chain/history";
 import { useFriends } from "@/lib/friends/FriendsProvider";
 import { recordAgainst, recordText, sortFriends } from "@/lib/friends/record";
-import { useRecordRows } from "@/lib/friends/useRecordRows";
+import { useMyHistory } from "@/lib/chain/useMyHistory";
 import "./friends.css";
 
 const EMPTY_ROWS: HistoryRow[] = [];
@@ -32,7 +32,7 @@ export function FriendPicker({
   const friends = useFriends();
   const pickedName = usePlayerLabel(picked);
   const view = friends.view;
-  const myRows = useRecordRows() ?? EMPTY_ROWS;
+  const myRows = useMyHistory() ?? EMPTY_ROWS;
   const records = useMemo(() => new Map((view?.friends ?? []).map((f) => [f.account, recordAgainst(myRows, f.account)])), [view, myRows]);
   const list = useMemo(() => sortFriends(view?.friends ?? [], records), [view, records]);
 

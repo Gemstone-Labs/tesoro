@@ -3,7 +3,7 @@ import type { TournamentView } from "../../../../../src/lib/tournament/view";
 import { screenData } from "../../../../../stories/screens/support/screen";
 import { tournamentView } from "../../../../../stories/screens/support/tournament";
 
-export { useServerNow } from "../../../../../src/lib/tournament/useTournament";
+export { readView, useServerNow } from "../../../../../src/lib/tournament/useTournament";
 
 export function useTournament(): { data: TournamentView | null; error: boolean; retry: () => void } {
   const kind = screenData().tournament ?? "live";

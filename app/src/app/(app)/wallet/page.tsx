@@ -3,6 +3,7 @@
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 import { Button, Card } from "@/components/ui";
+import { ClaimCards } from "@/components/tournament/ClaimCards";
 import { CashOutSheet } from "@/components/wallet/CashOutSheet";
 import { WalletScreen } from "@/components/wallet/WalletScreen";
 import { useAccount } from "@/lib/account";
@@ -53,6 +54,7 @@ function Wallet() {
 
   return (
     <>
+      <ClaimCards />
       <WalletScreen wallet={wallet} buying={buying} onRetry={() => void refresh()} onBuy={() => requestDeposit()} onCashOut={() => setCashing(true)} />
       <CashOutSheet open={cashing} onClose={() => setCashing(false)} />
     </>

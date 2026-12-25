@@ -8,6 +8,7 @@ const state = vi.hoisted(() => ({
 vi.mock("@/lib/account", () => ({ useAccount: () => state.account }));
 vi.mock("@/lib/friends/FriendsProvider", () => ({ useFriends: () => state.friends }));
 vi.mock("@/components/lobby/GameGrid", () => ({ GameGrid: () => <div>Games</div> }));
+vi.mock("@/components/tournament/ClaimCards", () => ({ ClaimCards: () => null }));
 vi.mock("@/components/lobby/LiveWins", () => ({ LiveWins: () => <div>Wins</div> }));
 const memory = vi.hoisted(() => ({ had: false }));
 vi.mock("@/components/lobby/continue-memory", async (orig) => ({ ...(await orig<typeof import("@/components/lobby/continue-memory")>()), readHadContinue: () => memory.had, writeHadContinue: () => {} }));

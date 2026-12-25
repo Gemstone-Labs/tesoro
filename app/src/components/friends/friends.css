@@ -1,7 +1,6 @@
 /* ——— Friends page (founder pick F1: stacked list, Friend link at the top right) ——— */
 .fr-page { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
 .fr-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px 24px; flex-wrap: wrap; }
-.fr-count { color: var(--fg); font-size: var(--fs-18); font-weight: 600; margin-top: 4px; }
 
 .fr-section { --edge: var(--edge-1); background: var(--surface); padding: 0; display: grid; }
 .fr-h { font-size: var(--fs-18); font-weight: 800; padding: 14px 18px; border-bottom: 1px solid var(--line); }
@@ -177,7 +176,7 @@
 @media (max-width: 639px) {
   .fr-page { gap: 12px; }
   /* the tab bar names the page: no title or count on phones */
-  .fr-head .page-title, .fr-head .fr-count { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .fr-head .page-title { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .fr-head { display: block; }
   .fr-link { padding: 12px 14px 14px; }
   .fr-link-row { flex-wrap: nowrap; }

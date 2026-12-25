@@ -26,4 +26,10 @@ describe("GameGrid", () => {
     expect(html).toContain('How to play<span class="sr-only"> Vanguard</span>');
     expect(html).not.toMatch(/<a [^>]*game-tile[^>]*>(?:(?!<\/a>).)*htp-tab/s);
   });
+
+  it("leaves no empty space beside the last of an odd number of Games", () => {
+    const html = renderToStaticMarkup(<GameGrid />);
+    const tiles = html.match(/class="game-cell( wide)?"/g)!;
+    expect(tiles.filter((t) => t.includes("wide"))).toHaveLength(tiles.length % 2);
+  });
 });

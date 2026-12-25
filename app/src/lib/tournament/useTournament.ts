@@ -9,7 +9,8 @@ const SHARE_MS = 10_000;
 // The top bar and the Tournament page read the same view: one request serves every hook within SHARE_MS.
 let shared: { at: number; view: Promise<TournamentView> } | null = null;
 
-function readView(force: boolean): Promise<TournamentView> {
+/** The shared read of `/api/tournament`. */
+export function readView(force = false): Promise<TournamentView> {
   if (!force && shared && Date.now() - shared.at < SHARE_MS) return shared.view;
   const view = fetch("/api/tournament", { signal: AbortSignal.timeout(25_000) }).then(async (res) => {
     if (!res.ok) throw new Error(String(res.status));

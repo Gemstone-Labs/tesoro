@@ -19,7 +19,7 @@ import { freeHref, type FreeSummary } from "@/lib/friends/free";
 import { useFriends } from "@/lib/friends/FriendsProvider";
 import { readShape, writeShape } from "@/lib/friends/memory";
 import { useFriendLink } from "@/lib/friends/useFriendLink";
-import { useRecordRows } from "@/lib/friends/useRecordRows";
+import { useMyHistory } from "@/lib/chain/useMyHistory";
 import { recordAgainst, recordText, sortFriends, type FriendRecord } from "@/lib/friends/record";
 import { GAME_SHORT, friendStatusText } from "@/lib/friends/words";
 import { GAME_NAMES } from "@/lib/mock";
@@ -60,7 +60,7 @@ export function FriendsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [friends.me, friendKey]);
 
-  const myRows = useRecordRows() ?? EMPTY_ROWS;
+  const myRows = useMyHistory() ?? EMPTY_ROWS;
   const records = useMemo(() => new Map((view?.friends ?? []).map((f) => [f.account, recordAgainst(myRows, f.account)])), [view, myRows]);
   const sorted = useMemo(() => sortFriends(view?.friends ?? [], records), [view, records]);
 
@@ -95,12 +95,7 @@ export function FriendsPage() {
   return (
     <div className="fr-page">
       <header className="fr-head">
-        <div>
-          <h1 className="page-title">Friends</h1>
-          <p className="fr-count">
-            {view.friends.length} {view.friends.length === 1 ? "Friend" : "Friends"}
-          </p>
-        </div>
+        <h1 className="page-title">Friends</h1>
         <FriendLink />
       </header>
 
@@ -218,12 +213,7 @@ function FriendsSkeleton() {
         Loading your Friends…
       </span>
       <header className="fr-head">
-        <div>
-          <h1 className="page-title">Friends</h1>
-          <p className="fr-count" aria-hidden="true">
-            {shape.length} {shape.length === 1 ? "Friend" : "Friends"}
-          </p>
-        </div>
+        <h1 className="page-title">Friends</h1>
         <FriendLink />
       </header>
       <section className="fr-yours" aria-hidden="true">

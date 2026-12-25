@@ -7,6 +7,8 @@
 .game-tile img { object-position: center; }
 .game-tile .tile-shade { background: linear-gradient(180deg, transparent 50%, rgba(6, 9, 12, 0.6) 74%, rgba(6, 9, 12, 0.95) 100%); }
 .game-cell { position: relative; min-width: 0; }
+.game-cell.wide { grid-column: 1 / -1; }
+.game-cell.wide .game-tile { aspect-ratio: 2.16; }
 .game-label { position: absolute; left: 12px; right: 12px; bottom: 10px; z-index: 2; display: grid; gap: 8px; justify-items: start; }
 .game-name { font-family: var(--f-display); font-size: clamp(22px, 6.4vw, 34px); font-weight: 800; line-height: 0.92; text-transform: uppercase; color: #fff; text-wrap: balance; }
 /* desktop only: the entries, who waits at each, your last result, Practice free on the tile's foot and How to play on its top right */
@@ -33,6 +35,7 @@
   .games-grid { gap: 20px; }
   .soon-grid { gap: 20px; }
   .game-tile { aspect-ratio: 1.75; --c: 16px; }
+  .game-cell.wide .game-tile { aspect-ratio: 3.56; }
   .game-tile img { object-position: top; }
   .game-tile .tile-shade { background: linear-gradient(180deg, transparent 42%, rgba(6, 9, 12, 0.55) 70%, rgba(6, 9, 12, 0.94) 100%); }
   .game-waiting { display: none; }

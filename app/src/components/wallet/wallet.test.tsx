@@ -155,13 +155,14 @@ describe("Cash out sheet", () => {
 });
 
 describe("Wallet screen", () => {
-  it("shows Gemas, USDO, this Tournament's TXP and the Pool", () => {
+  it("shows Gemas, USDO and this Tournament's TXP, and leaves the Pool to the Tournament page", () => {
     const t = text(renderToStaticMarkup(<WalletScreen wallet={wallet()} buying={{ kind: "open", n: 7n, end: 1_800_000_000 }} onBuy={vi.fn()} onCashOut={vi.fn()} />));
     expect(t).toContain("20");
     expect(t).toContain("$12.50");
     expect(t).toContain("Your TXP, Tournament 7");
     expect(t).toContain("500");
-    expect(t).toContain("$1,234.50");
+    expect(t).not.toContain("Pool");
+    expect(t).not.toContain("$1,234.50");
     expect(t).toMatch(/Tournament 7 ends/);
   });
 
@@ -211,7 +212,7 @@ describe("Wallet screen, by whether Gemas can be bought", () => {
     expect(html).toMatch(buyOff);
     expect(html).toMatch(/<button[^>]*disabled[^>]*>Cash out/);
     expect(text(html)).not.toContain("starts with the next purchase");
-    // USDO and the Pool cannot be read without Config: no $0.00 stands in for them.
+    // USDO cannot be read without Config: no $0.00 stands in for them.
     expect(text(html)).not.toContain("$0.00");
     expect(text(html)).not.toContain(CASH_OUT_REASON);
   });

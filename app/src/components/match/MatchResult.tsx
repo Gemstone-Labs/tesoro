@@ -8,7 +8,7 @@ import { Button, CheckIcon, GemaMark, GemaUsd, MinusIcon, XIcon, type BustName }
 import { usePlayerLabel } from "@/components/account/Player";
 import { gameQuery } from "@/lib/game-params";
 import { recordIncluding } from "@/lib/friends/record";
-import { useRecordRows } from "@/lib/friends/useRecordRows";
+import { useMyHistory } from "@/lib/chain/useMyHistory";
 import { art } from "@/lib/art";
 import { fmtGemas } from "@/lib/format";
 import { winTxp } from "@/lib/tournament/win";
@@ -78,7 +78,7 @@ function TxpTile({ txp, delay }: { txp: number; delay: string }) {
 
 /** My record against this opponent, all games, counting this Match; blank while the history loads. Links to a Challenge for the same Game and entry. */
 function RecordTile({ opponent, game, entry, matchId, outcome, delay }: { opponent: string; game: GameId; entry: number; matchId: string; outcome: "won" | "lost" | "draw"; delay: string }) {
-  const rows = useRecordRows();
+  const rows = useMyHistory();
   const name = usePlayerLabel(opponent);
   const rec = rows ? recordIncluding(rows, opponent, { id: matchId, result: outcome }) : null;
   const body = (

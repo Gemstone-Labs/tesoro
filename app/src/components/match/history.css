@@ -1,5 +1,5 @@
 /* ——— All Matches (/matches) ——— */
-.mh-page { display: grid; gap: 16px; max-width: 980px; width: 100%; margin: 0 auto; }
+.mh-page { display: grid; gap: 16px; }
 .mh-head { display: grid; gap: 10px; }
 .mh-tabs { display: flex; gap: 6px; overflow-x: auto; overflow-y: hidden; max-width: 100%; scrollbar-width: none; margin-inline: -16px; padding-inline: 16px; }
 .mh-tabs::-webkit-scrollbar { display: none; }

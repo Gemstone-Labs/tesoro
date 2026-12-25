@@ -4,7 +4,9 @@ import { useEffect } from "react";
 import { toast } from "@/components/ui/Toast";
 import { useAccount } from "@/lib/account";
 import { accountKeyOf } from "@/lib/chain/account-key";
+import { claimKey, openClaims } from "@/lib/tournament/claims";
 import { prizeNotices, type PrizeJson } from "@/lib/tournament/notices";
+import { readView } from "@/lib/tournament/useTournament";
 
 const POLL_MS = 60_000;
 const storeKey = (account: string) => `tesoro-prizes-seen:${account}`;
@@ -23,7 +25,10 @@ export function PrizeNotices() {
         if (!res.ok) return;
         const { prizes } = (await res.json()) as { prizes: PrizeJson[] };
         const seen = new Set<string>(JSON.parse(localStorage.getItem(storeKey(me)) ?? "[]") as string[]);
-        const r = prizeNotices(prizes, seen, Math.floor(Date.now() / 1000));
+        const view = await readView().catch(() => null);
+        const claimable = new Set(view ? openClaims(view.past, me, view.now).map(({ t, p }) => claimKey(t.n, p.arg)) : []);
+        if (ctl.signal.aborted) return;
+        const r = prizeNotices(prizes, seen, Math.floor(Date.now() / 1000), claimable);
         localStorage.setItem(storeKey(me), JSON.stringify(r.seen));
         r.lines.forEach(toast);
       } catch {

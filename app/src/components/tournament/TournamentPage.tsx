@@ -15,9 +15,10 @@ import { useServerNow, useTournament } from "@/lib/tournament/useTournament";
 import { waitingInPool, waitingLine, winsCount } from "@/lib/tournament/waiting";
 import { ID_CHECK } from "@/lib/tournament/id-check";
 import { USDO } from "@/lib/tournament/rules";
-import { planOf, type CurrentTournament, type PastPrize, type PastTournament } from "@/lib/tournament/view";
+import { planOf, type CurrentTournament, type PastTournament } from "@/lib/tournament/view";
 import { myResult, prizeCount, wholeUsd } from "@/lib/tournament/winners";
-import { day, left, prizeName, stageLine, txp, usd, when } from "@/lib/tournament/words";
+import { day, left, stageLine, txp, usd } from "@/lib/tournament/words";
+import { ClaimCards } from "./ClaimCards";
 import { TournamentReveal } from "./TournamentReveal";
 import { WinnersSheet } from "./WinnersSheet";
 import "./tournament.css";
@@ -48,14 +49,11 @@ export function TournamentPage() {
 
   const c = data.current;
   const myTxp = c && wallet?.tournament && Number(wallet.tournament.n) === c.n ? wallet.txp : null;
-  const mine = me ? data.past.flatMap((t) => t.prizes.filter((p) => p.account === me && p.state === "to-claim").map((p) => ({ t, p }))) : [];
   const [last, ...earlier] = data.past;
 
   return (
     <div className="tn">
-      {mine.map(({ t, p }) => (
-        <ClaimBanner key={`${t.n}-${p.arg}`} t={t} p={p} />
-      ))}
+      <ClaimCards />
       <div className="tn-cols">
         <div className="tn-col">
           {c ? (
@@ -115,17 +113,6 @@ function NoTournament({ account, setUp }: { account: AccountView; setUp: boolean
     case "opens-next":
       return buying.ended === null ? first : <p className="meta">{purchaseLine(buying, "The next purchase")}</p>;
   }
-}
-
-function ClaimBanner({ t, p }: { t: PastTournament; p: PastPrize }) {
-  return (
-    <div className="cut cut-card tn-claim" role="status">
-      <p>
-        <b>You won the {prizeName(p).toLowerCase()} of Tournament {t.n}: {usd(p.amount)}.</b> Claim it{ID_CHECK ? " after a quick ID check," : ""} before {when(t.claimUntil)}.
-      </p>
-      <Button variant="money" href={`/tournament/claim?n=${t.n}&prize=${p.arg}`}>Claim</Button>
-    </div>
-  );
 }
 
 function Current({ c, now, myTxp, signedIn }: { c: CurrentTournament; now: number; myTxp: bigint | null; signedIn: boolean }) {

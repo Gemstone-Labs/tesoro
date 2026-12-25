@@ -3,7 +3,7 @@
 .acc-link:hover :is(b, strong), .acc-link:hover:not(:has(b, strong)) { text-decoration: underline; text-underline-offset: 3px; }
 
 /* ——— A Player's Account (/account/<key>) ——— */
-.pa { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; max-width: 1040px; width: 100%; margin: 0 auto; }
+.pa { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; }
 .pa-cols, .pa-col { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-content: start; min-width: 0; }
 @media (min-width: 1024px) { .pa-cols { grid-template-columns: minmax(0, 1fr) minmax(0, 0.87fr); gap: 20px; } }
 .pa-p, .pa-none { color: var(--fg-2); font-size: var(--fs-15); line-height: 1.5; }

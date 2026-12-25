@@ -8,8 +8,8 @@ import { HowToPlay, HowToPlayTab } from "@/components/how-to-play";
 import { ENTRY_SIZES, GemaMark } from "@/components/ui";
 import { CheckIcon, MinusIcon, XIcon } from "@/components/ui/icons";
 import { useAccount } from "@/lib/account";
-import { accountHistory } from "@/lib/chain/history";
 import { gameFacts, waitingByEntry } from "@/lib/chain/lobby-plays";
+import { useMyHistory } from "@/lib/chain/useMyHistory";
 import { CATALOGUE } from "@/lib/catalogue";
 import { fmtGemas } from "@/lib/format";
 import { practiceHref } from "@/lib/game-params";
@@ -36,17 +36,15 @@ function untilt(e: PointerEvent<HTMLElement>) {
 }
 
 /**
- * GAMES: every live Game as an art tile that opens its page (entry, Play now). Phones: a 2×2 grid, the name and how many
+ * GAMES: every live Game as an art tile that opens its page (entry, Play now). Phones: two a row (the last of an odd number takes a whole row), the name and how many
  * Players wait. Desktop: two wide tiles a row with each entry and who waits at it, your last result, Practice free and How to play.
  */
 export function GameGrid() {
   const queue = useQueue();
   const { auth, snapshot } = useAccount();
   const me = snapshot?.accountKey.toBase58();
-  const facts = useMemo(
-    () => (auth.status === "signed-in" && snapshot?.matchesLoaded ? gameFacts(accountHistory(snapshot.matches, snapshot.funded)) : {}),
-    [auth.status, snapshot],
-  );
+  const finished = useMyHistory();
+  const facts = useMemo(() => (auth.status === "signed-in" && finished ? gameFacts(finished) : {}), [auth.status, finished]);
   // the guide keeps its Game while it closes, so the sheet doesn't empty mid-animation
   const [how, setHow] = useState<{ game: GuideGame; open: boolean } | null>(null);
   const live = CATALOGUE.filter((g) => g.live);
@@ -64,10 +62,12 @@ export function GameGrid() {
           const [word, Icon] = fact ? RESULT_WORD[fact.last] : [null, null];
           const practice = g.practiceHref ?? (g.game ? practiceHref(g.game) : null);
           const guide = g.game ?? g.guide;
+          // the last of an odd number of Games takes the whole row
+          const wide = i === live.length - 1 && i % 2 === 0;
           return (
-            <div key={g.key} className="game-cell">
+            <div key={g.key} className={`game-cell${wide ? " wide" : ""}`}>
               <Link href={g.href ?? `/play/${g.game}`} className="cut cut-frame tile game-tile" onPointerMove={tilt} onPointerLeave={untilt}>
-                <Image src={g.tile} alt="" fill sizes="(min-width: 1024px) 45vw, 50vw" loading={i < 2 ? "eager" : undefined} style={g.focus ? { objectPosition: g.focus } : undefined} />
+                <Image src={g.tile} alt="" fill sizes={wide ? "(min-width: 1024px) 80vw, 100vw" : "(min-width: 1024px) 45vw, 50vw"} loading={i < 2 ? "eager" : undefined} style={g.focus ? { objectPosition: g.focus } : undefined} />
                 <span className="tile-shade" aria-hidden="true" />
                 <span className="tile-glare" aria-hidden="true" />
                 {waiting > 0 && (

@@ -1,4 +1,4 @@
-.help-page { display: grid; gap: 36px; max-width: 920px; }
+.help-page { display: grid; gap: 36px; max-width: var(--page-narrow); }
 .help-section { display: grid; gap: 14px; scroll-margin-top: 96px; }
 
 /* ——— Start here: four numbered steps ——— */

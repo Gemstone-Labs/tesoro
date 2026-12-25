@@ -13,10 +13,11 @@ import { gameQuery, practiceHref } from "@/lib/game-params";
 import { useAccount } from "@/lib/account";
 import { art } from "@/lib/art";
 import { CATALOGUE } from "@/lib/catalogue";
-import { PLAYED, accountHistory } from "@/lib/chain/history";
+import { PLAYED } from "@/lib/chain/history";
 import { useChainData } from "@/lib/chain/ChainDataProvider";
+import { useMyHistory } from "@/lib/chain/useMyHistory";
 import { useTopScoresToday } from "@/lib/chain/useRecentSettled";
-import { winTxp } from "@/lib/tournament/win";
+import { winChances } from "@/lib/tournament/win";
 import { ENTRY_SIZES } from "@/lib/cluster-settings";
 import { awayNotice } from "@/lib/chain/protections";
 import { useAway } from "@/lib/chain/useAway";
@@ -50,7 +51,8 @@ export function GamePage({ game }: { game: GameId }) {
     alt: "", fill: true, sizes: "100vw", loading: "eager", fetchPriority: "high",
   });
 
-  const history = useMemo(() => (onChain && snapshot ? accountHistory(snapshot.matches, snapshot.funded).filter((r) => r.game === game && PLAYED.includes(r.result)) : []), [onChain, snapshot, game]);
+  const finished = useMyHistory();
+  const history = useMemo(() => (finished ?? []).filter((r) => r.game === game && PLAYED.includes(r.result)), [finished, game]);
   const mine = history.slice(0, 3);
   const scores = top.data ?? [];
 
@@ -100,7 +102,7 @@ export function GamePage({ game }: { game: GameId }) {
                       <Users aria-hidden="true" /> {waiting} waiting ·{" "}
                     </>
                   ) : null}
-                  win {winTxp(entry).toLocaleString("en-US")} TXP
+                  {winChances(entry)}
                 </span>
               </Button>
             )}
@@ -132,7 +134,7 @@ export function GamePage({ game }: { game: GameId }) {
               </Link>
             )}
           </header>
-          {auth.status === "loading" || (onChain && !snapshot?.matchesLoaded) ? (
+          {auth.status === "loading" || (onChain && !finished) ? (
             error ? (
               <p className="status err" role="alert">
                 Your Matches couldn’t load. <Button size="sm" onClick={() => void refresh()}>Try again</Button>

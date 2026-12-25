@@ -155,7 +155,7 @@ a.side-link:hover { background: var(--surface); color: var(--fg); }
 .acct-mail { font-size: var(--fs-12) !important; color: var(--fg-2) !important; font-weight: 500 !important; padding-bottom: 8px !important; border-bottom: 1px solid var(--line); margin-bottom: 4px; overflow-wrap: anywhere; }
 
 /* ——— Main ——— */
-.app-main { --section-gap: 36px; flex: 1; width: 100%; max-width: 1320px; margin: 0 auto; padding: 12px 16px 48px; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--section-gap); align-content: start; }
+.app-main { --section-gap: 36px; --page-narrow: 880px; flex: 1; width: 100%; max-width: 1320px; margin: 0 auto; padding: 12px 16px 48px; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--section-gap); align-content: start; }
 .app-main > * { min-width: 0; }
 .app-main:focus { outline: 0; }
 /* off screen until a keyboard or screen reader reaches it: past the sidebar and the top bar */

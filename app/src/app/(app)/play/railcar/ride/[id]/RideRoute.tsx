@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { Button } from "@/components/ui";
+import { Button, EmptyState, Notice } from "@/components/ui";
 import { RideHistory, type RidePage } from "@/games/railcar/RideHistory";
 import { useAccount } from "@/lib/account";
 import { fetchRidePage } from "@/lib/chain/history-client";
@@ -21,13 +21,14 @@ export function RideRoute({ id }: { id: string }) {
     };
   }, [id]);
 
-  if (page === undefined) return <p className="status" role="status">Loading the ride…</p>;
+  if (page === undefined) return <Notice title="Railcar ride" body="Loading the ride…" />;
   if (page === null)
     return (
-      <div className="mh-state">
-        <p>This ride is not in the history yet. A ride appears here once it is paid out.</p>
-        <Button size="sm" href="/play/railcar">Play Railcar</Button>
-      </div>
+      <EmptyState
+        title="Ride not found"
+        body="This ride is not in the history yet. A ride appears here once it is paid out."
+        action={<Button href="/play/railcar">Play Railcar</Button>}
+      />
     );
   const placed = page.ride?.outcome === "placed";
   const share = () => {

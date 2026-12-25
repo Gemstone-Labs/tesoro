@@ -1,3 +1,4 @@
+import { claimKey } from "./claims";
 import { usd } from "./words";
 
 /** A prize from `/api/tournament/prizes`. */
@@ -26,10 +27,12 @@ function line(p: PrizeJson): string | null {
 
 /**
  * The toasts to show for prizes not seen yet, and every key to remember as seen. Claims are the Player's own action: they
- * are remembered, not announced. Several small prizes of one Tournament make one line.
+ * are remembered, not announced. Several small prizes of one Tournament make one line. A big prize is announced only while it
+ * is in `claimable` (`claimKey`s), and stays unseen until then: its line sends the Player to claim it.
  */
-export function prizeNotices(prizes: PrizeJson[], seen: ReadonlySet<string>, now: number): { lines: string[]; seen: string[] } {
-  const fresh = prizes.filter((p) => !seen.has(noticeKey(p)) && (p.blockTime === null || now - p.blockTime <= NOTICE_MAX_AGE_SECS));
+export function prizeNotices(prizes: PrizeJson[], seen: ReadonlySet<string>, now: number, claimable: ReadonlySet<string>): { lines: string[]; seen: string[] } {
+  const ready = prizes.filter((p) => p.kind !== "big-won" || claimable.has(claimKey(p.n, p.prize)) || seen.has(noticeKey(p)));
+  const fresh = ready.filter((p) => !seen.has(noticeKey(p)) && (p.blockTime === null || now - p.blockTime <= NOTICE_MAX_AGE_SECS));
   const lines: string[] = [];
   const small = new Map<number, PrizeJson[]>();
   for (const p of fresh) {
@@ -43,5 +46,5 @@ export function prizeNotices(prizes: PrizeJson[], seen: ReadonlySet<string>, now
     if (list.length === 1) lines.push(line(list[0])!);
     else lines.push(`You won ${list.length} prizes (${usd(list.reduce((s, p) => s + BigInt(p.amount ?? 0), 0n))}) in Tournament ${n}’s draw. They’re in your wallet.`);
   }
-  return { lines: lines.slice(0, MAX_TOASTS), seen: prizes.map(noticeKey) };
+  return { lines: lines.slice(0, MAX_TOASTS), seen: ready.map(noticeKey) };
 }
