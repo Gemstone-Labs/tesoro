@@ -49,6 +49,9 @@ export function AppShell({ children }: { children: ReactNode }) {
   return (
       <GuideProvider>
       <div className="shell" onPointerDownCapture={onPointerDownCapture}>
+        <a className="skip-link" href="#main">
+          Skip to content
+        </a>
         <aside className="sidebar" aria-label="Sidebar">
           <SidebarBody />
         </aside>
@@ -72,7 +75,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
         <div className="content" data-bare={bareScreen(path) || undefined}>
           <TopBar onMenu={() => setDrawer(true)} />
-          <main className="app-main" key={path}>
+          <main id="main" tabIndex={-1} className="app-main" key={path}>
             <GuideBanner />
             {children}
           </main>

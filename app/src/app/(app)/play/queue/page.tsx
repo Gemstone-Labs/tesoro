@@ -2,6 +2,10 @@ import { EnterMatch } from "@/components/match/EnterMatch";
 import { ENTRY_SIZES } from "@/lib/cluster-settings";
 import { gameFromParam } from "@/lib/game-params";
 import { quickGamesFromParam } from "@/lib/games";
+import type { Metadata } from "next";
+import { BRAND } from "@/lib/brand";
+
+export const metadata: Metadata = { title: `Find a Match · ${BRAND.name}` };
 
 export default async function QueuePage({ searchParams }: PageProps<"/play/queue">) {
   const sp = await searchParams;
