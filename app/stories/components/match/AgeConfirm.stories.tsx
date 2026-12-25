@@ -1,6 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/nextjs-vite";
 import { AgeConfirm } from "@/components/match/AgeConfirm";
-import "@/components/match/enter.css";
 
 const meta = {
   title: "Components/match/AgeConfirm",
@@ -12,7 +11,7 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-/** Shown once per Account, before its first Match entry. */
+/** Shown once per Account, before its first purchase or Match entry. */
 export const Ask: Story = {};
 export const Saving: Story = { args: { busy: true } };
 export const SaveFailed: Story = { args: { error: "That didn’t go through. Try again in a moment." } };

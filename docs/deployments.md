@@ -598,7 +598,7 @@ Test mode needs almost nothing, by design:
 1. `0002_notify.sql`: `notify_settings`, `notify_events` (email notifications; RLS on, server only).
 2. `0003_invites.sql`: `invites` (hashed Invite codes).
 3. `0004_invite_sent_at.sql`: `invites.sent_at` (needed before the first Invite send).
-4. `0005_age_confirmations.sql`: `age_confirmations` (the 18+ question at a first Match entry; the app route needs it).
+4. `0005_age_confirmations.sql`: `age_confirmations` (the 18+ question at a first purchase or entry; the app route and the sponsor need it).
 
 Apply these BEFORE the app deploy (the age route and notify routes read them at once).
 
@@ -624,7 +624,7 @@ After the program and admin steps: `ssh vps`; in `~/tesoro/repo`: `git fetch && 
 ### Smoke checks after (devnet, a fresh and an existing QA wallet)
 
 1. Existing Account: Play loads, the Vault shows Positions and Gemas (existing simSOL Positions keep working).
-2. Open a Match (Block Puzzle, then Hold'em, then Trading Duel): the entry offers 500 / 1,000 / 2,500; open, a second wallet joins, play, settle. A first Match entry asks the 18+ question once (needs migration 0005). The Pool gains the Leaderboard Fee; `MatchWon` decodes (keeper log, no decode error). Block Puzzle: an unjoined Match stays in the Queue for 24 h (Open Matches show the longer wait); a move log records slot offsets.
+2. Open a Match (Block Puzzle, then Hold'em, then Trading Duel): the entry offers 500 / 1,000 / 2,500; open, a second wallet joins, play, settle. A first purchase or entry asks the 18+ question once (needs migration 0005). The Pool gains the Leaderboard Fee; `MatchWon` decodes (keeper log, no decode error). Block Puzzle: an unjoined Match stays in the Queue for 24 h (Open Matches show the longer wait); a move log records slot offsets.
 3. Delayed status: a Match whose Game result has not landed shows the Delayed status instead of a spinner.
 4. Limits sheet: set an Entry Limit; a Match above it is refused; start a Break (1 day) and check entries, Requests, Offers are blocked, Redeem and Unlock still work, and the keeper `away` job withdraws the Player's open items.
 5. Advance: take an Advance (SOL: `take_native_advance`; and an EVM-Sourced `take_advance` if a Hoodi Position exists) with the new lists; Extend on an open Advance.

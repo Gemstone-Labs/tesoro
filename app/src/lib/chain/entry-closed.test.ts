@@ -35,6 +35,8 @@ function routes(answers: Record<string, Answer[]>) {
   const calls: string[] = [];
   const left = Object.fromEntries(Object.entries(answers).map(([path, list]) => [path, [...list]]));
   vi.stubGlobal("fetch", async (url: string) => {
+    // These Players confirmed they are 18 or older (entry-age.test.ts covers the ones who did not).
+    if (url === "/api/age") return new Response(JSON.stringify({ confirmed: true }), { status: 200 });
     calls.push(url);
     const list = left[url];
     if (!list) throw new Error(`no route ${url}`);

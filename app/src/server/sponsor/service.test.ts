@@ -26,7 +26,7 @@ const wire = (ixs: Ix[]): { ixs: WireIx[] } => ({
   ixs: ixs.map((i) => ({ program: i.programId.toBase58(), keys: i.keys.map((k) => ({ pubkey: k.pubkey.toBase58(), signer: k.isSigner, writable: k.isWritable })), data: Buffer.from(i.data).toString("base64") })),
 });
 
-async function setup(over: { balance?: bigint; limits?: Partial<Limits>; paused?: boolean; gemas?: bigint; noAccount?: boolean; sendFails?: boolean; invite?: { redeemed: boolean }; noConfig?: boolean; latest?: bigint; game?: PublicKey } = {}) {
+async function setup(over: { balance?: bigint; limits?: Partial<Limits>; paused?: boolean; gemas?: bigint; noAccount?: boolean; sendFails?: boolean; invite?: { redeemed: boolean }; noConfig?: boolean; latest?: bigint; game?: PublicKey; /** What the 18+ record says; confirmed unless a test says otherwise. */ age?: "missing" | "unreadable" } = {}) {
   const relayer = Keypair.generate();
   const player = Keypair.generate();
   const game = over.game ?? new PublicKey("5WVV5k7ZrLP4LQ6mTpToLppF41cq2kasmW2bTnXVo7dj");
@@ -71,6 +71,10 @@ async function setup(over: { balance?: bigint; limits?: Partial<Limits>; paused?
     lowBalance: 1n * SOL,
     invite: over.invite ? { key: inviteKey, redeemed: async () => over.invite!.redeemed } : undefined,
     alertOnboarding: async () => undefined,
+    ageConfirmed: async (authority) => {
+      if (over.age === "unreadable") throw new Error("Age read failed: timeout");
+      return over.age !== "missing" && authority === player.publicKey.toBase58();
+    },
     now: () => 1_000_000,
     presence,
   };
@@ -340,6 +344,77 @@ describe("entries closed for a release", () => {
     expect((await s.sponsor.status()).closed).toBe(false);
     await expect(build(s, [openMatchIx(s.r, s.p, s.game)])).resolves.toMatchObject({ class: "admission" });
   });
+});
+
+describe("the 18+ confirmation", () => {
+  const purchases = (s: Rig) => ({ purchase: buyIxs(s.r, s.p), "purchase that opens the next Tournament": buyIxs(s.r, s.p, { now: T7_END + 5 }) });
+  async function entries(s: Rig) {
+    const opener = accountPda(key());
+    const me = accountPda(s.p);
+    s.put(matchPda(opener, 2n), await matchData({ opener, n: 2n, game: s.game }));
+    s.put(matchPda(opener, 3n), await matchData({ opener, n: 3n, game: s.game, private: true, opponent: me }));
+    return {
+      "Queue open": [openMatchIx(s.r, s.p, s.game)],
+      "Queue join": [joinMatchIx(s.r, s.p, s.game, { opener, n: 2n })],
+      "Challenge open": [openMatchIx(s.r, s.p, s.game, { private: true })],
+      "Challenge join": [joinMatchIx(s.r, s.p, s.game, { opener, n: 3n, private: true })],
+    };
+  }
+  const refusal = async (promise: Promise<unknown>) => {
+    const e = await promise.then(() => null, (x) => x);
+    return e && [e.status, e.code, mayPayYourself(new SponsorError(e.message, e.code, e.status))];
+  };
+
+  it("without a stored one, no entry and no purchase is built, and the refusal is not one to pay around", async () => {
+    const s = await setup({ age: "missing" });
+    for (const [name, ixs] of Object.entries({ ...purchases(s), ...(await entries(s)) })) expect([name, await refusal(build(s, ixs))]).toEqual([name, [403, "age-required", false]]);
+    const fresh = await setup({ age: "missing", noAccount: true });
+    expect(await refusal(build(fresh, [createAccountIx(fresh.r, fresh.p), ...buyIxs(fresh.r, fresh.p)]))).toEqual([403, "age-required", false]);
+  });
+
+  it("is asked for on the login-only request too, and before a pause sends the Player to their own SOL", async () => {
+    const s = await setup({ age: "missing", paused: true });
+    expect(await refusal(build(s, [openMatchIx(s.r, s.p, s.game)], "user-1", { kind: "token" }))).toEqual([403, "age-required", false]);
+    expect(await refusal(build(s, buyIxs(s.r, s.p)))).toEqual([403, "age-required", false]);
+  });
+
+  it("with a stored one, every entry and purchase is built", async () => {
+    const s = await setup();
+    for (const ixs of Object.values({ ...purchases(s), ...(await entries(s)) })) await expect(build(s, ixs)).resolves.toMatchObject({ class: "admission" });
+  });
+
+  it("when it cannot be read, nothing is built either and the Player is told to try again, not asked again", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const s = await setup({ age: "unreadable" });
+    for (const [name, ixs] of Object.entries({ ...purchases(s), ...(await entries(s)) })) expect([name, await refusal(build(s, ixs))]).toEqual([name, [503, "age-unread", false]]);
+    await expect(build(s, buyIxs(s.r, s.p))).rejects.toThrow(/Try again/);
+    log.mockRestore();
+  });
+
+  for (const age of ["missing", "unreadable"] as const) {
+    it(`${age}: a new Account, a profile, cancelling, finishing, refunds, closing and cashing out stay open`, async () => {
+      const fresh = await setup({ age, noAccount: true });
+      await expect(build(fresh, [createAccountIx(fresh.r, fresh.p)])).resolves.toMatchObject({ class: "admission" });
+      const s = await setup({ age });
+      const me = accountPda(s.p);
+      const [open, joined] = [matchPda(me, 1n), matchPda(me, 2n)];
+      s.put(open, await matchData({ opener: me, game: s.game, a: { player: me, signer: key() } }));
+      s.put(joined, await matchData({ opener: me, n: 2n, game: s.game, a: { player: me, signer: key() }, b: { player: accountPda(key()), signer: key() } }));
+      const ways: Ix[][] = [
+        [toIx(await setProfileIx(s.p, "Ana", { kind: "default" }, { payer: s.r, sponsored: true }))],
+        [{ programId: s.game, keys: [{ pubkey: s.p, isSigner: true, isWritable: true }], data: new Uint8Array([1]) }],
+        [closeIx("refund_match", s.r, open)],
+        [gameStepIx(s.game, "finalize", joined, s.r)],
+        [gameStepIx(s.game, "refund_untabled", joined, s.r)],
+        [closeIx("close_match", s.r, joined)],
+        cashOutIx(s.r, s.p, { withAccount: false }),
+      ];
+      for (const ixs of ways) {
+        const built = await build(s, ixs);
+        await expect(s.sponsor.submit(signed(built, s.player), built.meta, built.mac)).resolves.toMatchObject({ signature: expect.any(String) });
+      }
+    });
+  }
 });
 
 describe("entries closed between the build and the send", () => {
@@ -949,7 +1024,26 @@ describe("round trips of a sponsored join (runtime-perf 02)", () => {
     expect(alerted).toBe(1);
     expect((await s.deps.store.pendingCompletions()).length).toBe(0);
   });
+  it("a Match already joined gets its table without the 18+ confirmation: only entering asks for it", async () => {
+    const s = await joinRig();
+    s.deps.ageConfirmed = async () => false;
+    s.put(matchPda(s.opener, 2n), await matchData({ opener: s.opener, n: 2n, game: s.game, b: { player: accountPda(s.p), signer: key() } }));
+    s.deps.now = () => (T7_END - CORE_WINDOW_SECS) * 1000;
+    s.deps.presence = openerStays(s.deps);
+    await expect(s.sponsor.buildTable(s.p, matchPda(s.opener, 2n))).resolves.toMatchObject({ class: "exit" });
+  });
   describe("a join the Player pays for", () => {
+    it("is refused without the 18+ confirmation, or when it cannot be read, and holds no table", async () => {
+      const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      const s = await selfPaid();
+      s.deps.ageConfirmed = async () => false;
+      await refusedWith(s.assign(), "age-required");
+      s.deps.ageConfirmed = async () => Promise.reject(new Error("timeout"));
+      await refusedWith(s.assign(), "age-unread");
+      s.deps.ageConfirmed = async () => true;
+      await expect(s.assign()).resolves.toMatchObject({ meta: expect.any(String) });
+      log.mockRestore();
+    });
     const selfPaid = async (gemas = 50n * GEMA) => {
       const s = await joinRig();
       s.put(accountPda(s.p), await accountData(gemas, s.p));

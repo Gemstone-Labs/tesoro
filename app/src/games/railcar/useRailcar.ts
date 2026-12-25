@@ -23,6 +23,8 @@ import { getChain } from "@/lib/chain/client";
 import { accountPda } from "@/lib/chain/core/pdas";
 import { decodeAccount } from "@/lib/chain/core/state";
 import { sendEntryTx } from "@/lib/chain/entry";
+import type { AgeConfirmProps } from "@/components/match/AgeConfirm";
+import { useAgeQuestion } from "@/components/match/useAgeQuestion";
 import { matchKeyOf } from "@/lib/chain/match-id";
 import { joinSeatIx } from "@/lib/chain/many-seat";
 import { loadCar, type LoadedCar } from "@/lib/chain/many-seat-plan";
@@ -195,6 +197,8 @@ export interface RailcarPage {
   /** Set while this page watches a ride it is not in. */
   watch: RailcarWatch | null;
   board(): Promise<void>;
+  /** The 18+ question, while a boarding waits for it; answered, the boarding goes on. */
+  age: AgeConfirmProps | null;
   stepOff(): Promise<void>;
   jump(): Promise<void>;
   /** My Brake: null off the car or outside the ride. */
@@ -630,6 +634,9 @@ export function useRailcar(): RailcarPage {
     [refresh],
   );
 
+  const ageQuestion = useAgeQuestion(wallet, getToken);
+  const asksAge = ageQuestion.asks;
+
   const board = useCallback(
     () =>
       act("board", () => boardWithRetry(async (checkTarget) => {
@@ -663,8 +670,10 @@ export function useRailcar(): RailcarPage {
         const carNo = choice.carNo;
         remember(meKey, { carNo: carNo.toString(), table: Number(carNo % BigInt(s.config.tables)), match: match.toBase58(), matchKey: key });
         setSeat(seatKey);
-      }, { target: boardTarget(window.location.search) })),
-    [act, wallet, me, meKey, getToken, refresh],
+      }, { target: boardTarget(window.location.search) }).catch((e) => {
+        if (!asksAge(e)) throw e;
+      })),
+    [act, asksAge, wallet, me, meKey, getToken, refresh],
   );
 
   const stepOff = useCallback(
@@ -767,7 +776,10 @@ export function useRailcar(): RailcarPage {
       ? railcarView({ me: meKey, core: snap.loaded.car, seats: snap.loaded.seats, table: snap.rollup && snap.rollup.carNo === snap.car.carNo ? snap.rollup : snap.base && snap.base.carNo === snap.car.carNo ? snap.base : null, nowMs: now, myBrakeMs: knownPress })
       : null;
   const watch: RailcarWatch | null = snap?.watching && !snap.mine ? { signedIn: !!wallet, nextSeated: snap.boarding ? snap.boarding.loaded.car.seated : null } : null;
-  return { view, match: snap?.car?.match ?? null, busy, error: error ?? readError ?? (stepTrouble && now - stepTrouble.at < STEP_TROUBLE_SHOWN_MS ? stepTrouble.text : null), readsFailing: readError !== null, signedIn: !!wallet, watch, board, stepOff, jump, brake, playAgain };
+  const age: AgeConfirmProps | null = ageQuestion.open
+    ? { busy: ageQuestion.busy, error: ageQuestion.error, onConfirm: () => void ageQuestion.confirm().then((ok) => (ok ? board() : undefined)), onDecline: ageQuestion.close }
+    : null;
+  return { view, match: snap?.car?.match ?? null, busy, error: error ?? readError ?? (stepTrouble && now - stepTrouble.at < STEP_TROUBLE_SHOWN_MS ? stepTrouble.text : null), readsFailing: readError !== null, signedIn: !!wallet, watch, board, age, stepOff, jump, brake, playAgain };
 }
 
 /** A share of the finish (finalize, refund pages, closes) through the relayer, sized against the server's lookup tables. */

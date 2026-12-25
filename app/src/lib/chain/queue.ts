@@ -1,4 +1,5 @@
 import { TxFailedError, TxUnconfirmedError, type TxOutcome } from "../../games/block-puzzle/tx";
+import { AgeRequiredError } from "@/lib/age";
 import type { GameId } from "@/lib/mock/types";
 import type { ChainMatch } from "./read";
 
@@ -249,9 +250,9 @@ export async function mergeQueue(d: MergeDeps, mine: ChainMatch): Promise<Merged
     try {
       return { moved: true, entered: await queueEntry(next) };
     } catch (e) {
-      // An unsettled send must not be repeated; anything else (too few free Gemas while the entry is on its way back, a Match
+      // An unsettled send must not be repeated, and a missing 18+ confirmation does not fix itself; anything else (too few free Gemas while the entry is on its way back, a Match
       // not joinable yet) is tried again for a while. The entry is already refunded, so there is nothing else to undo.
-      if (e instanceof QueueUnconfirmedError || waited >= REFUND_WAIT_MS) throw e;
+      if (e instanceof QueueUnconfirmedError || e instanceof AgeRequiredError || waited >= REFUND_WAIT_MS) throw e;
       await pause(REFUND_POLL_MS);
     }
   }

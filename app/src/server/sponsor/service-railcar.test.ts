@@ -19,7 +19,7 @@ const disc = (name: string) => Buffer.from((coreIdl as { accounts: { name: strin
 type Setup = ReturnType<typeof setup>;
 
 /** A sponsor with Railcar Listed, a Player with an Account, and a car (`pages` seat pages named in its record). */
-function setup(pages = 0, entries = { closed: false }) {
+function setup(pages = 0, entries = { closed: false }, ageConfirmed: () => Promise<boolean> = async () => true) {
   const relayer = Keypair.generate();
   const player = Keypair.generate();
   const accounts = new Map<string, { owner: PublicKey; data: Uint8Array }>();
@@ -46,7 +46,7 @@ function setup(pages = 0, entries = { closed: false }) {
     simulate: async () => ({ err: null, lamports: balance - 5_000n }),
     send: async (raw) => VersionedTransaction.deserialize(raw) && "sig",
   };
-  const sponsor = new Sponsor({ relayer, macKey: Buffer.from("k"), store: new MemoryUsageStore(), limits: DEFAULT_LIMITS, chain, isListed: async (p) => p.equals(RAILCAR_PROGRAM_ID), lookupTables: async () => [], paused: async () => false, closed: () => entries.closed, alertLowBalance: async () => undefined, lowBalance: 1n * SOL, now: () => 1_000_000, presence: { rows: async () => [] } });
+  const sponsor = new Sponsor({ relayer, macKey: Buffer.from("k"), store: new MemoryUsageStore(), limits: DEFAULT_LIMITS, chain, isListed: async (p) => p.equals(RAILCAR_PROGRAM_ID), lookupTables: async () => [], paused: async () => false, closed: () => entries.closed, ageConfirmed, alertLowBalance: async () => undefined, lowBalance: 1n * SOL, now: () => 1_000_000, presence: { rows: async () => [] } });
   return { sponsor, relayer, player, accounts, car };
 }
 
@@ -104,6 +104,22 @@ describe("Railcar on the sponsor", () => {
     await expect(s.sponsor.build(me, wire(openAlone), "user-1", { kind: "wallet" })).rejects.toMatchObject({ status: 503, code: "entries-closed" });
     await expect(s.sponsor.build(me, wire([join(s, 0), checkDepartureIx(3n, s.car)]), "user-1", { kind: "token" })).rejects.toMatchObject({ status: 503, code: "entries-closed" });
     await expect(s.sponsor.build(me, wire([checkDepartureIx(3n, s.car)]), "user-1", { kind: "wallet" })).resolves.toMatchObject({ class: "exit" });
+  });
+
+  it("without a stored 18+ confirmation no boarding and no car is built; stepping off, the departure check and the finish still are", async () => {
+    const s = setup(0, { closed: false }, async () => false);
+    const me = s.player.publicKey;
+    const open = openCarIx({ payer: s.relayer.publicKey, opener: me, config: { operator: key(), tables: 2, nextCar: 8n, boardingMatch: key() }, n: 0n });
+    for (const ixs of [[open], [join(s, 0), checkDepartureIx(3n, s.car)]]) {
+      await expect(s.sponsor.build(me, wire(ixs), "user-1", { kind: "wallet" })).rejects.toMatchObject({ status: 403, code: "age-required" });
+    }
+    await expect(s.sponsor.build(me, wire([join(s, 0), checkDepartureIx(3n, s.car)]), "user-1", { kind: "token" })).rejects.toMatchObject({ status: 403, code: "age-required" });
+    await expect(s.sponsor.build(me, wire([checkDepartureIx(3n, s.car)]), "user-1", { kind: "wallet" })).resolves.toMatchObject({ class: "exit" });
+    const ana = key();
+    seat(s, ana);
+    for (const ix of [stepOff(s, ana), revealRideIx(s.relayer.publicKey, carRef(s), 2), finalizeIx(s.relayer.publicKey, carRef(s), 2)]) {
+      await expect(s.sponsor.build(me, wire([ix]), null, seatAuth(ana, s.car))).resolves.toMatchObject({ class: "exit" });
+    }
   });
 
   it("refuses a departure check alone on the login: outside boarding it is a finish step for the seat key", async () => {

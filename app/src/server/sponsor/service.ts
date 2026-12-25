@@ -41,6 +41,7 @@ import { admissionFits, admit, checkOnboarding, checkQuota, exitFits, exitsBlock
 import { listingKeys } from "./listed";
 import { GAME_UPDATING } from "@/lib/chain/game-listing";
 import { ENTRIES_CLOSED } from "@/lib/chain/entries-closed";
+import { AGE_REQUIRED, AGE_REQUIRED_TEXT, AGE_UNREAD, AGE_UNREAD_TEXT } from "@/lib/age";
 import { isAwayAt } from "@/lib/chain/away-plan";
 import { CORE_ID, PRIORITY_MICROLAMPORTS, RECEIPT_RENT, SETTLEMENT_RECEIPT_BYTES, TOKEN_ACCOUNT_RENT, RuleError, SIGNATURE_LAMPORTS, coreName, opensOrJoins, planCore, planTransaction, type Ix, type Plan } from "./rules";
 import { decodeSeatMark, joinPage, seatMarkPda } from "@/lib/chain/many-seat";
@@ -165,6 +166,8 @@ export interface SponsorDeps {
    * sponsored or self-paid, and `status` says so, so the page sends none from the Player's own SOL either.
    */
   closed?(): boolean;
+  /** Whether `authority`'s 18+ confirmation is stored; throws when that cannot be read. */
+  ageConfirmed(authority: string): Promise<boolean>;
   now(): number;
 }
 
@@ -437,6 +440,21 @@ export class Sponsor {
 
   private refuseWhileClosed() {
     if (this.d.closed?.()) throw new DemoHttpError(503, "entries-closed", ENTRIES_CLOSED);
+  }
+
+  /**
+   * A purchase or an entry is only for a Player who confirmed they are 18 or older. An unreadable record refuses too. Nothing
+   * else asks: a Match already entered, its refund and its close, claims and cash-outs never wait for this.
+   */
+  private async requireAge(player: PublicKey) {
+    let confirmed: boolean;
+    try {
+      confirmed = await this.d.ageConfirmed(player.toBase58());
+    } catch (e) {
+      console.error("[sponsor] 18+ confirmation not read", e);
+      throw new DemoHttpError(503, AGE_UNREAD, AGE_UNREAD_TEXT);
+    }
+    if (!confirmed) throw new DemoHttpError(403, AGE_REQUIRED, AGE_REQUIRED_TEXT);
   }
 
   private async checkLow(lamports: bigint) {
@@ -776,7 +794,9 @@ export class Sponsor {
     if (!(await this.d.store.take(`${bucket}:${counted}`, 1, buildLimit, DAY, now))) throw new DemoHttpError(429, "account-limit", "Too many requests today.");
 
     const fee = SIGNATURE_LAMPORTS * BigInt(1 + plan.signers.length + (joining ? 1 : 0)) + (BigInt(plan.cu) * BigInt(PRIORITY_MICROLAMPORTS)) / 1_000_000n;
-    const balance = await this.balance();
+    const enters = opensOrJoins(plan);
+    if (enters) this.refuseWhileClosed();
+    const [balance] = await Promise.all([this.balance(), enters || plan.buy ? this.requireAge(player) : null]);
     await this.checkLow(balance.lamports);
     let reserve = 0n;
     let fronted = 0n;
@@ -796,7 +816,6 @@ export class Sponsor {
         throw e;
       }
     }
-    if (opensOrJoins(plan)) this.refuseWhileClosed();
     if (plan.class === "admission") {
       if (await this.d.paused()) throw new DemoHttpError(503, "sponsor-paused", "Free transactions are paused. You can still play: pay the network fee from your own SOL.");
       // The Gemas that fund an entry must be in the Player's Account; a purchase and a new Account need none (a purchase needs the Account).
@@ -872,7 +891,7 @@ export class Sponsor {
       const a = await r.account(new PublicKey(match));
       return a && a.owner.equals(CORE_ID) ? matchSeedOf(a.data) : null;
     });
-    const meta: Meta = { completion: completionEffects(ixs), seeds, player: who, exp: now + BUILD_TTL_MS, reserve: reserve.toString(), fronted: fronted.toString(), cycle: plan.names.includes("refund_match"), fee: fee.toString(), onboard, invite: plan.invite, cost: (fee + plan.spend.sunk + plan.spend.refundable).toString(), admission: plan.class === "admission", quota: quota ?? undefined, entries: opensOrJoins(plan), ataGrant: facts.ataGrant, assign: held.assignment ? { leaseKey: held.assignment.leaseKey, holder: held.assignment.holder, lockKey: held.assignment.lockKey, claim: held.assignment.claim } : undefined };
+    const meta: Meta = { completion: completionEffects(ixs), seeds, player: who, exp: now + BUILD_TTL_MS, reserve: reserve.toString(), fronted: fronted.toString(), cycle: plan.names.includes("refund_match"), fee: fee.toString(), onboard, invite: plan.invite, cost: (fee + plan.spend.sunk + plan.spend.refundable).toString(), admission: plan.class === "admission", quota: quota ?? undefined, entries: enters, ataGrant: facts.ataGrant, assign: held.assignment ? { leaseKey: held.assignment.leaseKey, holder: held.assignment.holder, lockKey: held.assignment.lockKey, claim: held.assignment.claim } : undefined };
     const metaText = JSON.stringify(meta);
     return { message: Buffer.from(bytes).toString("base64"), meta: metaText, mac: mac(this.d.macKey, bytes, metaText), expiresAt: meta.exp, class: plan.class, ...(joining && !held.assignment ? { table: true } : {}) };
   }
@@ -1004,6 +1023,7 @@ export class Sponsor {
     const who = auth.kind === "token" && sub ? `user:${sub}` : player.toBase58();
     if (!(await this.d.store.take(`assignb:${who}`, 1, this.d.limits.admissionBuildsPerDay, DAY, now))) throw new DemoHttpError(429, "account-limit", "Too many requests today.");
     await this.requireAccount(r, player);
+    await this.requireAge(player);
     // The Player pays for this join: it is not built while core would refuse it for a record that is behind the program.
     const refreshed = await this.recordBuild(GAME_IDS[join.game], r.account);
     let plan: Plan;

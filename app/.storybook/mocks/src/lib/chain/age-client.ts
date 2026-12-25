@@ -1,4 +1,5 @@
-// Storybook: the 18+ status answers from the story (`parameters.screen.age`): confirmed unless the story says it is still owed; nothing is sent.
-import { screenData } from "../../../../../stories/screens/support/screen";
+// Storybook: every Account has confirmed it is 18 or older and nothing is sent. A story that asks (`parameters.screen.age`) has its entry refused by the match-flow mock.
+export * from "../../../../../src/lib/chain/age-client";
 
-export const ageCall = async (step: "status" | "confirm"): Promise<boolean> => (step === "confirm" ? true : screenData().age !== "ask");
+export const ageCall = async (): Promise<boolean> => true;
+export const requireStoredAge = async (): Promise<void> => undefined;

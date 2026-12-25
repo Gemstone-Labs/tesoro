@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { TxFailedError, TxUnconfirmedError } from "../../games/block-puzzle/tx";
 import { QueueUnconfirmedError, canMove, isOlder, mergeQueue, type MergeDeps } from "./queue";
 import type { ChainMatch } from "./read";
+import { AgeRequiredError } from "../age";
 
 const NOW = 1_800_000_000_000;
 const OLD = "alice-0";
@@ -122,6 +123,14 @@ describe("two Players opened a Match within a moment of each other", () => {
       throw new Error("relayer busy");
     });
     expect(await mergeQueue({ ...ben.deps, finish }, ben.view(YOUNG)!)).toEqual({ moved: true, entered: { id: OLD, via: "joined" } });
+  });
+
+  it("a join refused for the 18+ confirmation stops at once: trying again for a minute and a half cannot help", async () => {
+    const ben = world("ben", both());
+    const join = vi.fn(async () => Promise.reject(new AgeRequiredError()));
+    const pause = vi.fn(async () => undefined);
+    await expect(mergeQueue({ ...ben.deps, join, pause }, ben.view(YOUNG)!)).rejects.toBeInstanceOf(AgeRequiredError);
+    expect([join.mock.calls.length, pause.mock.calls.length]).toEqual([1, 0]);
   });
 
   it("the older Match never moves", async () => {

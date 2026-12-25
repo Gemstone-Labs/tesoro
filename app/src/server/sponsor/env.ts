@@ -8,6 +8,7 @@ import { BRAND } from "@/lib/brand";
 import { BASE_RPC, relayerKey } from "../demo-advance";
 import { alertRecipients } from "../notify/alert";
 import { senderFromEnv } from "../notify/sender";
+import { ageStore } from "../age/env";
 import { presenceStore } from "../presence/supabase-store";
 import { DemoHttpError } from "../request-auth";
 import { DEFAULT_LIMITS, type Limits } from "./policy";
@@ -126,6 +127,7 @@ export function sponsor(): Sponsor {
     invite: inviteFromEnv(),
     assigner: assignerFromEnv(),
     presence: presenceStore,
+    ageConfirmed: async (authority) => (await ageStore().get(authority)) !== null,
     alertOnboarding: async (used, max) => {
       const sender = senderFromEnv();
       const to = alertRecipients(process.env.ALERT_EMAILS);

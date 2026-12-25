@@ -13,6 +13,7 @@ const s = vi.hoisted(() => ({
   refresh: vi.fn(async () => true),
   buyGemas: vi.fn(async () => "sig"),
   cashOut: vi.fn(async () => "sig"),
+  ageCall: vi.fn<(step: string) => Promise<boolean>>(),
 }));
 vi.mock("@/lib/account", () => ({
   useAccount: () => ({
@@ -24,9 +25,11 @@ vi.mock("@/lib/account", () => ({
   }),
 }));
 vi.mock("@/lib/wallet/send", () => ({ buyGemas: s.buyGemas, cashOut: s.cashOut }));
+vi.mock("@/lib/chain/age-client", () => ({ ageCall: s.ageCall }));
 
 const { BuyGemasSheet } = await import("./BuyGemasSheet");
 const { CashOutSheet } = await import("./CashOutSheet");
+const { AGE_UNREAD_TEXT, AgeRequiredError } = await import("@/lib/age");
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const END = 1_900_000_000;
@@ -85,6 +88,61 @@ describe("Buy Gemas sheet, kept open while a Tournament ends", () => {
     await press(/^Buy 10 Gemas/);
     expect(s.buyGemas).toHaveBeenCalledTimes(1);
     expect(s.buyGemas.mock.calls[0]).toContain(END - 90);
+  });
+});
+
+describe("Buy Gemas sheet, for a Player with no stored 18+ confirmation", () => {
+  const ask = /^I’m 18 or older$/;
+  beforeEach(() => {
+    s.wallet = demoWallet({ tournament: { n: 7n, start: END - 604_800, end: END, sealGraceSecs: 3_600, pool: 0n } });
+    vi.setSystemTime((END - 100) * 1000);
+    s.ageCall.mockReset().mockResolvedValue(true);
+  });
+
+  it("asks when the purchase is refused for it, saves the answer, and goes on with the same purchase", async () => {
+    s.buyGemas.mockRejectedValueOnce(new AgeRequiredError());
+    mount(<BuyGemasSheet open onClose={() => {}} intent={null} />);
+    expect(text()).not.toContain("18 or older");
+    await press(/^20$/);
+    await press(/^Buy 20 Gemas/);
+    expect(text()).toContain("confirm you are 18 or older");
+    expect(s.ageCall).not.toHaveBeenCalled();
+    await press(ask);
+    expect(s.ageCall.mock.calls.map((c) => c[0])).toEqual(["confirm"]);
+    expect(s.buyGemas).toHaveBeenCalledTimes(2);
+    expect(text()).toContain("+20 Gemas");
+  });
+
+  it("Not now goes back to the amount they picked and buys nothing", async () => {
+    s.buyGemas.mockRejectedValueOnce(new AgeRequiredError());
+    mount(<BuyGemasSheet open onClose={() => {}} intent={null} />);
+    await press(/^20$/);
+    await press(/^Buy 20 Gemas/);
+    await press(/^Not now$/);
+    expect(button(/^Buy 20 Gemas/).disabled).toBe(false);
+    expect(s.buyGemas).toHaveBeenCalledTimes(1);
+    expect(s.ageCall).not.toHaveBeenCalled();
+  });
+
+  it("an answer that is not saved buys nothing: it says so and can be given again", async () => {
+    s.buyGemas.mockRejectedValueOnce(new AgeRequiredError());
+    s.ageCall.mockRejectedValueOnce(new Error("That didn’t go through. Try again in a moment."));
+    mount(<BuyGemasSheet open onClose={() => {}} intent={null} />);
+    await press(/^Buy 10 Gemas/);
+    await press(ask);
+    expect(text()).toContain("That didn’t go through.");
+    expect(s.buyGemas).toHaveBeenCalledTimes(1);
+    await press(ask);
+    expect(s.buyGemas).toHaveBeenCalledTimes(2);
+  });
+
+  it("a confirmation that cannot be read is a try-again message, not the question", async () => {
+    s.buyGemas.mockRejectedValueOnce(new Error(AGE_UNREAD_TEXT));
+    mount(<BuyGemasSheet open onClose={() => {}} intent={null} />);
+    await press(/^Buy 10 Gemas/);
+    expect(text()).toContain(AGE_UNREAD_TEXT);
+    expect(button(/^Try again$/)).toBeTruthy();
+    expect(() => button(ask)).toThrow();
   });
 });
 

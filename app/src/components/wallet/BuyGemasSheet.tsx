@@ -1,6 +1,8 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { AgeConfirm, type AgeConfirmProps } from "@/components/match/AgeConfirm";
+import { useAgeQuestion } from "@/components/match/useAgeQuestion";
 import { Busy, Button, GemaMark, Sheet } from "@/components/ui";
 import { useAccount } from "@/lib/account";
 import { backLink } from "@/lib/deposit/back-link";
@@ -37,6 +39,8 @@ export interface BuyViewProps {
   /** What a purchase would do changed between showing it and pressing Buy: `buying` is the new answer, not yet sent. */
   changed?: boolean;
   back: { href: string; label: string } | null;
+  /** The 18+ question, in place of the form while the purchase waits for it. */
+  age?: AgeConfirmProps | null;
   onSubmit: () => void;
   onRetry: () => void;
   /** Read the Wallet again, after a failed read. */
@@ -78,6 +82,7 @@ export function BuyGemasView(p: BuyViewProps) {
       </div>
     );
   }
+  if (p.age) return <AgeConfirm {...p.age} />;
   if (!canBuy(p.buying)) {
     return (
       <div className="pw-sheet">
@@ -166,6 +171,7 @@ function BuyGemasForm({ onClose, intent }: { onClose: () => void; intent: Deposi
   const [payWith, setPayWith] = useState<PayWith>("usdc");
   const [error, setError] = useState<string | null>(null);
   const [bought, setBought] = useState(0n);
+  const age = useAgeQuestion(auth.signer, auth.getAccessToken);
 
   const balances = useMemo(() => ({ usdc: wallet?.usdc ?? 0n, usdo: wallet?.usdo ?? 0n }), [wallet]);
   const hasUsdo = balances.usdo > 0n;
@@ -192,8 +198,11 @@ function BuyGemasForm({ onClose, intent }: { onClose: () => void; intent: Deposi
       setStep("done");
       await refresh();
     } catch (e) {
-      setError(walletError(e));
-      setStep("error");
+      if (age.asks(e)) setStep("form");
+      else {
+        setError(walletError(e));
+        setStep("error");
+      }
       await refresh();
     }
   };
@@ -213,6 +222,7 @@ function BuyGemasForm({ onClose, intent }: { onClose: () => void; intent: Deposi
       buying={buying}
       changed={changed}
       back={backLink(intent)}
+      age={age.open ? { busy: age.busy, error: age.error, onConfirm: () => void age.confirm().then((ok) => (ok ? submit() : undefined)), onDecline: age.close } : null}
       onSubmit={() => void submit()}
       onRetry={() => setStep("form")}
       onReload={() => void refresh()}

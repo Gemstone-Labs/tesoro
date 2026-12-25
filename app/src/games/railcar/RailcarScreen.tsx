@@ -5,6 +5,7 @@ import { useSyncExternalStore } from "react";
 import { BookOpen, ChevronLeft, CircleMinus, Dumbbell, Hexagon, ScrollText, UserPlus, Vibrate, VibrateOff, X, Zap, type LucideIcon } from "lucide-react";
 import { HowToPlayTab } from "@/components/how-to-play";
 import { PlayerAvatar, PlayerName } from "@/components/account/Player";
+import { AgeConfirm, type AgeConfirmProps } from "@/components/match/AgeConfirm";
 import { Button, GemaAmount, GemaMark } from "@/components/ui";
 import { refundByText } from "@/lib/chain/match-status";
 import { fmtGemas } from "@/lib/format";
@@ -100,6 +101,8 @@ interface RailcarScreenProps {
   error?: string | null;
   brake?: RailcarBrake | null;
   watch?: RailcarWatch | null;
+  /** The 18+ question, in place of Board while a boarding waits for it. */
+  age?: AgeConfirmProps | null;
   practice?: boolean;
   /** A Practice ride stopped while the guide is open: the car stands still. */
   paused?: boolean;
@@ -112,6 +115,7 @@ function RailcarBody({
   error = null,
   brake: brakeProp = null,
   watch = null,
+  age = null,
   practice = false,
   paused = false,
   crash = false,
@@ -200,7 +204,7 @@ function RailcarBody({
           {delayed ? (
             <p className="cut cut-card rc-delayed">{delayedWords(delayed, seatedHere).line}</p>
           ) : riding && watch && !view.me ? (
-            <NextRide watch={watch} actions={actions} busy={busy} />
+            age ? <AgeQuestion {...age} /> : <NextRide watch={watch} actions={actions} busy={busy} />
           ) : riding ? (
             view.me?.aboard ? (
               <>
@@ -236,6 +240,8 @@ function RailcarBody({
                 </Button>
               </div>
             </>
+          ) : age ? (
+            <AgeQuestion {...age} />
           ) : (
             <>
               <div className="rc-act-main">
@@ -263,6 +269,14 @@ function RailcarBody({
         )}
       </section>
     </Arena>
+  );
+}
+
+function AgeQuestion(props: AgeConfirmProps) {
+  return (
+    <div className="rc-act-main">
+      <AgeConfirm {...props} />
+    </div>
   );
 }
 
