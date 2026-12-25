@@ -219,8 +219,11 @@ export interface SentOutcome {
   error?: string;
 }
 
-/** The time a page waits to hear what became of a sent transaction: past the end of its blockhash, when it can no longer land. */
-const OUTCOME_WAIT_MS = 90_000;
+/**
+ * The time a page waits to hear what became of a sent transaction. The server can say "expired" once the last block that could
+ * hold it is past and final: about 75 s after the build, and up to about 110 s while the chain is slow.
+ */
+const OUTCOME_WAIT_MS = 110_000;
 const OUTCOME_GAP_MS = 3_000;
 export const NEVER_LANDED = "That didn’t go through, so nothing was taken. Try again.";
 
@@ -235,16 +238,13 @@ export async function settled(sending: Promise<string>): Promise<string> {
   } catch (e) {
     if (!(e instanceof SponsorSentError)) throw e;
     const until = Date.now() + OUTCOME_WAIT_MS;
-    let expired = 0;
     while (Date.now() < until) {
       const got = await post<SentOutcome>("/api/sponsor/outcome", e.sent, null).catch((x: unknown) => x);
       if (got instanceof SponsorError && got.status < 500 && got.status !== 429) break;
       const { outcome, signature, error } = got as Partial<SentOutcome>;
       if (outcome === "landed" && signature) return signature;
       if (outcome === "failed") throw new TxFailedError(signature ?? "", JSON.parse(error ?? "null"));
-      // Asked twice: the node that answers may be a moment behind the one that saw it land.
-      expired = outcome === "expired" ? expired + 1 : 0;
-      if (expired === 2) throw new TxExpiredError(NEVER_LANDED, { cause: e });
+      if (outcome === "expired") throw new TxExpiredError(NEVER_LANDED, { cause: e });
       await new Promise((r) => setTimeout(r, OUTCOME_GAP_MS));
     }
     throw new SponsorSentError(UNCONFIRMED, e.sent, { cause: e });

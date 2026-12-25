@@ -24,25 +24,30 @@ vi.mock("./demo-client", () => ({ ensureSol }));
 vi.mock("./read", async (orig) => ({ ...(await orig<typeof import("./read")>()), accountExists: async () => true }));
 vi.mock("./core/ix", async (orig) => ({ ...(await orig<typeof import("./core/ix")>()), buyGemasIxs: () => [ix()], cashOutIxs: () => [ix()], createAccountIx: () => ix() }));
 
-type Answer = { status: number; body?: unknown } | "unreachable";
+type Reply = { status: number; body?: unknown } | "unreachable";
+/** A function is asked at the time of each call. */
+type Answer = Reply | (() => Reply);
 const relayer = Keypair.generate().publicKey;
 const noToken = async () => null;
-const ok = (body: unknown): Answer => ({ status: 200, body });
+const ok = (body: unknown): Reply => ({ status: 200, body });
 const built = ok({ message: Buffer.from(new TransactionMessage({ payerKey: relayer, recentBlockhash: PublicKey.default.toBase58(), instructions: [] }).compileToV0Message().serialize()).toString("base64"), meta: "{}", mac: "mac" });
-const signer = () => ({ publicKey: Keypair.generate().publicKey, signSerialized: async (b: Uint8Array) => b, signTransaction: async (t: unknown) => t, signMessage: async () => new Uint8Array(64) }) as never;
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** `signsIn`: how long the wallet takes to sign what the server built. */
+const signer = (signsIn = 0) => ({ publicKey: Keypair.generate().publicKey, signSerialized: async (b: Uint8Array) => (await pause(signsIn), b), signTransaction: async (t: unknown) => t, signMessage: async () => new Uint8Array(64) }) as never;
 
 /** The app's routes: `submit` answers once, `outcomes` in turn (the last one from then on). */
-function routes(submit: Answer, outcomes: Answer[] = []) {
+function routes(submit: Answer, outcomes: Answer[] = [], build: Answer = built) {
   const calls: string[] = [];
   vi.stubGlobal("fetch", async (url: string) => {
     calls.push(url);
-    const answer: Answer | undefined = {
+    const asked: Answer | undefined = {
       "/api/sponsor": ok({ relayer: relayer.toBase58(), paused: false, low: false }),
-      "/api/sponsor/build": built,
+      "/api/sponsor/build": build,
       "/api/sponsor/submit": submit,
       "/api/sponsor/outcome": outcomes.length > 1 ? outcomes.shift()! : outcomes[0],
       "/api/age": ok({ confirmed: true }),
     }[url];
+    const answer = typeof asked === "function" ? asked() : asked;
     if (!answer) return new Response("Not found", { status: 404 });
     if (answer === "unreachable") throw new TypeError("Failed to fetch");
     return new Response(typeof answer.body === "string" ? answer.body : JSON.stringify(answer.body ?? {}), { status: answer.status });
@@ -59,9 +64,16 @@ const ways: Record<string, (s: never) => Promise<unknown>> = {
   "a profile": async (s) => (await import("../identity/chain")).saveProfile(s, noToken, "Ana", { kind: "none" } as never),
 };
 
-const chain = (message: string): Answer => ({ status: 502, body: { code: "chain", error: `Transaction failed: ${message}` } });
+/** A dropped transaction on a slow chain (0.55 s a block): over once 150 more blocks are final, 32 blocks after they are made. */
+function dropped() {
+  let builtAt = 0;
+  const over = () => Date.now() - builtAt > (150 + 32) * 550;
+  return { build: (): Reply => ((builtAt = Date.now()), built), outcome: () => ok({ outcome: over() ? "expired" : "unknown" }) };
+}
+
+const chain = (message: string): Reply => ({ status: 502, body: { code: "chain", error: `Transaction failed: ${message}` } });
 /** Everything that leaves the page not knowing whether the first copy went out. */
-const unknown: Record<string, Answer> = {
+const unknown: Record<string, Reply> = {
   "the server sent it and saw no confirmation": chain("not confirmed in time"),
   "the host cut the request off": { status: 504, body: "An error occurred" },
   "the server failed around the send": { status: 500, body: { code: "error", error: "Free transactions are unavailable." } },
@@ -117,6 +129,14 @@ for (const [name, send] of Object.entries(ways)) {
       const { error } = await settle(send(signer()));
       expect(plainError(error)).toMatch(/nothing was taken/i);
       expect(await asRefund(error)).toBe("failed");
+      neverPaidTwice();
+    });
+    it("however fast the wallet signed, the page waits until the server can say so", async () => {
+      for (const signsIn of [0, 1_000, 3_000, 5_000, 9_000]) {
+        const tx = dropped();
+        routes("unreachable", [tx.outcome], tx.build);
+        expect(plainError((await settle(send(signer(signsIn)))).error), `signed in ${signsIn} ms`).toMatch(/nothing was taken/i);
+      }
       neverPaidTwice();
     });
     it("an app server from before this answer existed: the Player is told to check first", async () => {
