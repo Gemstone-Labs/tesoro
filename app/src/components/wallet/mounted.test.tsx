@@ -244,6 +244,20 @@ describe("a sheet opened again before the last purchase or cash-out had an outco
       await press(c.form);
       expect(c.send).toHaveBeenCalledTimes(1);
     });
+    it(`${move}: when nobody can say, asks the Player to check, with a fresh balance, before the form comes back`, async () => {
+      leave(move);
+      vi.setSystemTime(Date.now() + 6 * 60_000);
+      await act(async () => root.render(c.sheet()));
+      vi.stubGlobal("fetch", async () => new Response("{}", { status: 400 }));
+      await hear({});
+      await act(async () => { await new Promise((r) => setTimeout(r, 3_100)); });
+      expect(text()).toContain(`We can’t tell whether your last ${move} went through. Check your ${move === "purchase" ? "Gemas" : "USDC"} first.`);
+      expect(s.refresh).toHaveBeenCalled();
+      expect(c.send).not.toHaveBeenCalled();
+      await press(/^Try again$/);
+      await press(c.form);
+      expect(c.send).toHaveBeenCalledTimes(1);
+    });
     it(`${move}: a form already open looks before it sends`, async () => {
       await act(async () => root.render(c.sheet()));
       leave(move);

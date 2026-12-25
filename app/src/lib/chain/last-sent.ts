@@ -16,8 +16,11 @@ export type SentTx = SentCopy | { sig: string; lastValid?: number };
 interface Last {
   id: string;
   at: number;
-  /** "expired": it can no longer land. The wallet pays for the next one: what kept it off the chain may be the server's side. */
-  state: "sent" | "landed" | "expired";
+  /**
+   * "expired": it can no longer land. "unclear": nobody could say, and it may have landed, so the Player was told to check first.
+   * After either the wallet pays for the next one: what went wrong may be the server's side.
+   */
+  state: "sent" | "landed" | "expired" | "unclear";
   /** What the Player asked for, base units. */
   amount: string;
   tx?: SentTx;
@@ -26,14 +29,14 @@ interface Last {
 /** No transaction can still land this long after its send: when nobody can say what became of it, the Player is told to look, and may go on. */
 const LEFTOVER_MS = 5 * 60_000;
 const LEFTOVER_WAIT_MS = 10_000;
-/** The wallet pays only soon after an expired one; later the server is asked again. */
+/** The wallet pays only soon after an expired or unclear one; later the server is asked again. */
 const WALLET_PAYS_MS = 10 * 60_000;
 /** Another tab's write is visible here well within this time. */
 const OTHER_TABS_MS = 50;
 const CHECK = { purchase: "Gemas", "cash-out": "USDC" } as const;
 const stillGoing = (move: PaidMove) => new Error(`Your last ${move} is still going through. Wait a minute, then try again.`);
 const wentThrough = (move: PaidMove) => new Error(`Your last ${move} went through, so this one was not sent.`);
-const cannotTell = (move: PaidMove) => new Error(`We can’t tell whether your last ${move} went through. Check your ${CHECK[move]} before trying again.`);
+const cannotTell = (move: PaidMove) => new Error(`We can’t tell whether your last ${move} went through. Check your ${CHECK[move]} first. If you try again, your wallet pays the network fee.`);
 
 /** Holds what the browser's storage did not take (site data off, storage full): enough for this page, gone with it. */
 const page = new Map<string, string>();
@@ -46,7 +49,7 @@ const isTx = (tx: unknown): tx is SentTx => {
 function read(key: string): Last | null {
   try {
     const v = JSON.parse(page.get(key) ?? browserStore()?.getItem(key) ?? "null") as Last | null;
-    return v && typeof v.id === "string" && typeof v.at === "number" && /^\d+$/.test(v.amount) && (v.state === "landed" || v.state === "expired" || (v.state === "sent" && isTx(v.tx))) ? v : null;
+    return v && typeof v.id === "string" && typeof v.at === "number" && /^\d+$/.test(v.amount) && (["landed", "expired", "unclear"].includes(v.state) || (v.state === "sent" && isTx(v.tx))) ? v : null;
   } catch {
     return null;
   }
@@ -79,8 +82,8 @@ export async function settleLast(move: PaidMove, wallet: string): Promise<{ resu
   const settle = (to: Last | null) => {
     if (read(key)?.id === last.id) write(key, to);
   };
-  if (outcome === "landed" || outcome === "expired") settle({ id: last.id, at: Date.now(), state: outcome, amount: last.amount });
-  else if (outcome !== "unknown" || leftover) settle(null);
+  if (outcome === "failed") settle(null);
+  else if (outcome !== "unknown" || leftover) settle({ id: last.id, at: Date.now(), state: outcome === "unknown" ? "unclear" : outcome, amount: last.amount });
   if (outcome === "unknown") throw leftover ? cannotTell(move) : stillGoing(move);
   return { result: outcome, amount: BigInt(last.amount) };
 }
@@ -90,7 +93,7 @@ export interface Sending {
   before(tx: SentTx): Promise<void>;
   /** The last one never went out, or can no longer land. */
   unsent(): void;
-  /** The one before it expired a moment ago: the wallet pays this time. */
+  /** The one before it expired or stayed unclear a moment ago: the wallet pays this time. */
   walletPays: boolean;
 }
 
@@ -100,9 +103,10 @@ export async function sendAfterLast(move: PaidMove, wallet: string, amount: bigi
   const id = newNonce();
   if ((await settleLast(move, wallet)).result === "landed") throw wentThrough(move);
   const before = read(key);
-  const walletPays = before?.state === "expired" && Math.abs(Date.now() - before.at) < WALLET_PAYS_MS;
+  const lost = before?.state === "expired" || before?.state === "unclear";
+  const walletPays = lost && Math.abs(Date.now() - before.at) < WALLET_PAYS_MS;
   // Once: when the wallet does not pay after all, the press after that asks the server again.
-  if (before?.state === "expired") write(key, null);
+  if (lost) write(key, null);
   const mine = () => read(key)?.id === id;
   const end = (to: Last | null) => {
     if (mine()) write(key, to);
