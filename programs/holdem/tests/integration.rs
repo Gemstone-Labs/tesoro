@@ -3467,6 +3467,7 @@ impl Env {
             holdem::accounts::SkipEpoch {
                 caller: a(self.oracle.pubkey()),
                 assignment: assign_addr(self.tmatch),
+                tesoro_match: self.tmatch,
                 table: self.table,
             },
             holdem::instruction::SkipEpoch {},
@@ -3478,6 +3479,33 @@ impl Env {
         let ixn = self.skip_ix();
         self.rollup(ixn)
     }
+}
+
+#[test]
+fn a_refunded_match_cannot_be_skipped_over_and_over_to_drain_the_sponsor() {
+    let mut env = Env::new();
+    env.next_match_on(0);
+    let m = env.tmatch;
+    let deadline = env.load::<MatchState>(m).inner.deadline;
+    env.set_time(deadline);
+    core_refund(&mut env).expect("core refund");
+    env.set_time(env.now + holdem::RELEASE_DELAY_SECS);
+    // Each round owes the Sponsor one commit, and the release makes room for the next round.
+    let mut owed = 0;
+    while owed < 3 && env.skip().is_ok() {
+        let slot = env.table().ring.find(&m, 0).expect("slot").0;
+        env.commit_standin();
+        env.release(slot, m).expect("the receipt frees the slot");
+        owed += 1;
+    }
+    assert_eq!(
+        owed, 0,
+        "commits the Sponsor pays for a Match already refunded"
+    );
+    assert_eq!(
+        custom_code(&env.skip().unwrap_err()),
+        dcode(holdem::HoldemError::BadTesoroMatch)
+    );
 }
 
 #[test]

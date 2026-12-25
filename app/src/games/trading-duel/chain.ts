@@ -581,7 +581,7 @@ export class TradingDuelChain {
   async skipEpoch(caller: PlayerSigner, a: Assignment): Promise<string> {
     const ix = await this.program.methods
       .skipEpoch()
-      .accountsPartial({ caller: caller.publicKey, assignment: a.address, table: tablePda(a.generation, a.index) } as any)
+      .accountsPartial({ caller: caller.publicKey, assignment: a.address, tesoroMatch: a.tesoroMatch, table: tablePda(a.generation, a.index) } as any)
       .instruction();
     return this.sendTee("skip_epoch", [ix], caller);
   }

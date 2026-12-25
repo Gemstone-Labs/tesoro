@@ -951,7 +951,8 @@ pub mod holdem {
     /// Writes a Draw for it into the ring (the way `expire_start` writes one) and marks the table
     /// for a commit, so `finalize` refunds the Match from a committed result without waiting for the
     /// table's next Match. The epoch is untouched, so a later Assignment for it can still begin. At
-    /// most once per Match (the ring refuses a second slot).
+    /// most once per Match (the ring refuses a second slot), and only while core still holds it Active:
+    /// after a refund the slot is freed again, and each new skip would owe the Sponsor a commit.
     pub fn skip_epoch(ctx: Context<SkipEpoch>) -> Result<()> {
         let now = Clock::get()?.unix_timestamp;
         let a = &ctx.accounts.assignment;
@@ -969,6 +970,11 @@ pub mod holdem {
                 now
             ),
             HoldemError::CannotSkip
+        );
+        let tesoro = &ctx.accounts.tesoro_match;
+        require!(
+            tesoro.inner.stage() == Stage::Active && tesoro.inner.game == ID.to_bytes(),
+            HoldemError::BadTesoroMatch
         );
         let (key, epoch) = (a.tesoro_match, table.epoch);
         kit(table.ring.record_never_begun(key, epoch, now))?;
@@ -1908,6 +1914,14 @@ pub struct SkipEpoch<'info> {
     pub caller: Signer<'info>,
     #[account(seeds = [ASSIGN_SEED, assignment.tesoro_match.as_ref()], bump = assignment.bump)]
     pub assignment: Account<'info, Assignment>,
+    /// Must still be Active: a Match core already froze has nothing left to refund.
+    #[account(
+        address = assignment.tesoro_match,
+        seeds = [V2, CORE_MATCH_SEED, tesoro_match.inner.id.opener.as_ref(), &tesoro_match.inner.id.n.to_le_bytes()],
+        bump = tesoro_match.bump,
+        seeds::program = tesoro_core::ID
+    )]
+    pub tesoro_match: Box<Account<'info, MatchState>>,
     #[account(
         mut,
         seeds = [TABLE_SEED, &table.generation.to_le_bytes(), &table.index.to_le_bytes()],
