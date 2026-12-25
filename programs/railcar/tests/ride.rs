@@ -3167,6 +3167,23 @@ impl Env {
         self.send(&[i], &payer, &[])
     }
 
+    /// Core's `close_many_seat_match`: a finished car's account goes, its rent to its payer.
+    fn close_core_car(&mut self, car: &Car) -> Result<(), Failed> {
+        let payer = APk::new_from_array(self.core_car(car).payer);
+        let i = ix(
+            tesoro_core::ID,
+            tesoro_core::accounts::CloseManySeatMatch {
+                caller: a(self.oracle.pubkey()),
+                match_state: car.tesoro,
+                payer,
+            },
+            tesoro_core::instruction::CloseManySeatMatch {},
+            vec![],
+        );
+        let payer = self.oracle.insecure_clone();
+        self.send(&[i], &payer, &[])
+    }
+
     /// Core's anyone-refund of a car that left and was never settled.
     fn refund_car(&mut self, car: &Car) -> Result<(), Failed> {
         let i = ix(
@@ -3528,6 +3545,27 @@ fn a_car_closes_only_once_core_froze_it_and_its_rent_goes_back() {
     assert_eq!(env.stage(&car), ManyStage::Refunding);
     env.pay_pages(&car);
     assert_refunded(&env, &riders);
+}
+
+#[test]
+fn lamports_on_a_closed_match_address_block_neither_the_table_nor_the_cars_rent() {
+    let mut env = Env::new(2);
+    let (car, _) = boarded(&mut env, 5);
+    env.set_time(env.now + COUNTDOWN_SECS);
+    env.check(&car).expect("depart");
+    // never ridden: core refunds it, and in time its receipt and its account are gone
+    env.set_time(env.now + DAY);
+    env.refund_car(&car).expect("core refund");
+    env.pay_pages(&car);
+    env.set_time(env.now + 14 * DAY + 1);
+    env.close_receipt(&car).expect("receipt closed");
+    env.close_core_car(&car).expect("core car closed");
+    env.svm.airdrop(&s(car.tesoro), 890_880).expect("dust");
+    let next = env.table(car.table).next_car();
+    env.skip_car(&car).expect("the Table passes the car over");
+    assert!(env.table(car.table).next_car() > next);
+    env.close_car(&car).expect("the car's rent goes back");
+    assert_eq!(env.lamports(car.key), 0);
 }
 
 /// A relayer-paid open: the opener's wallet is a `Signer` of Railcar's `open_car`, so the relayer

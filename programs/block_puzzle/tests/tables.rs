@@ -3953,6 +3953,20 @@ impl Env {
 }
 
 #[test]
+fn lamports_on_a_vanished_matchs_address_do_not_keep_its_slot() {
+    let mut env = ready();
+    env.play_out(4, 2);
+    let slot = env.table().slot;
+    let at = env.now;
+    let ghost = APk::new_unique();
+    env.patch_table(|t| t.ring.slots[slot as usize].match_key = ghost);
+    env.svm.airdrop(&s(ghost), 890_880).expect("dust");
+    env.set_time(at + block_puzzle::STALE_SLOT_SECS);
+    env.release(slot, ghost).expect("freed after the long wait");
+    assert_eq!(env.table().ring.used(), 0);
+}
+
+#[test]
 fn a_joined_match_with_no_table_refunds_after_the_table_wait_and_not_before() {
     use block_puzzle::BlockPuzzleError::*;
     let mut env = Env::new();
