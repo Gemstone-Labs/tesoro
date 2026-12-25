@@ -231,6 +231,12 @@ export async function settleTablePlace(store: UsageStore, player: string, holder
   ], now);
 }
 
+/** Whether a copy of an admission was sent and not given back: it is on its way, or it landed. */
+export async function sentAlready(store: UsageStore, signature: string, now: number): Promise<boolean> {
+  const state = await store.used(k.sent(signature), DAY, now);
+  return state >= SENT && state < 2 * SENT;
+}
+
 export const onboardUserOf = (sub: string | null, address: string) => k.onboardUser(sub ?? `addr:${address}`);
 
 /** Refuses (before anything is built) a user who already had a sponsored Account, or a day past the cap. Takes nothing. */

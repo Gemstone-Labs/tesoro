@@ -1241,6 +1241,61 @@ describe("round trips of a sponsored join (runtime-perf 02)", () => {
       for (let i = 0; i < 3; i++) expect(await s.sponsor.confirmSelfPaid(meta, mac)).toBe(true);
       expect(await s.unsent()).toBe(1);
     });
+    it("a join refused at the send frees its table and its place at once, so the Player's own copy gets one", async () => {
+      const cases: Record<string, (s: Awaited<ReturnType<typeof rig>>) => void> = {
+        "account-limit": (s) => void (s.deps.limits.accountPerDay = 0),
+        "sponsor-paused": (s) => s.setBalance(DEFAULT_LIMITS.floor),
+        "sponsor-empty": (s) => s.setBalance(0n),
+        chain: (s) => void (s.deps.chain.send = async () => Promise.reject(new ChainTransactionFailed("custom program error 0x1"))),
+      };
+      for (const [code, refuse] of Object.entries(cases)) {
+        const s = await rig();
+        const built = await s.ways["sponsored, by the wallet"]();
+        expect(s.held(), code).toBe(1);
+        refuse(s);
+        await refusedWith(s.sponsor.submit(signed(built, s.player, s.seat), built.meta, built.mac), code);
+        expect([s.held(), await s.unsent()], code).toEqual([0, 0]);
+        await expect(s.ways["self-paid, by the wallet"](), code).resolves.toMatchObject({ tx: expect.any(String) });
+      }
+      const s = await rig();
+      const built = await s.ways["sponsored, by the wallet"]();
+      s.deps.store.prepareCompletion = async () => Promise.reject(new Error("database gone"));
+      await expect(s.sponsor.submit(signed(built, s.player, s.seat), built.meta, built.mac)).rejects.toThrow("database gone");
+      expect(s.held()).toBe(0);
+    });
+    it("a refused copy leaves the table to the join that is already on its way", async () => {
+      const s = await rig();
+      const built = await s.ways["sponsored, by the wallet"]();
+      const send = () => s.sponsor.submit(signed(built, s.player, s.seat), built.meta, built.mac);
+      let answer!: () => void;
+      s.deps.chain.send = () => new Promise((resolve) => (answer = () => resolve("sig")));
+      const first = send();
+      await vi.waitFor(() => expect(answer).toBeDefined());
+      // Another copy meets each refusal while the first is still out.
+      s.deps.chain.send = async () => Promise.reject(new ChainTransactionFailed("custom program error 0x1"));
+      await refusedWith(send(), "chain");
+      s.deps.closed = () => true;
+      await refusedWith(send(), "entries-closed");
+      s.deps.closed = undefined;
+      s.setBalance(0n);
+      await refusedWith(send(), "sponsor-empty");
+      expect(s.held()).toBe(1);
+      answer();
+      await first;
+      expect(s.held()).toBe(1);
+    });
+    it("a join whose fate is unknown, one never signed, and one sent too late keep the lease they have", async () => {
+      const s = await rig();
+      const built = await s.ways["sponsored, by the wallet"]();
+      await refusedWith(s.sponsor.submit(signed(built, s.seat), built.meta, built.mac), "unsigned");
+      expect([s.held(), await s.unsent()]).toEqual([1, 1]);
+      s.deps.chain.send = async () => Promise.reject(new Error("not confirmed in time"));
+      await refusedWith(s.sponsor.submit(signed(built, s.player, s.seat), built.meta, built.mac), "chain");
+      expect(s.held()).toBe(1);
+      s.pass(BUILD_TTL_MS + 1);
+      await refusedWith(s.sponsor.submit(signed(built, s.player, s.seat), built.meta, built.mac), "expired");
+      expect(s.held()).toBe(1);
+    });
     it("a build that ends without a table, or fails after taking one, uses up no place", async () => {
       const s = await rig();
       s.deps.lookupTables = async () => Promise.reject(new Error("rpc down"));

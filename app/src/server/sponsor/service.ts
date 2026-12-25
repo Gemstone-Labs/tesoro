@@ -38,7 +38,7 @@ import { DemoHttpError } from "../request-auth";
 import type { SentOutcome } from "@/lib/chain/sponsor-client";
 import { carNamesSeatKey, isManySeat, matchNamesSeatKey } from "../seat-keys";
 import { TxTooLarge, checkedV0 } from "@/lib/chain/tx-size";
-import { admissionFits, admit, checkOnboarding, checkQuota, exitFits, exitsBlocked, rentExitFits, onboardingAlertDue, onboardUserOf, quotaOf, recordCycle, recordFailure, returnTablePlace, settleTablePlace, takeOnboarding, takeTablePlace, type Admission, type Balance, type Limits, type Quota } from "./policy";
+import { admissionFits, admit, checkOnboarding, checkQuota, exitFits, exitsBlocked, rentExitFits, onboardingAlertDue, onboardUserOf, quotaOf, recordCycle, recordFailure, returnTablePlace, sentAlready, settleTablePlace, takeOnboarding, takeTablePlace, type Admission, type Balance, type Limits, type Quota } from "./policy";
 import { listingKeys } from "./listed";
 import { GAME_UPDATING } from "@/lib/chain/game-listing";
 import { ENTRIES_CLOSED } from "@/lib/chain/entries-closed";
@@ -1168,6 +1168,25 @@ export class Sponsor {
       const sig = tx.signatures[i];
       if (!sig || !nacl.sign.detached.verify(bytes, sig, keys[i].toBytes())) throw new DemoHttpError(400, "unsigned", "The transaction is not signed by the Player.");
     }
+    tx.sign([this.d.relayer, ...(inviteKey ? [inviteKey] : []), ...(operatorKey ? [operatorKey] : [])]);
+    try {
+      return await this.broadcast(tx, meta, now, schedule);
+    } catch (e) {
+      // Its count (`quota`) is what tells copies apart.
+      if (meta.assign && meta.quota) await this.freeUnsentJoin(meta.assign, meta.player, bs58.encode(tx.signatures[0]), now).catch((x) => console.error("[sponsor] table not freed", x));
+      throw e;
+    }
+  }
+
+  /** A join was refused at its send: its table is free for the Player's next try, unless a copy of the join is on its way or landed. */
+  private async freeUnsentJoin(a: LeaseRef, player: string, signature: string, now: number): Promise<void> {
+    if (await sentAlready(this.d.store, signature, now)) return;
+    await this.d.assigner?.release(a);
+    await settleTablePlace(this.d.store, player, a.holder, now);
+  }
+
+  /** The send itself: the limits are taken, the transaction goes out, and what a failure did not use is given back. */
+  private async broadcast(tx: VersionedTransaction, meta: Meta, now: number, schedule: Schedule): Promise<{ signature: string }> {
     const balance = await this.balance();
     if (!exitFits(balance, BigInt(meta.cost ?? meta.fee))) throw new DemoHttpError(503, "sponsor-empty", "Free transactions are unavailable. Pay the network fee from your own SOL.");
     // The completion reserve is held only for transactions that are really sent, so an unsent build holds nothing.
@@ -1179,7 +1198,6 @@ export class Sponsor {
         throw new DemoHttpError(503, "sponsor-paused", "Free transactions are used up for now. You can still play: pay the network fee from your own SOL.");
       }
     }
-    tx.sign([this.d.relayer, ...(inviteKey ? [inviteKey] : []), ...(operatorKey ? [operatorKey] : [])]);
     // The day's quota is taken when the transaction is really sent, and given back only when nothing was broadcast.
     let admitted: Admission | null = null;
     // One sponsored Account per user: the slot is taken when the transaction is really sent and given back if it fails.
@@ -1216,7 +1234,7 @@ export class Sponsor {
       // Setup transactions hand back a quota or a grant on failure, so they wait for the failure to be final.
       signature = await this.d.chain.send(tx.serialize(), { failFast: !meta.onboard && !meta.ataGrant });
     } catch (e) {
-      if (meta.assign && e instanceof ChainTransactionFailed && e.beforeBroadcast) await this.d.assigner?.release(meta.assign).catch(() => undefined);
+      if (meta.assign && !meta.quota && e instanceof ChainTransactionFailed && e.beforeBroadcast) await this.d.assigner?.release(meta.assign).catch(() => undefined);
       await recordFailure(this.d.store, meta.player, now);
       // Refused before the network took it, and no other copy of it is on its way.
       let unsent = false;
