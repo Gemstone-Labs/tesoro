@@ -42,10 +42,10 @@ beforeEach(async () => {
 });
 
 const pairOf = (n: number) => new PublicKey(Buffer.alloc(32, n));
-const plan = (o: { pair?: PublicKey; sunk?: bigint } = {}) => ({ pair: o.pair ?? null, spend: { refundable: 0n, sunk: o.sunk ?? 0n } }) as unknown as Plan;
+const plan = (o: { pair?: PublicKey; sunk?: bigint } = {}) => ({ class: "admission", names: [], pair: o.pair ?? null, spend: { refundable: 0n, sunk: o.sunk ?? 0n } }) as unknown as Plan;
 let sent = 0;
 /** Sends a transaction of its own for `p`. */
-const admit = (store: UsageStore, limits: Limits, p: Plan, player: string, now: number, signature = `tx${sent++}`) => send(store, limits, quotaOf(p), player, signature, now);
+const admit = (store: UsageStore, limits: Limits, p: Plan, player: string, now: number, signature = `tx${sent++}`) => send(store, limits, quotaOf(p, 0n)!, player, signature, now);
 const outcome = (p: Promise<unknown>) => p.then(() => "ok", (e: { code?: string; message?: string }) => `${e.code}: ${e.message}`);
 const sqlStore = async (): Promise<UsageStore> => (await import("./supabase-store")).supabaseUsageStore;
 async function counters(store: UsageStore, keys: string[]) {

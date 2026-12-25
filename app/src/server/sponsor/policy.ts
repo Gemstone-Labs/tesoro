@@ -1,6 +1,7 @@
 /**
  * What the relayer is willing to spend, and on whom. Admissions (new Accounts, Matches, purchases) are limited per Account,
- * per Account pair and per day, counted when they are sent; failed transactions and repeated cycles count against the Account. Exits
+ * per Account pair and per day, counted when they are sent; failed transactions and repeated cycles count against the Account.
+ * Profile saves and a Game's plain steps have a daily cost, and like admissions leave the SOL kept for exits alone. Exits
  * (a Game's finalize and refunds, closes, cash-outs) are never limited by any of this: they are
  * authorised by the obligation, and their fees come out of the balance the admissions had to leave untouched.
  *
@@ -38,6 +39,15 @@ export interface Limits {
    * building: a build costs the server its reads, and a built join holds a table until it is sent or its lease ends.
    */
   admissionBuildsPerDay: number;
+  /** Profile saves the relayer pays for per Account per day. */
+  profileSavesPerDay: number;
+  /**
+   * Lamports an Account may cost the relayer per day in profile saves and a Game's plain steps (`continue`). No Match needs one
+   * to finish, to be refunded or to be left: those are exits, which this never counts.
+   */
+  continueCostPerAccount: number;
+  /** The same across all Accounts per day. */
+  continueCostPerDay: number;
   /** Game steps (finalize, refund_untabled) the relayer may send per Match: it fronts a receipt's rent for each, so a page cannot repeat them. */
   gameStepsPerMatch: number;
   /** Game steps that front a receipt's rent, across all Players per day (the keeper's sweep returns the rent within 14 days). */
@@ -64,6 +74,12 @@ export const DEFAULT_LIMITS: Limits = {
   cyclesPerDay: 20,
   buildsPerDay: 2_000,
   admissionBuildsPerDay: 300,
+  // A profile save costs 10,200 lamports of fees and a plain Game step 10,400; a whole Match was measured at 20,800 to 88,140.
+  profileSavesPerDay: 10,
+  // 10 profile saves (102,000) and 38 plain steps, or the fees of 5 whole Matches at the highest measure.
+  continueCostPerAccount: 500_000,
+  // 9,800 profile saves: five for each of 2,000 daily Players.
+  continueCostPerDay: 100_000_000,
   gameStepsPerMatch: 3,
   rentExitsPerDay: 2_000,
   completionReserve: 300_000n,
@@ -84,6 +100,9 @@ const k = {
   sunk: (a: string) => `sunk:${a}`,
   fail: (a: string) => `fail:${a}`,
   cycle: (a: string) => `cycle:${a}`,
+  profile: (a: string) => `profile:${a}`,
+  cont: (a: string) => `cont:${a}`,
+  contAll: () => "cont:all",
   sent: (signature: string) => `sent:${signature}`,
   /** One sponsored Account per user: the Privy user id, or the address where there is no Privy (local dev). */
   onboardUser: (u: string) => `v2:onboard-user:${u}`,
@@ -92,14 +111,22 @@ const k = {
 };
 
 /** What a transaction takes from the day's limits when it is sent. Travels in the build's signed meta, so it is JSON-safe. */
-export interface Quota {
-  /** The pair counter of a join. */
-  pair: string | null;
-  /** Lamports it costs the relayer for good. */
-  sunk: number;
-}
+export type Quota =
+  | {
+      kind: "admission";
+      /** The pair counter of a join. */
+      pair: string | null;
+      /** Lamports it costs the relayer for good. */
+      sunk: number;
+    }
+  | { kind: "continue"; profile: boolean; /** Lamports of network fee. */ fee: number };
 
-export const quotaOf = (plan: Pick<Plan, "pair" | "spend">): Quota => ({ pair: plan.pair?.toBase58() ?? null, sunk: Number(plan.spend.sunk) });
+/** The quota of a plan whose network fee is `fee`; null for an exit, which has none. A new Profile's rent is repaid by core, so only its fee counts. */
+export function quotaOf(plan: Pick<Plan, "class" | "names" | "pair" | "spend">, fee: bigint): Quota | null {
+  if (plan.class === "exit") return null;
+  if (plan.class === "continue") return { kind: "continue", profile: plan.names.includes("set_profile"), fee: Number(fee) };
+  return { kind: "admission", pair: plan.pair?.toBase58() ?? null, sunk: Number(plan.spend.sunk) };
+}
 
 export interface Admission {
   /** Gives back the quota of a transaction that was never broadcast. Does nothing while another copy of it is on its way. */
@@ -118,6 +145,16 @@ const ADMIT_REFUSALS: Record<string, string> = {
 };
 
 function quotaLimits(limits: Limits, quota: Quota, player: string): { checks: AdmitCheck[]; takes: AdmitTake[] } {
+  if (quota.kind === "continue") {
+    return {
+      checks: [],
+      takes: [
+        ...(quota.profile ? [{ key: k.profile(player), cost: 1, max: limits.profileSavesPerDay, windowMs: DAY, code: "account-limit" }] : []),
+        { key: k.cont(player), cost: quota.fee, max: limits.continueCostPerAccount, windowMs: DAY, code: "cost-limit" },
+        { key: k.contAll(), cost: quota.fee, max: limits.continueCostPerDay, windowMs: DAY, code: "global-limit" },
+      ],
+    };
+  }
   return {
     checks: [
       { key: k.fail(player), max: limits.failuresPerDay, windowMs: DAY, code: "too-many-failures" },
@@ -217,7 +254,7 @@ export interface Balance {
   held: bigint;
 }
 
-/** Whether an admission that can cost `plan.spend` plus `reserve` more may go ahead, keeping the floor and every exit hold. */
+/** Whether an admission (or a `continue`) that can cost `fronted` plus `reserve` more may go ahead, keeping the floor and every exit hold. */
 export function admissionFits(limits: Limits, b: Balance, fronted: bigint, reserve: bigint): boolean {
   return b.lamports - b.held - limits.floor >= fronted + reserve;
 }

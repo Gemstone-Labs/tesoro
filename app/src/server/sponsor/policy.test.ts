@@ -9,7 +9,7 @@ const limits = (over: Partial<Limits> = {}): Limits => ({ ...DEFAULT_LIMITS, ...
 const DAY = 24 * 3600 * 1000;
 let sent = 0;
 /** Sends a transaction of its own for `p`. */
-const admit = (s: MemoryUsageStore, l: Limits, p: Plan, player: string, now: number) => send(s, l, quotaOf(p), player, `tx${sent++}`, now);
+const admit = (s: MemoryUsageStore, l: Limits, p: Plan, player: string, now: number) => send(s, l, quotaOf(p, 0n)!, player, `tx${sent++}`, now);
 const refusal = (p: Promise<unknown>, code: string) => expect(p).rejects.toMatchObject({ code });
 
 describe("admission limits", () => {
@@ -80,7 +80,7 @@ describe("admission limits", () => {
     const cases: [Partial<Limits>, string][] = [[{ accountPerDay: 1 }, "account-limit"], [{ pairPerDay: 1 }, "pair-limit"], [{ accountSunkPerDay: 199 }, "cost-limit"], [{ globalPerDay: 1 }, "global-limit"]];
     for (const [over, code] of cases) {
       const s = new MemoryUsageStore();
-      const quota = quotaOf(plan({ pair }));
+      const quota = quotaOf(plan({ pair }), 0n)!;
       await checkQuota(s, limits(over), quota, "a", 0);
       await checkQuota(s, limits(over), quota, "a", 0);
       await admit(s, limits(over), plan({ pair }), "a", 0);
@@ -89,7 +89,7 @@ describe("admission limits", () => {
     }
     const s = new MemoryUsageStore();
     await admit(s, limits({ accountSunkPerDay: 200 }), plan(), "a", 0);
-    await checkQuota(s, limits({ accountSunkPerDay: 200 }), quotaOf(plan()), "a", 0);
+    await checkQuota(s, limits({ accountSunkPerDay: 200 }), quotaOf(plan(), 0n)!, "a", 0);
   });
   it("failures and cancel cycles stop further admissions, not exits", async () => {
     const s = new MemoryUsageStore();
@@ -102,6 +102,14 @@ describe("admission limits", () => {
     await refusal(admit(s, l, plan(), "b", 1), "too-many-cycles");
     await admit(s, l, plan(), "c", 1);
   });
+});
+
+it("the defaults: ten profile saves fit an Account's day, and five for each of 2,000 Players nearly fit everyone's", () => {
+  const save = quotaOf(plan({ class: "continue", names: ["set_profile"] }), 10_200n);
+  expect(save).toEqual({ kind: "continue", profile: true, fee: 10_200 });
+  expect(DEFAULT_LIMITS.profileSavesPerDay * 10_200).toBeLessThan(DEFAULT_LIMITS.continueCostPerAccount);
+  expect(Math.floor(DEFAULT_LIMITS.continueCostPerDay / 10_200)).toBe(9_803);
+  expect(quotaOf(plan({ class: "exit", names: ["refund_match"] }), 10_200n)).toBeNull();
 });
 
 describe("the balance", () => {

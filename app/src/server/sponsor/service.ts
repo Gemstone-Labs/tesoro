@@ -5,7 +5,7 @@
  * the Player signs the message we built and sends it back with our MAC, and we sign (only) after the bytes match. The quota
  * is taken then, so a build that is never sent uses up none of it.
  *
- * Exits are not limited and not paused. Admissions hold a completion reserve for the exits they make possible.
+ * Exits are not limited and not paused. Profile saves and a Game's plain steps are limited by what they cost. Admissions hold a completion reserve for the exits they make possible.
  */
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import {
@@ -235,7 +235,7 @@ interface Meta {
   /** Full fee and rent cost authenticated with the built message. Older builds expire in75s. */
   cost?: string;
   admission?: boolean;
-  /** What it takes from the day's limits when it is sent. */
+  /** What it takes from the day's limits when it is sent; an exit has none. */
   quota?: Quota;
   /** The transaction opens or joins a Match or a car: refused at the send too while entries are closed. */
   entries?: boolean;
@@ -781,7 +781,7 @@ export class Sponsor {
     let reserve = 0n;
     let fronted = 0n;
     let onboard: string | null = null;
-    let quota: Quota | undefined;
+    const quota = quotaOf(plan, fee);
 
     if (plan.onboarding) {
       // A new Player has no Account and no Gemas: the gate is one Account per user, a daily cap, and the Invite when it is on.
@@ -808,13 +808,6 @@ export class Sponsor {
       if (!(await this.admissionFitsAfterRelease(balance, plan.spend.refundable + plan.spend.sunk + fee, reserve))) {
         throw new DemoHttpError(503, "sponsor-paused", "Free transactions are used up for now. You can still play: pay the network fee from your own SOL.");
       }
-      quota = quotaOf(plan);
-      try {
-        await checkQuota(this.d.store, this.d.limits, quota, who, now);
-      } catch (e) {
-        if (e instanceof RuleError) throw refuse(e);
-        throw e;
-      }
       fronted = plan.spend.refundable + plan.spend.sunk + fee;
     } else {
       if (await exitsBlocked(this.d.store, this.d.limits, who, now)) throw new DemoHttpError(429, "too-many-failures", "Too many failed transactions today. Pay the network fee from your own SOL to finish this.");
@@ -824,8 +817,23 @@ export class Sponsor {
       const gameStep = plan.kind === "game" && plan.obligations.length > 0;
       if (gameStep) held.undo = await this.admitGameStep(r, plan, player, now);
       const cost = fee + plan.spend.sunk + plan.spend.refundable;
-      const fits = gameStep && plan.spend.refundable > 0n ? await this.fitsAfterRelease(balance, (b) => rentExitFits(b, cost)) : exitFits(balance, cost);
+      // Only an exit may spend the SOL kept for exits: a profile save or a plain Game step finishes nothing.
+      if (plan.class === "continue") fronted = cost;
+      const fits =
+        plan.class === "continue"
+          ? await this.admissionFitsAfterRelease(balance, cost, 0n)
+          : gameStep && plan.spend.refundable > 0n
+            ? await this.fitsAfterRelease(balance, (b) => rentExitFits(b, cost))
+            : exitFits(balance, cost);
       if (!fits) throw new DemoHttpError(503, "sponsor-empty", "Free transactions are unavailable. Pay the network fee from your own SOL to finish this.");
+    }
+    if (quota) {
+      try {
+        await checkQuota(this.d.store, this.d.limits, quota, who, now);
+      } catch (e) {
+        if (e instanceof RuleError) throw refuse(e);
+        throw e;
+      }
     }
 
     // The blockhash is read alongside the table assignment, the last step before compiling, so it is no older than that step.
@@ -864,7 +872,7 @@ export class Sponsor {
       const a = await r.account(new PublicKey(match));
       return a && a.owner.equals(CORE_ID) ? matchSeedOf(a.data) : null;
     });
-    const meta: Meta = { completion: completionEffects(ixs), seeds, player: who, exp: now + BUILD_TTL_MS, reserve: reserve.toString(), fronted: fronted.toString(), cycle: plan.names.includes("refund_match"), fee: fee.toString(), onboard, invite: plan.invite, cost: (fee + plan.spend.sunk + plan.spend.refundable).toString(), admission: plan.class === "admission", quota, entries: opensOrJoins(plan), ataGrant: facts.ataGrant, assign: held.assignment ? { leaseKey: held.assignment.leaseKey, holder: held.assignment.holder, lockKey: held.assignment.lockKey, claim: held.assignment.claim } : undefined };
+    const meta: Meta = { completion: completionEffects(ixs), seeds, player: who, exp: now + BUILD_TTL_MS, reserve: reserve.toString(), fronted: fronted.toString(), cycle: plan.names.includes("refund_match"), fee: fee.toString(), onboard, invite: plan.invite, cost: (fee + plan.spend.sunk + plan.spend.refundable).toString(), admission: plan.class === "admission", quota: quota ?? undefined, entries: opensOrJoins(plan), ataGrant: facts.ataGrant, assign: held.assignment ? { leaseKey: held.assignment.leaseKey, holder: held.assignment.holder, lockKey: held.assignment.lockKey, claim: held.assignment.claim } : undefined };
     const metaText = JSON.stringify(meta);
     return { message: Buffer.from(bytes).toString("base64"), meta: metaText, mac: mac(this.d.macKey, bytes, metaText), expiresAt: meta.exp, class: plan.class, ...(joining && !held.assignment ? { table: true } : {}) };
   }
@@ -1092,6 +1100,9 @@ export class Sponsor {
     const balance = await this.balance();
     if (!exitFits(balance, BigInt(meta.cost ?? meta.fee))) throw new DemoHttpError(503, "sponsor-empty", "Free transactions are unavailable. Pay the network fee from your own SOL.");
     // The completion reserve is held only for transactions that are really sent, so an unsent build holds nothing.
+    if (meta.quota?.kind === "continue" && !(await this.admissionFitsAfterRelease(balance, BigInt(meta.fronted), 0n))) {
+      throw new DemoHttpError(503, "sponsor-empty", "Free transactions are unavailable. Pay the network fee from your own SOL.");
+    }
     if (meta.admission) {
       if (!(await this.admissionFitsAfterRelease(balance, BigInt(meta.fronted), BigInt(meta.reserve)))) {
         throw new DemoHttpError(503, "sponsor-paused", "Free transactions are used up for now. You can still play: pay the network fee from your own SOL.");

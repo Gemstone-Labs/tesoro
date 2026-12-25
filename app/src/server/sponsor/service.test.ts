@@ -7,7 +7,7 @@ import { Keypair, PublicKey, VersionedMessage, VersionedTransaction } from "@sol
 import { describe, expect, it, vi } from "vitest";
 import nacl from "tweetnacl";
 import bs58 from "bs58";
-import { accountData, accountPda, buyIxs, cashOutIx, closeIx, config, configData, createAccountIx, ENTRY, GEMA, gameStepIx, joinMatchIx, key, matchData, openMatchIx, openTournament, T7_END } from "./fixtures";
+import { accountData, accountPda, buyIxs, cashOutIx, closeIx, config, configData, createAccountIx, ENTRY, GEMA, gameStepIx, joinMatchIx, key, matchData, openMatchIx, openTournament, T7_END, toIx } from "./fixtures";
 import { DEFAULT_LIMITS, type Limits } from "./policy";
 import { CORE_ID, type Ix } from "./rules";
 import { SELF_CONFIRM_TTL_MS, Sponsor, type ChainReads, type SponsorDeps, type WireIx } from "./service";
@@ -18,6 +18,7 @@ import { AWAY_BYTES } from "@/lib/chain/away-plan";
 import { mayPayYourself } from "@/lib/chain/entry";
 import { SponsorError } from "@/lib/chain/sponsor-client";
 import { ataOf } from "@/lib/chain/core/token";
+import { setProfileIx } from "@/lib/identity/chain";
 import { TRADING_DUEL_PROGRAM_ID } from "@/games/trading-duel/chain";
 
 const SOL = 1_000_000_000n;
@@ -528,6 +529,81 @@ describe("what counts against the day's free transactions", () => {
     expect(await counts(s, pair)).toEqual({ account: 0, global: 0, pair: 0 });
     await s.sponsor.submit(signed(built, s.player, seat), built.meta, built.mac);
     expect(await counts(s, pair)).toEqual({ account: 1, global: 1, pair: 1 });
+  });
+});
+
+describe("profile saves and a Game's plain steps", () => {
+  const DAY = 24 * 3600 * 1000;
+  const save = async (s: Rig, name = "Ana") => toIx(await setProfileIx(s.p, name, { kind: "default" }, { payer: s.r, sponsored: true }));
+  /** A Player's own base-layer move in the Game. */
+  const step = (s: Rig, move = 1): Ix => ({ programId: s.game, keys: [{ pubkey: s.p, isSigner: true, isWritable: true }], data: new Uint8Array([move]) });
+  const send = async (s: Rig, ixs: Ix[]) => {
+    const built = await build(s, ixs);
+    return s.sponsor.submit(signed(built, s.player), built.meta, built.mac);
+  };
+  /** A Match the Player opened and nobody joined, one they play, and the ways out of them. */
+  async function waysOut(s: Rig) {
+    const me = accountPda(s.p);
+    const [open, joined] = [matchPda(me, 1n), matchPda(me, 2n)];
+    s.put(open, await matchData({ opener: me, game: s.game, a: { player: me, signer: key() } }));
+    s.put(joined, await matchData({ opener: me, n: 2n, game: s.game, a: { player: me, signer: key() }, b: { player: accountPda(key()), signer: key() } }));
+    return { cancel: [closeIx("refund_match", s.r, open)], finalize: [gameStepIx(s.game, "finalize", joined, s.r)], refund: [gameStepIx(s.game, "refund_untabled", joined, s.r)], close: [closeIx("close_match", s.r, joined)], cashOut: cashOutIx(s.r, s.p, { withAccount: false }) };
+  }
+
+  it("have a number of profile saves a day, counted when they are sent", async () => {
+    const s = await setup({ limits: { profileSavesPerDay: 2 } });
+    for (let i = 0; i < 4; i++) await build(s, [await save(s, `Ana ${i}`)]);
+    await send(s, [await save(s, "Ana")]);
+    await send(s, [await save(s, "Ana B")]);
+    const e = await build(s, [await save(s, "Ana C")]).catch((x) => x);
+    expect([e.status, e.code]).toEqual([429, "account-limit"]);
+    await expect(build(s, [step(s)])).resolves.toMatchObject({ class: "continue" });
+  });
+  it("cost each Account no more than its lamports a day, and all Accounts no more than theirs", async () => {
+    const s = await setup();
+    const { fee } = JSON.parse((await build(s, [step(s)])).meta) as { fee: string };
+    // the two fees the default limits are worked out from
+    expect([fee, JSON.parse((await build(s, [await save(s)])).meta).fee]).toEqual(["10400", "10200"]);
+    s.deps.limits.continueCostPerAccount = 2 * Number(fee);
+    await send(s, [step(s, 1)]);
+    await send(s, [step(s, 2)]);
+    await refusedWith(build(s, [step(s, 3)]), "cost-limit");
+    expect(await s.deps.store.used("cont:all", DAY, s.deps.now())).toBe(2 * Number(fee));
+    s.deps.limits.continueCostPerAccount = DEFAULT_LIMITS.continueCostPerAccount;
+    s.deps.limits.continueCostPerDay = 2 * Number(fee);
+    await refusedWith(build(s, [step(s, 3)]), "global-limit");
+  });
+  it("two at once for the last of the day's lamports: one is sent", async () => {
+    const s = await setup();
+    const { fee } = JSON.parse((await build(s, [step(s)])).meta) as { fee: string };
+    s.deps.limits.continueCostPerAccount = Number(fee);
+    const built = await Promise.all([build(s, [step(s, 1)]), build(s, [step(s, 2)])]);
+    const results = await Promise.allSettled(built.map((b) => s.sponsor.submit(signed(b, s.player), b.meta, b.mac)));
+    expect(results.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
+    expect(s.sent).toHaveLength(1);
+  });
+  it("never touch the SOL kept for finishing Matches, at the build or at the send", async () => {
+    const s = await setup();
+    const seat = Keypair.generate();
+    const entry = await build(s, [openMatchIx(s.r, s.p, s.game, { n: 5n, seat: seat.publicKey })]);
+    await s.sponsor.submit(signed(entry, s.player, seat), entry.meta, entry.mac);
+    const kept = DEFAULT_LIMITS.floor + DEFAULT_LIMITS.completionReserve;
+    const ready = await build(s, [step(s)]);
+    const cost = BigInt(JSON.parse(ready.meta).cost);
+    s.setBalance(kept + cost - 1n);
+    await refusedWith(build(s, [step(s)]), "sponsor-empty");
+    await refusedWith(build(s, [await save(s)]), "sponsor-empty");
+    await refusedWith(s.sponsor.submit(signed(ready, s.player), ready.meta, ready.mac), "sponsor-empty");
+    for (const ixs of Object.values(await waysOut(s))) await expect(send(s, ixs)).resolves.toMatchObject({ signature: expect.any(String) });
+    s.setBalance(kept + cost);
+    await s.sponsor.submit(signed(ready, s.player), ready.meta, ready.mac);
+  });
+  it("a Player with nothing left of these limits still cancels, finishes, is refunded and cashes out", async () => {
+    const s = await setup({ limits: { profileSavesPerDay: 0, continueCostPerAccount: 0, continueCostPerDay: 0, accountPerDay: 0, admissionBuildsPerDay: 0 } });
+    await refusedWith(build(s, [step(s)]), "cost-limit");
+    await refusedWith(build(s, [openMatchIx(s.r, s.p, s.game)]), "account-limit");
+    for (const ixs of Object.values(await waysOut(s))) await expect(send(s, ixs)).resolves.toMatchObject({ signature: expect.any(String) });
+    expect(s.sent).toHaveLength(5);
   });
 });
 
