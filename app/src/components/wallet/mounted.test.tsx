@@ -258,6 +258,47 @@ describe("a sheet opened again before the last purchase or cash-out had an outco
       await press(c.form);
       expect(c.send).toHaveBeenCalledTimes(1);
     });
+    const warning = `We can’t tell whether your last ${move} went through. Check your ${move === "purchase" ? "Gemas" : "USDC"} first. If you try again, your wallet pays the network fee.`;
+    const unclear = (ago = 0) => localStorage.setItem(`tesoro:last-${move}:Ana`, JSON.stringify({ id: "first", at: Date.now() - ago, state: "unclear", amount: "20000000" }));
+    /** The warning is up and the form is not; only the press after it sends, and says which note this sheet warned about. */
+    const warnsThenSends = async () => {
+      expect(text()).toContain(warning);
+      expect(() => button(c.form)).toThrow();
+      expect(s.refresh).toHaveBeenCalled();
+      expect(c.send).not.toHaveBeenCalled();
+      await press(/^Try again$/);
+      await press(c.form);
+      expect(c.send).toHaveBeenCalledTimes(1);
+      expect(c.send.mock.calls[0]).toContain("first");
+    };
+    it(`${move}: a sheet closed before the warning came shows it when opened again`, async () => {
+      leave(move);
+      vi.setSystemTime(Date.now() + 6 * 60_000);
+      await act(async () => root.render(c.sheet()));
+      await act(async () => root.render(null));
+      vi.stubGlobal("fetch", async () => new Response("{}", { status: 400 }));
+      await hear({});
+      await act(async () => { await new Promise((r) => setTimeout(r, 3_100)); });
+      expect(JSON.parse(localStorage.getItem(`tesoro:last-${move}:Ana`)!)).toMatchObject({ id: "first", state: "unclear" });
+      s.refresh.mockClear();
+      await act(async () => root.render(c.sheet()));
+      await warnsThenSends();
+    });
+    it(`${move}: every sheet that opens on an unclear one warns for itself, however old it is`, async () => {
+      unclear(60 * 60_000);
+      await act(async () => root.render(c.sheet()));
+      expect(text()).toContain(warning);
+      await act(async () => root.render(null));
+      s.refresh.mockClear();
+      await act(async () => root.render(c.sheet()));
+      await warnsThenSends();
+    });
+    it(`${move}: a form already open warns before it sends when the warning came up in another tab`, async () => {
+      await act(async () => root.render(c.sheet()));
+      unclear();
+      await press(c.form);
+      await warnsThenSends();
+    });
     it(`${move}: a form already open looks before it sends`, async () => {
       await act(async () => root.render(c.sheet()));
       leave(move);
