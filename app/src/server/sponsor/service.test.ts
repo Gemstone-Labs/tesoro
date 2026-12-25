@@ -873,6 +873,39 @@ describe("round trips of a sponsored join (runtime-perf 02)", () => {
     expect(alerted).toBe(1);
     expect((await s.deps.store.pendingCompletions()).length).toBe(0);
   });
+  describe("a join the Player pays for", () => {
+    const selfPaid = async (gemas = 50n * GEMA) => {
+      const s = await joinRig();
+      s.put(accountPda(s.p), await accountData(gemas, s.p));
+      const own = joinMatchIx(s.p, s.p, s.game, { opener: s.opener, n: 2n, seat: s.seat.publicKey });
+      return { ...s, own, assign: (ix = own) => s.sponsor.buildSelfPaid(s.p, wire([ix])) };
+    };
+
+    it("takes a table only for an Account that holds the entry's Gemas", async () => {
+      const low = await selfPaid(ENTRY - 1n);
+      await refusedWith(low.assign(), "no-gemas");
+      expect(low.db.get("tables")).toBeUndefined();
+      await expect((await selfPaid(ENTRY)).assign()).resolves.toMatchObject({ expiresAt: expect.any(Number) });
+    });
+    it("is checked like a sponsored one: a Challenge for another Player and an opener on a Break take no table", async () => {
+      const s = await selfPaid();
+      s.put(matchPda(s.opener, 2n), await matchData({ opener: s.opener, n: 2n, game: s.game, private: true, opponent: accountPda(key()) }));
+      await refusedWith(s.assign(), "not-invited");
+      s.put(matchPda(s.opener, 2n), await matchData({ opener: s.opener, n: 2n, game: s.game }));
+      const away = Buffer.alloc(AWAY_BYTES);
+      away.writeBigInt64LE(2_000n, AWAY_BYTES - 16);
+      s.put(protectionsPda(s.opener), away);
+      await refusedWith(s.assign(), "opener-away");
+      expect(s.db.get("tables")).toBeUndefined();
+    });
+    it("builds count against the same daily limit as sponsored entries' builds, in a counter of their own", async () => {
+      const s = await selfPaid(0n);
+      s.deps.limits.admissionBuildsPerDay = 1;
+      await refusedWith(s.assign(), "no-gemas");
+      await refusedWith(s.assign(), "account-limit");
+    });
+  });
+
   describe("a join the Player pays for, on a Game whose record is behind its program", () => {
     async function selfPaid() {
       const s = await joinRig();

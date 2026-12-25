@@ -42,7 +42,7 @@ import { listingKeys } from "./listed";
 import { GAME_UPDATING } from "@/lib/chain/game-listing";
 import { ENTRIES_CLOSED } from "@/lib/chain/entries-closed";
 import { isAwayAt } from "@/lib/chain/away-plan";
-import { CORE_ID, PRIORITY_MICROLAMPORTS, RECEIPT_RENT, SETTLEMENT_RECEIPT_BYTES, TOKEN_ACCOUNT_RENT, RuleError, SIGNATURE_LAMPORTS, coreName, opensOrJoins, planTransaction, type Ix, type Plan } from "./rules";
+import { CORE_ID, PRIORITY_MICROLAMPORTS, RECEIPT_RENT, SETTLEMENT_RECEIPT_BYTES, TOKEN_ACCOUNT_RENT, RuleError, SIGNATURE_LAMPORTS, coreName, opensOrJoins, planCore, planTransaction, type Ix, type Plan } from "./rules";
 import { decodeSeatMark, joinPage, seatMarkPda } from "@/lib/chain/many-seat";
 import { loadCar } from "@/lib/chain/many-seat-plan";
 import type { Reader } from "@/lib/chain/tx-fit";
@@ -985,10 +985,19 @@ export class Sponsor {
     const payerOk = lone && joinIx.keys[0].pubkey.equals(player) && joinIx.keys[1].pubkey.equals(player) && join.joiner.equals(accountPda(player));
     if (!lone || named || !payerOk || signers.some((k) => k !== player.toBase58() && k !== seat)) throw new DemoHttpError(400, "bad-request", "That is not a join we can assign a table to.");
     const who = auth.kind === "token" && sub ? `user:${sub}` : player.toBase58();
-    if (!(await this.d.store.take(`assignb:${who}`, 1, this.d.limits.buildsPerDay, DAY, now))) throw new DemoHttpError(429, "account-limit", "Too many requests today.");
+    if (!(await this.d.store.take(`assignb:${who}`, 1, this.d.limits.admissionBuildsPerDay, DAY, now))) throw new DemoHttpError(429, "account-limit", "Too many requests today.");
     await this.requireAccount(r, player);
     // The Player pays for this join: it is not built while core would refuse it for a record that is behind the program.
-    await this.recordBuild(GAME_IDS[join.game], r.account);
+    const refreshed = await this.recordBuild(GAME_IDS[join.game], r.account);
+    let plan: Plan;
+    try {
+      plan = planCore(ixs, this.relayer);
+    } catch (e) {
+      if (e instanceof RuleError) throw refuse(e);
+      throw e;
+    }
+    // The checks of a sponsored join: a table is held only for a Player who can enter. After a refresh the Game's record is read anew.
+    await this.requireGemas(refreshed ? this.reads() : r, plan, player);
     const assignment = await this.assignJoin(r, join, randomUUID(), who);
     if (assignment === "busy") throw new DemoHttpError(429, "join-pending", "You already have a join waiting for a table. Send it, or try again in a minute.");
     if (assignment === "own") throw new DemoHttpError(409, "cannot-join", "You cannot join your own Match.");
