@@ -40,3 +40,9 @@ export const NotEnoughGemas: Story = {
 export const ChallengeLink: Story = { args: { kind: "challenge-join", id: `${ANA}-3` }, parameters: { spectated: anasChallenge() } };
 /** A Challenge someone else already joined. */
 export const ChallengeLinkTaken: Story = { args: { kind: "challenge-join", id: `${ANA}-3` }, parameters: { spectated: anasChallenge({ status: "active", opponent: ANA }) } };
+/** The same link signed out: who sent it, the Game, the entry and what the winner takes, before any sign-in. */
+export const ChallengeLinkSignedOut: Story = { args: { kind: "challenge-join", id: `${ANA}-3` }, parameters: { auth: "signed-out", spectated: anasChallenge() } };
+/** A link to no Challenge at all, and to one that is over: said plainly, with no sign-in. */
+export const ChallengeLinkMissingSignedOut: Story = { args: { kind: "challenge-join", id: `${ANA}-3` }, parameters: { auth: "signed-out", spectated: null } };
+export const ChallengeLinkEndedSignedOut: Story = { args: { kind: "challenge-join", id: `${ANA}-3` }, parameters: { auth: "signed-out", spectated: anasChallenge({ status: "refunded" }) } };
+export const ChallengeLinkTakenSignedOut: Story = { args: { kind: "challenge-join", id: `${ANA}-3` }, parameters: { auth: "signed-out", spectated: anasChallenge({ status: "active", opponent: ANA }) } };
