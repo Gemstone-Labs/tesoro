@@ -5,16 +5,16 @@ import { RAILCAR_SHOWN } from "@/lib/games";
 import { ID_CHECK } from "@/lib/tournament/id-check";
 
 export const STEPS = [
-  { title: "Buy Gemas", text: "Spend USDC or USDO on Solana. Each Gema costs $1.", href: "/wallet", cta: "Wallet" },
+  { title: "Buy Gemas", text: "Pay with USDC, or with Cash from prizes. Each Gema costs $1.", href: "/wallet", cta: "Wallet" },
   { title: "Play a Match", text: "Use the Queue for TXP or send a private Challenge for Gemas.", href: "/play", cta: "Play" },
   { title: "Follow the draw", text: "Each TXP gives you one chance at each prize.", href: "/tournament", cta: "Tournament" },
-  { title: "Cash out", text: "Use prize USDO to buy more Gemas or cash out to USDC.", href: "/wallet", cta: "Wallet" },
+  { title: "Cash out", text: "Use Cash from prizes to buy more Gemas, or cash it out as USDC.", href: "/wallet", cta: "Wallet" },
 ];
 
 export const TOPICS: { id: string; title: string; qs: { q: string; a: ReactNode }[] }[] = [
   { id: "gemas", title: "Buying Gemas", qs: [
     { q: "What is a Gema?", a: <p>One Gema costs $1 and lets you enter a Match. Gemas never expire. You cannot cash them out or send them to someone else.</p> },
-    { q: "What are the fees?", a: <p>Wallet shows the Purchase Fee and what goes into the Pool before you sign. A Cash-out Fee applies when you exchange USDO for USDC. <Link href="/docs/fees">See examples</Link>.</p> },
+    { q: "What are the fees?", a: <p>Wallet shows the Purchase Fee and what goes into the Pool before you sign. A Cash-out Fee applies when you cash out as USDC. <Link href="/docs/fees">See examples</Link>.</p> },
   ] },
   { id: "matches", title: "Matches", qs: [
     { q: "How does a Match work?", a: <p>Enter with 1, 5 or 10 Gemas. In a public Match both entries are spent and the winner earns 100 TXP per Gema of their entry. A draw or abandoned Match returns both entries.</p> },
@@ -97,7 +97,7 @@ export const TOPICS: { id: string; title: string; qs: { q: string; a: ReactNode 
   ] },
   { id: "tournament", title: "Tournament and prizes", qs: [
     { q: "How does the draw work?", a: <p>Each TXP is one chance per prize. Your Tournament page shows the planned prizes and your estimated chances. <Link href="/docs/tournament">Read the draw rules</Link>.</p> },
-    { q: "How do I get paid?", a: <p>Small prizes arrive automatically in USDO. For a big prize, {ID_CHECK ? "complete the ID check and claim" : "claim it"} before the deadline. Cash out from 1 USDO to USDC in Wallet.</p> },
+    { q: "How do I get paid?", a: <p>Small prizes arrive automatically as Cash in your Wallet. Cash is held as USDO, Tesoro’s dollar token. For a big prize, {ID_CHECK ? "complete the ID check and claim" : "claim it"} before the deadline. Cash out from $1.00 in Wallet; it is paid as USDC.</p> },
   ] },
   { id: "account", title: "Account", qs: [
     { q: "How do I sign in?", a: <p>Use your email or Solana wallet. Use the same method each time to reach your Account.</p> },
@@ -105,7 +105,7 @@ export const TOPICS: { id: string; title: string; qs: { q: string; a: ReactNode 
     ...(CLUSTER.id === "test" ? [{ q: "Is this real money?", a: <p>Not today. Tesoro is in test mode, so every dollar, Gema and prize here is test money with no real value. Never send real money to your test wallet.</p> }] : []),
   ] },
   { id: "trouble", title: "Troubleshooting", qs: [
-    { q: "Why can’t I enter?", a: <p>Check your Gemas in Wallet and your Entry Limit, Break or Self-Exclusion in Account. USDO must be spent on Gemas before you play.</p> },
+    { q: "Why can’t I enter?", a: <p>Check your Gemas in Wallet and your Entry Limit, Break or Self-Exclusion in Account. Cash must be spent on Gemas before you play.</p> },
     { q: "My opponent never showed up", a: <p>If you checked in and they did not, you win. If neither of you checked in, both entries come back.</p> },
   ] },
 ];

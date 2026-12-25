@@ -61,9 +61,9 @@ describe("Buy Gemas sheet", () => {
     expect(terms).toBeLessThan(html.indexOf("Buy 10 Gemas for"));
   });
 
-  it("offers USDO only to a Player who has some", () => {
-    expect(renderToStaticMarkup(<BuyGemasView {...buyProps(10n)} />)).not.toContain("Pay with USDO");
-    expect(renderToStaticMarkup(<BuyGemasView {...buyProps(10n, { hasUsdo: true })} />)).toContain("Pay with USDO");
+  it("offers Cash only to a Player who has some", () => {
+    expect(renderToStaticMarkup(<BuyGemasView {...buyProps(10n)} />)).not.toContain("Pay with Cash");
+    expect(renderToStaticMarkup(<BuyGemasView {...buyProps(10n, { hasUsdo: true })} />)).toContain("Pay with Cash");
   });
 
   it("says plainly when there is not enough USDC, and turns the button off", () => {
@@ -101,7 +101,7 @@ describe("Buy Gemas sheet", () => {
 
   it("drops the old payment options on failure and checks the new balance on recovery", () => {
     const stale = renderToStaticMarkup(<BuyGemasView {...buyProps(10n, { hasUsdo: true, buying: { kind: "unread" } })} />);
-    expect(stale).not.toContain("Pay with USDO");
+    expect(stale).not.toContain("Pay with Cash");
     expect(stale).not.toContain("You pay");
     expect(stale).toMatch(/<button[^>]*disabled[^>]*>Buy Gemas/);
     const plan = buyPlan(config, { usdc: 2n * M, usdo: 0n }, { gemas: 10n, payWith: "usdc" });
@@ -149,21 +149,22 @@ describe("Cash out sheet", () => {
 
   it("is off under 1 USDO, with the reason", () => {
     const html = renderToStaticMarkup(<CashOutView {...cashProps(500_000n, 500_000n)} />);
-    expect(text(html)).toContain("You can cash out 1 USDO or more.");
+    expect(text(html)).toContain("You can cash out $1.00 or more.");
     expect(html).toMatch(/<button[^>]*disabled[^>]*>Cash out/);
   });
 });
 
 describe("Wallet screen", () => {
-  it("shows Gemas, USDO and this Tournament's TXP, and leaves the Pool to the Tournament page", () => {
-    const t = text(renderToStaticMarkup(<WalletScreen wallet={wallet()} buying={{ kind: "open", n: 7n, end: 1_800_000_000 }} onBuy={vi.fn()} onCashOut={vi.fn()} />));
-    expect(t).toContain("20");
-    expect(t).toContain("$12.50");
-    expect(t).toContain("Your TXP, Tournament 7");
-    expect(t).toContain("500");
+  it("shows Gemas for playing, Cash to take out and one line to the Tournament, and leaves the Pool to its page", () => {
+    const html = renderToStaticMarkup(<WalletScreen wallet={wallet()} buying={{ kind: "open", n: 7n, end: 1_800_000_000 }} onBuy={vi.fn()} onCashOut={vi.fn()} />);
+    const t = text(html);
+    expect(t).toMatch(/Gemas 20 For playing Matches Buy Gemas/);
+    expect(t).toMatch(/Cash \$12\.50 From prizes\. Paid out as USDC\. Cash out/);
+    expect(html).toMatch(/<a[^>]*href="\/tournament"[^>]*>/);
+    expect(t).toMatch(/Tournament 7 500 TXP/);
+    expect(t).not.toContain("USDO");
     expect(t).not.toContain("Pool");
     expect(t).not.toContain("$1,234.50");
-    expect(t).toMatch(/Tournament 7 ends/);
   });
 
   it("turns Cash out off under 1 USDO and says why", () => {
@@ -215,6 +216,7 @@ describe("Wallet screen, by whether Gemas can be bought", () => {
     // USDO cannot be read without Config: no $0.00 stands in for them.
     expect(text(html)).not.toContain("$0.00");
     expect(text(html)).not.toContain(CASH_OUT_REASON);
+    expect(text(html)).not.toContain("TXP");
   });
 
   it("while loading: Buy Gemas is off and no figure is shown", () => {
@@ -262,10 +264,10 @@ describe("Wallet screen, by whether Gemas can be bought", () => {
     expect(text(html)).toContain("Tournament 7 has ended. The next purchase starts a new one.");
   });
 
-  it("during a Tournament: Buy Gemas is on and the Wallet says when it ends", () => {
+  it("during a Tournament: Buy Gemas is on and nothing needs explaining", () => {
     const html = screen(wallet());
     expect(html).not.toMatch(buyOff);
-    expect(text(html)).toMatch(/Tournament 7 ends/);
+    expect(text(html)).not.toContain("next purchase");
   });
 });
 

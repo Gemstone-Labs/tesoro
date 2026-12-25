@@ -45,7 +45,7 @@ function Wallet() {
       <Card large as="section" aria-label="Sign in to see your Wallet">
         <div className="stack">
           <h1 className="page-title">Wallet</h1>
-          <p className="meta">Your Gemas, USDO and TXP belong to your Account. Sign in to see them.</p>
+          <p className="meta">Your Gemas, cash and TXP belong to your Account. Sign in to see them.</p>
           <Button block onClick={() => auth.openSignIn()}>Sign in</Button>
         </div>
       </Card>

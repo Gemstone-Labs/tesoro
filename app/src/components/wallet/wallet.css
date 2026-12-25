@@ -1,19 +1,34 @@
-/* The Wallet: Gemas, USDO, this Tournament's TXP, and the Buy Gemas and Cash out sheets. */
-.pw-page { display: grid; gap: var(--section-gap); max-width: var(--page-narrow); }
-.pw-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
-.pw-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; width: 100%; max-width: 460px; }
-.pw-actions .btn { justify-content: center; }
-.pw-hero { --edge: var(--edge-1); position: relative; display: grid; gap: 18px; padding: 22px 24px; background: var(--surface); }
-.pw-balance { display: flex; align-items: center; gap: 14px; }
-.pw-balance b { font-family: var(--f-display); font-weight: 800; font-size: clamp(44px, 9vw, 72px); line-height: 1; color: var(--fg); }
-.pw-balance span { font-size: var(--fs-16); font-weight: 700; color: var(--fg-2); align-self: flex-end; padding-bottom: 8px; }
-.pw-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
-.pw-tile { --c: var(--cut-card); background: var(--shell); padding: 14px 16px 16px; display: grid; gap: 4px; align-content: start; min-width: 0; }
-.pw-tile h2 { margin: 0; font-size: var(--fs-12); font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; color: var(--fg-2); }
-.pw-tile b { font-family: var(--f-display); font-weight: 800; font-size: 34px; line-height: 1.05; color: var(--fg); }
-.pw-tile p { margin: 0; font-size: var(--fs-13); color: var(--fg-2); }
-.pw-tile.em b { color: var(--em-hi); }
-.pw-reason { margin: 0; font-size: var(--fs-13); color: var(--fg-2); }
+/* The Wallet: Gemas first, then Cash, then the Tournament line; and the Buy Gemas and Cash out sheets. */
+.pw-page { display: grid; gap: 18px; }
+.pw-cards { display: grid; gap: 14px; }
+.pw-card { --edge: var(--edge-1); padding: 20px 18px 18px; background: var(--surface); }
+/* The figure shrinks with its digits, so 1,000,000 fits where 33 does. */
+.pw-sum { container-type: inline-size; min-width: 0; display: grid; gap: 4px; align-content: center; }
+.pw-sum h2 { margin: 0; font-size: var(--fs-18); font-weight: 700; color: var(--fg-2); }
+.pw-sum > b { font-family: var(--f-display); font-weight: 800; line-height: 0.95; color: var(--fg); font-size: min(var(--max), calc(190cqi / var(--chars))); }
+.pw-sum p { margin: 0; font-size: var(--fs-14); color: var(--fg-2); }
+.pw-gemas { --max: 128px; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 18px; align-items: center; background: radial-gradient(circle at 78% 34%, color-mix(in srgb, var(--em) 26%, transparent), transparent 46%), var(--surface); }
+.pw-gemas .btn, .pw-line { grid-column: 1 / -1; }
+.pw-line { margin: -6px 0 0; font-size: var(--fs-13); color: var(--fg-2); }
+.pw-cash-card { --max: 44px; display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "sum act" "note note"; gap: 10px 14px; align-items: center; }
+.pw-cash-card .pw-sum { grid-area: sum; }
+.pw-cash-card .btn { grid-area: act; }
+.pw-note { grid-area: note; margin: 0; font-size: var(--fs-14); color: var(--fg-2); }
+.pw-tour { --edge: var(--edge-1); display: flex; align-items: center; gap: 10px; min-height: 56px; padding: 12px 16px; background: var(--surface); color: var(--fg); font-weight: 700; }
+.pw-tour b { margin-left: auto; }
+.pw-tour svg { color: var(--fg-2); }
+.pw-tour:hover { --edge: var(--edge-2); background: var(--surface-2); }
+@media (min-width: 1024px) {
+  .pw-cards { grid-template-columns: minmax(0, 5fr) minmax(0, 3fr); }
+  .pw-card { padding: 28px; }
+  .pw-gemas { --max: 168px; }
+  .pw-gemas:only-child { grid-column: 1 / -1; }
+  .pw-gemas .gema-mark { width: 232px; height: 232px; margin-right: 20px; }
+  .pw-gemas .pw-sum { align-self: start; }
+  .pw-cash-card { --max: 92px; grid-template: "sum" auto "note" 1fr "act" auto / minmax(0, 1fr); align-items: start; }
+  .pw-sum p, .pw-note, .pw-tour { font-size: var(--fs-16); }
+  .pw-tour { grid-column: 1 / -1; padding: 16px 28px; }
+}
 .pw-state { display: grid; gap: 12px; justify-items: start; color: var(--fg-2); }
 .pw-state p { margin: 0; }
 
@@ -23,6 +38,7 @@
 .pw-fig { display: flex; align-items: center; gap: 10px; min-width: 0; border-bottom: 1px solid var(--line-2); padding-bottom: 6px; cursor: text; }
 .pw-fig:focus-within { border-bottom-color: var(--fg); }
 .pw-fig input { all: unset; box-sizing: border-box; flex: 1 1 auto; width: 0; min-width: 0; font-family: var(--f-display); font-size: 46px; font-weight: 800; color: var(--em-hi); caret-color: var(--em-hi); }
+.pw-fig > .pw-cur { font-family: var(--f-display); font-size: 46px; font-weight: 800; line-height: 1; color: var(--em-hi); }
 .pw-fig > span { font-size: var(--fs-14); font-weight: 700; color: var(--fg-2); }
 .pw-quick, .pw-coin { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 6px; }
 .pw-quick .cut, .pw-coin .cut { --c: 6px; --edge: var(--edge-1); appearance: none; border: 0; min-height: 44px; font-family: inherit; cursor: pointer; text-align: center; padding: 8px 0; font-size: var(--fs-13); font-weight: 800; background: var(--surface); color: var(--fg-2); }
@@ -40,6 +56,5 @@
 .pw-done p { margin: 0; }
 .pw-fine { margin: 0; font-size: var(--fs-12); color: var(--fg-2); }
 @media (max-width: 639px) {
-  .pw-hero { padding: 18px 16px; }
-  .pw-fig input { font-size: 38px; }
+  .pw-fig input, .pw-fig > .pw-cur { font-size: 38px; }
 }

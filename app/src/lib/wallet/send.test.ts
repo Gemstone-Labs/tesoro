@@ -88,7 +88,7 @@ describe("cashOut", () => {
     expect([name, data.amount.toString(), data.min_received.toString()]).toEqual(["cash_out", "100000000", "95000000"]);
   });
 
-  it("refuses under 1 USDO", async () => {
-    await expect(cashOut(signer, async () => null, config, cashOutPlan(config, 10n, 10n))).rejects.toThrow(/1 USDO/);
+  it("refuses under $1.00", async () => {
+    await expect(cashOut(signer, async () => null, config, cashOutPlan(config, 10n, 10n))).rejects.toThrow(/\$1\.00 or more/);
   });
 });

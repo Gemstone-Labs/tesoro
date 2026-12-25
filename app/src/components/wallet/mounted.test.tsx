@@ -158,7 +158,7 @@ describe("Cash out sheet, open when an Account refresh fails", () => {
     mount(<CashOutSheet open onClose={() => {}} />);
     expect(text()).toContain(UNREAD);
     expect(text()).not.toContain("$0.00");
-    expect(text()).not.toContain("1 USDO or more");
+    expect(text()).not.toContain("$1.00 or more");
     expect(button(/^Cash out/).disabled).toBe(true);
     await press(/^Try again/);
     expect(s.refresh).toHaveBeenCalledTimes(1);

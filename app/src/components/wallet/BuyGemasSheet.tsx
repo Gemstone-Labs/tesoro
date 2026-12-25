@@ -52,7 +52,7 @@ export interface BuyViewProps {
   onClose: () => void;
 }
 
-const COIN = { usdc: "USDC", usdo: "USDO" } as const;
+const COIN = { usdc: "USDC", usdo: "Cash" } as const;
 
 /** The Buy Gemas sheet's body: the amount, the Purchase Fee, where the money goes, and what the Player gets. */
 export function BuyGemasView(p: BuyViewProps) {
@@ -134,7 +134,7 @@ export function BuyGemasView(p: BuyViewProps) {
       </div>
       {plan.quote && (
         <dl className="pw-lines">
-          <div><dt>You pay</dt><dd>{fmtUsd6(plan.quote.amount)} {COIN[p.payWith]}</dd></div>
+          <div><dt>You pay</dt><dd>{fmtUsd6(plan.quote.amount)} {p.payWith === "usdo" ? "from Cash" : COIN[p.payWith]}</dd></div>
           <div><dt>Purchase Fee {fmtPct(plan.maxFeeBps)}</dt><dd>{fmtUsd6(plan.quote.fee)}</dd></div>
           <div><dt>Goes to this Tournament’s Pool</dt><dd>{fmtUsd6(plan.quote.toPool)}</dd></div>
           <div className="get"><dt>You get</dt><dd>{fmtGemasBase(plan.quote.amount)} {plan.quote.amount === GEMA ? "Gema" : "Gemas"}</dd></div>
@@ -142,7 +142,9 @@ export function BuyGemasView(p: BuyViewProps) {
       )}
       {problem?.kind === "short" && (
         <p className="pw-problem" role="alert">
-          You have {fmtUsd6(problem.have)} {problem.coin} and this needs {fmtUsd6(problem.need)}. Add {problem.coin} to your wallet, or pick fewer Gemas.
+          {problem.coin === "USDC"
+            ? `You have ${fmtUsd6(problem.have)} USDC and this needs ${fmtUsd6(problem.need)}. Add USDC to your wallet, or pick fewer Gemas.`
+            : `You have ${fmtUsd6(problem.have)} in Cash and this needs ${fmtUsd6(problem.need)}. Pay with USDC, or pick fewer Gemas.`}
         </p>
       )}
       {problem?.kind === "amount" && <p className="pw-problem">Pick at least 1 Gema.</p>}

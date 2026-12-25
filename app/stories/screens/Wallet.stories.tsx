@@ -23,7 +23,7 @@ export const NewPlayer: Story = {
   parameters: { data: { snapshot: wallet({ account: null, txp: 0n, usdo: 0n, usdc: 0n }) } },
 };
 
-/** Under 1 USDO: Cash out is off with its reason. */
+/** Under $1.00: Cash out is off with its reason. */
 export const UnderOneUsdo: Story = {
   parameters: { data: { snapshot: wallet({ usdo: 400_000n }) } },
 };

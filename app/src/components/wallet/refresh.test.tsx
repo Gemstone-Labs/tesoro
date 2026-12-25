@@ -50,7 +50,7 @@ it("uses the signed-in Wallet read through failure, pending setup and recovery",
   chain.error = "Read failed";
   const failed = render();
   expect(failed.page).not.toContain("$12.50");
-  expect(failed.sheet).not.toContain("Pay with USDO");
+  expect(failed.sheet).not.toContain("Pay with Cash");
   expect(failed.tournament).not.toContain("first Gemas purchase");
   for (const html of Object.values(failed)) expect(html).toContain(UNREAD);
 

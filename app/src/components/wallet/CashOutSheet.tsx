@@ -87,10 +87,10 @@ export function CashOutView(p: CashOutViewProps) {
   return (
     <form className="pw-sheet" onSubmit={(e) => { e.preventDefault(); if (!problem && p.canSign) p.onSubmit(); }}>
       <div className="pw-panel cut">
-        <div className="pw-panel-head"><span className="label">How much USDO</span><span className="meta">{fmtUsd6(p.usdo)} available</span></div>
+        <div className="pw-panel-head"><span className="label">How much cash</span><span className="meta">{fmtUsd6(p.usdo)} available</span></div>
         <label className="pw-fig">
-          <input inputMode="decimal" aria-label="USDO to cash out" value={p.amountText} onChange={(e) => p.onAmountText(e.target.value.replace(/[^\d.]/g, "").slice(0, 16))} />
-          <span>USDO</span>
+          <span className="pw-cur">$</span>
+          <input inputMode="decimal" aria-label="Dollars to cash out" value={p.amountText} onChange={(e) => p.onAmountText(e.target.value.replace(/[^\d.]/g, "").slice(0, 16))} />
         </label>
         <div className="pw-quick">
           <button type="button" className="cut" aria-pressed={parseUsdo(p.amountText) === p.usdo} onClick={p.onAll}>All</button>
@@ -102,8 +102,8 @@ export function CashOutView(p: CashOutViewProps) {
           <div className="get"><dt>You receive</dt><dd>{fmtUsd6(plan.quote.received)} USDC</dd></div>
         </dl>
       )}
-      {problem?.kind === "under-minimum" && <p className="pw-problem">You can cash out 1 USDO or more.</p>}
-      {problem?.kind === "short" && <p className="pw-problem" role="alert">You have {fmtUsd6(problem.have)} USDO.</p>}
+      {problem?.kind === "under-minimum" && <p className="pw-problem">You can cash out $1.00 or more.</p>}
+      {problem?.kind === "short" && <p className="pw-problem" role="alert">You have {fmtUsd6(problem.have)}.</p>}
       <Button type="submit" variant="money" size="lg" block disabled={problem !== null || !p.canSign}>
         {plan.quote && !problem ? `Cash out ${fmtUsd6(plan.quote.received)} USDC` : "Cash out"}
       </Button>

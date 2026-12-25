@@ -54,6 +54,10 @@ _Avoid_: live draw, draw show, lottery draw
 Tesoro's dollar token, minted only against USDC the program holds in the Reserve and burned on cash-out. Prizes are paid in USDO. A Player can spend it on Gemas or cash it out to USDC.
 _Avoid_: stablecoin (in Player copy), credit, dollars (alone)
 
+**Cash**:
+What the app calls the USDO in a Player's wallet: dollars from prizes, for Gemas or to cash out as USDC. The Wallet, its sheets and Help say Cash; the docs, the Terms and the wallet's own signing screen name USDO.
+_Avoid_: balance (alone), winnings
+
 **Reserve**:
 The program's USDC account backing USDO. It always holds at least as much USDC as there is USDO.
 _Avoid_: Treasury (retired), vault
