@@ -3995,6 +3995,46 @@ fn a_rollup_that_halts_after_the_window_does_not_turn_a_decided_match_into_a_ref
     assert_eq!(outcome_of(&env), (OUTCOME_DRAW, block_puzzle::REASON_VOID));
 }
 
+#[test]
+fn a_halt_after_both_runs_ended_leaves_the_winner() {
+    // Both runs end 20 s in, Ana ahead; the rollup halts for five minutes before anyone closes.
+    let halted = |over: [bool; 2]| {
+        let mut env = ready();
+        env.begun();
+        env.set_slot(env.table().start_slot + 20 * SPS);
+        env.play(0, 4).unwrap();
+        env.play(1, 2).unwrap();
+        for (seat, over) in over.into_iter().enumerate() {
+            env.patch_board(seat, |b| b.over = over);
+        }
+        let end = env.table().play_end().unwrap();
+        env.set_clock(end + 1, env.table().ready_ts + 300);
+        env.close().expect("close");
+        outcome_of(&env)
+    };
+    assert_eq!(
+        halted([true, true]),
+        (OUTCOME_WIN0, block_puzzle::REASON_PLAYED)
+    );
+    // Ben could still have moved: nobody can tell whether the halt took that from him.
+    assert_eq!(
+        halted([true, false]),
+        (OUTCOME_DRAW, block_puzzle::REASON_VOID)
+    );
+}
+
+#[test]
+fn an_ended_run_is_not_marked_by_a_halt_between_its_empty_beats() {
+    let mut env = begun();
+    env.set_slot(env.table().freeze_slot().unwrap());
+    env.play_any(0, 1).unwrap();
+    env.patch_board(0, |b| b.over = true);
+    let (slot, ts, moves) = (env.slot, env.now, env.board(0).moves);
+    env.set_clock(slot + SPS, ts + 60);
+    beat(&mut env, 0, moves, 1, &[]).unwrap();
+    assert!(!env.board(0).stalled);
+}
+
 // --- Fast refunds (ticket 35) ----------------------------------------------------------------
 
 impl Env {

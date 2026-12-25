@@ -385,10 +385,28 @@ fn run_moves(
         total.saturating_mul(SLOTS_PER_SEC) <= allowed,
         BlockPuzzleError::TooFast
     );
-    // Outage rule: a long gap with too few slots in it marks the seat.
+    // The moves a Player shows before the freeze cannot be held back and landed after it: from the
+    // freeze only what is new since the last shown count fits, at the same pace.
+    let freeze = ov(table.freeze_slot())?;
+    if slot >= freeze {
+        let shown = table
+            .shown_moves
+            .get(seat)
+            .ok_or(BlockPuzzleError::NotAPlayer)?;
+        let allowed = MOVES_PER_SEC
+            .checked_mul(slot.saturating_sub(freeze))
+            .and_then(|v| v.checked_add(MOVE_BURST * SLOTS_PER_SEC))
+            .and_then(|v| v.checked_add(u64::from(*shown).checked_mul(SLOTS_PER_SEC)?))
+            .ok_or(BlockPuzzleError::Overflow)?;
+        require!(
+            total.saturating_mul(SLOTS_PER_SEC) <= allowed,
+            BlockPuzzleError::TooFast
+        );
+    }
+    // Outage rule: a long gap with too few slots in it marks the seat, unless its run had ended.
     let gap_slots = slot.saturating_sub(board.last_slot);
     let gap_secs = clock.unix_timestamp.saturating_sub(board.last_ts);
-    if stalled(gap_slots, gap_secs) {
+    if !board.over && stalled(gap_slots, gap_secs) {
         board.stalled = true;
     }
     board.last_slot = slot;
@@ -1538,13 +1556,15 @@ pub mod block_puzzle {
                         || (b0.over && b1.over && slot < ov(table.freeze_slot())?),
                     BlockPuzzleError::NotClosable
                 );
-                // Seats marked during play always count; the aggregate rate only for a prompt close.
+                // Seats marked during play always count; the aggregate rate only for a prompt close,
+                // and not when both runs had ended: a halt after that cost nobody a move.
                 let stall = b0.stalled
                     || b1.stalled
-                    || (slot
-                        <= ov(table
-                            .play_end()
-                            .and_then(|e| e.checked_add(CLOSE_GRACE_SLOTS)))?
+                    || (!(b0.over && b1.over)
+                        && slot
+                            <= ov(table
+                                .play_end()
+                                .and_then(|e| e.checked_add(CLOSE_GRACE_SLOTS)))?
                         && stalled(
                             slot.saturating_sub(table.ready_slot),
                             now.saturating_sub(table.ready_ts),

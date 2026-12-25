@@ -46,7 +46,7 @@ The Seed is drawn from the MagicBlock VRF inside the rollup and written only to 
 | Both checked in, nobody moved | no-show | each side pays the Platform Fee |
 | One paired Player did not check in | absent | the other Player wins (normal win, no new core result) |
 | Neither checked in | neither | no-show: each side pays the Platform Fee (`table_kit::absence_outcome`, founder 2026-10-23, same in every Game) |
-| Stall in the check-in window, rollup outage (`OUTAGE_RATIO` 0.5 / `STALL_SECS` 5) | void | refund |
+| Stall in the check-in window, rollup outage (`OUTAGE_RATIO` 0.5 / `STALL_SECS` 5); not a halt after both runs had ended | void | refund |
 | No Seed in time | noSeed | refund |
 
 An unassigned Match is refunded by the core deadline, not by this program. A Match assigned but never begun is refunded by the core deadline too (24 h hold after assignment).
