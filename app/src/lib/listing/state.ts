@@ -1,4 +1,4 @@
-/** Where a Studio’s Game stands, from the paperwork (database) and the chain. Pure: the admin page and the catalogue share it. */
+/** Where a Studio’s Game stands, from the paperwork (database) and the chain. Pure. */
 export type ListingStage =
   | "applied" // waiting for an admin
   | "rejected"
@@ -57,5 +57,3 @@ export const STAGE_LABEL: Record<ListingStage, string> = {
   "needs-reapproval": "Unlisted · new version needs approval",
   expired: "Listing ended",
 };
-
-export const isFeaturedNow = (featured: boolean, stage: ListingStage) => featured && stage === "listed";

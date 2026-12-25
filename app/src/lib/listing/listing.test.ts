@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { checkApplication } from "./apply";
 import { codeHash } from "./hash";
-import { isFeaturedNow, listingStage, type ChainListing, type LiveProgram, type PaperState } from "./state";
+import { listingStage, type ChainListing, type LiveProgram, type PaperState } from "./state";
 
 const GOOD = { programId: "TS3iowavNFV2pMUrHcbmGNC9SW2Vv54i52DqjKebYKH", studio: "Moss Labs", gameName: "Word Duel", contactEmail: "hi@moss.example", site: "https://moss.example", blurb: "Two players race to spell." };
 
@@ -71,10 +71,5 @@ describe("listingStage: apply -> accept -> list -> upgrade -> unlist -> re-appro
   });
   it("treats a never-approved record as not listed", () => {
     expect(listingStage(paid, { listedUntil: 0, approvedSlot: 0n, approvedHash: null }, live(1n, "aa"), NOW)).toBe("awaiting-listing");
-  });
-  it("features a Game only while it is listed", () => {
-    expect(isFeaturedNow(true, "listed")).toBe(true);
-    expect(isFeaturedNow(true, "needs-reapproval")).toBe(false);
-    expect(isFeaturedNow(false, "listed")).toBe(false);
   });
 });
