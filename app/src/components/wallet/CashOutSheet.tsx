@@ -7,9 +7,11 @@ import { walletError } from "@/lib/wallet/errors";
 import { cashOutPlan, fmtPct, fmtUsd6, parseUsdo, usdoField, type CashOutPlan } from "@/lib/wallet/plan";
 import { cashOut } from "@/lib/wallet/send";
 import { UNAVAILABLE, UNREAD, WALLET_NOT_CREATED } from "@/lib/wallet/buying";
+import { useLastMove } from "./useLastMove";
 import "./wallet.css";
 
-export type CashOutStep = "form" | "working" | "done" | "error";
+/** "earlier": the last cash-out, from another sheet, tab or visit, has no outcome yet. */
+export type CashOutStep = "form" | "earlier" | "working" | "done" | "error";
 
 export interface CashOutViewProps {
   step: CashOutStep;
@@ -24,6 +26,8 @@ export interface CashOutViewProps {
   error: string | null;
   /** USDC received (the done step), base units. */
   received: bigint;
+  /** The done step is about the last cash-out, not one made in this sheet. */
+  earlier?: boolean;
   canSign: boolean;
   /** The Wallet read behind `usdo`: while it loads or after it failed, no balance is shown. */
   read: "ok" | "loading" | "unread" | "no-wallet" | "unavailable";
@@ -37,10 +41,10 @@ export interface CashOutViewProps {
 /** The Cash out sheet's body: how much USDO, the Cash-out Fee and the USDC that arrives. */
 export function CashOutView(p: CashOutViewProps) {
   const { plan } = p;
-  if (p.step === "working") {
+  if (p.step === "working" || p.step === "earlier") {
     return (
       <div className="pw-done" role="status">
-        <p>Cashing out…</p>
+        <p>{p.step === "earlier" ? "Your last cash-out is still going through…" : "Cashing out…"}</p>
         <p className="pw-fine">Keep this open until it finishes.</p>
       </div>
     );
@@ -49,6 +53,7 @@ export function CashOutView(p: CashOutViewProps) {
     return (
       <div className="pw-done">
         <b>{fmtUsd6(p.received)}</b>
+        {p.earlier && <p>Your last cash-out went through.</p>}
         <p>USDC is in your wallet.</p>
         <Button block variant="money" onClick={p.onClose}>Done</Button>
       </div>
@@ -121,11 +126,20 @@ function CashOutForm({ onClose }: { onClose: () => void }) {
   const [amountText, setAmountText] = useState(() => usdoField(usdo));
   const [error, setError] = useState<string | null>(null);
   const [received, setReceived] = useState(0n);
+  const [earlier, setEarlier] = useState(false);
   const config = wallet?.config ?? null;
   const plan = config ? cashOutPlan(config, parseUsdo(amountText) ?? 0n, usdo) : { amount: 0n, quote: null, problem: { kind: "under-minimum" as const }, minReceived: 0n };
 
+  const lastCashOut = useLastMove("cash-out", auth.addresses.solana, (last) => {
+    if (last.step === "done") setReceived(last.amount);
+    if (last.step === "error") setError(last.error);
+    setEarlier(true);
+    setStep(last.step);
+  }, refresh);
+
   const submit = async () => {
-    if (!auth.signer || !config || plan.problem || !plan.quote) return;
+    if (!auth.signer || !config || plan.problem || !plan.quote || (await lastCashOut())) return;
+    setEarlier(false);
     setStep("working");
     setError(null);
     try {
@@ -151,6 +165,7 @@ function CashOutForm({ onClose }: { onClose: () => void }) {
       plan={plan}
       error={error}
       received={received}
+      earlier={earlier}
       canSign={Boolean(auth.signer && config)}
       read={auth.status === "unconfigured" ? "unavailable" : auth.retryWallet ? "no-wallet" : readFailed ? "unread" : wallet ? "ok" : "loading"}
       onReload={() => void refresh()}

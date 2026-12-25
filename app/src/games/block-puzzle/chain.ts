@@ -20,6 +20,7 @@ import {
   type TransactionInstruction,
 } from "@solana/web3.js";
 import { hasTeeConnection, openTeeConnection } from "../../lib/chain/tee-auth";
+import bs58 from "bs58";
 import nacl from "tweetnacl";
 import { MAGICBLOCK } from "../../lib/cluster-settings";
 import { TxFailedError, TxUnconfirmedError, txOutcome, type TxOutcome } from "./tx";
@@ -128,7 +129,8 @@ export class BlockPuzzleChain {
     return openTeeConnection(this.teeRpc, this.teeWs, signer.publicKey, (m: Uint8Array) => signer.signMessage(m));
   }
 
-  async sendBase(signer: ChainSigner, ixs: TransactionInstruction[]): Promise<string> {
+  /** `beforeSend`: called with the signature and the last block height that can hold it, just before the send. Nothing is sent when it throws. */
+  async sendBase(signer: ChainSigner, ixs: TransactionInstruction[], beforeSend?: (sig: string, lastValidBlockHeight: number) => Promise<void>): Promise<string> {
     // a seat key holds no SOL and plays only inside its Match: base-layer sends are the wallet's
     if (isSeatKey(signer)) throw new Error("This needs your wallet.");
     checkLegacy(signer.publicKey, ixs);
@@ -136,7 +138,9 @@ export class BlockPuzzleChain {
     tx.feePayer = signer.publicKey;
     const { blockhash, lastValidBlockHeight } = await this.base.getLatestBlockhash();
     tx.recentBlockhash = blockhash;
-    return this.sendSigned(await signer.signTransaction(tx), lastValidBlockHeight);
+    const signed = await signer.signTransaction(tx);
+    if (beforeSend) await beforeSend(bs58.encode(signed.signature!), lastValidBlockHeight);
+    return this.sendSigned(signed, lastValidBlockHeight);
   }
 
   /**

@@ -14,10 +14,12 @@ import { buyGemas } from "@/lib/wallet/send";
 import { FREE_TEST_USDC } from "@/lib/wallet/test-usdc";
 import { buyingFor, canBuy, NOT_SET_UP, purchaseLine, sameBuying, UNAVAILABLE, unreadLine, type Buying } from "@/lib/wallet/buying";
 import { nowSecs, useNowSecs } from "@/lib/chain/useNowSecs";
+import { useLastMove } from "./useLastMove";
 import "./wallet.css";
 import { GEMA } from "@/lib/chain/core/money";
 
-export type BuyStep = "form" | "working" | "done" | "error";
+/** "earlier": the last purchase, from another sheet, tab or visit, has no outcome yet. */
+export type BuyStep = "form" | "earlier" | "working" | "done" | "error";
 
 const QUICK = [10, 20, 50];
 
@@ -33,6 +35,8 @@ export interface BuyViewProps {
   error: string | null;
   /** Whole Gemas just bought (the done step). */
   bought: bigint;
+  /** The done step is about the last purchase, not one made in this sheet. */
+  earlier?: boolean;
   canSign: boolean;
   /** Whether Gemas can be bought now, as the Wallet and the Tournament page say it. */
   buying: Buying;
@@ -53,11 +57,11 @@ const COIN = { usdc: "USDC", usdo: "USDO" } as const;
 /** The Buy Gemas sheet's body: the amount, the Purchase Fee, where the money goes, and what the Player gets. */
 export function BuyGemasView(p: BuyViewProps) {
   const { plan } = p;
-  if (p.step === "working") {
+  if (p.step === "working" || p.step === "earlier") {
     return (
       <div className="pw-done" role="status">
         <GemaMark size={48} glint />
-        <p>Buying your Gemas…</p>
+        <p>{p.step === "earlier" ? "Your last purchase is still going through…" : "Buying your Gemas…"}</p>
         <p className="pw-fine">Keep this open until it finishes.</p>
       </div>
     );
@@ -67,6 +71,7 @@ export function BuyGemasView(p: BuyViewProps) {
       <div className="pw-done">
         <GemaMark size={48} glint />
         <b>+{p.bought.toString()} {p.bought === 1n ? "Gema" : "Gemas"}</b>
+        {p.earlier && <p>Your last purchase went through.</p>}
         <p>Your Gemas are ready to play.</p>
         {p.back ? <Button variant="money" block href={p.back.href} onClick={p.onClose}>{p.back.label}</Button> : null}
         <Button block variant={p.back ? "neutral" : "money"} onClick={p.onClose}>Done</Button>
@@ -171,6 +176,7 @@ function BuyGemasForm({ onClose, intent }: { onClose: () => void; intent: Deposi
   const [payWith, setPayWith] = useState<PayWith>("usdc");
   const [error, setError] = useState<string | null>(null);
   const [bought, setBought] = useState(0n);
+  const [earlier, setEarlier] = useState(false);
   const age = useAgeQuestion(auth.signer, auth.getAccessToken);
 
   const balances = useMemo(() => ({ usdc: wallet?.usdc ?? 0n, usdo: wallet?.usdo ?? 0n }), [wallet]);
@@ -183,13 +189,21 @@ function BuyGemasForm({ onClose, intent }: { onClose: () => void; intent: Deposi
   const [changed, setChanged] = useState(false);
   const buying = buyingFor(account, Math.max(clock, checkedAt));
 
+  const lastPurchase = useLastMove("purchase", auth.addresses.solana, (last) => {
+    if (last.step === "done") setBought(last.amount / GEMA);
+    if (last.step === "error") setError(last.error);
+    setEarlier(true);
+    setStep(last.step);
+  }, refresh);
+
   const submit = async () => {
     if (!auth.signer || !wallet || !canBuy(buying) || plan.problem || !plan.quote) return;
     const at = nowSecs();
     const fresh = buyingFor(account, at);
     setCheckedAt(at);
     setChanged(!sameBuying(fresh, buying));
-    if (!sameBuying(fresh, buying)) return;
+    if (!sameBuying(fresh, buying) || (await lastPurchase())) return;
+    setEarlier(false);
     setStep("working");
     setError(null);
     try {
@@ -218,6 +232,7 @@ function BuyGemasForm({ onClose, intent }: { onClose: () => void; intent: Deposi
       plan={plan}
       error={error}
       bought={bought}
+      earlier={earlier}
       canSign={Boolean(auth.signer && wallet)}
       buying={buying}
       changed={changed}

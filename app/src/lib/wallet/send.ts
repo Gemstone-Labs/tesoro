@@ -22,12 +22,12 @@ export async function buyGemas(signer: ChainSigner, getToken: GetToken, core: Pi
     ...(core.account ? [] : [createAccountIx(wallet, payer, sponsored)]),
     ...buyGemasIxs(core, { wallet, payer, amount: plan.quote!.amount, payWith: plan.payWith, maxFeeBps: plan.maxFeeBps, now }),
   ];
-  return sendSponsoredOrOwn(signer, getToken, build, undefined, () => requireStoredAge(signer, getToken));
+  return sendSponsoredOrOwn(signer, getToken, build, { beforeOwn: () => requireStoredAge(signer, getToken), paid: { move: "purchase", amount: plan.quote.amount } });
 }
 
 /** Cashes USDO out as the plan says: the wallet's USDC account is made first if missing, `min_received` is what the Player saw. */
 export async function cashOut(signer: ChainSigner, getToken: GetToken, config: CoreConfig, plan: CashOutPlan): Promise<string> {
   if (plan.problem || !plan.quote) throw new Error(plan.problem?.kind === "short" ? "You don't have that much USDO." : "You can cash out 1 USDO or more.");
   const wallet = signer.publicKey;
-  return sendSponsoredOrOwn(signer, getToken, async (payer) => cashOutIxs(config, { wallet, payer, amount: plan.amount, minReceived: plan.minReceived }));
+  return sendSponsoredOrOwn(signer, getToken, async (payer) => cashOutIxs(config, { wallet, payer, amount: plan.amount, minReceived: plan.minReceived }), { paid: { move: "cash-out", amount: plan.quote.received } });
 }

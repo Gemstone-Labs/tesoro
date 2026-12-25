@@ -1,5 +1,5 @@
 import { Keypair, PublicKey, TransactionMessage } from "@solana/web3.js";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { UNCONFIRMED, plainError } from "../errors";
 
 /**
@@ -55,7 +55,7 @@ function routes(submit: Answer, outcomes: Answer[] = [], build: Answer = built) 
   return calls;
 }
 
-const plan = { problem: null, quote: { amount: 10_000_000n }, amount: 10_000_000n, minReceived: 1n, freeUsdc: 0n, payWith: "usdc", maxFeeBps: 1_500 } as never;
+const plan = { problem: null, quote: { amount: 10_000_000n, received: 10_000_000n }, amount: 10_000_000n, minReceived: 1n, freeUsdc: 0n, payWith: "usdc", maxFeeBps: 1_500 } as never;
 const match = `${Keypair.generate().publicKey.toBase58()}-1`;
 const ways: Record<string, (s: never) => Promise<unknown>> = {
   "a purchase": async (s) => (await import("../wallet/send")).buyGemas(s, noToken, { config: null, tournament: null, account: {} } as never, plan),
@@ -80,6 +80,10 @@ const unknown: Record<string, Reply> = {
   "the connection dropped": "unreachable",
 };
 
+// Loaded before the clock is faked: a page's waits run out while a first import is still being read.
+beforeAll(async () => {
+  await Promise.all([import("../wallet/send"), import("./match-flow"), import("../identity/chain"), import("./queue")]);
+}, 60_000);
 beforeEach(() => {
   vi.useFakeTimers();
   sendBase.mockReset().mockResolvedValue("own-sig");

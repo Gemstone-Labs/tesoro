@@ -28,6 +28,13 @@ export class SponsorError extends Error {
   }
 }
 
+/** A transaction the server built, without the Player's signature: enough to ask what became of it, and no use to anyone for sending it. */
+export interface SentCopy {
+  tx: string;
+  meta: string;
+  mac: string;
+}
+
 /**
  * The server was asked to send this transaction and did not say it never went out: it landed, failed on chain, or may still
  * land. Not a `SponsorError`, so no fallback takes it for a refusal and pays for a second copy (`settled` finds out more).
@@ -35,7 +42,7 @@ export class SponsorError extends Error {
 export class SponsorSentError extends Error {
   constructor(
     message: string,
-    readonly sent: { tx: string; meta: string; mac: string },
+    readonly sent: SentCopy,
     options?: ErrorOptions,
   ) {
     super(message, options);
@@ -189,11 +196,14 @@ export async function sponsorBuildEntry(signer: ChainSigner, getToken: GetToken,
   return sponsorBuild(signer, getToken, ixs, hint);
 }
 
+const unsignedTx = (built: SponsorBuild) => new VersionedTransaction(VersionedMessage.deserialize(bytesOf(built.message))).serialize();
+const sentCopy = (built: SponsorBuild): SentCopy => ({ tx: b64(unsignedTx(built)), meta: built.meta, mac: built.mac });
+
 /** Adds this wallet's signature to a built message. Returns the serialized transaction, base64. */
 export async function sponsorSign(signer: ChainSigner, built: SponsorBuild): Promise<string> {
   if (!signer.signSerialized) throw new SponsorError("This wallet cannot take part in free transactions.", "unsupported-wallet", 400);
   const message = VersionedMessage.deserialize(bytesOf(built.message));
-  const unsigned = new VersionedTransaction(message).serialize();
+  const unsigned = unsignedTx(built);
   const needsPlayer = message.staticAccountKeys.slice(1, message.header.numRequiredSignatures).some((k) => k.equals(signer.publicKey));
   return b64(needsPlayer ? await signer.signSerialized(unsigned) : unsigned);
 }
@@ -203,12 +213,11 @@ export async function sponsorSign(signer: ChainSigner, built: SponsorBuild): Pro
  * `SponsorError` only when the server says it was never sent; anything else, no answer included, is a `SponsorSentError`.
  */
 export async function sponsorSubmit(tx: string, built: SponsorBuild): Promise<string> {
-  const sent = { tx, meta: built.meta, mac: built.mac };
   try {
-    return (await post<{ signature: string }>("/api/sponsor/submit", sent, null)).signature;
+    return (await post<{ signature: string }>("/api/sponsor/submit", { tx, meta: built.meta, mac: built.mac }, null)).signature;
   } catch (e) {
     if (e instanceof SponsorError && e.unsent) throw e;
-    throw new SponsorSentError(e instanceof SponsorError && e.code === "chain" ? e.message : UNCONFIRMED, sent, { cause: e });
+    throw new SponsorSentError(e instanceof SponsorError && e.code === "chain" ? e.message : UNCONFIRMED, sentCopy(built), { cause: e });
   }
 }
 
@@ -227,6 +236,19 @@ const OUTCOME_WAIT_MS = 110_000;
 const OUTCOME_GAP_MS = 3_000;
 export const NEVER_LANDED = "That didn’t go through, so nothing was taken. Try again.";
 
+/** Asks what became of a sent transaction until the server knows, for at most `waitMs`; "unknown" when it never does. It sends nothing. */
+export async function sentOutcome(sent: SentCopy, waitMs = OUTCOME_WAIT_MS): Promise<SentOutcome> {
+  const until = Date.now() + waitMs;
+  while (Date.now() < until) {
+    const got = await post<SentOutcome>("/api/sponsor/outcome", sent, null).catch((x: unknown) => x);
+    if (got instanceof SponsorError && got.status < 500 && got.status !== 429) break;
+    const { outcome, signature, error } = got as Partial<SentOutcome>;
+    if (outcome === "failed" || outcome === "expired" || (outcome === "landed" && signature)) return { outcome, signature, error };
+    await new Promise((r) => setTimeout(r, OUTCOME_GAP_MS));
+  }
+  return { outcome: "unknown" };
+}
+
 /**
  * Waits for a sponsored send to have an outcome. Resolves with the signature when it landed, also when the answer was slow or
  * lost. Throws the `SponsorError` of a transaction that was never sent, and for one that was: `TxFailedError` when it failed on chain,
@@ -237,33 +259,36 @@ export async function settled(sending: Promise<string>): Promise<string> {
     return await sending;
   } catch (e) {
     if (!(e instanceof SponsorSentError)) throw e;
-    const until = Date.now() + OUTCOME_WAIT_MS;
-    while (Date.now() < until) {
-      const got = await post<SentOutcome>("/api/sponsor/outcome", e.sent, null).catch((x: unknown) => x);
-      if (got instanceof SponsorError && got.status < 500 && got.status !== 429) break;
-      const { outcome, signature, error } = got as Partial<SentOutcome>;
-      if (outcome === "landed" && signature) return signature;
-      if (outcome === "failed") throw new TxFailedError(signature ?? "", JSON.parse(error ?? "null"));
-      if (outcome === "expired") throw new TxExpiredError(NEVER_LANDED, { cause: e });
-      await new Promise((r) => setTimeout(r, OUTCOME_GAP_MS));
-    }
+    const { outcome, signature = "", error } = await sentOutcome(e.sent);
+    if (outcome === "landed") return signature;
+    if (outcome === "failed") throw new TxFailedError(signature, JSON.parse(error ?? "null"));
+    if (outcome === "expired") throw new TxExpiredError(NEVER_LANDED, { cause: e });
     throw new SponsorSentError(UNCONFIRMED, e.sent, { cause: e });
   }
+}
+
+interface SendOptions {
+  entry?: boolean;
+  hint?: SponsorHint;
+  /** Called once the wallet has signed, just before the server is asked to send. Nothing is sent when it throws. */
+  beforeSend?(sent: SentCopy): Promise<void>;
 }
 
 /**
  * Sends `ixs` with the relayer paying the fee. Resolves with the signature. Throws SponsorError when nothing was sent (`selfPay`
  * says to pay instead) and `SponsorSentError` when it may have been: a caller that would pay itself wraps this in `settled`.
  */
-export async function sponsoredSend(signer: ChainSigner, getToken: GetToken, ixs: TransactionInstruction[], opts: { entry?: boolean; hint?: SponsorHint } = {}): Promise<string> {
+export async function sponsoredSend(signer: ChainSigner, getToken: GetToken, ixs: TransactionInstruction[], opts: SendOptions = {}): Promise<string> {
   return (await sponsoredSendBuilt(signer, getToken, ixs, opts)).sig;
 }
 
 /** `sponsoredSend` that also says whether the join travelled without its table (`requestTable` then follows). */
-export async function sponsoredSendBuilt(signer: ChainSigner, getToken: GetToken, ixs: TransactionInstruction[], opts: { entry?: boolean; hint?: SponsorHint } = {}): Promise<{ sig: string; table: boolean }> {
+export async function sponsoredSendBuilt(signer: ChainSigner, getToken: GetToken, ixs: TransactionInstruction[], opts: SendOptions = {}): Promise<{ sig: string; table: boolean }> {
   if (!signer.signSerialized) throw new SponsorError("This wallet cannot take part in free transactions.", "unsupported-wallet", 400);
   const built = opts.entry ? await sponsorBuildEntry(signer, getToken, ixs, Date.now(), opts.hint) : await sponsorBuild(signer, getToken, ixs, opts.hint);
-  return { sig: await sponsorSubmit(await sponsorSign(signer, built), built), table: !!built.table };
+  const signed = await sponsorSign(signer, built);
+  await opts.beforeSend?.(sentCopy(built));
+  return { sig: await sponsorSubmit(signed, built), table: !!built.table };
 }
 
 /**

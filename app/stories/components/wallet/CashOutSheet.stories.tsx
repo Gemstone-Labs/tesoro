@@ -48,6 +48,9 @@ export const PartOfIt: Story = { args: view({ usdo: 100n * M, amount: 40n * M })
 export const UnderOneUsdo: Story = { args: view({ usdo: 100n * M, amount: 500_000n }) };
 export const MoreThanYouHave: Story = { args: view({ usdo: 20n * M, amount: 50n * M }) };
 export const Working: Story = { args: view({ step: "working" }) };
+/** Opened again while the last cash-out has no outcome yet, and after it landed. */
+export const LastStillGoing: Story = { args: view({ step: "earlier" }) };
+export const LastWentThrough: Story = { args: view({ step: "done", received: 95n * M, earlier: true }) };
 export const Done: Story = { args: view({ step: "done", received: 95n * M }) };
 export const Failed: Story = { args: view({ step: "error", error: "The fee changed while you were looking. Check the new fee and try again." }) };
 /** The Wallet read failed while the sheet was open: no balance, Try again. */

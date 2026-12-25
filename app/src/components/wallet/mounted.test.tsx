@@ -26,6 +26,7 @@ vi.mock("@/lib/account", () => ({
 }));
 vi.mock("@/lib/wallet/send", () => ({ buyGemas: s.buyGemas, cashOut: s.cashOut }));
 vi.mock("@/lib/chain/age-client", () => ({ ageCall: s.ageCall }));
+vi.mock("@/lib/chain/client", () => ({ getChain: () => ({ base: {} }) }));
 
 const { BuyGemasSheet } = await import("./BuyGemasSheet");
 const { CashOutSheet } = await import("./CashOutSheet");
@@ -204,4 +205,53 @@ describe("Buy Gemas sheet, the suggested amount after a failed read", () => {
     mount(<BuyGemasSheet open onClose={() => {}} intent={intent} />);
     expect(amount()).toBe("5");
   });
+});
+
+describe("a sheet opened again before the last purchase or cash-out had an outcome", () => {
+  const cases = {
+    purchase: { sheet: () => <BuyGemasSheet open onClose={() => {}} intent={null} />, form: /^Buy 10 Gemas/, send: s.buyGemas, landed: "+20 GemasYour last purchase went through." },
+    "cash-out": { sheet: () => <CashOutSheet open onClose={() => {}} />, form: /^Cash out/, send: s.cashOut, landed: "$20.00Your last cash-out went through." },
+  } as const;
+  let answer: (outcome: object) => void;
+  const leave = (move: string) => localStorage.setItem(`tesoro:last-${move}:Ana`, JSON.stringify({ id: "first", at: Date.now(), state: "sent", amount: "20000000", tx: { tx: "tx", meta: "{}", mac: "mac" } }));
+  beforeEach(() => {
+    localStorage.clear();
+    s.cashOut.mockClear();
+    s.wallet = demoWallet({ usdo: 50_000_000n, tournament: { n: 7n, start: END - 604_800, end: END, sealGraceSecs: 3_600, pool: 0n } });
+    vi.setSystemTime((END - 100) * 1000);
+    vi.stubGlobal("fetch", () => new Promise<Response>((resolve) => (answer = (outcome) => resolve(Response.json(outcome)))));
+  });
+  afterEach(() => vi.unstubAllGlobals());
+  const hear = (outcome: object) => act(async () => { answer(outcome); await new Promise((r) => setTimeout(r, 20)); });
+
+  for (const [move, c] of Object.entries(cases)) {
+    it(`${move}: says it is still going through, then that it went through, and never shows a blank form meanwhile`, async () => {
+      leave(move);
+      await act(async () => root.render(c.sheet()));
+      expect(text()).toContain(`Your last ${move} is still going through…`);
+      expect(() => button(c.form)).toThrow();
+      await hear({ outcome: "landed", signature: "first-sig" });
+      expect(text()).toContain(c.landed);
+      expect(s.refresh).toHaveBeenCalled();
+      expect(c.send).not.toHaveBeenCalled();
+    });
+    it(`${move}: says when it did not go through, and lets the Player try again`, async () => {
+      leave(move);
+      await act(async () => root.render(c.sheet()));
+      await hear({ outcome: "expired" });
+      expect(text()).toContain(`Your last ${move} didn’t go through, so nothing was taken.`);
+      await press(/^Try again$/);
+      await press(c.form);
+      expect(c.send).toHaveBeenCalledTimes(1);
+    });
+    it(`${move}: a form already open looks before it sends`, async () => {
+      await act(async () => root.render(c.sheet()));
+      leave(move);
+      await press(c.form);
+      expect(text()).toContain(`Your last ${move} is still going through…`);
+      await hear({ outcome: "landed", signature: "first-sig" });
+      expect(text()).toContain(c.landed);
+      expect(c.send).not.toHaveBeenCalled();
+    });
+  }
 });
