@@ -342,6 +342,33 @@ fn a_step_off_before_departure_gives_the_entry_back_and_frees_the_seat() {
 }
 
 #[test]
+fn anyone_steps_a_rider_on_a_break_off_before_departure_and_nobody_else() {
+    let mut env = Env::new();
+    let (car, riders) = env.boarded(5, MAX);
+    let ana = &riders[0];
+    let anyone = stranger(&mut env);
+    let off = |env: &Env| env.step_off_ix(a(anyone.pubkey()), ana, car, env.seat_of(car, ana));
+    let i = off(&env);
+    assert_eq!(
+        code(env.send(&[i], &anyone, &[]).unwrap_err()),
+        te(TesoroError::Unauthorized)
+    );
+    let before = env.gemas(ana);
+    env.set_break(ana, 1);
+    let i = off(&env);
+    env.send(&[i], &anyone, &[]).expect("Ana is on a Break");
+    assert_eq!(env.gemas(ana), before + ONE, "her entry is back");
+    assert_eq!(env.car(car).inner.seated, 4);
+    // A rider who starts a Break after departure plays out, like a paired Match.
+    let ben = env.player_with(20 * ONE);
+    env.board(&ben, car).unwrap();
+    env.depart(car).unwrap();
+    env.set_break(&ben, 1);
+    let i = env.step_off_ix(a(anyone.pubkey()), &ben, car, env.seat_of(car, &ben));
+    assert!(env.send(&[i], &anyone, &[]).is_err());
+}
+
+#[test]
 fn one_seat_per_account_at_the_cars_entry_and_none_on_a_break() {
     let mut env = Env::new();
     let (car, riders) = env.boarded(2, MAX);

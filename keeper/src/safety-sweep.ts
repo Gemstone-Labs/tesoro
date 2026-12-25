@@ -267,6 +267,8 @@ export interface SweepDeps {
    * is still looked at (a car whose boarding ended is refunded).
    */
   boardingCars?(): Promise<PublicKey[]>;
+  /** Steps riders on a Break or Self-Excluded off a car that is still boarding. Not run on a dry run. */
+  stepOffAway?(car: PublicKey): Promise<void>;
   /** Reads these Match accounts by address; `gone` lists the ones that no longer exist. */
   readHeads?(addresses: PublicKey[]): Promise<{ heads: Head[]; gone: PublicKey[] }>;
   /** Tells the database these Match accounts no longer exist. */
@@ -484,6 +486,13 @@ export async function safetySweep(deps: SweepDeps, store: SweepStore, opts: Swee
   for (const a of report.newBuildAlerts) outbox.set(a.key, a);
   const open = heads.filter((h) => h.stage === "open" && !h.car && !h.joined && now < h.deadline);
   const away = deps.away && open.length ? await deps.away(open).catch((e) => (log("sweep", "-", `ERROR reading who is away: ${firstLine(e)}`), new Set<string>())) : new Set<string>();
+
+  if (deps.stepOffAway && !dryRun) {
+    for (const h of heads) {
+      if (!h.car || h.stage !== "open" || now >= h.deadline) continue;
+      await deps.stepOffAway(h.address).catch((e) => log("sweep", label(h.address), `ERROR stepping away riders off: ${firstLine(e)}`));
+    }
+  }
 
   for (const head of heads) {
     report.scanned[head.stage] = (report.scanned[head.stage] ?? 0) + 1;

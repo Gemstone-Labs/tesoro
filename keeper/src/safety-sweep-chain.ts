@@ -21,7 +21,7 @@ import { historyRpc } from "./history.ts";
 import { Deferred, SLICE_LEN, anyHeadOf, carHeadAt, headOf, type Head, type ListingFinding, type SweepDeps } from "./safety-sweep.ts";
 import { RAILCAR_PROGRAM_ID, configPda as railcarConfigPda, decodeConfig as decodeRailcarConfig } from "../../app/src/games/railcar/chain.ts";
 import { decodeCar, refundCarIx } from "../../app/src/lib/chain/many-seat.ts";
-import { awayOpeners } from "./away.ts";
+import { awayOpeners, stepOffAway } from "./away.ts";
 import { buildAlert, recordBuilds, type BuildDeps } from "./build.ts";
 import { connReader } from "./reader.ts";
 import { finishCarOf, railcarRideStep, reconcileRailcarTables, rideProgress } from "./railcar-sweep.ts";
@@ -249,6 +249,12 @@ export function realSweepDeps(ctx: Ctx, env: NodeJS.ProcessEnv = process.env): S
       readHeads: (addresses: PublicKey[]) => readHeadsByAddress(rpc, addresses),
       markGone: (addresses: PublicKey[]) => markGone(db, addresses),
     }),
+    stepOffAway: async (car) => {
+      await stepOffAway(buildDeps.read, ctx.payer.publicKey, car, ctx.now, async (seat, ix) => {
+        const r = await act(ctx, "sweep", subject(car), `step_off_many_seat_match (seat ${seat.index}: the rider is on a Break)`, () => sendIxs(ctx.conn, ctx.payer, [ix], { units: 300_000 }));
+        if (!r.ok) throw new Error(r.detail);
+      });
+    },
     boardingCars: async () => {
       const info = await ctx.conn.getAccountInfo(railcarConfigPda());
       if (!info) return [];
