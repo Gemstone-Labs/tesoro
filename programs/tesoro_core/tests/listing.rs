@@ -230,3 +230,43 @@ fn refresh_listing_of_the_largest_game_fits_one_transaction() {
     }
     env.open(&ana, ONE, false).unwrap();
 }
+
+#[test]
+fn a_new_settle_authority_unlists_the_game_until_the_admin_approves_it() {
+    let (mut env, ana, _) = listed_300k();
+    let bob = env.player_with(20 * ONE);
+    let hash = env.game().approved_hash;
+    let control = env.game_ctl.insecure_clone();
+    let accounts = || tesoro_core::accounts::ChangeGame {
+        control: a(control.pubkey()),
+        game_program: GAME,
+        program_data: a(program_data_address(s(GAME))),
+        game_record: game_record(GAME),
+    };
+    let other = Keypair::new();
+    let propose = ix(
+        accounts(),
+        tesoro_core::instruction::ProposeGameChange {
+            settle_authority: a(other.pubkey()),
+        },
+        vec![],
+    );
+    let apply = ix(
+        accounts(),
+        tesoro_core::instruction::ApplyGameChange {},
+        vec![],
+    );
+    env.send(&[propose], &control, &[]).unwrap();
+    env.open(&ana, ONE, false).unwrap();
+    env.set_time(env.game().pending_at + tesoro_core::state::GAME_CHANGE_DELAY_SECS);
+    env.open_tournament(2).unwrap();
+    env.send(&[apply], &control, &[]).unwrap();
+    assert_eq!(env.game().settle_authority, a(other.pubkey()));
+    // The key that settles changed after the admin approved the Game: no public Match opens.
+    assert_eq!(
+        code_of(env.open(&bob, ONE, false)),
+        te(TesoroError::PublicNeedsListing)
+    );
+    env.list_game_as(LISTED_FOR_EVER, hash).unwrap();
+    env.open(&bob, ONE, false).unwrap();
+}
