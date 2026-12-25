@@ -41,7 +41,7 @@ const server = createServer(async (req, res) => {
       for await (const chunk of req) body += chunk;
       const data = JSON.parse(body);
       res.end(JSON.stringify(Array.isArray(data) ? data.map(call => rpc(call, path)) : rpc(data, path)));
-    } else if (req.method === "POST" && ["/fixture/rest/v1/rpc/recent_wins", "/fixture/rest/v1/rpc/studio_featured"].includes(path)) {
+    } else if (req.method === "POST" && path === "/fixture/rest/v1/rpc/recent_wins") {
       res.end("[]");
     } else {
       res.writeHead(404);

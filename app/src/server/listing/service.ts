@@ -3,9 +3,9 @@ import type { Rpc } from "../history/rpc";
 import { LISTING_YEAR_USD, checkApplication } from "@/lib/listing/apply";
 
 /**
- * Studio listing paperwork (ticket 23). The Studio applies for free; an admin accepts, records the yearly payment
- * (on chain or invoiced) and marks the Game featured. Writing `listed_until` and the approved build to the chain is a
- * separate admin transaction (lib/chain/admin-listing.ts); this service never signs on chain.
+ * Studio listing paperwork (ticket 23). The Studio applies for free; an admin accepts and records the yearly payment
+ * (on chain or invoiced). Writing `listed_until` and the approved build to the chain is a separate admin transaction
+ * (lib/chain/admin-listing.ts); this service never signs on chain.
  */
 
 export interface StudioPayment {
@@ -25,19 +25,10 @@ export interface StudioApplication {
   site: string | null;
   blurb: string;
   status: "applied" | "accepted" | "rejected";
-  featured: boolean;
   note: string | null;
   paidUntil: number | null;
   createdAt: number;
   payments: StudioPayment[];
-}
-
-export interface FeaturedGame {
-  programId: string;
-  studio: string;
-  gameName: string;
-  site: string | null;
-  paidUntil: number;
 }
 
 /** The public apply form. Returns a plain message for the Studio either way. */
@@ -50,13 +41,8 @@ export async function applyForListing(rpc: Rpc, body: unknown): Promise<{ ok: tr
   return { ok: true, message: "Thanks. We’ll review your Game and email you. Applying is free." };
 }
 
-/** Accepted, paid up and featured Games, for the Lobby and the catalogue. Public: no contact details. */
-export async function featuredGames(rpc: Rpc): Promise<FeaturedGame[]> {
-  return ((await rpc("studio_featured", {})) as FeaturedGame[]) ?? [];
-}
-
 const nonces = new NonceStore();
-const STEPS = ["studios", "studio-decide", "studio-pay", "studio-feature"] as const;
+const STEPS = ["studios", "studio-decide", "studio-pay"] as const;
 export type AdminStep = (typeof STEPS)[number];
 
 export interface AdminDeps {
@@ -85,7 +71,7 @@ export async function handleListingAdmin(deps: AdminDeps, body: unknown, authori
       if (status !== "accepted" && status !== "rejected") throw new DemoHttpError(400, "bad-request", "Malformed request.");
       const note = typeof f.code === "string" ? f.code.slice(0, 600) : "";
       if (!(await deps.rpc("studio_decide", { p_id: id, p_status: status, p_note: note }))) throw new DemoHttpError(409, "decided", "This application was already decided.");
-    } else if (req.step === "studio-pay") {
+    } else {
       const kind = need(f.version);
       const reference = String(need(f.code, "Add the transaction signature or the invoice number.")).trim();
       const years = Number(need(f.months));
@@ -96,8 +82,6 @@ export async function handleListingAdmin(deps: AdminDeps, body: unknown, authori
       const paidUntil = Number(await deps.rpc("studio_pay", { p_id: id, p_kind: kind, p_reference: reference, p_amount_usd: amount, p_years: years }));
       if (paidUntil === -1) throw new DemoHttpError(409, "not-accepted", "Accept the application before recording a payment.");
       if (paidUntil === -2) throw new DemoHttpError(409, "duplicate", "This payment was already recorded.");
-    } else {
-      if (!(await deps.rpc("studio_set_featured", { p_id: id, p_featured: Number(f.enabled) === 1 }))) throw new DemoHttpError(409, "not-accepted", "Only an accepted Game can be featured.");
     }
   }
   return { applications: ((await deps.rpc("studio_list", {})) as StudioApplication[]) ?? [], yearUsd: LISTING_YEAR_USD, now: Math.floor(now / 1000) };
