@@ -479,6 +479,13 @@ fn require_book(table: &Table, book: &Book, signer: &Pubkey) -> Result<usize> {
     Ok(seat)
 }
 
+/// 1 when `pick` is `NO_PICK`, else 0, in arithmetic alone: a comparison compiles to a branch, and
+/// a transaction's compute is public.
+fn empty(pick: i16) -> u8 {
+    let differs = u32::from((pick ^ NO_PICK).cast_unsigned());
+    (differs.wrapping_sub(1) >> 31) as u8
+}
+
 #[ephemeral]
 #[program]
 pub mod trading_duel {
@@ -998,11 +1005,11 @@ pub mod trading_duel {
             .picks
             .get(usize::from(column))
             .ok_or(DuelError::InvalidColumn)?;
-        match (slot == NO_PICK, band == NO_PICK) {
-            (true, false) => book.pick_count = book.pick_count.saturating_add(1),
-            (false, true) => book.pick_count = book.pick_count.saturating_sub(1),
-            _ => {}
-        }
+        // No branch on what the Book holds: the compute a pick uses is visible, the pick is not.
+        book.pick_count = book
+            .pick_count
+            .wrapping_add(empty(slot))
+            .wrapping_sub(empty(band));
         *book
             .picks
             .get_mut(usize::from(column))
