@@ -1152,7 +1152,12 @@ pub mod block_puzzle {
             BlockPuzzleError::BadTesoroMatch
         );
         let (key, epoch) = (a.tesoro_match, table.epoch);
-        kit(table.ring.record_never_begun(key, epoch, now))?;
+        let slot = kit(table.ring.record_never_begun(key, epoch, now))?;
+        // The slot keeps the log of the Match it held before; `finalize` reads it as this one's.
+        *table
+            .logs
+            .get_mut(usize::from(slot))
+            .ok_or(BlockPuzzleError::BadSlot)? = RunLog::blank();
         table.dirty = true;
         table.commit.on_result();
         Ok(())

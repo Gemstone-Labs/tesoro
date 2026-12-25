@@ -3981,6 +3981,29 @@ fn a_refunded_match_cannot_be_skipped_over_and_over_to_drain_the_sponsor() {
 }
 
 #[test]
+fn a_skipped_match_does_not_settle_with_the_run_log_of_the_match_before_it() {
+    use tesoro_core::ledger::lifecycle::RunKind;
+    let mut env = Env::new();
+    env.next_match_on(0);
+    env.play_out(5, 5);
+    assert_eq!(outcome_of(&env), (OUTCOME_DRAW, block_puzzle::REASON_DRAW));
+    settle(&mut env);
+    let (played, slot) = (env.tmatch, env.table().slot);
+    env.set_time(env.now + block_puzzle::RELEASE_DELAY_SECS);
+    env.release(slot, played).expect("release");
+    env.reset().expect("reset");
+    // The next Match never begins and takes the ring slot the played draw left.
+    env.next_match_on(0);
+    env.set_time(env.now + block_puzzle::START_WINDOW_SECS + 1);
+    env.skip().expect("skip");
+    assert_eq!(env.table().ring.find(&env.tmatch, 1).expect("slot").0, slot);
+    settle(&mut env);
+    assert_eq!(core_kind(&env), RunKind::ByGame, "never played: refunded");
+    let log = env.table().logs[slot as usize].clone();
+    assert_eq!((log.reason, log.scores, log.counts), (0, [0; 2], [0; 2]));
+}
+
+#[test]
 fn lamports_on_a_vanished_matchs_address_do_not_keep_its_slot() {
     let mut env = ready();
     env.play_out(4, 2);
