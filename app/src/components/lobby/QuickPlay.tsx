@@ -17,7 +17,7 @@ import type { QuickPlaySetting } from "@/lib/quick-play-setting";
 import type { QuickPlayRead } from "@/lib/quick-play-store";
 import { useAccount } from "@/lib/account";
 import { useMyAccountKey } from "@/components/account/EditProfileSheet";
-import { winTxp } from "@/lib/tournament/win";
+import { winChances } from "@/lib/tournament/win";
 import { quickPlayHref } from "./quick-play-link";
 import "./quick-play.css";
 
@@ -65,7 +65,7 @@ export function QuickPlayButtonView({
         ) : (
           <Button variant="money" size="lg" block href={read.status === "ready" ? quickPlayHref(read.setting.games, entry) : undefined} disabled={read.status !== "ready"}>
             <span className="quick-label">{`Quick play · ${fmtEntryUsd(entry)}`}</span>
-            <span className="quick-sub">win {winTxp(entry).toLocaleString("en-US")} TXP</span>
+            <span className="quick-sub">{winChances(entry)}</span>
           </Button>
         )}
       </div>

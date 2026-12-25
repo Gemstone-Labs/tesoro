@@ -21,3 +21,6 @@ export function winLine(entry: number, isPrivate: boolean): string {
 }
 
 export const winText = (w: WinOf) => (w.kind === "txp" ? `${w.txp.toLocaleString("en-US")} TXP` : `${fmtGemas(w.gemas)} Gemas`);
+
+/** What a public win at this entry is worth in the draw: each TXP covers one point on the line every prize is drawn from. */
+export const winChances = (entry: number): string => `a win = ${winTxp(entry).toLocaleString("en-US")} chances at every prize`;
