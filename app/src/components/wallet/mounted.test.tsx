@@ -13,6 +13,7 @@ const s = vi.hoisted(() => ({
   refresh: vi.fn(async () => true),
   buyGemas: vi.fn(async () => "sig"),
   cashOut: vi.fn(async () => "sig"),
+  ageCall: vi.fn<(step: string) => Promise<boolean>>(),
 }));
 vi.mock("@/lib/account", () => ({
   useAccount: () => ({
@@ -24,9 +25,12 @@ vi.mock("@/lib/account", () => ({
   }),
 }));
 vi.mock("@/lib/wallet/send", () => ({ buyGemas: s.buyGemas, cashOut: s.cashOut }));
+vi.mock("@/lib/chain/age-client", () => ({ ageCall: s.ageCall }));
+vi.mock("@/lib/chain/client", () => ({ getChain: () => ({ base: {} }) }));
 
 const { BuyGemasSheet } = await import("./BuyGemasSheet");
 const { CashOutSheet } = await import("./CashOutSheet");
+const { AGE_UNREAD_TEXT, AgeRequiredError } = await import("@/lib/age");
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const END = 1_900_000_000;
@@ -88,6 +92,61 @@ describe("Buy Gemas sheet, kept open while a Tournament ends", () => {
   });
 });
 
+describe("Buy Gemas sheet, for a Player with no stored 18+ confirmation", () => {
+  const ask = /^I’m 18 or older$/;
+  beforeEach(() => {
+    s.wallet = demoWallet({ tournament: { n: 7n, start: END - 604_800, end: END, sealGraceSecs: 3_600, pool: 0n } });
+    vi.setSystemTime((END - 100) * 1000);
+    s.ageCall.mockReset().mockResolvedValue(true);
+  });
+
+  it("asks when the purchase is refused for it, saves the answer, and goes on with the same purchase", async () => {
+    s.buyGemas.mockRejectedValueOnce(new AgeRequiredError());
+    mount(<BuyGemasSheet open onClose={() => {}} intent={null} />);
+    expect(text()).not.toContain("18 or older");
+    await press(/^20$/);
+    await press(/^Buy 20 Gemas/);
+    expect(text()).toContain("Before your first purchase or Match, confirm you are 18 or older.");
+    expect(s.ageCall).not.toHaveBeenCalled();
+    await press(ask);
+    expect(s.ageCall.mock.calls.map((c) => c[0])).toEqual(["confirm"]);
+    expect(s.buyGemas).toHaveBeenCalledTimes(2);
+    expect(text()).toContain("+20 Gemas");
+  });
+
+  it("Not now goes back to the amount they picked and buys nothing", async () => {
+    s.buyGemas.mockRejectedValueOnce(new AgeRequiredError());
+    mount(<BuyGemasSheet open onClose={() => {}} intent={null} />);
+    await press(/^20$/);
+    await press(/^Buy 20 Gemas/);
+    await press(/^Not now$/);
+    expect(button(/^Buy 20 Gemas/).disabled).toBe(false);
+    expect(s.buyGemas).toHaveBeenCalledTimes(1);
+    expect(s.ageCall).not.toHaveBeenCalled();
+  });
+
+  it("an answer that is not saved buys nothing: it says so and can be given again", async () => {
+    s.buyGemas.mockRejectedValueOnce(new AgeRequiredError());
+    s.ageCall.mockRejectedValueOnce(new Error("That didn’t go through. Try again in a moment."));
+    mount(<BuyGemasSheet open onClose={() => {}} intent={null} />);
+    await press(/^Buy 10 Gemas/);
+    await press(ask);
+    expect(text()).toContain("That didn’t go through.");
+    expect(s.buyGemas).toHaveBeenCalledTimes(1);
+    await press(ask);
+    expect(s.buyGemas).toHaveBeenCalledTimes(2);
+  });
+
+  it("a confirmation that cannot be read is a try-again message, not the question", async () => {
+    s.buyGemas.mockRejectedValueOnce(new Error(AGE_UNREAD_TEXT));
+    mount(<BuyGemasSheet open onClose={() => {}} intent={null} />);
+    await press(/^Buy 10 Gemas/);
+    expect(text()).toContain(AGE_UNREAD_TEXT);
+    expect(button(/^Try again$/)).toBeTruthy();
+    expect(() => button(ask)).toThrow();
+  });
+});
+
 describe("Cash out sheet, open when an Account refresh fails", () => {
   it("shows the failure with Try again instead of $0.00, and the balance again once a read succeeds", async () => {
     s.wallet = demoWallet();
@@ -146,4 +205,53 @@ describe("Buy Gemas sheet, the suggested amount after a failed read", () => {
     mount(<BuyGemasSheet open onClose={() => {}} intent={intent} />);
     expect(amount()).toBe("5");
   });
+});
+
+describe("a sheet opened again before the last purchase or cash-out had an outcome", () => {
+  const cases = {
+    purchase: { sheet: () => <BuyGemasSheet open onClose={() => {}} intent={null} />, form: /^Buy 10 Gemas/, send: s.buyGemas, landed: "+20 GemasYour last purchase went through." },
+    "cash-out": { sheet: () => <CashOutSheet open onClose={() => {}} />, form: /^Cash out/, send: s.cashOut, landed: "$20.00Your last cash-out went through." },
+  } as const;
+  let answer: (outcome: object) => void;
+  const leave = (move: string) => localStorage.setItem(`tesoro:last-${move}:Ana`, JSON.stringify({ id: "first", at: Date.now(), state: "sent", amount: "20000000", tx: { tx: "tx", meta: "{}", mac: "mac" } }));
+  beforeEach(() => {
+    localStorage.clear();
+    s.cashOut.mockClear();
+    s.wallet = demoWallet({ usdo: 50_000_000n, tournament: { n: 7n, start: END - 604_800, end: END, sealGraceSecs: 3_600, pool: 0n } });
+    vi.setSystemTime((END - 100) * 1000);
+    vi.stubGlobal("fetch", () => new Promise<Response>((resolve) => (answer = (outcome) => resolve(Response.json(outcome)))));
+  });
+  afterEach(() => vi.unstubAllGlobals());
+  const hear = (outcome: object) => act(async () => { answer(outcome); await new Promise((r) => setTimeout(r, 20)); });
+
+  for (const [move, c] of Object.entries(cases)) {
+    it(`${move}: says it is still going through, then that it went through, and never shows a blank form meanwhile`, async () => {
+      leave(move);
+      await act(async () => root.render(c.sheet()));
+      expect(text()).toContain(`Your last ${move} is still going through…`);
+      expect(() => button(c.form)).toThrow();
+      await hear({ outcome: "landed", signature: "first-sig" });
+      expect(text()).toContain(c.landed);
+      expect(s.refresh).toHaveBeenCalled();
+      expect(c.send).not.toHaveBeenCalled();
+    });
+    it(`${move}: says when it did not go through, and lets the Player try again`, async () => {
+      leave(move);
+      await act(async () => root.render(c.sheet()));
+      await hear({ outcome: "expired" });
+      expect(text()).toContain("That didn’t go through, so nothing was taken. If you try again, your wallet pays the network fee.");
+      await press(/^Try again$/);
+      await press(c.form);
+      expect(c.send).toHaveBeenCalledTimes(1);
+    });
+    it(`${move}: a form already open looks before it sends`, async () => {
+      await act(async () => root.render(c.sheet()));
+      leave(move);
+      await press(c.form);
+      expect(text()).toContain(`Your last ${move} is still going through…`);
+      await hear({ outcome: "landed", signature: "first-sig" });
+      expect(text()).toContain(c.landed);
+      expect(c.send).not.toHaveBeenCalled();
+    });
+  }
 });

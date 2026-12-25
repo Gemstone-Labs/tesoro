@@ -18,15 +18,13 @@ import { chainShortfall, checkGemas } from "@/lib/chain/fresh-gemas";
 import { seatsAt } from "@/lib/chain/lobby-plays";
 import { ChallengeError, QueueUnconfirmedError, createChallenge, enterQueue, enterQuickPlay, joinChallenge, type Entered } from "@/lib/chain/match-flow";
 import { DemoError } from "@/lib/chain/demo-client";
-import { ageCall } from "@/lib/chain/age-client";
-import { ageGate, readAgeCache, writeAgeCache } from "@/lib/age-gate";
 import { AgeConfirm } from "./AgeConfirm";
+import { useAgeQuestion } from "./useAgeQuestion";
 import { rememberEntered } from "@/lib/chain/entered-hint";
 import { fmtGemas } from "@/lib/format";
 import { PRACTICE_FREE, practiceHref } from "@/lib/game-params";
 import { GAME_NAMES } from "@/lib/mock";
 import type { GameId } from "@/lib/mock";
-import { plainError } from "@/lib/errors";
 import "./enter.css";
 import { BRAND } from "@/lib/brand";
 
@@ -107,10 +105,6 @@ export function EnterMatch(props: EnterKind) {
     });
   };
   const [freshRead, setFreshRead] = useState<"ok" | "failed" | null>(null);
-  const [ageServer, setAgeServer] = useState<boolean | null>(null);
-  const [ageChecked, setAgeChecked] = useState(false);
-  const [ageBusy, setAgeBusy] = useState(false);
-  const [ageError, setAgeError] = useState<string | null>(null);
   const seats = useQueue();
   const signer = auth.signer;
   const signedOut = auth.status === "signed-out";
@@ -119,6 +113,8 @@ export function EnterMatch(props: EnterKind) {
   const offer = offerFor(read, viewer);
   const game = enterGame(props, offer);
   const key = props.kind === "challenge-join" ? props.id : String(props.entry);
+  const age = useAgeQuestion(signer, auth.getAccessToken);
+  const asksAge = age.asks;
   // Own Gemas cover a new entry or Challenge; a joined Challenge is checked on chain.
   // Only before the entry starts: it takes the Gemas and would trip this check itself.
   const gemasCheck = !launched && props.kind !== "challenge-join" && onChain && !loading ? checkGemas(gemas.available, props.entry, freshRead === "ok") : "enough";
@@ -165,43 +161,10 @@ export function EnterMatch(props: EnterKind) {
   const offered = offer !== null && offer !== "failed" && offer.kind === "offer" ? offer : null;
   const openerName = usePlayerLabel(offered?.opener ?? null);
 
-  const authorityKey = signer?.publicKey.toBase58() ?? null;
-  // Only read once a signer exists, which is after hydration.
-  const ageCached = authorityKey ? readAgeCache(authorityKey) : false;
-  const gate = signer ? ageGate({ server: ageServer, cached: ageCached, checked: ageChecked }) : "checking";
-
   useEffect(() => {
-    if (!signer || !authorityKey) return;
-    if (readAgeCache(authorityKey)) return;
-    let stopped = false;
-    void ageCall("status", signer, auth.getAccessToken).then(
-      (ok) => !stopped && (setAgeServer(ok), setAgeChecked(true)),
-      () => !stopped && setAgeChecked(true),
-    );
-    return () => {
-      stopped = true;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [authorityKey]);
-
-  async function confirmAge() {
-    if (!signer || !authorityKey) return;
-    setAgeBusy(true);
-    setAgeError(null);
-    try {
-      await ageCall("confirm", signer, auth.getAccessToken);
-      writeAgeCache(authorityKey);
-      setAgeServer(true);
-    } catch (e) {
-      setAgeError(plainError(e));
-    } finally {
-      setAgeBusy(false);
-    }
-  }
-
-  useEffect(() => {
-    // A failed attempt is retried by reloading the page, never by this effect re-running.
-    if (!signer || !confirmed || started.current || attempted.current || loading || needsGemas || rechecking || gate !== "go") return;
+    // A failed attempt is retried by reloading the page, never by this effect re-running; one refused for the 18+ confirmation
+    // runs again once the Player has answered.
+    if (!signer || !confirmed || started.current || attempted.current || loading || needsGemas || rechecking || age.open) return;
     started.current = true;
     attempted.current = true;
     setLaunched(true);
@@ -235,12 +198,13 @@ export function EnterMatch(props: EnterKind) {
         }
       } catch (e) {
         started.current = false;
-        setFailure(explain(e));
+        if (asksAge(e)) attempted.current = false;
+        else setFailure(explain(e));
       }
     })();
     // The mode and entry are fixed for this page instance.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [signer, key, loading, needsGemas, rechecking, gate, confirmed]);
+  }, [signer, key, loading, needsGemas, rechecking, age.open, confirmed]);
 
   const quickGames = props.kind === "queue" ? props.games : undefined;
   const invited = signedOut && offered !== null;
@@ -253,7 +217,7 @@ export function EnterMatch(props: EnterKind) {
       ? (quickGames ?? (game ? [game] : [])).flatMap((g) => seatsAt(seats[g], props.entry, meKey ?? undefined).open)
       : [];
   const found = status === "Opponent found.";
-  const busy = !signedOut && existing === null && !needsGemas && !failure && gate !== "ask";
+  const busy = !signedOut && existing === null && !needsGemas && !failure && !age.open;
   const seat = found ? "Opponent" : props.kind === "challenge-new" ? (picked ? pickedName : null) : props.kind === "challenge-join" ? (offered ? openerName : "Opponent") : waiting.length ? `${waiting.length} waiting` : "Open seat";
   // Under Open Challenge, before the Match exists: what happens to the Friend picked.
   const waitLine = pickedFriend
@@ -317,8 +281,8 @@ export function EnterMatch(props: EnterKind) {
             <Button block onClick={() => auth.openSignIn("Enter a Match")}>Sign in</Button>
             {props.kind === "queue" && game && <Button block href={practiceHref(game)}>{PRACTICE_FREE}</Button>}
           </>
-        ) : gate === "ask" ? (
-          <AgeConfirm busy={ageBusy} error={ageError} onConfirm={() => void confirmAge()} onDecline={() => router.replace("/play")} />
+        ) : age.open ? (
+          <AgeConfirm busy={age.busy} error={age.error} onConfirm={() => void age.confirm()} onDecline={() => router.replace("/play")} />
         ) : existing !== null && game ? (
           <>
             <p className="status" role="status">You still have a {GAME_NAMES[game]} Match to play. Finish it before entering another.</p>

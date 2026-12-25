@@ -8,7 +8,7 @@ import { planTransaction } from "./rules";
 
 vi.mock("@/lib/chain/read", () => ({ accountExists: async () => true }));
 vi.mock("@/lib/chain/demo-client", () => ({ ensureSol: vi.fn() }));
-vi.mock("@/lib/chain/sponsor-client", () => ({ sponsorStatus: vi.fn(), sponsoredSend: vi.fn() }));
+vi.mock("@/lib/chain/sponsor-client", async (orig) => ({ ...(await orig<typeof import("@/lib/chain/sponsor-client")>()), sponsorStatus: vi.fn(), sponsoredSend: vi.fn() }));
 
 const player = key();
 const relayer = key();

@@ -31,7 +31,7 @@ export interface UsageStore extends CompletionStore, ClosureStore {
   held(): Promise<bigint>;
   /**
    * An admission's limits in one step: every check, then every take in order. Returns null when all fit, else the code of the
-   * first that did not, and then nothing is taken. Rows are locked in the order given.
+   * first that did not, and then nothing is taken. A negative cost gives back, never below zero. Rows are locked in the order given.
    */
   admit(checks: AdmitCheck[], takes: AdmitTake[], now: number): Promise<string | null>;
 }
@@ -58,7 +58,7 @@ export class MemoryUsageStore implements UsageStore {
   private takeNow(key: string, cost: number, max: number, windowMs: number, now: number) {
     const w = this.current(key, windowMs, now);
     if (w.used + cost > max) return false;
-    w.used += cost;
+    w.used = Math.max(0, w.used + cost);
     return true;
   }
   async take(key: string, cost: number, max: number, windowMs: number, now: number) {

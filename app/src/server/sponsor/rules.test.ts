@@ -389,10 +389,10 @@ describe("a listed Game's permissionless steps with the relayer as caller (the w
     const fin = gameStepIx(BURST, "finalize", key(), relayer);
     refusedFor([swap(fin, 2, { pubkey: relayer })], "relayer-in-accounts");
     refusedFor([{ ...fin, keys: fin.keys.slice(0, -1) }], "bad-shape");
-    refusedFor([{ ...fin, keys: [k(key(), true, true), ...fin.keys.slice(1)] }], "bad-signer");
+    refusedFor([{ ...fin, keys: [k(key(), true, true), ...fin.keys.slice(1)] }], "unknown-instruction");
     refusedFor([{ ...fin, programId: key() }], "bad-shape");
-    refusedFor([{ ...fin, data: new Uint8Array([...GAME_STEPS.finalize.disc.subarray(0, 7), 0]) }], "relayer-in-accounts");
-    refusedFor([fin, fin], "relayer-in-accounts");
+    refusedFor([{ ...fin, data: new Uint8Array([...GAME_STEPS.finalize.disc.subarray(0, 7), 0]) }], "unknown-instruction");
+    refusedFor([fin, fin], "unknown-instruction");
   });
 
   describe("with the Tournaments a public settle opens first", () => {
@@ -424,14 +424,12 @@ describe("a listed Game's permissionless steps with the relayer as caller (the w
 });
 
 describe("a Game's own transaction (a Player's move on the base layer)", () => {
-  it("a Game instruction without the relayer, signed by the Player, for a listed Game", () => {
-    const p = plan([{ programId: game, keys: [{ pubkey: player, isSigner: true, isWritable: true }, { pubkey: key(), isSigner: false, isWritable: true }], data: new Uint8Array([1, 2, 3]) }]);
-    expect(p).toMatchObject({ kind: "game", class: "continue" });
-  });
-  it("a Game instruction naming the relayer, or signed by someone else", () => {
-    const base = { programId: game, data: new Uint8Array([1]) };
-    refused([{ ...base, keys: [{ pubkey: relayer, isSigner: false, isWritable: false }] }], "relayer-in-accounts");
-    refused([{ ...base, keys: [{ pubkey: key(), isSigner: true, isWritable: false }] }], "bad-signer");
+  it("is not paid for: only the steps that finish a Match are, whoever signs and whatever it names", () => {
+    for (const keys of [[{ pubkey: player, isSigner: true, isWritable: true }, { pubkey: key(), isSigner: false, isWritable: true }], [{ pubkey: relayer, isSigner: false, isWritable: false }], [{ pubkey: key(), isSigner: true, isWritable: false }], []]) {
+      const move = { programId: game, keys, data: new Uint8Array([1, 2, 3]) };
+      refused([move], "unknown-instruction");
+      refused([move, move], "unknown-instruction");
+    }
   });
   it("does not travel with Core's instructions", () => {
     refused([openMatchIx(relayer, player, game), { programId: game, keys: [], data: new Uint8Array([1]) }], "bad-shape");

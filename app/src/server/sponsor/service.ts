@@ -1,10 +1,11 @@
 /**
  * The relayer's sponsored transactions. A Player's wallet asks for the instructions it wants paid; this module accepts
- * them against the allow-list (./rules), takes the quota (./policy), and builds the transaction itself: it adds the
+ * them against the allow-list (./rules), checks the quota (./policy), and builds the transaction itself: it adds the
  * compute budget, sets the relayer as fee payer and compiles the message. It never signs a transaction a client built:
- * the Player signs the message we built and sends it back with our MAC, and we sign (only) after the bytes match.
+ * the Player signs the message we built and sends it back with our MAC, and we sign (only) after the bytes match. The quota
+ * is taken then, so a build that is never sent uses up none of it.
  *
- * Exits are not limited and not paused. Admissions hold a completion reserve for the exits they make possible.
+ * Exits are not limited and not paused. Profile saves are limited in number and by what they cost. Admissions hold a completion reserve for the exits they make possible.
  */
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import {
@@ -17,11 +18,14 @@ import {
   TransactionMessage,
   VersionedMessage,
   VersionedTransaction,
+  type BlockhashWithExpiryBlockHeight,
 } from "@solana/web3.js";
+import { lookUpTx, type StatusReader } from "@/games/block-puzzle/tx";
 import { freshKeys, type PresenceStore } from "../presence/lease";
 import { TABLE_WAIT_SECS, tableRefundBy } from "@/lib/chain/match-status";
 import { coreInstructionsOf } from "../open-match/core-ix";
 import type { RawTx } from "../history/webhook";
+import bs58 from "bs58";
 import nacl from "tweetnacl";
 import { BN, BorshInstructionCoder, type Idl } from "@coral-xyz/anchor";
 import coreIdl from "@/lib/chain/idl/tesoro_core.json";
@@ -33,14 +37,16 @@ import { GAME_IDS, gameOfProgram } from "@/lib/chain/games";
 import { HIDDEN_GAMES } from "@/lib/games";
 import type { GameId } from "@/lib/mock/types";
 import { DemoHttpError } from "../request-auth";
+import type { SentOutcome } from "@/lib/chain/sponsor-client";
 import { carNamesSeatKey, isManySeat, matchNamesSeatKey } from "../seat-keys";
 import { TxTooLarge, checkedV0 } from "@/lib/chain/tx-size";
-import { admissionFits, admit, checkOnboarding, exitFits, exitsBlocked, rentExitFits, onboardingAlertDue, onboardUserOf, recordCycle, recordFailure, takeOnboarding, type Balance, type Limits } from "./policy";
+import { admissionFits, admit, checkOnboarding, checkQuota, exitFits, exitsBlocked, rentExitFits, onboardingAlertDue, onboardUserOf, quotaOf, recordCycle, recordFailure, returnTablePlace, sentAlready, settleTablePlace, takeOnboarding, takeTablePlace, type Admission, type Balance, type Limits, type Quota } from "./policy";
 import { listingKeys } from "./listed";
 import { GAME_UPDATING } from "@/lib/chain/game-listing";
 import { ENTRIES_CLOSED } from "@/lib/chain/entries-closed";
+import { AGE_REQUIRED, AGE_REQUIRED_TEXT, AGE_UNREAD, AGE_UNREAD_TEXT } from "@/lib/age";
 import { isAwayAt } from "@/lib/chain/away-plan";
-import { CORE_ID, PRIORITY_MICROLAMPORTS, RECEIPT_RENT, SETTLEMENT_RECEIPT_BYTES, TOKEN_ACCOUNT_RENT, RuleError, SIGNATURE_LAMPORTS, coreName, opensOrJoins, planTransaction, type Ix, type Plan } from "./rules";
+import { CORE_ID, PRIORITY_MICROLAMPORTS, RECEIPT_RENT, SETTLEMENT_RECEIPT_BYTES, TOKEN_ACCOUNT_RENT, RuleError, SIGNATURE_LAMPORTS, coreName, opensOrJoins, planCore, planTransaction, type Ix, type Plan } from "./rules";
 import { decodeSeatMark, joinPage, seatMarkPda } from "@/lib/chain/many-seat";
 import { loadCar } from "@/lib/chain/many-seat-plan";
 import type { Reader } from "@/lib/chain/tx-fit";
@@ -50,8 +56,15 @@ import { completionEffects, completionInput, holdSeeds, recoverCompletions, type
 import { holdAdded, releaseClosedHolds, type ClosureReads } from "./closure";
 import { TRADING_DUEL_PROGRAM_ID, assignableAsset } from "@/games/trading-duel/chain";
 import { enterable } from "@/lib/chain/queue";
-import { canAssign } from "./assign-ix";
+import { assignedTable, canAssign } from "./assign-ix";
 import { joinOf, PlayerBusy, type Assigner, type Assignment, type LeaseRef } from "./assign";
+
+/** The chain did not take a transaction we were given. `unsent`: it never left this server, so a page may send its own copy. */
+export class SendFailed extends DemoHttpError {
+  constructor(message: string, readonly unsent: boolean) {
+    super(502, "chain", message);
+  }
+}
 
 const HOUR = 3_600_000;
 /** How many times a Game step's cost is measured before it is called too expensive (see `checkGameStepSimulation`). */
@@ -101,13 +114,13 @@ const inline: Schedule = (work) => work();
 /** Compute budget `assign_match` adds to a join (LiteSVM 2026-12-14: median 26k to 30k CU, max 44.6k; each missed PDA bump adds 1.5k). */
 const ASSIGN_CU = 60_000;
 
-export interface ChainReads extends CompletionChain, Partial<ClosureReads> {
+export interface ChainReads extends CompletionChain, StatusReader, Partial<ClosureReads> {
   balance(key: PublicKey): Promise<bigint>;
   account(key: PublicKey): Promise<{ owner: PublicKey; data: Uint8Array } | null>;
   /** Many accounts in one call, at the same commitment as `account`. */
   accounts?(keys: PublicKey[]): Promise<({ owner: PublicKey; data: Uint8Array } | null)[]>;
   rent?(bytes: number): Promise<bigint>;
-  latestBlockhash(): Promise<string>;
+  latestBlockhash(): Promise<BlockhashWithExpiryBlockHeight>;
   /**
    * Runs `tx` unsigned against the chain as it is now and reports whether it would fail and what `watch` would hold after it.
    * A Game step is built only when this says it would succeed and cost the relayer no more than the fee and the receipt rent.
@@ -163,6 +176,8 @@ export interface SponsorDeps {
    * sponsored or self-paid, and `status` says so, so the page sends none from the Player's own SOL either.
    */
   closed?(): boolean;
+  /** Whether `authority`'s 18+ confirmation is stored; throws when that cannot be read. */
+  ageConfirmed(authority: string): Promise<boolean>;
   now(): number;
 }
 
@@ -222,6 +237,8 @@ interface Meta {
   seeds?: Record<string, HoldSeed>;
   player: string;
   exp: number;
+  /** The last block height that can hold it. Missing from a build made before the field existed: that one is never called expired. */
+  lastValid?: number;
   reserve: string;
   fronted: string;
   cycle: boolean;
@@ -233,11 +250,24 @@ interface Meta {
   /** Full fee and rent cost authenticated with the built message. Older builds expire in75s. */
   cost?: string;
   admission?: boolean;
+  /** What it takes from the day's limits when it is sent; an exit has none. */
+  quota?: Quota;
   /** The transaction opens or joins a Match or a car: refused at the send too while entries are closed. */
   entries?: boolean;
   ataGrant?: string | null;
   /** The table lease taken for the `assign_match` that rides with the join; the operator signs the transaction too. */
   assign?: LeaseRef;
+}
+
+/** How long a self-paid join can be confirmed: its blockhash's 90 s and the page's 24 s of tries, with room to spare. */
+export const SELF_CONFIRM_TTL_MS = 180_000;
+interface SelfPaidMeta {
+  match: string;
+  game: GameId;
+  /** Missing, like `player`, from a join built before the two existed. */
+  exp?: number;
+  player?: string;
+  assign: LeaseRef;
 }
 
 /** What a self-paid build's MAC covers besides its meta: that meta only proves the build to `confirmSelfPaid`, never a transaction. */
@@ -424,6 +454,21 @@ export class Sponsor {
 
   private refuseWhileClosed() {
     if (this.d.closed?.()) throw new DemoHttpError(503, "entries-closed", ENTRIES_CLOSED);
+  }
+
+  /**
+   * A purchase or an entry is only for a Player who confirmed they are 18 or older. An unreadable record refuses too. Nothing
+   * else asks: a Match already entered, its refund and its close, claims and cash-outs never wait for this.
+   */
+  private async requireAge(player: PublicKey) {
+    let confirmed: boolean;
+    try {
+      confirmed = await this.d.ageConfirmed(player.toBase58());
+    } catch (e) {
+      console.error("[sponsor] 18+ confirmation not read", e);
+      throw new DemoHttpError(503, AGE_UNREAD, AGE_UNREAD_TEXT);
+    }
+    if (!confirmed) throw new DemoHttpError(403, AGE_REQUIRED, AGE_REQUIRED_TEXT);
   }
 
   private async checkLow(lamports: bigint) {
@@ -688,8 +733,16 @@ export class Sponsor {
     return freshKeys(await this.d.presence.rows([matchKey]), this.d.now()).length > 0;
   }
 
-  /** The `assign_match` for the Match a join enters, or null (no free table, an absent opener, an unreadable Match, a Game we do not assign): the join then goes alone, flagged `table` so the page asks for the table once it confirms. */
+  /** A build that took a table for a join of `who` fails or leaves without it. */
+  private async dropTable(a: Assignment, who: string): Promise<void> {
+    await this.d.assigner?.release(a).catch(() => undefined);
+    await returnTablePlace(this.d.store, who, this.d.now()).catch(() => undefined);
+  }
+
+  /** The `assign_match` for the Match a join of the wallet `who` enters, or null (no free table, an absent opener, an unreadable Match, a Game we do not assign, too many tables held today for joins never sent): the join then goes alone, flagged `table` so the page asks for the table once it confirms. */
   private async assignJoin(r: Reads, join: NonNullable<ReturnType<typeof joinOf>>, holder: string, who: string): Promise<Assignment | "busy" | "own" | null> {
+    let counted = false;
+    let got: Assignment | null = null;
     try {
       const m = await r.account(join.match);
       const opener = m && m.owner.equals(CORE_ID) ? openerAccountOf(m.data) : null;
@@ -699,11 +752,16 @@ export class Sponsor {
       if (opener?.equals(join.joiner)) return "own";
       if (!opener || !seed) return null;
       const matchKey = `${seed.account}-${seed.n}`;
-      return (await this.openerHere(matchKey)) ? await this.d.assigner!.assign(join.game, join.match, opener, join.joiner, holder, matchKey, who) : null;
+      if (!(await this.openerHere(matchKey))) return null;
+      counted = await takeTablePlace(this.d.store, this.d.limits, who, this.d.now());
+      if (counted) got = await this.d.assigner!.assign(join.game, join.match, opener, join.joiner, holder, matchKey, who);
+      return got;
     } catch (e) {
       if (e instanceof PlayerBusy) return "busy";
       console.error("[sponsor] table assignment failed; the join travels alone", e);
       return null;
+    } finally {
+      if (counted && !got) await returnTablePlace(this.d.store, who, this.d.now()).catch(() => undefined);
     }
   }
 
@@ -728,7 +786,7 @@ export class Sponsor {
       return await this.buildWith(player, raw, sub, held, auth);
     } catch (e) {
       await held.undo?.();
-      if (held.assignment) await this.d.assigner?.release(held.assignment).catch(() => undefined);
+      if (held.assignment) await this.dropTable(held.assignment, player.toBase58());
       throw e;
     }
   }
@@ -757,16 +815,19 @@ export class Sponsor {
     const joining = this.d.assigner && plan.class === "admission" ? joinOf(ixs) : null;
     if (joining) plan.cu += ASSIGN_CU;
     const bucket = plan.class === "admission" ? "build" : "buildx";
-    // A token-only request names its Account without proving it owns it, so it spends its own user's count, never the Account's.
-    const counted = auth.kind === "token" && sub ? `user:${sub}` : who;
-    if (!(await this.d.store.take(`${bucket}:${counted}`, 1, this.d.limits.buildsPerDay, DAY, now))) throw new DemoHttpError(429, "account-limit", "Too many requests today.");
+    // By wallet however the request was vouched for: a login-only one proved the wallet is its user's (`verifySignedRequest`).
+    const buildLimit = plan.class === "admission" ? this.d.limits.admissionBuildsPerDay : this.d.limits.buildsPerDay;
+    if (!(await this.d.store.take(`${bucket}:${who}`, 1, buildLimit, DAY, now))) throw new DemoHttpError(429, "account-limit", "Too many requests today.");
 
     const fee = SIGNATURE_LAMPORTS * BigInt(1 + plan.signers.length + (joining ? 1 : 0)) + (BigInt(plan.cu) * BigInt(PRIORITY_MICROLAMPORTS)) / 1_000_000n;
-    const balance = await this.balance();
+    const enters = opensOrJoins(plan);
+    if (enters) this.refuseWhileClosed();
+    const [balance] = await Promise.all([this.balance(), enters || plan.buy ? this.requireAge(player) : null]);
     await this.checkLow(balance.lamports);
     let reserve = 0n;
     let fronted = 0n;
     let onboard: string | null = null;
+    const quota = quotaOf(plan, fee);
 
     if (plan.onboarding) {
       // A new Player has no Account and no Gemas: the gate is one Account per user, a daily cap, and the Invite when it is on.
@@ -781,7 +842,6 @@ export class Sponsor {
         throw e;
       }
     }
-    if (opensOrJoins(plan)) this.refuseWhileClosed();
     if (plan.class === "admission") {
       if (await this.d.paused()) throw new DemoHttpError(503, "sponsor-paused", "Free transactions are paused. You can still play: pay the network fee from your own SOL.");
       // The Gemas that fund an entry must be in the Player's Account; a purchase and a new Account need none (a purchase needs the Account).
@@ -793,12 +853,6 @@ export class Sponsor {
       if (!(await this.admissionFitsAfterRelease(balance, plan.spend.refundable + plan.spend.sunk + fee, reserve))) {
         throw new DemoHttpError(503, "sponsor-paused", "Free transactions are used up for now. You can still play: pay the network fee from your own SOL.");
       }
-      try {
-        await admit(this.d.store, this.d.limits, plan, who, now);
-      } catch (e) {
-        if (e instanceof RuleError) throw refuse(e);
-        throw e;
-      }
       fronted = plan.spend.refundable + plan.spend.sunk + fee;
     } else {
       if (await exitsBlocked(this.d.store, this.d.limits, who, now)) throw new DemoHttpError(429, "too-many-failures", "Too many failed transactions today. Pay the network fee from your own SOL to finish this.");
@@ -808,8 +862,23 @@ export class Sponsor {
       const gameStep = plan.kind === "game" && plan.obligations.length > 0;
       if (gameStep) held.undo = await this.admitGameStep(r, plan, player, now);
       const cost = fee + plan.spend.sunk + plan.spend.refundable;
-      const fits = gameStep && plan.spend.refundable > 0n ? await this.fitsAfterRelease(balance, (b) => rentExitFits(b, cost)) : exitFits(balance, cost);
+      // Only an exit may spend the SOL kept for exits: a profile save finishes nothing.
+      if (plan.class === "continue") fronted = cost;
+      const fits =
+        plan.class === "continue"
+          ? await this.admissionFitsAfterRelease(balance, cost, 0n)
+          : gameStep && plan.spend.refundable > 0n
+            ? await this.fitsAfterRelease(balance, (b) => rentExitFits(b, cost))
+            : exitFits(balance, cost);
       if (!fits) throw new DemoHttpError(503, "sponsor-empty", "Free transactions are unavailable. Pay the network fee from your own SOL to finish this.");
+    }
+    if (quota) {
+      try {
+        await checkQuota(this.d.store, this.d.limits, quota, who, now);
+      } catch (e) {
+        if (e instanceof RuleError) throw refuse(e);
+        throw e;
+      }
     }
 
     // The blockhash is read alongside the table assignment, the last step before compiling, so it is no older than that step.
@@ -820,7 +889,7 @@ export class Sponsor {
       if (typeof got === "object" && got) held.assignment = got;
     }
     const lookupTables = await this.d.lookupTables();
-    const blockhash = await recent;
+    const { blockhash, lastValidBlockHeight } = await recent;
     const refused: { last?: TxTooLarge } = {};
     const compile = (assignment: Assignment | null) => {
       const instructions = sponsoredInstructions({ cu: plan.cu, ixs, assignment: assignment?.ix ?? null });
@@ -837,7 +906,7 @@ export class Sponsor {
     // goes alone and the page asks for the table once it confirms (`buildTable`).
     let compiled = compile(held.assignment);
     if (!compiled && held.assignment) {
-      await this.d.assigner?.release(held.assignment).catch(() => undefined);
+      await this.dropTable(held.assignment, who);
       held.assignment = null;
       compiled = compile(null);
     }
@@ -848,7 +917,7 @@ export class Sponsor {
       const a = await r.account(new PublicKey(match));
       return a && a.owner.equals(CORE_ID) ? matchSeedOf(a.data) : null;
     });
-    const meta: Meta = { completion: completionEffects(ixs), seeds, player: who, exp: now + BUILD_TTL_MS, reserve: reserve.toString(), fronted: fronted.toString(), cycle: plan.names.includes("refund_match"), fee: fee.toString(), onboard, invite: plan.invite, cost: (fee + plan.spend.sunk + plan.spend.refundable).toString(), admission: plan.class === "admission", entries: opensOrJoins(plan), ataGrant: facts.ataGrant, assign: held.assignment ? { leaseKey: held.assignment.leaseKey, holder: held.assignment.holder, lockKey: held.assignment.lockKey, claim: held.assignment.claim } : undefined };
+    const meta: Meta = { completion: completionEffects(ixs), seeds, player: who, exp: now + BUILD_TTL_MS, lastValid: lastValidBlockHeight, reserve: reserve.toString(), fronted: fronted.toString(), cycle: plan.names.includes("refund_match"), fee: fee.toString(), onboard, invite: plan.invite, cost: (fee + plan.spend.sunk + plan.spend.refundable).toString(), admission: plan.class === "admission", quota: quota ?? undefined, entries: enters, ataGrant: facts.ataGrant, assign: held.assignment ? { leaseKey: held.assignment.leaseKey, holder: held.assignment.holder, lockKey: held.assignment.lockKey, claim: held.assignment.claim } : undefined };
     const metaText = JSON.stringify(meta);
     return { message: Buffer.from(bytes).toString("base64"), meta: metaText, mac: mac(this.d.macKey, bytes, metaText), expiresAt: meta.exp, class: plan.class, ...(joining && !held.assignment ? { table: true } : {}) };
   }
@@ -939,13 +1008,14 @@ export class Sponsor {
       const balance = await this.balance();
       await this.checkLow(balance.lamports);
       if (!exitFits(balance, fee)) throw new DemoHttpError(503, "sponsor-empty", "Free transactions are unavailable. Pay the network fee from your own SOL to finish this.");
+      const { blockhash, lastValidBlockHeight } = await this.d.chain.latestBlockhash();
       const message = new TransactionMessage({
         payerKey: this.relayer,
-        recentBlockhash: await this.d.chain.latestBlockhash(),
+        recentBlockhash: blockhash,
         instructions: [ComputeBudgetProgram.setComputeUnitLimit({ units: ASSIGN_CU }), ComputeBudgetProgram.setComputeUnitPrice({ microLamports: PRIORITY_MICROLAMPORTS }), assignment.ix],
       }).compileToV0Message();
       const bytes = message.serialize();
-      const meta: Meta = { completion: { creates: [], ensures: [], closes: [] }, player: who, exp: now + BUILD_TTL_MS, reserve: "0", fronted: "0", cycle: false, fee: fee.toString(), onboard: null, invite: false, cost: fee.toString(), admission: false, assign: { leaseKey: assignment.leaseKey, holder: assignment.holder, lockKey: assignment.lockKey, matchLock: assignment.matchLock, claim: assignment.claim } };
+      const meta: Meta = { completion: { creates: [], ensures: [], closes: [] }, player: who, exp: now + BUILD_TTL_MS, lastValid: lastValidBlockHeight, reserve: "0", fronted: "0", cycle: false, fee: fee.toString(), onboard: null, invite: false, cost: fee.toString(), admission: false, assign: { leaseKey: assignment.leaseKey, holder: assignment.holder, lockKey: assignment.lockKey, matchLock: assignment.matchLock, claim: assignment.claim } };
       const metaText = JSON.stringify(meta);
       return { message: Buffer.from(bytes).toString("base64"), meta: metaText, mac: mac(this.d.macKey, bytes, metaText), expiresAt: meta.exp, class: "exit" };
     } catch (e) {
@@ -959,7 +1029,7 @@ export class Sponsor {
    * message and sends it. Only a lone `join_match` is accepted, with the Player as the only other signer and as fee payer, and
    * no instruction may name the operator: the operator's signature then can authorize nothing but the `assign_match` we add.
    */
-  async buildSelfPaid(player: PublicKey, raw: unknown, sub: string | null = null, auth: BuildAuth = { kind: "wallet" }): Promise<{ tx: string; expiresAt: number; meta: string; mac: string }> {
+  async buildSelfPaid(player: PublicKey, raw: unknown, auth: BuildAuth = { kind: "wallet" }): Promise<{ tx: string; expiresAt: number; meta: string; mac: string }> {
     if (auth.kind === "seat") throw new DemoHttpError(403, "wallet-only", "This needs your wallet.");
     this.refuseWhileClosed();
     const assigner = this.d.assigner;
@@ -977,11 +1047,22 @@ export class Sponsor {
     const signers = lone ? joinIx.keys.filter((k) => k.isSigner).map((k) => k.pubkey.toBase58()) : [];
     const payerOk = lone && joinIx.keys[0].pubkey.equals(player) && joinIx.keys[1].pubkey.equals(player) && join.joiner.equals(accountPda(player));
     if (!lone || named || !payerOk || signers.some((k) => k !== player.toBase58() && k !== seat)) throw new DemoHttpError(400, "bad-request", "That is not a join we can assign a table to.");
-    const who = auth.kind === "token" && sub ? `user:${sub}` : player.toBase58();
-    if (!(await this.d.store.take(`assignb:${who}`, 1, this.d.limits.buildsPerDay, DAY, now))) throw new DemoHttpError(429, "account-limit", "Too many requests today.");
+    // The count of builds and the lock on tables are the sponsored join's own: one of each per wallet, whichever way it asks.
+    const who = player.toBase58();
+    if (!(await this.d.store.take(`build:${who}`, 1, this.d.limits.admissionBuildsPerDay, DAY, now))) throw new DemoHttpError(429, "account-limit", "Too many requests today.");
     await this.requireAccount(r, player);
+    await this.requireAge(player);
     // The Player pays for this join: it is not built while core would refuse it for a record that is behind the program.
-    await this.recordBuild(GAME_IDS[join.game], r.account);
+    const refreshed = await this.recordBuild(GAME_IDS[join.game], r.account);
+    let plan: Plan;
+    try {
+      plan = planCore(ixs, this.relayer);
+    } catch (e) {
+      if (e instanceof RuleError) throw refuse(e);
+      throw e;
+    }
+    // The checks of a sponsored join: a table is held only for a Player who can enter. After a refresh the Game's record is read anew.
+    await this.requireGemas(refreshed ? this.reads() : r, plan, player);
     const assignment = await this.assignJoin(r, join, randomUUID(), who);
     if (assignment === "busy") throw new DemoHttpError(429, "join-pending", "You already have a join waiting for a table. Send it, or try again in a minute.");
     if (assignment === "own") throw new DemoHttpError(409, "cannot-join", "You cannot join your own Match.");
@@ -994,7 +1075,7 @@ export class Sponsor {
       ];
       let message;
       try {
-        message = checkedV0(player, await this.d.chain.latestBlockhash(), instructions, await this.d.lookupTables());
+        message = checkedV0(player, (await this.d.chain.latestBlockhash()).blockhash, instructions, await this.d.lookupTables());
       } catch (e) {
         if (e instanceof TxTooLarge) throw new DemoHttpError(400, "too-large", `This transaction is too large (${e.message}).`);
         throw e;
@@ -1003,10 +1084,11 @@ export class Sponsor {
       tx.sign([assigner.keypair]);
       // The Player's page sends this join itself, so only the short build lease holds the table. The pool claim waits for
       // `confirmSelfPaid`, which asks base whether the Assignment exists.
-      const meta = JSON.stringify({ match: join.match.toBase58(), game: join.game, assign: { leaseKey: assignment.leaseKey, holder: assignment.holder, lockKey: assignment.lockKey, claim: assignment.claim } });
+      const confirms: SelfPaidMeta = { player: who, match: join.match.toBase58(), game: join.game, exp: now + SELF_CONFIRM_TTL_MS, assign: { leaseKey: assignment.leaseKey, holder: assignment.holder, lockKey: assignment.lockKey, claim: assignment.claim } };
+      const meta = JSON.stringify(confirms);
       return { tx: Buffer.from(tx.serialize()).toString("base64"), expiresAt: now + BUILD_TTL_MS, meta, mac: mac(this.d.macKey, SELF_CONFIRM, meta) };
     } catch (e) {
-      await assigner.release(assignment).catch(() => undefined);
+      await this.dropTable(assignment, who);
       throw e;
     }
   }
@@ -1014,23 +1096,28 @@ export class Sponsor {
   /**
    * The Player sent the join `buildSelfPaid` made: when its Assignment exists on base (only the operator's `assign_match`, in a
    * landed transaction, creates it) the table is claimed in the pool and the build lease runs on through the start window.
-   * False while the Assignment is not there yet, or when the meta is not ours.
+   * False while the Assignment is not there yet, when it names another table than this build's, or when the meta is not ours or
+   * past its expiry.
    */
   async confirmSelfPaid(metaText: string, given: string): Promise<boolean> {
     const assigner = this.d.assigner;
     if (!assigner || !macOk(this.d.macKey, SELF_CONFIRM, metaText, given)) return false;
-    const meta = JSON.parse(metaText) as { match: string; game: GameId; assign: LeaseRef };
+    const meta = JSON.parse(metaText) as SelfPaidMeta;
+    const claim = meta.assign.claim;
+    // One with no expiry is taken: what protects the pool is the Assignment below, which must name this very table and epoch.
+    if (!claim || (meta.exp !== undefined && this.d.now() > meta.exp)) return false;
     const program = GAME_IDS[meta.game];
     const [assignment] = PublicKey.findProgramAddressSync([Buffer.from("assign"), new PublicKey(meta.match).toBuffer()], program);
     const a = await this.d.chain.account(assignment);
-    if (!a || !a.owner.equals(program)) return false;
+    const table = a && a.owner.equals(program) ? assignedTable(a.data) : null;
+    if (!table || table.generation !== claim.generation || table.index !== claim.index || table.epoch.toString() !== claim.epoch) return false;
     await assigner.confirm(meta.assign);
+    if (meta.player) await settleTablePlace(this.d.store, meta.player, meta.assign.holder, this.d.now());
     return true;
   }
 
-  /** Signs as fee payer and sends the message we built, once the Player's signature is on it. */
-  async submit(txBase64: string, metaText: string, given: string, schedule: Schedule = inline): Promise<{ signature: string }> {
-    const now = this.d.now();
+  /** A transaction the page hands back: refused unless the relayer pays for it and our MAC covers its message and `metaText`. */
+  private ours(txBase64: string, metaText: string, given: string): { tx: VersionedTransaction; bytes: Uint8Array; meta: Meta } {
     let tx: VersionedTransaction;
     try {
       tx = VersionedTransaction.deserialize(Buffer.from(txBase64, "base64"));
@@ -1039,7 +1126,32 @@ export class Sponsor {
     }
     const bytes = tx.message.serialize();
     if (!macOk(this.d.macKey, bytes, metaText, given)) throw new DemoHttpError(400, "not-ours", "That is not a transaction we built.");
-    const meta = JSON.parse(metaText) as Meta;
+    if (!tx.message.staticAccountKeys[0].equals(this.relayer)) throw new DemoHttpError(400, "not-ours", "That is not a transaction we built.");
+    return { tx, bytes, meta: JSON.parse(metaText) as Meta };
+  }
+
+  /**
+   * What became of a transaction `submit` was given, for a page that got no clear answer. `expired`: it is not on chain and
+   * never will be (`lookUpTx`), so a page may send another in its place. The signature is told only once the chain has it: it is the relayer's, and with it
+   * anyone could send a transaction that never went through `submit`.
+   */
+  async outcome(txBase64: string, metaText: string, given: string): Promise<SentOutcome> {
+    const { tx, meta } = this.ours(txBase64, metaText, given);
+    tx.sign([this.d.relayer]);
+    const signature = bs58.encode(tx.signatures[0]);
+    const { outcome, err } = await lookUpTx(this.d.chain, signature, meta.lastValid);
+    if (outcome === "landed") return { outcome, signature };
+    return outcome === "failed" ? { outcome, signature, error: JSON.stringify(err) } : { outcome };
+  }
+
+  /**
+   * Signs as fee payer and sends the message we built, once the Player's signature is on it. Every refusal comes before the send;
+   * a send that did not work is a `SendFailed`, which says whether the transaction may be on its way. An error that is no
+   * `DemoHttpError` came after the send.
+   */
+  async submit(txBase64: string, metaText: string, given: string, schedule: Schedule = inline): Promise<{ signature: string }> {
+    const now = this.d.now();
+    const { tx, bytes, meta } = this.ours(txBase64, metaText, given);
     if (!meta.completion) throw new DemoHttpError(409, "rebuild", "Build this transaction again.");
     if (now > meta.exp) throw new DemoHttpError(400, "expired", "That transaction expired. Try again.");
     // An entry built before the switch is not sent after it; an exit, a refund or a claim built before it still is.
@@ -1047,7 +1159,6 @@ export class Sponsor {
 
     const keys = tx.message.staticAccountKeys;
     const required = tx.message.header.numRequiredSignatures;
-    if (!keys[0].equals(this.relayer)) throw new DemoHttpError(400, "not-ours", "That is not a transaction we built.");
     const operatorKey = meta.assign ? this.d.assigner?.keypair : undefined;
     if (meta.assign && !operatorKey) throw new DemoHttpError(400, "not-ours", "That is not a transaction we built.");
     const inviteKey = meta.invite ? this.d.invite?.key : undefined;
@@ -1058,29 +1169,58 @@ export class Sponsor {
       const sig = tx.signatures[i];
       if (!sig || !nacl.sign.detached.verify(bytes, sig, keys[i].toBytes())) throw new DemoHttpError(400, "unsigned", "The transaction is not signed by the Player.");
     }
+    tx.sign([this.d.relayer, ...(inviteKey ? [inviteKey] : []), ...(operatorKey ? [operatorKey] : [])]);
+    let sending = false;
+    try {
+      return await this.broadcast(tx, meta, now, schedule, () => (sending = true));
+    } catch (e) {
+      // Its count (`quota`) is what tells copies apart.
+      if (meta.assign && meta.quota) await this.freeUnsentJoin(meta.assign, meta.player, bs58.encode(tx.signatures[0]), now).catch((x) => console.error("[sponsor] table not freed", x));
+      if (!sending && !(e instanceof DemoHttpError)) {
+        console.error("[sponsor] failed before the send", e);
+        throw new DemoHttpError(500, "error", "Free transactions are unavailable.");
+      }
+      throw e;
+    }
+  }
+
+  /** A join was refused at its send: its table is free for the Player's next try, unless a copy of the join is on its way or landed. */
+  private async freeUnsentJoin(a: LeaseRef, player: string, signature: string, now: number): Promise<void> {
+    if (await sentAlready(this.d.store, signature, now)) return;
+    await this.d.assigner?.release(a);
+    await settleTablePlace(this.d.store, player, a.holder, now);
+  }
+
+  /** The send itself: the limits are taken, the transaction goes out, and what a failure did not use is given back. */
+  private async broadcast(tx: VersionedTransaction, meta: Meta, now: number, schedule: Schedule, onSend: () => void): Promise<{ signature: string }> {
     const balance = await this.balance();
     if (!exitFits(balance, BigInt(meta.cost ?? meta.fee))) throw new DemoHttpError(503, "sponsor-empty", "Free transactions are unavailable. Pay the network fee from your own SOL.");
     // The completion reserve is held only for transactions that are really sent, so an unsent build holds nothing.
+    if (meta.quota?.kind === "continue" && !(await this.admissionFitsAfterRelease(balance, BigInt(meta.fronted), 0n))) {
+      throw new DemoHttpError(503, "sponsor-empty", "Free transactions are unavailable. Pay the network fee from your own SOL.");
+    }
     if (meta.admission) {
       if (!(await this.admissionFitsAfterRelease(balance, BigInt(meta.fronted), BigInt(meta.reserve)))) {
         throw new DemoHttpError(503, "sponsor-paused", "Free transactions are used up for now. You can still play: pay the network fee from your own SOL.");
       }
     }
+    // The day's quota is taken when the transaction is really sent, and given back only when nothing was broadcast.
+    let admitted: Admission | null = null;
     // One sponsored Account per user: the slot is taken when the transaction is really sent and given back if it fails.
     let giveBack: (() => Promise<void>) | null = null;
-    if (meta.onboard) {
-      try {
-        giveBack = await takeOnboarding(this.d.store, this.d.limits, meta.onboard, now);
-      } catch (e) {
-        if (e instanceof RuleError) throw refuse(e);
-        throw e;
-      }
+    try {
+      if (meta.quota) admitted = await admit(this.d.store, this.d.limits, meta.quota, meta.player, bs58.encode(tx.signatures[0]), now);
+      if (meta.onboard) giveBack = await takeOnboarding(this.d.store, this.d.limits, meta.onboard, now);
+    } catch (e) {
+      await admitted?.undo();
+      if (e instanceof RuleError) throw refuse(e);
+      throw e;
     }
     if (meta.ataGrant && !(await this.d.store.take(meta.ataGrant, 1, 1, ATA_GRANT_WINDOW_MS, now))) {
+      await admitted?.undo();
       await giveBack?.();
       throw new DemoHttpError(409, "setup-already-funded", "This payout token account was already funded.");
     }
-    tx.sign([this.d.relayer, ...(inviteKey ? [inviteKey] : []), ...(operatorKey ? [operatorKey] : [])]);
 
     const hasCompletion = Object.values(meta.completion).some((keys) => keys.length > 0);
     const input = hasCompletion ? completionInput(tx, meta.completion, BigInt(meta.reserve), meta.seeds ?? {}) : null;
@@ -1090,6 +1230,7 @@ export class Sponsor {
       // A fresh ensure may acquire a hold too. The RPC only reports journal freshness.
       if (fresh && input && (input.creates.length || input.ensures.length)) holdAdded(this.d.store);
     } catch (e) {
+      await admitted?.undo();
       await giveBack?.();
       if (meta.ataGrant) await this.d.store.refund(meta.ataGrant, 1, now);
       throw e;
@@ -1097,12 +1238,16 @@ export class Sponsor {
     let signature: string;
     try {
       // Setup transactions hand back a quota or a grant on failure, so they wait for the failure to be final.
+      onSend();
       signature = await this.d.chain.send(tx.serialize(), { failFast: !meta.onboard && !meta.ataGrant });
     } catch (e) {
-      if (meta.assign && e instanceof ChainTransactionFailed && e.beforeBroadcast) await this.d.assigner?.release(meta.assign).catch(() => undefined);
+      if (meta.assign && !meta.quota && e instanceof ChainTransactionFailed && e.beforeBroadcast) await this.d.assigner?.release(meta.assign).catch(() => undefined);
       await recordFailure(this.d.store, meta.player, now);
+      // Refused before the network took it, and no other copy of it is on its way.
+      let unsent = false;
       if (e instanceof ChainTransactionFailed && e.beforeBroadcast && fresh) {
         if (input) await this.d.store.finishCompletion(input.signature, false, true);
+        unsent = admitted ? await admitted.undo() : true;
         await giveBack?.();
       }
       if (e instanceof ChainTransactionFailed && !e.beforeBroadcast) {
@@ -1111,7 +1256,7 @@ export class Sponsor {
       }
       // An unknown broadcast outcome retains the grant: it may still land. Definite atomic failures spent no rent.
       if (meta.ataGrant && e instanceof ChainTransactionFailed && (e.beforeBroadcast ? fresh : true)) await this.d.store.refund(meta.ataGrant, 1, now);
-      throw new DemoHttpError(502, "chain", `Transaction failed: ${(e as Error).message}`.slice(0, 300));
+      throw new SendFailed(`Transaction failed: ${(e as Error).message}`.slice(0, 300), unsent);
     }
     // The table stays held through the Match's start window; the keeper's pool snapshot drops it soon after.
     if (meta.assign) await this.d.assigner?.confirm(meta.assign).catch((e) => console.error("[sponsor] lease extend failed", e));
@@ -1123,6 +1268,8 @@ export class Sponsor {
     // Neither changes the answer. A sent transaction is rarely final yet, so its journal is mostly the keeper's to reconcile;
     // accounting failures here leave durable work for it, without refunding admission holds.
     await schedule(async () => {
+      // A table request (`tableForJoin`) took no place: its join is on chain.
+      if (meta.assign && meta.admission) await settleTablePlace(this.d.store, meta.player, meta.assign.holder, now).catch((e) => console.error("[sponsor] table place not given back", e));
       if (input) await recoverCompletions(this.d.store, this.d.chain, 1).catch((e) => console.error("[sponsor] completion recovery pending", e));
       await this.checkLow(await this.d.chain.balance(this.relayer)).catch((e) => console.error("[sponsor] low-balance check failed", e));
     });

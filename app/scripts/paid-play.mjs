@@ -6,7 +6,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { Connection } from "@solana/web3.js";
 import bs58 from "bs58";
 import { assertCluster, clusterOf, loadKeypair } from "../../keeper/src/cli-args.ts";
-import { botRun, grandClaimPath, requireOpen, tournamentNumber, BOT_PURCHASES, configFor, rounds } from "../../keeper/src/paid-bots.ts";
+import { botRun, confirmBots, grandClaimPath, requireOpen, tournamentNumber, BOT_PURCHASES, configFor, rounds } from "../../keeper/src/paid-bots.ts";
 import { planRide, recoverRide } from "../../keeper/src/paid-ride.ts";
 import { connReader } from "../src/lib/chain/tx-fit.ts";
 import { accountPda, matchPda } from "../src/lib/chain/core/pdas.ts";
@@ -142,6 +142,7 @@ if (!a.send) {
         return page;
       }));
       if (fresh) run.startRide(car);
+      await confirmBots(origin, bots);
       await ride(pages, seated, async (waitForAll) => {
         const deadline = Date.now() + 30000;
         do {

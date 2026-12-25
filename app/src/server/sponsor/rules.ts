@@ -187,7 +187,6 @@ export function isAllowedShape(names: readonly string[]): boolean {
 }
 
 /** A Game's instructions: the relayer is never an account of one, and only the Player signs. */
-export const MAX_GAME_IXS = 4;
 export const MAX_DATA_BYTES = 1_000;
 /** Priority fee the server attaches, in micro-lamports per compute unit. */
 export const PRIORITY_MICROLAMPORTS = 1_000;
@@ -577,25 +576,11 @@ function planGameStep(ix: Ix, name: GameStep, relayer: PublicKey, prefix: Plan |
   };
 }
 
-function planGame(ixs: Ix[], relayer: PublicKey, player: PublicKey): Plan {
-  const program = ixs[0].programId;
-  const first = ixs[0];
-  const step = ixs.length === 1 && first.keys[0]?.pubkey.equals(relayer) ? gameStepOf(first) : null;
-  if (step) return planGameStep(first, step, relayer, null);
-  if (ixs.length > MAX_GAME_IXS) throw new RuleError("bad-shape", "Too many instructions.");
-  const signers = new Map<string, PublicKey>();
-  for (const ix of ixs) {
-    if (!ix.programId.equals(program)) throw new RuleError("bad-shape", "A Game transaction calls one Game.");
-    if (ix.data.length > MAX_DATA_BYTES) throw new RuleError("too-large", "Instruction data is too large.");
-    for (const k of ix.keys) {
-      if (k.pubkey.equals(relayer)) throw new RuleError("relayer-in-accounts", "The relayer is never an account of a Game instruction.");
-      if (k.isSigner) {
-        if (!k.pubkey.equals(player)) throw new RuleError("bad-signer", "Only the Player signs a Game instruction.");
-        signers.set(k.pubkey.toBase58(), k.pubkey);
-      }
-    }
-  }
-  return { kind: "game", names: ixs.map(() => "game"), class: "continue", spend: NONE, cu: 400_000, obligations: [], pair: null, signers: [...signers.values()], seatSigners: [], playerSigns: false, onboarding: false, invite: false, noGemas: false, entries: [], opens: [] };
+/** A Game's steps that finish a Match (`GAME_STEPS`) are paid for, with the relayer as caller; a Player's own moves are not. */
+function planGame(ixs: Ix[], relayer: PublicKey): Plan {
+  const step = ixs.length === 1 && ixs[0].keys[0]?.pubkey.equals(relayer) ? gameStepOf(ixs[0]) : null;
+  if (!step) throw new RuleError("unknown-instruction", "Only the steps that finish a Game's Match are paid for.");
+  return planGameStep(ixs[0], step, relayer, null);
 }
 
 /**
@@ -618,6 +603,6 @@ export function planTransaction(ixs: Ix[], ctx: { relayer: PublicKey; player: Pu
     return planGameStep(last, step, ctx.relayer, prefix);
   }
   if (ixs.some(isCore)) throw new RuleError("bad-shape", "A Game's instructions do not travel with Tesoro Core's.");
-  if (ctx.isGame(ixs[0].programId)) return planGame(ixs, ctx.relayer, ctx.player);
+  if (ctx.isGame(ixs[0].programId)) return planGame(ixs, ctx.relayer);
   throw new RuleError("unknown-program", "That program is not one we pay for.");
 }

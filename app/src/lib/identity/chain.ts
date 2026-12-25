@@ -99,7 +99,7 @@ export async function saveProfile(
     await getChain().sendBase(signer, [await createAccountIx(me)]);
   }
   onStep?.("Saving your profile");
-  const last = await sendSponsoredOrOwn(signer, getToken, async (payer, sponsored) => [await setProfileIx(me, name, avatar, { payer, sponsored })], fund);
+  const last = await sendSponsoredOrOwn(signer, getToken, async (payer, sponsored) => [await setProfileIx(me, name, avatar, { payer, sponsored })], { onFund: fund });
 
   if (wallets.solana === undefined) return last;
 

@@ -1,4 +1,5 @@
 // Storybook: the Match's chain steps answer from the story (`parameters.screen.run`), or follow a Match flow story step by step; nothing is sent.
+import { AgeRequiredError } from "../../../../../src/lib/age";
 import * as real from "../../../../../src/lib/chain/match-flow";
 import { screenData } from "../../../../../stories/screens/support/screen";
 import { flowFrame, untilFrame } from "../../../../../stories/screens/support/flow-store";
@@ -17,6 +18,7 @@ export async function flowEntry(onStep?: (s: string) => void): Promise<real.Ente
 
 export const enterQueue = async (...a: Parameters<typeof real.enterQueue>): Promise<real.Entered> => {
   if (flowFrame()) return flowEntry(a[4]);
+  if (screenData().age === "ask") throw new AgeRequiredError();
   if (screenData().entered === "existing") return { id: "11111111111111111111111111111111-3581887481018", via: "existing" };
   return real.enterQueue(...a);
 };

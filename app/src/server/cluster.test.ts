@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEVNET_GENESIS, createClusterGuard, requireDevnet, requireTestMode } from "./cluster";
+import { DEVNET_GENESIS, createClusterGuard, requireDevnet, requireNamedNetwork, requireTestMode } from "./cluster";
 import { CLUSTERS } from "@/lib/cluster-settings";
 import { DemoHttpError } from "./request-auth";
 
@@ -69,5 +69,26 @@ describe("server-paid fees (audit 2026-10-16, M-1)", () => {
       expect((e as DemoHttpError).code).toBe("player-pays-gas");
       expect((e as DemoHttpError).status).toBe(403);
     }
+  });
+});
+
+describe("signing for a network the chain cannot check", () => {
+  const main = CLUSTERS.mainnet;
+  const on = (genesis: string, cluster = CLUSTERS.test) => createClusterGuard(rpc(() => genesis).fetch, cluster);
+  const refused = (p: Promise<unknown>, code: string) => expect(p).rejects.toMatchObject({ status: 503, code });
+
+  it("a production server signs only when its cluster is named, whatever its RPC is", async () => {
+    await refused(requireNamedNetwork("u", { NODE_ENV: "production" }, on(DEVNET_GENESIS)), "cluster-not-named");
+    await refused(requireNamedNetwork("u", { NODE_ENV: "production", TESORO_CLUSTER: " " }, on(DEVNET_GENESIS)), "cluster-not-named");
+    await requireNamedNetwork("u", { NODE_ENV: "production", TESORO_CLUSTER: "test" }, on(DEVNET_GENESIS));
+    await requireNamedNetwork("u", { NODE_ENV: "production", NEXT_PUBLIC_TESORO_CLUSTER: "mainnet" }, on(main.solana.genesisHash, main));
+    await requireNamedNetwork("u", { NODE_ENV: "development" }, on(DEVNET_GENESIS));
+  });
+  it("refuses two names that disagree", async () => {
+    await refused(requireNamedNetwork("u", { NODE_ENV: "production", TESORO_CLUSTER: "mainnet", NEXT_PUBLIC_TESORO_CLUSTER: "test" }, on(DEVNET_GENESIS)), "cluster-not-named");
+  });
+  it("refuses an RPC of another network, in development too", async () => {
+    await refused(requireNamedNetwork("u", { NODE_ENV: "production", TESORO_CLUSTER: "test" }, on(MAINNET_GENESIS)), "wrong-cluster");
+    await refused(requireNamedNetwork("u", { NODE_ENV: "development" }, on(MAINNET_GENESIS)), "wrong-cluster");
   });
 });
