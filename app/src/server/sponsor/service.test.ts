@@ -650,7 +650,7 @@ describe("what the page hears of a transaction it asked us to send", () => {
       const tx = await read(...a);
       return tx && { ...tx, meta: { ...tx.meta!, err: { InstructionError: [2, { Custom: 1 }] } } };
     };
-    expect(await p.ask()).toEqual({ outcome: "failed", error: '{"InstructionError":[2,{"Custom":1}]}' });
+    expect(await p.ask()).toEqual({ outcome: "failed", signature: bs58.encode(s.sent[0].signatures[0]), error: '{"InstructionError":[2,{"Custom":1}]}' });
   });
 
   it("a missing transaction is over only once its blockhash is, and its signature is never told before it lands", async () => {

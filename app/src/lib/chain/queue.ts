@@ -1,4 +1,4 @@
-import { TxFailedError, TxUnconfirmedError, type TxOutcome } from "../../games/block-puzzle/tx";
+import { TxExpiredError, TxFailedError, TxUnconfirmedError, type TxOutcome } from "../../games/block-puzzle/tx";
 import { AgeRequiredError } from "@/lib/age";
 import type { GameId } from "@/lib/mock/types";
 import type { ChainMatch } from "./read";
@@ -75,7 +75,7 @@ export type SendResult = "landed" | "failed" | "unknown";
 
 /** Classifies a send that threw. `seated` tells whether the fresh Match shows the send took effect. */
 export async function classifySend(d: Pick<QueueDeps, "readMatch" | "settle">, e: unknown, id: string, seated: (m: ChainMatch) => boolean): Promise<SendResult> {
-  if (e instanceof TxFailedError) return "failed";
+  if (e instanceof TxFailedError || e instanceof TxExpiredError) return "failed";
   if (!(e instanceof TxUnconfirmedError)) return "unknown";
   const tx = await d.settle(e);
   if (tx === "landed" || tx === "failed") return tx;

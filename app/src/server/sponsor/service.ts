@@ -1129,7 +1129,7 @@ export class Sponsor {
 
   /**
    * What became of a transaction `submit` was given, for a page that got no clear answer. `expired`: it is not on chain and its
-   * blockhash is over, so it never will be. The signature is told only once it landed: it is the relayer's, and with it
+   * blockhash is over, so it never will be. The signature is told only once the chain has it: it is the relayer's, and with it
    * anyone could send a transaction that never went through `submit`.
    */
   async outcome(txBase64: string, metaText: string, given: string): Promise<SentOutcome> {
@@ -1142,7 +1142,7 @@ export class Sponsor {
     const landed = await chain.getTransaction(signature, { commitment: "confirmed", maxSupportedTransactionVersion: 0 });
     if (!landed) return { outcome: over ? "expired" : "unknown" };
     if (!landed.meta) return { outcome: "unknown" };
-    return landed.meta.err ? { outcome: "failed", error: JSON.stringify(landed.meta.err) } : { outcome: "landed", signature };
+    return landed.meta.err ? { outcome: "failed", signature, error: JSON.stringify(landed.meta.err) } : { outcome: "landed", signature };
   }
 
   /**

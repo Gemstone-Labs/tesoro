@@ -21,6 +21,9 @@ export class TxFailedError extends Error {
   }
 }
 
+/** The transaction was sent, did not land and no longer can: nothing it did is on chain. */
+export class TxExpiredError extends Error {}
+
 /** "expired": its blockhash is past its last valid block height and it never landed, so it never will. */
 export type TxOutcome = "landed" | "failed" | "expired" | "unknown";
 

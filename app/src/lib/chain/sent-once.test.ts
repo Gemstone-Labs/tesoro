@@ -83,6 +83,8 @@ async function settle(p: Promise<unknown>) {
   await vi.runAllTimersAsync();
   return got as Promise<{ value?: unknown; error?: unknown }>;
 }
+/** What a waiting Player's move makes of a refund that ended so: "failed" leaves them in their Match, still looking for an older one. */
+const asRefund = async (e: unknown) => (await import("./queue")).classifySend({ readMatch: async () => null, settle: async () => "unknown" }, e, match, () => false);
 const neverPaidTwice = () => expect([sendBase.mock.calls.length, ensureSol.mock.calls.length]).toEqual([0, 0]);
 
 for (const [name, send] of Object.entries(ways)) {
@@ -97,14 +99,16 @@ for (const [name, send] of Object.entries(ways)) {
         routes(answer, ["unreachable"]);
         const { error } = await settle(send(signer()));
         expect(plainError(error)).toBe(UNCONFIRMED);
+        expect(await asRefund(error)).toBe("unknown");
         neverPaidTwice();
       });
     }
 
     it("it failed on chain: the Player sees that, and trying again is theirs to do", async () => {
-      routes(chain('{"InstructionError":[2,{"Custom":1}]}'), [ok({ outcome: "failed", error: '{"InstructionError":[2,{"Custom":1}]}' })]);
+      routes(chain('{"InstructionError":[2,{"Custom":1}]}'), [ok({ outcome: "failed", signature: "first-sig", error: '{"InstructionError":[2,{"Custom":1}]}' })]);
       const { error } = await settle(send(signer()));
-      expect(String(error)).toContain('Transaction failed: {"InstructionError"');
+      expect(error).toMatchObject({ sig: "first-sig", txErr: { InstructionError: [2, { Custom: 1 }] } });
+      expect(await asRefund(error)).toBe("failed");
       expect(plainError(error)).not.toBe(UNCONFIRMED);
       neverPaidTwice();
     });
@@ -112,6 +116,7 @@ for (const [name, send] of Object.entries(ways)) {
       routes("unreachable", [ok({ outcome: "unknown" }), ok({ outcome: "expired" })]);
       const { error } = await settle(send(signer()));
       expect(plainError(error)).toMatch(/nothing was taken/i);
+      expect(await asRefund(error)).toBe("failed");
       neverPaidTwice();
     });
     it("an app server from before this answer existed: the Player is told to check first", async () => {

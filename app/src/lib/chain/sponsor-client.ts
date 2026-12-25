@@ -1,6 +1,6 @@
 import { VersionedMessage, VersionedTransaction, type PublicKey, type TransactionInstruction } from "@solana/web3.js";
 import { walletOf, type ChainSigner } from "@/games/block-puzzle/chain";
-import type { TxOutcome } from "@/games/block-puzzle/tx";
+import { TxExpiredError, TxFailedError, type TxOutcome } from "@/games/block-puzzle/tx";
 import { assertSeatMay } from "@/lib/seat/seat-scope";
 import type { GetToken } from "./demo-client";
 import { UNCONFIRMED } from "../errors";
@@ -212,7 +212,7 @@ export async function sponsorSubmit(tx: string, built: SponsorBuild): Promise<st
   }
 }
 
-/** What the server knows of a transaction it was asked to send: its signature once it landed, or the chain's error. */
+/** What the server knows of a transaction it was asked to send: its signature once it is on chain, and the chain's error when it failed there. */
 export interface SentOutcome {
   outcome: TxOutcome;
   signature?: string;
@@ -226,8 +226,8 @@ export const NEVER_LANDED = "That didn’t go through, so nothing was taken. Try
 
 /**
  * Waits for a sponsored send to have an outcome. Resolves with the signature when it landed, also when the answer was slow or
- * lost. Throws the `SponsorError` of a transaction that was never sent, and for one that was: why it failed on chain, that it
- * never landed, or, when nobody can say, that the Player should check before trying again. It never sends anything.
+ * lost. Throws the `SponsorError` of a transaction that was never sent, and for one that was: `TxFailedError` when it failed on chain,
+ * `TxExpiredError` when it never landed, or, when nobody can say, a `SponsorSentError` that tells the Player to check first. It never sends anything.
  */
 export async function settled(sending: Promise<string>): Promise<string> {
   try {
@@ -241,13 +241,13 @@ export async function settled(sending: Promise<string>): Promise<string> {
       if (got instanceof SponsorError && got.status < 500 && got.status !== 429) break;
       const { outcome, signature, error } = got as Partial<SentOutcome>;
       if (outcome === "landed" && signature) return signature;
-      if (outcome === "failed") throw new Error(`Transaction failed: ${error ?? ""}`, { cause: e });
+      if (outcome === "failed") throw new TxFailedError(signature ?? "", JSON.parse(error ?? "null"));
       // Asked twice: the node that answers may be a moment behind the one that saw it land.
       expired = outcome === "expired" ? expired + 1 : 0;
-      if (expired === 2) throw new Error(NEVER_LANDED, { cause: e });
+      if (expired === 2) throw new TxExpiredError(NEVER_LANDED, { cause: e });
       await new Promise((r) => setTimeout(r, OUTCOME_GAP_MS));
     }
-    throw new Error(UNCONFIRMED, { cause: e });
+    throw new SponsorSentError(UNCONFIRMED, e.sent, { cause: e });
   }
 }
 
