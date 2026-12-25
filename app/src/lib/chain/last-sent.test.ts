@@ -82,6 +82,8 @@ function storage(blocked = false, shows = 0) {
   vi.stubGlobal("localStorage", { getItem: (k: string) => touch(() => kept.get(k) ?? null), setItem: (k: string, v: string) => touch(() => void (shows ? setTimeout(() => kept.set(k, v), shows) : kept.set(k, v))), removeItem: (k: string) => touch(() => void kept.delete(k)) });
   return kept;
 }
+/** The page is gone (reloaded, or its tab closed): whatever it was waiting for never comes. */
+const leave = () => vi.clearAllTimers();
 const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms);
 async function done<T>(p: Promise<T>): Promise<T> {
   await vi.runAllTimersAsync();
@@ -95,7 +97,7 @@ beforeEach(() => {
   kept = storage();
   submits = [];
   Object.assign(net, { answers: true, lands: 1_000, outcome: "works", refuse: false });
-  sendBase.mockReset();
+  sendBase.mockReset().mockResolvedValue("own-sig");
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -121,7 +123,10 @@ for (const move of ["purchase", "cash-out"] as const) {
         Object.assign(net, { answers: false, lands: 40_000 });
         void page[move](ana);
         await pass(10_000);
-        if (reopened) page = await tab();
+        if (reopened) {
+          leave();
+          page = await tab();
+        }
         expect(await done(page[move](ana))).toEqual(wentThrough);
         expect(submits).toHaveLength(1);
         net.answers = true;
@@ -129,16 +134,19 @@ for (const move of ["purchase", "cash-out"] as const) {
       });
     }
 
-    it("goes ahead once the first is known never to land", async () => {
+    it("goes ahead once the first is known never to land, and the wallet pays for it", async () => {
       const ana = player();
       Object.assign(net, { answers: false, lands: null });
       void (await tab())[move](ana);
       await pass(10_000);
+      leave();
       net.answers = true;
       const again = (await tab())[move](ana);
       await pass(60_000);
-      expect(submits).toHaveLength(1);
-      expect(await done(again)).toEqual({ sig: "sig-2" });
+      expect([submits.length, sendBase.mock.calls.length]).toEqual([1, 0]);
+      expect(await done(again)).toEqual({ sig: "own-sig" });
+      expect([submits.length, sendBase.mock.calls.length]).toEqual([1, 1]);
+      expect(await done((await tab())[move](ana))).toEqual({ sig: "sig-2" });
     });
 
     for (const shows of [0, 5]) {
@@ -241,3 +249,33 @@ for (const move of ["purchase", "cash-out"] as const) {
     });
   });
 }
+
+describe("a server that cannot send, while everything else works", () => {
+  beforeEach(() => Object.assign(net, { answers: false, lands: null }));
+  const nothing = "That didn’t go through, so nothing was taken. If you try again, your wallet pays the network fee.";
+
+  it("a cash-out: the wallet pays in the same press", async () => {
+    const [ana, page] = [player(), await tab()];
+    expect(await done(page["cash-out"](ana))).toEqual({ sig: "own-sig" });
+    expect([submits.length, sendBase.mock.calls.length]).toEqual([1, 1]);
+  });
+  it("a purchase: the Player hears that nothing was taken, and the wallet pays on their next press, once", async () => {
+    const [ana, page] = [player(), await tab()];
+    expect(await done(page.purchase(ana))).toEqual({ says: nothing });
+    expect([submits.length, sendBase.mock.calls.length]).toEqual([1, 0]);
+    expect(await done((await tab()).purchase(ana))).toEqual({ sig: "own-sig" });
+    expect([submits.length, sendBase.mock.calls.length]).toEqual([1, 1]);
+    net.answers = true;
+    expect(await done(page.purchase(ana))).toEqual({ sig: "sig-2" });
+  });
+  it("a purchase: when the wallet did not pay either, or long after, the sponsor is asked again", async () => {
+    const [ana, page] = [player(), await tab()];
+    await done(page.purchase(ana));
+    sendBase.mockRejectedValueOnce(new Error("Not enough SOL"));
+    expect(await done(page.purchase(ana))).toEqual({ says: "Not enough SOL" });
+    expect(await done(page.purchase(ana))).toEqual({ says: nothing });
+    vi.setSystemTime(Date.now() + 11 * MIN);
+    net.answers = true;
+    expect(await done(page.purchase(ana))).toEqual({ sig: "sig-3" });
+  });
+});

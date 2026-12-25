@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { NEVER_LANDED } from "@/lib/chain/sponsor-client";
 import { isUnsettled, settleLast, type PaidMove } from "@/lib/chain/last-sent";
 import { walletError } from "@/lib/wallet/errors";
 
@@ -16,7 +17,8 @@ export function useLastMove(move: PaidMove, wallet: string | null, show: (last: 
     try {
       const { result, amount } = await settleLast(move, wallet);
       if (result === "landed") show({ step: "done", amount });
-      else show(result === "none" ? { step: "form" } : { step: "error", error: `Your last ${move} didn’t go through, so nothing was taken. Try again.` });
+      else if (result === "none") show({ step: "form" });
+      else show({ step: "error", error: result === "expired" ? NEVER_LANDED : `Your last ${move} didn’t go through, so nothing was taken. Try again.` });
     } catch (e) {
       show({ step: "error", error: walletError(e) });
     }

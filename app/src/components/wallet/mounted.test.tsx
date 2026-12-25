@@ -239,7 +239,7 @@ describe("a sheet opened again before the last purchase or cash-out had an outco
       leave(move);
       await act(async () => root.render(c.sheet()));
       await hear({ outcome: "expired" });
-      expect(text()).toContain(`Your last ${move} didn’t go through, so nothing was taken.`);
+      expect(text()).toContain("That didn’t go through, so nothing was taken. If you try again, your wallet pays the network fee.");
       await press(/^Try again$/);
       await press(c.form);
       expect(c.send).toHaveBeenCalledTimes(1);

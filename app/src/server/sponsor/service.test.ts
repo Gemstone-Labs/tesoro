@@ -11,6 +11,7 @@ import bs58 from "bs58";
 import { accountData, accountPda, buyIxs, cashOutIx, closeIx, config, configData, createAccountIx, ENTRY, GEMA, gameStepIx, joinMatchIx, key, matchData, openMatchIx, openTournament, T7_END, toIx } from "./fixtures";
 import { DEFAULT_LIMITS, type Limits } from "./policy";
 import { CORE_ID, type Ix } from "./rules";
+import { DemoHttpError } from "../request-auth";
 import { BUILD_TTL_MS, SELF_CONFIRM_TTL_MS, SendFailed, Sponsor, type ChainReads, type SponsorDeps, type WireIx } from "./service";
 import { MemoryUsageStore } from "./store";
 import { ChainTransactionFailed } from "./chain-send";
@@ -646,6 +647,23 @@ describe("what the page hears of a transaction it asked us to send", () => {
     expect(await first).toMatchObject({ unsent: false });
   });
 
+  it("whatever fails before the send says so, and an error after it does not", async () => {
+    const s = await setup();
+    const p = await purchase(s);
+    const { balance } = s.deps.chain;
+    s.deps.chain.balance = async () => Promise.reject(new Error("429 Too Many Requests"));
+    expect(await failure(p.send())).toBeInstanceOf(DemoHttpError);
+    expect(await failure(p.send())).toMatchObject({ status: 500, code: "error" });
+    expect(s.sent).toHaveLength(0);
+    s.deps.chain.balance = balance;
+    await p.send();
+    const after = await setup();
+    const last = await purchase(after);
+    const e = await failure(after.sponsor.submit(last.tx, last.built.meta, last.built.mac, () => Promise.reject(new Error("later work failed"))));
+    expect(after.sent).toHaveLength(1);
+    expect(e).not.toBeInstanceOf(DemoHttpError);
+  });
+
   it("the outcome is the chain's: landed with its signature, or failed with its error", async () => {
     const s = await setup();
     const p = await purchase(s);
@@ -1272,7 +1290,7 @@ describe("round trips of a sponsored join (runtime-perf 02)", () => {
       const s = await rig();
       const built = await s.ways["sponsored, by the wallet"]();
       s.deps.store.prepareCompletion = async () => Promise.reject(new Error("database gone"));
-      await expect(s.sponsor.submit(signed(built, s.player, s.seat), built.meta, built.mac)).rejects.toThrow("database gone");
+      await refusedWith(s.sponsor.submit(signed(built, s.player, s.seat), built.meta, built.mac), "error");
       expect(s.held()).toBe(0);
     });
     it("a refused copy leaves the table to the join that is already on its way", async () => {

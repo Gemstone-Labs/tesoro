@@ -234,7 +234,7 @@ export interface SentOutcome {
  */
 const OUTCOME_WAIT_MS = 110_000;
 const OUTCOME_GAP_MS = 3_000;
-export const NEVER_LANDED = "That didn’t go through, so nothing was taken. Try again.";
+export const NEVER_LANDED = "That didn’t go through, so nothing was taken. If you try again, your wallet pays the network fee.";
 
 /** Asks what became of a sent transaction until the server knows, for at most `waitMs`; "unknown" when it never does. It sends nothing. */
 export async function sentOutcome(sent: SentCopy, waitMs = OUTCOME_WAIT_MS): Promise<SentOutcome> {

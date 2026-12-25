@@ -1,6 +1,7 @@
 import "./polyfill";
 import { ComputeBudgetProgram, PublicKey, type TransactionInstruction } from "@solana/web3.js";
 import { isSeatKey, type ChainSigner } from "@/games/block-puzzle/chain";
+import { TxExpiredError } from "@/games/block-puzzle/tx";
 import { seatKeys } from "@/lib/seat/seat-key";
 import type { GameId } from "@/lib/mock/types";
 import { QUICK_PLAY_GAMES } from "@/lib/games";
@@ -55,7 +56,7 @@ export const createAccountIx = async (authority: PublicKey, opts: { payer?: Publ
 /**
  * Creates the Account on the sponsor's SOL when the wallet cannot pay its rent. True when it did; false means "carry on the
  * usual way" (the wallet has the SOL, the wallet cannot take part, or the server will not sponsor it: paused, over a limit,
- * one Account per user already given). Never throws a SponsorError: once it may have been sent, no second one is paid for.
+ * one Account per user already given, or its copy can no longer land). Never throws a SponsorError: while it may still land, no second one is paid for.
  */
 export async function createAccountSponsored(signer: ChainSigner, getToken: GetToken): Promise<boolean> {
   if (!signer.signSerialized) return false;
@@ -66,7 +67,7 @@ export async function createAccountSponsored(signer: ChainSigner, getToken: GetT
     await settled(sponsoredSend(signer, getToken, [await createAccountIx(signer.publicKey, { payer: new PublicKey(relayer), sponsored: true })]));
     return true;
   } catch (e) {
-    if (e instanceof SponsorError) return false;
+    if (e instanceof SponsorError || e instanceof TxExpiredError) return false;
     throw e;
   }
 }
@@ -253,14 +254,16 @@ export async function joinChallenge(signer: ChainSigner, key: string, getToken: 
  */
 export async function refundMatch(signer: ChainSigner, id: string, getToken?: GetToken): Promise<string> {
   // The seat key of this Match cancels it with no wallet signature; any trouble (no key on this device, the relayer paused or
-  // refusing) falls through to the wallet, which can always do it.
+  // refusing) falls through to the wallet, which can always do it, and which pays when the seat key's copy can no longer land.
+  let walletPays = false;
   const seat = getToken && !isSeatKey(signer) ? await seatKeys().find(id, signer.publicKey).catch(() => null) : null;
   const relayer = seat && getToken ? await relayerKey() : null;
   if (seat && relayer && getToken) {
     try {
       return await settled(sponsoredSend(seat, getToken, [await getChain().refundMatchIx(seat.publicKey, relayer, id)]));
     } catch (e) {
-      if (!(e instanceof SponsorError)) throw e;
+      walletPays = e instanceof TxExpiredError;
+      if (!walletPays && !(e instanceof SponsorError)) throw e;
     }
   }
   return getToken
@@ -268,6 +271,6 @@ export async function refundMatch(signer: ChainSigner, id: string, getToken?: Ge
         const ix = await getChain().refundMatchIx(signer.publicKey, payer, id);
         // The server sets the compute budget of a sponsored transaction itself.
         return sponsored ? [ix] : [ComputeBudgetProgram.setComputeUnitLimit({ units: 400_000 }), ix];
-      })
+      }, { walletPays })
     : getChain().refundMatch(signer, id);
 }

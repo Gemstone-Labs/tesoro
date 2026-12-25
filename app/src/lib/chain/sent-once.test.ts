@@ -4,10 +4,10 @@ import { UNCONFIRMED, plainError } from "../errors";
 
 /**
  * A free transaction is paid for once. Every step that may fall back to the Player's own SOL is run on its real send path, with
- * the real sponsor client: once the server was asked to send it, the page finds out what became of it and never sends a second
- * copy on its own. Only the network is replaced (`fetch`, answering as the app's routes do), with the chain sender.
+ * the real sponsor client: once the server was asked to send it, the page finds out what became of it, and nothing takes its
+ * place while it can still land. Only the network is replaced (`fetch`, answering as the app's routes do), with the chain sender.
  */
-const { sendBase, ensureSol } = vi.hoisted(() => ({ sendBase: vi.fn(), ensureSol: vi.fn(async () => undefined) }));
+const { sendBase, ensureSol, seatOf } = vi.hoisted(() => ({ seatOf: { key: null as unknown }, sendBase: vi.fn(), ensureSol: vi.fn(async () => undefined) }));
 const ix = () => ({ programId: PublicKey.default, keys: [], data: Buffer.alloc(0) });
 vi.mock("./client", () => {
   const builder = { accountsPartial: () => builder, instruction: async () => ix() };
@@ -20,6 +20,7 @@ vi.mock("./client", () => {
     }),
   };
 });
+vi.mock("@/lib/seat/seat-key", async (orig) => ({ ...(await orig<typeof import("@/lib/seat/seat-key")>()), seatKeys: () => ({ find: async () => seatOf.key }) }));
 vi.mock("./demo-client", () => ({ ensureSol }));
 vi.mock("./read", async (orig) => ({ ...(await orig<typeof import("./read")>()), accountExists: async () => true }));
 vi.mock("./core/ix", async (orig) => ({ ...(await orig<typeof import("./core/ix")>()), buyGemasIxs: () => [ix()], cashOutIxs: () => [ix()], createAccountIx: () => ix() }));
@@ -88,6 +89,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   sendBase.mockReset().mockResolvedValue("own-sig");
   ensureSol.mockClear();
+  seatOf.key = null;
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -104,6 +106,7 @@ const asRefund = async (e: unknown) => (await import("./queue")).classifySend({ 
 const neverPaidTwice = () => expect([sendBase.mock.calls.length, ensureSol.mock.calls.length]).toEqual([0, 0]);
 
 for (const [name, send] of Object.entries(ways)) {
+  const purchase = name === "a purchase";
   describe(`${name} the sponsor was asked to send`, () => {
     for (const [why, answer] of Object.entries(unknown)) {
       it(`${why}, and it landed: the page has its signature and sends nothing more`, async () => {
@@ -128,20 +131,24 @@ for (const [name, send] of Object.entries(ways)) {
       expect(plainError(error)).not.toBe(UNCONFIRMED);
       neverPaidTwice();
     });
-    it("it can no longer land: the Player hears it did not go through", async () => {
+    it(purchase ? "it can no longer land: the Player hears that nothing was taken, and buying again is theirs to do" : "it can no longer land: the wallet pays for the way out, once", async () => {
       routes("unreachable", [ok({ outcome: "unknown" }), ok({ outcome: "expired" })]);
-      const { error } = await settle(send(signer()));
-      expect(plainError(error)).toMatch(/nothing was taken/i);
-      expect(await asRefund(error)).toBe("failed");
+      const got = await settle(send(signer()));
+      if (!purchase) {
+        expect(got).toEqual({ value: "own-sig" });
+        return expect(sendBase).toHaveBeenCalledTimes(1);
+      }
+      expect(plainError(got.error)).toBe("That didn’t go through, so nothing was taken. If you try again, your wallet pays the network fee.");
+      expect(await asRefund(got.error)).toBe("failed");
       neverPaidTwice();
     });
     it("however fast the wallet signed, the page waits until the server can say so", async () => {
       for (const signsIn of [0, 1_000, 3_000, 5_000, 9_000]) {
         const tx = dropped();
         routes("unreachable", [tx.outcome], tx.build);
-        expect(plainError((await settle(send(signer(signsIn)))).error), `signed in ${signsIn} ms`).toMatch(/nothing was taken/i);
+        const got = await settle(send(signer(signsIn)));
+        expect(purchase ? plainError(got.error) : got.value, `signed in ${signsIn} ms`).toMatch(purchase ? /nothing was taken/i : "own-sig");
       }
-      neverPaidTwice();
     });
     it("an app server from before this answer existed: the Player is told to check first", async () => {
       routes(chain("not confirmed in time"));
@@ -174,8 +181,22 @@ describe("a new Account the sponsor was asked to create", () => {
     routes(unknown["the host cut the request off"], ["unreachable"]);
     expect(plainError((await settle(create())).error)).toBe(UNCONFIRMED);
   });
+  it("can no longer land: carries on the usual way", async () => {
+    routes("unreachable", [ok({ outcome: "expired" })]);
+    expect(await settle(create())).toEqual({ value: false });
+  });
   it("refused before it was sent: carries on the usual way", async () => {
     routes({ status: 429, body: { code: "global-limit", error: "paused", sent: false } });
     expect(await settle(create())).toEqual({ value: false });
+  });
+});
+
+describe("a Match cancelled by its seat key", () => {
+  it("whose copy can no longer land is cancelled by the wallet itself, without asking the sponsor a second time", async () => {
+    seatOf.key = signer();
+    const calls = routes("unreachable", [ok({ outcome: "expired" })]);
+    expect(await settle(ways["a cancelled Match"](signer()))).toEqual({ value: "own-sig" });
+    expect(calls.filter((c) => c === "/api/sponsor/submit")).toHaveLength(1);
+    expect(sendBase).toHaveBeenCalledTimes(1);
   });
 });

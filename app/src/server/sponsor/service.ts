@@ -1146,7 +1146,8 @@ export class Sponsor {
 
   /**
    * Signs as fee payer and sends the message we built, once the Player's signature is on it. Every refusal comes before the send;
-   * a send that did not work is a `SendFailed`, which says whether the transaction may be on its way.
+   * a send that did not work is a `SendFailed`, which says whether the transaction may be on its way. An error that is no
+   * `DemoHttpError` came after the send.
    */
   async submit(txBase64: string, metaText: string, given: string, schedule: Schedule = inline): Promise<{ signature: string }> {
     const now = this.d.now();
@@ -1169,11 +1170,16 @@ export class Sponsor {
       if (!sig || !nacl.sign.detached.verify(bytes, sig, keys[i].toBytes())) throw new DemoHttpError(400, "unsigned", "The transaction is not signed by the Player.");
     }
     tx.sign([this.d.relayer, ...(inviteKey ? [inviteKey] : []), ...(operatorKey ? [operatorKey] : [])]);
+    let sending = false;
     try {
-      return await this.broadcast(tx, meta, now, schedule);
+      return await this.broadcast(tx, meta, now, schedule, () => (sending = true));
     } catch (e) {
       // Its count (`quota`) is what tells copies apart.
       if (meta.assign && meta.quota) await this.freeUnsentJoin(meta.assign, meta.player, bs58.encode(tx.signatures[0]), now).catch((x) => console.error("[sponsor] table not freed", x));
+      if (!sending && !(e instanceof DemoHttpError)) {
+        console.error("[sponsor] failed before the send", e);
+        throw new DemoHttpError(500, "error", "Free transactions are unavailable.");
+      }
       throw e;
     }
   }
@@ -1186,7 +1192,7 @@ export class Sponsor {
   }
 
   /** The send itself: the limits are taken, the transaction goes out, and what a failure did not use is given back. */
-  private async broadcast(tx: VersionedTransaction, meta: Meta, now: number, schedule: Schedule): Promise<{ signature: string }> {
+  private async broadcast(tx: VersionedTransaction, meta: Meta, now: number, schedule: Schedule, onSend: () => void): Promise<{ signature: string }> {
     const balance = await this.balance();
     if (!exitFits(balance, BigInt(meta.cost ?? meta.fee))) throw new DemoHttpError(503, "sponsor-empty", "Free transactions are unavailable. Pay the network fee from your own SOL.");
     // The completion reserve is held only for transactions that are really sent, so an unsent build holds nothing.
@@ -1232,6 +1238,7 @@ export class Sponsor {
     let signature: string;
     try {
       // Setup transactions hand back a quota or a grant on failure, so they wait for the failure to be final.
+      onSend();
       signature = await this.d.chain.send(tx.serialize(), { failFast: !meta.onboard && !meta.ataGrant });
     } catch (e) {
       if (meta.assign && !meta.quota && e instanceof ChainTransactionFailed && e.beforeBroadcast) await this.d.assigner?.release(meta.assign).catch(() => undefined);

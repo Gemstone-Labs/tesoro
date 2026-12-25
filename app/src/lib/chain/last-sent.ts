@@ -1,5 +1,5 @@
 import "./polyfill";
-import { TxExpiredError, TxFailedError, txOutcome } from "@/games/block-puzzle/tx";
+import { TxExpiredError, TxFailedError, txOutcome, type TxOutcome } from "@/games/block-puzzle/tx";
 import { browserStore } from "@/lib/storage";
 import { getChain } from "./client";
 import { newNonce } from "./signed-request";
@@ -16,7 +16,8 @@ export type SentTx = SentCopy | { sig: string; lastValid?: number };
 interface Last {
   id: string;
   at: number;
-  state: "sent" | "landed";
+  /** "expired": it can no longer land. The wallet pays for the next one: what kept it off the chain may be the server's side. */
+  state: "sent" | "landed" | "expired";
   /** What the Player asked for, base units. */
   amount: string;
   tx?: SentTx;
@@ -25,6 +26,8 @@ interface Last {
 /** No transaction can still land this long after its send: when nobody can say what became of it, the Player is told to look, and may go on. */
 const LEFTOVER_MS = 5 * 60_000;
 const LEFTOVER_WAIT_MS = 10_000;
+/** The wallet pays only soon after an expired one; later the server is asked again. */
+const WALLET_PAYS_MS = 10 * 60_000;
 /** Another tab's write is visible here well within this time. */
 const OTHER_TABS_MS = 50;
 const CHECK = { purchase: "Gemas", "cash-out": "USDC" } as const;
@@ -43,7 +46,7 @@ const isTx = (tx: unknown): tx is SentTx => {
 function read(key: string): Last | null {
   try {
     const v = JSON.parse(page.get(key) ?? browserStore()?.getItem(key) ?? "null") as Last | null;
-    return v && typeof v.id === "string" && typeof v.at === "number" && /^\d+$/.test(v.amount) && (v.state === "landed" || (v.state === "sent" && isTx(v.tx))) ? v : null;
+    return v && typeof v.id === "string" && typeof v.at === "number" && /^\d+$/.test(v.amount) && (v.state === "landed" || v.state === "expired" || (v.state === "sent" && isTx(v.tx))) ? v : null;
   } catch {
     return null;
   }
@@ -63,11 +66,8 @@ function write(key: string, last: Last | null): void {
 /** Whether this wallet's last `move` was sent and has no outcome yet. */
 export const isUnsettled = (move: PaidMove, wallet: string): boolean => read(keyOf(move, wallet))?.state === "sent";
 
-/**
- * Waits for the outcome of this wallet's last `move`, if it has none yet. "gone": it failed or can no longer land, so nothing was
- * taken. Throws what to tell the Player while nobody can say.
- */
-export async function settleLast(move: PaidMove, wallet: string): Promise<{ result: "none" | "landed" | "gone"; amount: bigint }> {
+/** Waits for the outcome of this wallet's last `move`, if it has none yet. Throws what to tell the Player while nobody can say. */
+export async function settleLast(move: PaidMove, wallet: string): Promise<{ result: "none" | Exclude<TxOutcome, "unknown">; amount: bigint }> {
   const key = keyOf(move, wallet);
   const last = read(key);
   if (last?.state !== "sent" || !last.tx) return { result: "none", amount: 0n };
@@ -79,17 +79,19 @@ export async function settleLast(move: PaidMove, wallet: string): Promise<{ resu
   const settle = (to: Last | null) => {
     if (read(key)?.id === last.id) write(key, to);
   };
-  if (outcome === "landed") settle({ id: last.id, at: Date.now(), state: "landed", amount: last.amount });
+  if (outcome === "landed" || outcome === "expired") settle({ id: last.id, at: Date.now(), state: outcome, amount: last.amount });
   else if (outcome !== "unknown" || leftover) settle(null);
   if (outcome === "unknown") throw leftover ? cannotTell(move) : stillGoing(move);
-  return { result: outcome === "landed" ? "landed" : "gone", amount: BigInt(last.amount) };
+  return { result: outcome, amount: BigInt(last.amount) };
 }
 
 export interface Sending {
   /** Called with each transaction just before it goes out. Throws when another tab's went first: this one must not be sent. */
   before(tx: SentTx): Promise<void>;
-  /** The last one never went out. */
+  /** The last one never went out, or can no longer land. */
   unsent(): void;
+  /** The one before it expired a moment ago: the wallet pays this time. */
+  walletPays: boolean;
 }
 
 /** Runs `send` for one purchase or cash-out, after this wallet's last one has an outcome, and remembers what it sends until that has one. */
@@ -97,7 +99,10 @@ export async function sendAfterLast(move: PaidMove, wallet: string, amount: bigi
   const key = keyOf(move, wallet);
   const id = newNonce();
   if ((await settleLast(move, wallet)).result === "landed") throw wentThrough(move);
-  const before = read(key)?.id;
+  const before = read(key);
+  const walletPays = before?.state === "expired" && Math.abs(Date.now() - before.at) < WALLET_PAYS_MS;
+  // Once: when the wallet does not pay after all, the press after that asks the server again.
+  if (before?.state === "expired") write(key, null);
   const mine = () => read(key)?.id === id;
   const end = (to: Last | null) => {
     if (mine()) write(key, to);
@@ -105,7 +110,7 @@ export async function sendAfterLast(move: PaidMove, wallet: string, amount: bigi
   const giveWay = () => {
     const last = read(key);
     // Another tab's, sent while this one was being signed.
-    if (last && last.id !== id && last.id !== before) throw last.state === "sent" ? stillGoing(move) : wentThrough(move);
+    if (last && last.id !== id && last.id !== before?.id) throw last.state === "landed" ? wentThrough(move) : stillGoing(move);
   };
   try {
     const sig = await send({
@@ -117,12 +122,14 @@ export async function sendAfterLast(move: PaidMove, wallet: string, amount: bigi
         if (!mine()) throw stillGoing(move);
       },
       unsent: () => end(null),
+      walletPays,
     });
     end({ id, at: Date.now(), state: "landed", amount: amount.toString() });
     return sig;
   } catch (e) {
     // Nothing it did is on chain. Any other error leaves it open: it may still land.
-    if (e instanceof TxFailedError || e instanceof TxExpiredError) end(null);
+    if (e instanceof TxFailedError) end(null);
+    if (e instanceof TxExpiredError) end({ id, at: Date.now(), state: "expired", amount: amount.toString() });
     throw e;
   }
 }
