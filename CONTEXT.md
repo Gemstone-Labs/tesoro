@@ -206,7 +206,7 @@ A Block Burst game one Player sends to one Friend with no entry: no Gemas, no TX
 _Avoid_: free Match, free invite, friendly, practice Match
 
 **Keeper**:
-The off-chain service that does only what no Player transaction can carry: the Season run, the safety sweep, the janitor and the Table-pool repair, each started by a timer and exiting when done, plus on the test cluster the Advance price writer. It pays fees and rent, holds no Player funds and is permissionless on chain. Anything a Player's next transaction can do (join with a Table assigned, finalize, settle chunks, close) is done there instead. See ADR 0016.
+The off-chain service that does only what no Player transaction can carry: the Tournament run, the safety sweep, the janitor, the Hold'em reveal and the Table-pool repair, each started by a timer and exiting when done. It pays fees and rent, holds no Player funds and is permissionless on chain. Anything a Player's next transaction can do (join with a Table assigned, finalize, settle chunks, close) is done there instead. See ADR 0016.
 _Avoid_: bot, cranker, relayer (the relayer is the fee payer of free Player transactions)
 
 **Table**:
