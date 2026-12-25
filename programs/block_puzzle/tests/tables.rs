@@ -1599,6 +1599,53 @@ fn begin_refuses_a_wrong_table_epoch_or_late_start_a_frozen_match_and_a_table_wi
 }
 
 #[test]
+fn begin_on_a_full_ring_fits_the_limit_the_app_sends_with_every_receipt_it_names() {
+    // What the client sends with `begin_match` (`BEGIN_UNITS` in app/src/lib/chain/table-clean.ts).
+    const APP_BEGIN_UNITS: u32 = 400_000;
+    let mut most = 0;
+    // The cost moves with the addresses the program derives, so several tables.
+    for _ in 0..6 {
+        let mut env = Env::new();
+        env.next_match_on(1);
+        let old = env.tmatch;
+        env.set_time(T0 + block_puzzle::TABLE_WINDOW_SECS + 1);
+        core_refund(&mut env).expect("core refund");
+        let refunded_at = env.now;
+        env.open_and_join(ENTRY);
+        env.assign(0, 0, 0).expect("assign");
+        env.patch_table(|t| {
+            for (i, slot) in t.ring.slots.iter_mut().enumerate() {
+                *slot = table_kit::Slot {
+                    state: table_kit::SLOT_DONE,
+                    match_key: if i == 3 { old } else { APk::new_unique() },
+                    epoch: 0,
+                    outcome: table_kit::OUTCOME_WIN0,
+                    at: 1,
+                };
+            }
+        });
+        env.set_time(refunded_at + block_puzzle::RELEASE_DELAY_SECS);
+        let named = env.table().ring.slots.map(|s| s.match_key);
+        let mut ixn = env.begin_ix();
+        ixn.accounts.extend(
+            named.iter().map(|m| {
+                AccountMeta::new_readonly(s(tpda(&[V2, RECEIPT_SEED, m.as_ref()])), false)
+            }),
+        );
+        let caller = env.oracle.insecure_clone();
+        env.send(&[cu_limit(APP_BEGIN_UNITS), ixn], &caller, &[])
+            .expect("one slot is freed and the Match begins inside the app's limit");
+        assert_eq!(env.table().slot, 3);
+        most = most.max(env.last_cu);
+    }
+    println!("MEASURE CU begin on a full ring with 8 receipts, most of 6: {most}");
+    assert!(
+        most > 200_000 && most < u64::from(APP_BEGIN_UNITS) * 9 / 10,
+        "{most} units"
+    );
+}
+
+#[test]
 fn a_full_ring_refuses_a_new_match() {
     let mut env = ready();
     env.patch_table(|t| {

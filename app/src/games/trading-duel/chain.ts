@@ -40,7 +40,7 @@ import { MAGICBLOCK } from "../../lib/cluster-settings";
 import { COLUMNS, type Track } from "./grid";
 import { gameAccounts } from "../../lib/chain/game-record";
 import { closingAccounts, sendLegacyFinalize, type FinalizeInstructions } from "../../lib/chain/core/closing";
-import { beginSettled, receiptMetas } from "../../lib/chain/table-clean";
+import { BEGIN_UNITS, beginSettled, receiptMetas } from "../../lib/chain/table-clean";
 
 export { keypairSigner, type PlayerSigner } from "../holdem/chain";
 
@@ -610,7 +610,7 @@ export class TradingDuelChain {
       .accountsPartial({ assignment: a.address, tesoroMatch: a.tesoroMatch, ending: this.concludingAccounts(payer.publicKey, a) } as any)
       .remainingAccounts(table.tesoroMatch && table.ring ? receiptMetas(beginSettled({ tesoroMatch: table.tesoroMatch, ring: table.ring })) : [])
       .instruction();
-    return this.sendTee("begin_match", [booksWritable(ix, a, table.seatsOpen)], payer);
+    return this.sendTee("begin_match", [ComputeBudgetProgram.setComputeUnitLimit({ units: BEGIN_UNITS }), booksWritable(ix, a, table.seatsOpen)], payer);
   }
 
   private seatAccounts(caller: PublicKey, a: TableRef) {

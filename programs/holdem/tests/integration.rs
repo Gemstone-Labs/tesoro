@@ -3849,8 +3849,7 @@ fn full_ring_with_one_freeable_slot() -> (Env, u8, Vec<APk>) {
     (env, slot, named)
 }
 
-/// What the Hold'em client sends with `begin_match` (`BEGIN_UNITS` in
-/// app/src/games/holdem/chain.ts).
+/// What the client sends with `begin_match` (`BEGIN_UNITS` in app/src/lib/chain/table-clean.ts).
 const APP_BEGIN_UNITS: u32 = 400_000;
 
 #[test]

@@ -46,7 +46,7 @@ import { closingAccounts, sendLegacyFinalize, type FinalizeInstructions } from "
 import { accountPda as coreAccountPda, configPda as coreConfigPda } from "../../lib/chain/core/pdas";
 import { MAGICBLOCK } from "../../lib/cluster-settings";
 import { baseRpc } from "../../lib/chain/rpc-config";
-import { beginSettled, receiptMetas } from "../../lib/chain/table-clean";
+import { BEGIN_UNITS, beginSettled, receiptMetas } from "../../lib/chain/table-clean";
 
 export const HOLDEM_PROGRAM_ID = new PublicKey("CjhY1WkwetHYx56uvqRGGA3XuyShXrALSZkB3GjVusbE");
 export const TESORO_CORE_PROGRAM_ID = TESORO_CORE;
@@ -241,12 +241,6 @@ export const OFF_CHAIN_TABLE = {
   vrfReady: false,
   ring: [] as Slot[],
 };
-
-/**
- * The compute limit `begin_match` is sent with. On a full ring the program checks the receipt of every slot's Match, which
- * was measured at up to 312,588 units, over the default 200,000 (programs/holdem/tests/integration.rs asserts this limit).
- */
-export const BEGIN_UNITS = 400_000;
 
 /** A ring slot: the result of a finished Match, kept until tesoro_core has frozen the Match. */
 export interface Slot {
