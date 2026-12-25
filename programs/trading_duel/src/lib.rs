@@ -247,15 +247,20 @@ pub fn table_address(generation: u16, index: u16) -> Pubkey {
     .0
 }
 
+/// `feed` is the asset's own price account.
+fn check_feed(feed: &AccountInfo, asset: u8) -> Result<()> {
+    require!(
+        FEEDS.get(asset as usize) == Some(feed.key) && feed.owner == &PRICE_PROGRAM,
+        DuelError::BadPriceFeed
+    );
+    Ok(())
+}
+
 /// Reads a price from a MagicBlock Pyth Lazer feed account (a Pyth `PriceUpdateV2` image):
 /// `feed_id` 41..73 (equals the account key), `price` i64 at 73, `conf` u64 at 81, `exponent` i32
 /// at 89 (the pusher writes 8 for 1e-8), `publish_time` i64 at 93. Returns the price in 1e-8 USD.
 pub fn read_price(feed: &AccountInfo, asset: u8, now: i64) -> Result<u64> {
-    require!(
-        FEEDS.get(asset as usize) == Some(feed.key),
-        DuelError::BadPriceFeed
-    );
-    require!(feed.owner == &PRICE_PROGRAM, DuelError::BadPriceFeed);
+    check_feed(feed, asset)?;
     let data = feed.try_borrow_data()?;
     require!(data.len() >= 101, DuelError::BadPrice);
     require!(
@@ -936,7 +941,8 @@ pub mod trading_duel {
 
     /// Rollup. A Player checks in. When both have, the Match starts: the anchor price is read
     /// from the feed and recorded as the first sample, the line enters the grid after the head
-    /// start, and the Match runs for 2.5 minutes.
+    /// start, and the Match runs for 2.5 minutes. While the feed has no fresh price both stay
+    /// checked in and either may call this again.
     pub fn check_in(ctx: Context<CheckIn>) -> Result<()> {
         let now = Clock::get()?.unix_timestamp;
         let table = &mut ctx.accounts.table;
@@ -949,8 +955,13 @@ pub mod trading_duel {
             .get_mut(seat)
             .ok_or(DuelError::NotAPlayer)?;
         *checked = true;
-        if table.checked_in == [true; 2] {
-            let anchor = read_price(&ctx.accounts.price_feed, table.asset, now)?;
+        check_feed(&ctx.accounts.price_feed, table.asset)?;
+        if table.checked_in != [true; 2] {
+            return Ok(());
+        }
+        // A bad price is the feed's fault, not the second Player's: they are checked in, and either
+        // Player's next `check_in` tries again. With no price by the deadline, both are refunded.
+        if let Ok(anchor) = read_price(&ctx.accounts.price_feed, table.asset, now) {
             table.phase = PHASE_LIVE;
             table.starts_at = now;
             table.grid_at = now
@@ -1058,13 +1069,15 @@ pub mod trading_duel {
 
     /// Rollup, permissionless. A table whose Players did not both check in before the start
     /// deadline ends the Match so it can be settled from the ring like any other: the Player who
-    /// checked in wins, and if neither did it is a no-show (`table_kit::absence_outcome`).
+    /// checked in wins, if neither did it is a no-show (`table_kit::absence_outcome`), and if both
+    /// did but no price ever came it is a refund.
     pub fn expire_start(ctx: Context<Concluding>) -> Result<()> {
         let now = Clock::get()?.unix_timestamp;
         let table = &mut ctx.accounts.table;
         require!(table.phase == PHASE_WAITING, DuelError::WrongPhase);
         require!(now > table.start_deadline, DuelError::NotTimedOut);
-        let outcome = absence_outcome(table.checked_in).ok_or(DuelError::WrongPhase)?;
+        // Both came and the feed never gave a price to start from: nobody is absent, so refund both.
+        let outcome = absence_outcome(table.checked_in).unwrap_or(OUTCOME_DRAW);
         let (slot, key, epoch) = (table.slot, table.tesoro_match, table.epoch);
         kit(table.ring.record(slot, &key, epoch, outcome, now))?;
         table.winner = match outcome {

@@ -67,11 +67,11 @@ The **result ring** keeps the outcome of the last 8 finished Matches (Win0, Win1
 | assign | base | `assign_match(generation, index, epoch)`: copies Players and asset, fixes the start deadline, holds core's refund timer 24 h | the operator |
 | begin | TEE | `begin_match`: only at the assigned table and epoch, only while the core Match is Active; reserves a ring slot | anyone |
 | seats | TEE | `open_seats`: creates both Books behind private permissions | anyone |
-| check in | TEE | `check_in`; the second Player starts the Match (anchor price read, head start begins) | the Players |
+| check in | TEE | `check_in`; the second Player starts the Match (anchor price read, head start begins); with no fresh price both stay checked in and either sends it again | the Players |
 | pick | TEE | `set_pick(column, band)` | the Player |
 | sample and reveal | TEE | `tick` (about four times a second during the grid) | anyone |
 | end | TEE | `end_match`: writes the result into the ring slot; both Players picked nothing = no-show | anyone, after the window |
-| no check-in | TEE | `expire_start`: past the start deadline, the Player who checked in wins; nobody checked in is a no-show (`table_kit::absence_outcome`) | anyone |
+| no check-in | TEE | `expire_start`: past the start deadline, the Player who checked in wins; nobody checked in is a no-show (`table_kit::absence_outcome`), and if both did but no price ever came both are refunded | anyone |
 | commit | TEE | `end_match` / `expire_start` close the Books and commit the result in the same transaction, paid by the Sponsor; `commit_table` repeats a lost commit | anyone |
 | close seats, reset | TEE | `close_seats`, then `reset_table` (committed, seats closed, 30 s after the end): wipes the Match, epoch + 1, ring kept | anyone |
 | settle | base | `finalize`: reads the committed table, then CPI `settle_match`, `refund_match` (draw) or `NoShow`; closes the Assignment, its rent back to the operator | anyone |
