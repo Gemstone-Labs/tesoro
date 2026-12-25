@@ -4820,8 +4820,8 @@ fn the_clock_is_decided_at_the_declare_and_the_next_deadline_counts_from_the_res
     assert_eq!(b.sq[id_of(70) as usize], 60);
     assert_eq!(
         b.deadline,
-        deadline + engine::RESOLVE_SLACK_SECS + engine::TURN_SECS + engine::GRACE_SECS,
-        "a stalled resolve is counted from the declare plus the slack, with no extra grace"
+        deadline + 500 + engine::MIN_TURN_SECS,
+        "a stalled resolve leaves the next Player the shortest turn, no more"
     );
     // One second past the edge is refused at the declare.
     let bob = env.bob.kp.insecure_clone();
@@ -4928,10 +4928,7 @@ fn the_opening_grace_is_consumed_exactly_once() {
         .expect("declared at the edge");
     env.set_time(opening + 300);
     env.resolve(&caller).expect("delayed resolve");
-    assert_eq!(
-        env.battle().deadline,
-        opening + engine::RESOLVE_SLACK_SECS + engine::TURN_SECS + engine::GRACE_SECS
-    );
+    assert_eq!(env.battle().deadline, opening + 300 + engine::MIN_TURN_SECS);
 }
 
 // --- tesoro_core fixtures ------------------------------------------------------------------------
@@ -4960,14 +4957,14 @@ fn the_next_deadline_counts_from_the_resolve_but_a_stalled_resolve_gains_at_most
         let next = resolved_after(&mut env, after);
         assert_eq!(
             next,
-            declared + after.min(slack) + turn,
+            (declared + after.min(slack) + turn).max(declared + after + engine::MIN_TURN_SECS),
             "resolved {after} s after the declare"
         );
     }
 }
 
 #[test]
-fn a_stalled_timeout_resolve_gains_at_most_the_slack_too() {
+fn a_stalled_timeout_resolve_leaves_the_shortest_turn_too() {
     let mut env = declared_env();
     let caller = env.bob.kp.insecure_clone();
     env.set_time(env.battle().deadline + 1);
@@ -4977,8 +4974,22 @@ fn a_stalled_timeout_resolve_gains_at_most_the_slack_too() {
     env.resolve(&caller).expect("resolve");
     assert_eq!(
         env.battle().deadline,
-        declared + engine::RESOLVE_SLACK_SECS + engine::TURN_SECS + engine::GRACE_SECS
+        declared + 600 + engine::MIN_TURN_SECS
     );
+}
+
+#[test]
+fn a_rollup_stall_after_the_opponents_move_does_not_cost_the_next_player_their_turn() {
+    // Ana declares, the rollup stops for 14 s, and her move resolves when it comes back.
+    let mut env = declared_env();
+    resolved_after(&mut env, 14);
+    // A claim right behind the resolve finds Ben still on the clock, and Ben can move.
+    let caller = env.oracle.insecure_clone();
+    let err = env.claim_timeout_declare(&caller).unwrap_err();
+    assert_eq!(custom_code(&err), vcode(VanguardError::NotTimedOut));
+    env.set_time(env.now + engine::MIN_TURN_SECS);
+    env.mv(1, id_of(5), 15).expect("Ben moves");
+    assert_eq!(env.battle().timeouts, [0, 0]);
 }
 
 #[test]

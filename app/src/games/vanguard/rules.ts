@@ -19,6 +19,8 @@ export const RULES_VERSION = 6;
 export const OPENING_GRACE_MS = 10_000;
 /** A resolve held back after its declare buys no more than this much time: the next deadline counts from min(resolve, declare + this) (the program has the same number, RESOLVE_SLACK_SECS). */
 export const RESOLVE_SLACK_MS = 2000;
+/** The least a turn has left when the action before it resolves, however late that was (the program has the same number, MIN_TURN_SECS). */
+export const MIN_TURN_MS = 5000;
 /** Practice has no network: the turn ends exactly when the 10 seconds do. */
 export const PRACTICE_CLOCK: ClockConfig = { turnMs: TURN_MS, graceMs: 0, openingGraceMs: 0, resolveSlackMs: 0 };
 /** On the chain a move is accepted until 10 s + 1 s of grace after the turn started; the program has the same two numbers (GRACE_SECS). */
@@ -223,8 +225,8 @@ export interface StartOptions {
 }
 
 const turnEnd = (g: { clock: ClockConfig }, at: number) => at + g.clock.turnMs + g.clock.graceMs;
-/** The time the next deadline counts from for an action declared at `at` and resolved at `resolvedAt`. */
-const countedAt = (g: { clock: ClockConfig }, at: number, resolvedAt: number) => Math.min(resolvedAt, at + g.clock.resolveSlackMs);
+/** The time the next deadline counts from for an action declared at `at` and resolved at `resolvedAt`: the next turn never has less than `MIN_TURN_MS` left. */
+const countedAt = (g: { clock: ClockConfig }, at: number, resolvedAt: number) => Math.max(Math.min(resolvedAt, at + g.clock.resolveSlackMs), resolvedAt - (turnEnd(g, 0) - MIN_TURN_MS));
 
 /** A Match from an explicit layout. Piece numbers come from the start squares, never from the order given. */
 export function startGame(layout: LayoutPiece[], o: StartOptions): Game {
@@ -598,7 +600,7 @@ export function pass(g00: Game, a: PassAction): Result {
 /**
  * Nobody moved in time (the turn passes; three in a row lose the Match), or the time cap has passed
  * (the Match ends on the tiebreak whatever the turn clock says). On the chain the claim is judged at `at` and applied at
- * `resolvedAt`; the next deadline counts from the latter, but never from later than `at` plus the clock's slack.
+ * `resolvedAt`; the next deadline counts from the latter, but never from later than `at` plus the clock's slack, with at least \`MIN_TURN_MS\` left.
  */
 export function timeout(g: Game, at: number, resolvedAt: number = at): Result {
   if (g.winner) return { ok: false, reason: "match_over" };

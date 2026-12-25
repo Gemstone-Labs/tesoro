@@ -1560,9 +1560,9 @@ pub mod vanguard {
     /// rules allow, then runs the rank rules, the fight, the Spotted and raid bookkeeping, the turn pass, the storm, the
     /// caps, the no-legal-action check, the end reveal and the events. It never fails on hidden state: an action the
     /// rank rules refuse costs the turn, and every value of a sealed byte decodes to something defined. The next
-    /// deadline counts from the resolve time, but never from later than the declare time plus `RESOLVE_SLACK_SECS`: a
-    /// slow resolve never eats the next Player's time, and a held-back one buys none. A decided game writes its
-    /// result into the ring.
+    /// deadline counts from the resolve time, but never from later than the declare time plus `RESOLVE_SLACK_SECS`, so a
+    /// held-back resolve buys no thinking time; however late the resolve, the next Player has `MIN_TURN_SECS`. A decided
+    /// game writes its result into the ring.
     pub fn resolve(mut ctx: Context<Concluding>) -> Result<()> {
         let now = Clock::get()?.unix_timestamp;
         let slot = Clock::get()?.slot;
