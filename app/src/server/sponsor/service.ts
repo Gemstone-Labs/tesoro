@@ -18,7 +18,9 @@ import {
   TransactionMessage,
   VersionedMessage,
   VersionedTransaction,
+  type BlockhashWithExpiryBlockHeight,
 } from "@solana/web3.js";
+import { lookUpTx, type StatusReader } from "@/games/block-puzzle/tx";
 import { freshKeys, type PresenceStore } from "../presence/lease";
 import { TABLE_WAIT_SECS, tableRefundBy } from "@/lib/chain/match-status";
 import { coreInstructionsOf } from "../open-match/core-ix";
@@ -70,8 +72,6 @@ const GAME_STEP_COST_READINGS = 3;
 const DAY = 24 * HOUR;
 /** A built message is good for this long (the blockhash lives about 90 s). */
 export const BUILD_TTL_MS = 75_000;
-/** Added to it before a missing transaction may be called gone. */
-const GONE_MARGIN_MS = 15_000;
 /**
  * Who vouches for a build request. `wallet`: the Account's wallet signed it (every instruction is open to it). `token`: only
  * the Privy login did, so only an entry is built (the wallet and the seat key sign the transaction, which `submit` checks).
@@ -114,13 +114,13 @@ const inline: Schedule = (work) => work();
 /** Compute budget `assign_match` adds to a join (LiteSVM 2026-12-14: median 26k to 30k CU, max 44.6k; each missed PDA bump adds 1.5k). */
 const ASSIGN_CU = 60_000;
 
-export interface ChainReads extends CompletionChain, Partial<ClosureReads> {
+export interface ChainReads extends CompletionChain, StatusReader, Partial<ClosureReads> {
   balance(key: PublicKey): Promise<bigint>;
   account(key: PublicKey): Promise<{ owner: PublicKey; data: Uint8Array } | null>;
   /** Many accounts in one call, at the same commitment as `account`. */
   accounts?(keys: PublicKey[]): Promise<({ owner: PublicKey; data: Uint8Array } | null)[]>;
   rent?(bytes: number): Promise<bigint>;
-  latestBlockhash(): Promise<string>;
+  latestBlockhash(): Promise<BlockhashWithExpiryBlockHeight>;
   /**
    * Runs `tx` unsigned against the chain as it is now and reports whether it would fail and what `watch` would hold after it.
    * A Game step is built only when this says it would succeed and cost the relayer no more than the fee and the receipt rent.
@@ -237,6 +237,8 @@ interface Meta {
   seeds?: Record<string, HoldSeed>;
   player: string;
   exp: number;
+  /** The last block height that can hold it. Missing from a build made before the field existed: that one is never called expired. */
+  lastValid?: number;
   reserve: string;
   fronted: string;
   cycle: boolean;
@@ -887,7 +889,7 @@ export class Sponsor {
       if (typeof got === "object" && got) held.assignment = got;
     }
     const lookupTables = await this.d.lookupTables();
-    const blockhash = await recent;
+    const { blockhash, lastValidBlockHeight } = await recent;
     const refused: { last?: TxTooLarge } = {};
     const compile = (assignment: Assignment | null) => {
       const instructions = sponsoredInstructions({ cu: plan.cu, ixs, assignment: assignment?.ix ?? null });
@@ -915,7 +917,7 @@ export class Sponsor {
       const a = await r.account(new PublicKey(match));
       return a && a.owner.equals(CORE_ID) ? matchSeedOf(a.data) : null;
     });
-    const meta: Meta = { completion: completionEffects(ixs), seeds, player: who, exp: now + BUILD_TTL_MS, reserve: reserve.toString(), fronted: fronted.toString(), cycle: plan.names.includes("refund_match"), fee: fee.toString(), onboard, invite: plan.invite, cost: (fee + plan.spend.sunk + plan.spend.refundable).toString(), admission: plan.class === "admission", quota: quota ?? undefined, entries: enters, ataGrant: facts.ataGrant, assign: held.assignment ? { leaseKey: held.assignment.leaseKey, holder: held.assignment.holder, lockKey: held.assignment.lockKey, claim: held.assignment.claim } : undefined };
+    const meta: Meta = { completion: completionEffects(ixs), seeds, player: who, exp: now + BUILD_TTL_MS, lastValid: lastValidBlockHeight, reserve: reserve.toString(), fronted: fronted.toString(), cycle: plan.names.includes("refund_match"), fee: fee.toString(), onboard, invite: plan.invite, cost: (fee + plan.spend.sunk + plan.spend.refundable).toString(), admission: plan.class === "admission", quota: quota ?? undefined, entries: enters, ataGrant: facts.ataGrant, assign: held.assignment ? { leaseKey: held.assignment.leaseKey, holder: held.assignment.holder, lockKey: held.assignment.lockKey, claim: held.assignment.claim } : undefined };
     const metaText = JSON.stringify(meta);
     return { message: Buffer.from(bytes).toString("base64"), meta: metaText, mac: mac(this.d.macKey, bytes, metaText), expiresAt: meta.exp, class: plan.class, ...(joining && !held.assignment ? { table: true } : {}) };
   }
@@ -1006,13 +1008,14 @@ export class Sponsor {
       const balance = await this.balance();
       await this.checkLow(balance.lamports);
       if (!exitFits(balance, fee)) throw new DemoHttpError(503, "sponsor-empty", "Free transactions are unavailable. Pay the network fee from your own SOL to finish this.");
+      const { blockhash, lastValidBlockHeight } = await this.d.chain.latestBlockhash();
       const message = new TransactionMessage({
         payerKey: this.relayer,
-        recentBlockhash: await this.d.chain.latestBlockhash(),
+        recentBlockhash: blockhash,
         instructions: [ComputeBudgetProgram.setComputeUnitLimit({ units: ASSIGN_CU }), ComputeBudgetProgram.setComputeUnitPrice({ microLamports: PRIORITY_MICROLAMPORTS }), assignment.ix],
       }).compileToV0Message();
       const bytes = message.serialize();
-      const meta: Meta = { completion: { creates: [], ensures: [], closes: [] }, player: who, exp: now + BUILD_TTL_MS, reserve: "0", fronted: "0", cycle: false, fee: fee.toString(), onboard: null, invite: false, cost: fee.toString(), admission: false, assign: { leaseKey: assignment.leaseKey, holder: assignment.holder, lockKey: assignment.lockKey, matchLock: assignment.matchLock, claim: assignment.claim } };
+      const meta: Meta = { completion: { creates: [], ensures: [], closes: [] }, player: who, exp: now + BUILD_TTL_MS, lastValid: lastValidBlockHeight, reserve: "0", fronted: "0", cycle: false, fee: fee.toString(), onboard: null, invite: false, cost: fee.toString(), admission: false, assign: { leaseKey: assignment.leaseKey, holder: assignment.holder, lockKey: assignment.lockKey, matchLock: assignment.matchLock, claim: assignment.claim } };
       const metaText = JSON.stringify(meta);
       return { message: Buffer.from(bytes).toString("base64"), meta: metaText, mac: mac(this.d.macKey, bytes, metaText), expiresAt: meta.exp, class: "exit" };
     } catch (e) {
@@ -1072,7 +1075,7 @@ export class Sponsor {
       ];
       let message;
       try {
-        message = checkedV0(player, await this.d.chain.latestBlockhash(), instructions, await this.d.lookupTables());
+        message = checkedV0(player, (await this.d.chain.latestBlockhash()).blockhash, instructions, await this.d.lookupTables());
       } catch (e) {
         if (e instanceof TxTooLarge) throw new DemoHttpError(400, "too-large", `This transaction is too large (${e.message}).`);
         throw e;
@@ -1128,21 +1131,17 @@ export class Sponsor {
   }
 
   /**
-   * What became of a transaction `submit` was given, for a page that got no clear answer. `expired`: it is not on chain and its
-   * blockhash is over, so it never will be. The signature is told only once the chain has it: it is the relayer's, and with it
+   * What became of a transaction `submit` was given, for a page that got no clear answer. `expired`: it is not on chain and
+   * never will be (`lookUpTx`), so a page may send another in its place. The signature is told only once the chain has it: it is the relayer's, and with it
    * anyone could send a transaction that never went through `submit`.
    */
   async outcome(txBase64: string, metaText: string, given: string): Promise<SentOutcome> {
     const { tx, meta } = this.ours(txBase64, metaText, given);
     tx.sign([this.d.relayer]);
     const signature = bs58.encode(tx.signatures[0]);
-    const { chain } = this.d;
-    // Asked before the transaction is looked for: one that lands in the last valid block is then seen.
-    const over = this.d.now() > meta.exp + GONE_MARGIN_MS && !!chain.isBlockhashValid && !(await chain.isBlockhashValid(tx.message.recentBlockhash, { commitment: "confirmed" })).value;
-    const landed = await chain.getTransaction(signature, { commitment: "confirmed", maxSupportedTransactionVersion: 0 });
-    if (!landed) return { outcome: over ? "expired" : "unknown" };
-    if (!landed.meta) return { outcome: "unknown" };
-    return landed.meta.err ? { outcome: "failed", signature, error: JSON.stringify(landed.meta.err) } : { outcome: "landed", signature };
+    const { outcome, err } = await lookUpTx(this.d.chain, signature, meta.lastValid);
+    if (outcome === "landed") return { outcome, signature };
+    return outcome === "failed" ? { outcome, signature, error: JSON.stringify(err) } : { outcome };
   }
 
   /**

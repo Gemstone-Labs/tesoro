@@ -261,12 +261,13 @@ describe("queueEntry (OC-04)", () => {
 });
 
 describe("txOutcome", () => {
-  const conn = (statuses: (null | { confirmationStatus: string; err: unknown })[], heights: number[]) => {
+  /** `heights`: the finalized block height, read after read; `slot`: how far the node that answers for the signature has got (the chain is at 500). */
+  const conn = (statuses: (null | { confirmationStatus: string; err: unknown })[], heights: number[], slot = () => 500) => {
     let s = 0;
     let h = 0;
     return {
-      getSignatureStatuses: vi.fn(async () => ({ context: { slot: 0 }, value: [statuses[Math.min(s++, statuses.length - 1)]] })),
-      getBlockHeight: vi.fn(async () => heights[Math.min(h++, heights.length - 1)]),
+      getSignatureStatuses: vi.fn(async () => ({ context: { slot: slot() }, value: [statuses[Math.min(s++, statuses.length - 1)]] })),
+      getEpochInfo: vi.fn(async () => ({ absoluteSlot: 500, blockHeight: heights[Math.min(h++, heights.length - 1)] })),
     } as any;
   };
 
@@ -286,12 +287,18 @@ describe("txOutcome", () => {
   });
 
   it("keeps waiting on a processed transaction past its last valid height", async () => {
-    const c = conn([null, { confirmationStatus: "processed", err: null }, { confirmationStatus: "confirmed", err: null }], [1001]);
+    const c = conn([{ confirmationStatus: "processed", err: null }, { confirmationStatus: "confirmed", err: null }], [1001]);
     await expect(txOutcome(c, "sig", 1000, 1000, 1)).resolves.toBe("landed");
   });
 
+  it("a node that is behind the last valid block cannot say a transaction expired", async () => {
+    await expect(txOutcome(conn([null], [1001], () => 499), "sig", 1000, 30, 1)).resolves.toBe("unknown");
+    let slot = 498;
+    await expect(txOutcome(conn([null, null, null, { confirmationStatus: "confirmed", err: null }], [1001], () => ++slot && Math.min(slot, 499)), "sig", 1000, 1000, 1)).resolves.toBe("landed");
+  });
+
   it("is unknown when RPC never answers", async () => {
-    const c = { getSignatureStatuses: vi.fn(async () => Promise.reject(new Error("429"))), getBlockHeight: vi.fn() } as any;
+    const c = { getSignatureStatuses: vi.fn(async () => Promise.reject(new Error("429"))), getEpochInfo: vi.fn() } as any;
     await expect(txOutcome(c, "sig", 1000, 30, 1)).resolves.toBe("unknown");
   });
 });

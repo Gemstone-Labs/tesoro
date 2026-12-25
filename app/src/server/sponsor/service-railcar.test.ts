@@ -42,7 +42,9 @@ function setup(pages = 0, entries = { closed: false }, ageConfirmed: () => Promi
     balance: async () => balance,
     rent: async (bytes) => BigInt(bytes + 128) * 6960n,
     account: async (k) => accounts.get(k.toBase58()) ?? null,
-    latestBlockhash: async () => "11111111111111111111111111111111",
+    latestBlockhash: async () => ({ blockhash: "11111111111111111111111111111111", lastValidBlockHeight: 1 }),
+    getEpochInfo: async () => ({ epoch: 1, slotIndex: 1, slotsInEpoch: 432_000, absoluteSlot: 1, blockHeight: 1 }),
+    getSignatureStatuses: async (sigs) => ({ context: { slot: 1 }, value: sigs.map(() => null) }),
     simulate: async () => ({ err: null, lamports: balance - 5_000n }),
     send: async (raw) => VersionedTransaction.deserialize(raw) && "sig",
   };

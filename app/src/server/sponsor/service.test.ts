@@ -27,6 +27,10 @@ const wire = (ixs: Ix[]): { ixs: WireIx[] } => ({
   ixs: ixs.map((i) => ({ program: i.programId.toBase58(), keys: i.keys.map((k) => ({ pubkey: k.pubkey.toBase58(), signer: k.isSigner, writable: k.isWritable })), data: Buffer.from(i.data).toString("base64") })),
 });
 
+/** The last block that can hold a transaction the rig builds. */
+const LAST_VALID = 1_000;
+const epochAt = (blockHeight: number, absoluteSlot: number) => ({ epoch: 1, slotIndex: 1, slotsInEpoch: 432_000, absoluteSlot, blockHeight });
+
 async function setup(over: { balance?: bigint; limits?: Partial<Limits>; paused?: boolean; gemas?: bigint; noAccount?: boolean; sendFails?: boolean; invite?: { redeemed: boolean }; noConfig?: boolean; latest?: bigint; game?: PublicKey; /** What the 18+ record says; confirmed unless a test says otherwise. */ age?: "missing" | "unreadable" } = {}) {
   const relayer = Keypair.generate();
   const player = Keypair.generate();
@@ -49,7 +53,9 @@ async function setup(over: { balance?: bigint; limits?: Partial<Limits>; paused?
     account: async (k) => accounts.get(k.toBase58()) ?? null,
     accountsTogether: async (keys) => keys.map((k) => accounts.get(k.toBase58()) ?? null),
     accounts: async (keys) => keys.map((k) => accounts.get(k.toBase58()) ?? null),
-    latestBlockhash: async () => "11111111111111111111111111111111",
+    latestBlockhash: async () => ({ blockhash: "11111111111111111111111111111111", lastValidBlockHeight: LAST_VALID }),
+    getEpochInfo: async () => epochAt(LAST_VALID, 5_000),
+    getSignatureStatuses: async ([signature]) => ({ context: { slot: 5_000 }, value: [sent.some((t) => bs58.encode(t.signatures[0]) === signature) ? { slot: 1, confirmations: 1, err: null, confirmationStatus: "confirmed" as const } : null] }),
     // The relayer pays the fee and the receipt's rent, which is what a Game step is meant to cost.
     simulate: async () => ({ err: null, lamports: balance - 5_000n - 400n - BigInt(123 + 128) * 6960n }),
     send: async (raw) => {
@@ -645,25 +651,27 @@ describe("what the page hears of a transaction it asked us to send", () => {
     const p = await purchase(s);
     await p.send();
     expect(await p.ask()).toEqual({ outcome: "landed", signature: bs58.encode(s.sent[0].signatures[0]) });
-    const read = s.deps.chain.getTransaction;
-    s.deps.chain.getTransaction = async (...a) => {
-      const tx = await read(...a);
-      return tx && { ...tx, meta: { ...tx.meta!, err: { InstructionError: [2, { Custom: 1 }] } } };
+    const read = s.deps.chain.getSignatureStatuses;
+    s.deps.chain.getSignatureStatuses = async (sigs) => {
+      const { context, value } = await read(sigs);
+      return { context, value: value.map((st) => st && { ...st, err: { InstructionError: [2, { Custom: 1 }] } }) };
     };
     expect(await p.ask()).toEqual({ outcome: "failed", signature: bs58.encode(s.sent[0].signatures[0]), error: '{"InstructionError":[2,{"Custom":1}]}' });
   });
 
-  it("a missing transaction is over only once its blockhash is, and its signature is never told before it lands", async () => {
+  it("a missing transaction is over only when a node that is past its last valid block has not got it, whatever the clock says", async () => {
     const s = await setup();
-    const t0 = s.deps.now();
-    let valid = false;
-    s.deps.chain.isBlockhashValid = async () => ({ context: { slot: 1 }, value: valid });
     const p = await purchase(s);
-    expect(await p.ask()).toEqual({ outcome: "unknown" });
-    s.deps.now = () => t0 + BUILD_TTL_MS + 15_001;
+    let [height, seenUpTo] = [LAST_VALID, 5_000];
+    s.deps.chain.getEpochInfo = async () => epochAt(height, 5_000);
+    s.deps.chain.getSignatureStatuses = async () => ({ context: { slot: seenUpTo }, value: [null] });
+    s.deps.now = () => 1_000_000 + 24 * 3_600_000;
+    expect(await p.ask(), "its last valid block may still hold it").toEqual({ outcome: "unknown" });
+    height = LAST_VALID + 1;
+    seenUpTo = 4_999;
+    expect(await p.ask(), "the node that lacks it is behind that block").toEqual({ outcome: "unknown" });
+    seenUpTo = 5_000;
     expect(await p.ask()).toEqual({ outcome: "expired" });
-    valid = true;
-    expect(await p.ask()).toEqual({ outcome: "unknown" });
     expect(s.sent).toHaveLength(0);
   });
 

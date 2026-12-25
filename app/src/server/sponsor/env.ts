@@ -47,7 +47,9 @@ function chainReads(conn: Connection): ChainReads {
     },
     // One call, so the address of a Match and its opener Account come from the same slot.
     accountsTogether: async (keys) => (await conn.getMultipleAccountsInfo(keys, "finalized")).map((a) => (a ? { owner: a.owner, data: a.data } : null)),
-    latestBlockhash: async () => (await conn.getLatestBlockhash("confirmed")).blockhash,
+    latestBlockhash: () => conn.getLatestBlockhash("confirmed"),
+    getEpochInfo: (commitment) => conn.getEpochInfo(commitment),
+    getSignatureStatuses: (signatures, config) => conn.getSignatureStatuses(signatures, config),
     simulate: async (tx, watch) => {
       const r = await conn.simulateTransaction(tx, { sigVerify: false, replaceRecentBlockhash: true, commitment: "confirmed", accounts: { encoding: "base64", addresses: [watch.toBase58()] } });
       const lamports = r.value.accounts?.[0]?.lamports;
