@@ -138,6 +138,7 @@ export function BuyGemasView(p: BuyViewProps) {
       {problem?.kind === "amount" && <p className="pw-problem">Pick at least 1 Gema.</p>}
       {p.changed && <p className="pw-problem" role="alert">This changed while the sheet was open. Check it and buy again.</p>}
       {!problem && purchaseLine(p.buying) && <p className="pw-fine">{purchaseLine(p.buying)}</p>}
+      <p className="pw-fine">Gemas are for playing: you can’t sell them or cash them out. Tesoro takes a fee when you buy Gemas, not when you play.</p>
       <Button type="submit" variant="money" size="lg" block disabled={submitOff}>
         {plan.quote && !problem ? `Buy ${fmtGemasBase(plan.quote.amount)} ${plan.quote.amount === GEMA ? "Gema" : "Gemas"} for ${fmtUsd6(plan.quote.amount)}` : "Buy Gemas"}
       </Button>

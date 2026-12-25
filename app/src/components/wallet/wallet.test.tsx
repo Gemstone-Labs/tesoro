@@ -54,6 +54,13 @@ describe("Buy Gemas sheet", () => {
     expect(twenty).toContain("Goes to this Tournament’s Pool $17.00");
   });
 
+  it("says before the button that Gemas can't be cashed out and when Tesoro takes its fee", () => {
+    const html = text(renderToStaticMarkup(<BuyGemasView {...buyProps(10n)} />));
+    const terms = html.indexOf("Gemas are for playing: you can’t sell them or cash them out. Tesoro takes a fee when you buy Gemas, not when you play.");
+    expect(terms).toBeGreaterThan(-1);
+    expect(terms).toBeLessThan(html.indexOf("Buy 10 Gemas for"));
+  });
+
   it("offers USDO only to a Player who has some", () => {
     expect(renderToStaticMarkup(<BuyGemasView {...buyProps(10n)} />)).not.toContain("Pay with USDO");
     expect(renderToStaticMarkup(<BuyGemasView {...buyProps(10n, { hasUsdo: true })} />)).toContain("Pay with USDO");
