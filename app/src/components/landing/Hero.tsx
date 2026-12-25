@@ -45,7 +45,7 @@ export function Hero() {
             <span className="lp-h1-line">Beat real players.</span> <em className="lp-hl">Win real prizes.</em>
           </span>
         </h1>
-        <p className="lp-lede">Buy Gemas for $1 each. Every public win earns chances in the Tournament draw.</p>
+        <p className="lp-lede">Practice every game free, no account needed. Then play real people for a chance at the Tournament prizes.</p>
         <div className="lp-ctas">
           <span className="lp-cta-glow">
             <a className="btn money lg cut cut-btn lp-shine" href={appHref()}>

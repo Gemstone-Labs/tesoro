@@ -42,6 +42,12 @@ describe("QuickPlayButtonView", () => {
     expect(html).toContain("win 500 TXP");
   });
 
+  it("offers free Practice to a visitor with no Account, and only to them", () => {
+    const signedOut = renderToStaticMarkup(<QuickPlayButtonView read={ready(["holdem"])} entry={1} onEntry={() => {}} onRetry={() => {}} changeHref={null} signedOut />);
+    expect(signedOut).toMatch(/<a[^>]*class="[^"]*neutral[^"]*"[^>]*href="\/play\/practice"[^>]*>Practice free · no account<\/a>/);
+    expect(view(ready(["holdem"]))).not.toContain("Practice free");
+  });
+
   it("holds the button back while the Games are read", () => {
     const html = view({ status: "loading" });
     expect(html).not.toContain("/play/queue");

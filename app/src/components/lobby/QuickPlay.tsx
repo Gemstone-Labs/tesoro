@@ -8,12 +8,14 @@ import { thumbOf } from "@/lib/art";
 import { ENTRY_SIZES } from "@/lib/cluster-settings";
 import { QUICK_PLAY_GAMES } from "@/lib/games";
 import { fmtEntryUsd } from "@/lib/format";
+import { PRACTICE_FREE, practiceHref } from "@/lib/game-params";
 import { GAME_NAMES } from "@/lib/mock";
 import type { EntrySize, GameId } from "@/lib/mock";
 import { plainError } from "@/lib/errors";
 import { useQuickPlaySetting } from "@/lib/quick-play-client";
 import type { QuickPlaySetting } from "@/lib/quick-play-setting";
 import type { QuickPlayRead } from "@/lib/quick-play-store";
+import { useAccount } from "@/lib/account";
 import { useMyAccountKey } from "@/components/account/EditProfileSheet";
 import { winTxp } from "@/lib/tournament/win";
 import { quickPlayHref } from "./quick-play-link";
@@ -29,12 +31,15 @@ export function QuickPlayButtonView({
   onEntry,
   onRetry,
   changeHref,
+  signedOut = false,
 }: {
   read: QuickPlayRead;
   entry: EntrySize;
   onEntry: (e: EntrySize) => void;
   onRetry: () => void;
   changeHref: string | null;
+  /** A visitor with no Account also gets free Practice, which needs none. */
+  signedOut?: boolean;
 }) {
   return (
     <section className="cut cut-frame quick-play" aria-labelledby="quick-play-h">
@@ -64,6 +69,7 @@ export function QuickPlayButtonView({
           </Button>
         )}
       </div>
+      {signedOut && <Button block href={practiceHref("block-puzzle")}>{PRACTICE_FREE}</Button>}
     </section>
   );
 }
@@ -72,7 +78,8 @@ export function QuickPlay() {
   const { read, retry } = useQuickPlaySetting();
   const [entry, setEntry] = useState<EntrySize>(ENTRY_SIZES[0]);
   const me = useMyAccountKey();
-  return <QuickPlayButtonView read={read} entry={entry} onEntry={setEntry} onRetry={retry} changeHref={me ? `/account/${me}#quick-play` : null} />;
+  const signedOut = useAccount().auth.status === "signed-out";
+  return <QuickPlayButtonView read={read} entry={entry} onEntry={setEntry} onRetry={retry} changeHref={me ? `/account/${me}#quick-play` : null} signedOut={signedOut} />;
 }
 
 /** The Account page's Quick play Games. Kept apart from the state so its look can be swapped. */

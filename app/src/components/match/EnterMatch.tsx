@@ -23,7 +23,7 @@ import { ageGate, readAgeCache, writeAgeCache } from "@/lib/age-gate";
 import { AgeConfirm } from "./AgeConfirm";
 import { rememberEntered } from "@/lib/chain/entered-hint";
 import { fmtGemas } from "@/lib/format";
-import { practiceHref } from "@/lib/game-params";
+import { PRACTICE_FREE, practiceHref } from "@/lib/game-params";
 import { GAME_NAMES } from "@/lib/mock";
 import type { GameId } from "@/lib/mock";
 import { plainError } from "@/lib/errors";
@@ -311,6 +311,7 @@ export function EnterMatch(props: EnterKind) {
           <>
             <p className="meta">Sign in to play a Match.</p>
             <Button block onClick={() => auth.openSignIn("Enter a Match")}>Sign in</Button>
+            {props.kind === "queue" && game && <Button block href={practiceHref(game)}>{PRACTICE_FREE}</Button>}
           </>
         ) : gate === "ask" ? (
           <AgeConfirm busy={ageBusy} error={ageError} onConfirm={() => void confirmAge()} onDecline={() => router.replace("/play")} />
