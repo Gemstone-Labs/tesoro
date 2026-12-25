@@ -262,8 +262,9 @@ export const SELF_CONFIRM_TTL_MS = 180_000;
 interface SelfPaidMeta {
   match: string;
   game: GameId;
-  exp: number;
-  player: string;
+  /** Missing, like `player`, from a join built before the two existed. */
+  exp?: number;
+  player?: string;
   assign: LeaseRef;
 }
 
@@ -1093,15 +1094,15 @@ export class Sponsor {
    * The Player sent the join `buildSelfPaid` made: when its Assignment exists on base (only the operator's `assign_match`, in a
    * landed transaction, creates it) the table is claimed in the pool and the build lease runs on through the start window.
    * False while the Assignment is not there yet, when it names another table than this build's, or when the meta is not ours or
-   * too old.
+   * past its expiry.
    */
   async confirmSelfPaid(metaText: string, given: string): Promise<boolean> {
     const assigner = this.d.assigner;
     if (!assigner || !macOk(this.d.macKey, SELF_CONFIRM, metaText, given)) return false;
     const meta = JSON.parse(metaText) as SelfPaidMeta;
     const claim = meta.assign.claim;
-    // A meta from before the expiry existed has none and is refused too.
-    if (!claim || !(this.d.now() <= meta.exp)) return false;
+    // One with no expiry is taken: what protects the pool is the Assignment below, which must name this very table and epoch.
+    if (!claim || (meta.exp !== undefined && this.d.now() > meta.exp)) return false;
     const program = GAME_IDS[meta.game];
     const [assignment] = PublicKey.findProgramAddressSync([Buffer.from("assign"), new PublicKey(meta.match).toBuffer()], program);
     const a = await this.d.chain.account(assignment);

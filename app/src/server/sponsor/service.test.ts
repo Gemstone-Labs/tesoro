@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { MemoryPresenceStore } from "../presence/lease";
 import { Assigner, MemoryLeaseStore, MemoryTablePool } from "./assign";
 import { GAME_IDS } from "@/lib/chain/games";
@@ -1331,7 +1332,7 @@ describe("round trips of a sponsored join (runtime-perf 02)", () => {
       const { meta, mac } = await s.sponsor.buildSelfPaid(s.p, wire([joinMatchIx(s.p, s.p, s.game, { opener: s.opener, n: 2n, seat: s.seat.publicKey })]));
       const [address] = PublicKey.findProgramAddressSync([Buffer.from("assign"), match.toBuffer()], s.game);
       const land = (t: { generation: number; index: number; epoch: bigint }) => s.accounts.set(address.toBase58(), { owner: s.game, data: assignmentData(match, t) });
-      return { ...s, claimed, land, wait: (ms: number) => (now += ms), confirm: () => s.sponsor.confirmSelfPaid(meta, mac) };
+      return { ...s, claimed, land, meta, wait: (ms: number) => (now += ms), confirm: () => s.sponsor.confirmSelfPaid(meta, mac) };
     }
 
     it("claims the table once the Match's Assignment names it", async () => {
@@ -1353,6 +1354,18 @@ describe("round trips of a sponsored join (runtime-perf 02)", () => {
       const s = await built();
       s.accounts.set(PublicKey.findProgramAddressSync([Buffer.from("assign"), matchPda(s.opener, 2n).toBuffer()], s.game)[0].toBase58(), { owner: s.game, data: Buffer.alloc(20) });
       expect(await s.confirm()).toBe(false);
+    });
+    it("claims the table of a join built before builds had an expiry, on the same proof", async () => {
+      const s = await built();
+      const { match, game, assign } = JSON.parse(s.meta);
+      const old = JSON.stringify({ match, game, assign });
+      const confirm = () => s.sponsor.confirmSelfPaid(old, createHmac("sha256", s.deps.macKey).update("self-paid-confirm").update("|").update(old).digest("base64"));
+      expect(await confirm()).toBe(false);
+      s.land({ generation: 1, index: 0, epoch: 4n });
+      expect(await confirm()).toBe(false);
+      s.land({ generation: 1, index: 0, epoch: 3n });
+      expect(await confirm()).toBe(true);
+      expect(s.claimed).toHaveLength(1);
     });
     it("is good for a slow wallet and the page's retries, then expires", async () => {
       const s = await built();
