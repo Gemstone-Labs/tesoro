@@ -87,7 +87,7 @@ describe("accounts written by block_puzzle", () => {
 
   it("a Board: the Player's run", () => {
     const b = decodeBoard(coder.decode("board", fixtures.board));
-    expect([b.seat, b.epoch, b.began, b.seed, b.score, b.moves, b.used, b.over]).toEqual([1, 7, true, 0x1122334455667788n, 77, 4, 1, false]);
+    expect([b.seat, b.epoch, b.began, b.pass, b.seed, b.score, b.moves, b.used, b.over]).toEqual([1, 7, true, 0x0102030405060708n, 0x1122334455667788n, 77, 4, 1, false]);
     expect(b.player.toBase58()).toBe(keyOf(4).toBase58());
   });
 
@@ -131,8 +131,15 @@ describe("the clock, from the table and the rollup slot", () => {
     expect(secondsLeft(t(), s)).toBe(90);
     expect(secondsLeft(t(), s + 4500)).toBe(45);
     expect(secondsLeft(t(), s + 9500)).toBe(0);
-    expect(paceLimit(t(), s)).toBe(6);
-    expect(paceLimit(t(), s + 100)).toBe(10);
+    expect(paceLimit(t(), 0, s)).toBe(6);
+    expect(paceLimit(t(), 0, s + 100)).toBe(10);
+  });
+  it("from the freeze a seat gets only what is new since its last shown count", () => {
+    const from = { ...t(), shownMoves: [40, 0] as [number, number] };
+    const freeze = from.startSlot + 8000;
+    expect(paceLimit(from, 0, freeze - 1)).toBe(325);
+    expect(paceLimit(from, 0, freeze)).toBe(46);
+    expect(paceLimit(from, 1, freeze + 100)).toBe(10);
   });
   it("the check-in and seed windows end in slots", () => {
     const base = { ...t(), phase: TABLE_PHASE.assigned, assignedSlot: 1000 };

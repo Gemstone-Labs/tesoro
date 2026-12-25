@@ -39,6 +39,8 @@ const T0: i64 = 1_000_000;
 /// The rollup slot at `T0`.
 const SLOT0: u64 = 5_000_000;
 const SPS: u64 = block_puzzle::SLOTS_PER_SEC;
+/// Seat 0's pass; seat 1 has the next number.
+const PASS: u64 = 0x5eed_0000_0000_0001;
 /// The entry of every Match here: one Gema.
 const ENTRY: u64 = flow::ONE_GEMA;
 /// Gemas Alice and Bob each buy at setup.
@@ -962,6 +964,7 @@ impl Env {
     }
 
     fn begin_run_ix(&self, seat: usize, binding: Binding) -> Instruction {
+        let pass = PASS + seat as u64;
         let (_, key) = self.person_of(seat);
         ix(
             block_puzzle::ID,
@@ -971,7 +974,7 @@ impl Env {
                 seed_vault: vault_addr(self.table),
                 board: board_addr(self.table, seat as u8),
             },
-            block_puzzle::instruction::Begin { binding },
+            block_puzzle::instruction::Begin { binding, pass },
             vec![],
         )
     }
@@ -995,6 +998,18 @@ impl Env {
         moves: Vec<MoveArg>,
         hidden: bool,
     ) -> Instruction {
+        self.play_ix_with(seat, PASS + seat as u64, binding, expected, moves, hidden)
+    }
+
+    fn play_ix_with(
+        &self,
+        seat: usize,
+        pass: u64,
+        binding: Binding,
+        expected: u16,
+        moves: Vec<MoveArg>,
+        hidden: bool,
+    ) -> Instruction {
         let (_, key) = self.person_of(seat);
         if hidden {
             ix(
@@ -1004,7 +1019,7 @@ impl Env {
                     table: self.table,
                     board: board_addr(self.table, seat as u8),
                 },
-                hidden_args(binding, expected, 0, &moves),
+                hidden_args(binding, pass, expected, 0, &moves),
                 vec![],
             )
         } else {
@@ -1017,6 +1032,7 @@ impl Env {
                 },
                 block_puzzle::instruction::Play {
                     binding,
+                    pass,
                     expected_count: expected,
                     moves,
                 },
@@ -1892,7 +1908,7 @@ fn begin_waits_for_the_start_slot_and_copies_the_seed_without_touching_anything_
     let vault_before = env.svm.get_account(&s(vault_addr(env.table))).unwrap();
     env.begin_run(0).expect("begin");
     let b = env.board(0);
-    assert!(b.began);
+    assert!(b.began());
     assert_eq!(b.seed, seed);
     assert_eq!((b.last_slot, b.last_ts), (env.slot, env.now));
     assert_eq!(env.board(1).seed, 0, "the other seat does not get it");
@@ -2157,6 +2173,7 @@ fn the_hidden_play_has_no_public_account_and_no_other_instruction_writes_one_aft
 /// The fixed-shape hidden beat: `moves` padded to 8 entries, `count` real.
 fn hidden_args(
     binding: Binding,
+    pass: u64,
     expected: u16,
     beat: u8,
     moves: &[MoveArg],
@@ -2170,6 +2187,7 @@ fn hidden_args(
     padded[..moves.len()].copy_from_slice(moves);
     block_puzzle::instruction::PlayHidden {
         binding,
+        pass,
         expected_count: expected,
         beat,
         count: moves.len() as u8,
@@ -2319,7 +2337,7 @@ fn a_player_cannot_play_another_players_board_or_before_beginning() {
             table: env.table,
             board: board_addr(env.table, 1),
         },
-        hidden_args(binding, 0, 0, &moves),
+        hidden_args(binding, PASS, 0, 0, &moves),
         vec![],
     );
     assert_eq!(
@@ -2907,6 +2925,57 @@ fn error_codes_do_not_depend_on_the_hidden_seed_or_board() {
         codes.push((illegal, wrong_count));
     }
     assert!(codes.windows(2).all(|w| w[0] == w[1]), "{codes:?}");
+}
+
+/// What a stranger who names Ben as the signer gets back: a simulation runs unsigned, over the hidden
+/// Board, and returns the program's own error (and whether it ran out of a chosen compute limit).
+fn probe(env: &mut Env, expected: u16, moves: Vec<MoveArg>, hidden: bool) -> (Option<u32>, u64) {
+    let (ben, _) = env.person_of(1);
+    // Ana knows everything public and nothing Ben's app made up.
+    let ixn = env.play_ix_with(1, PASS, env.binding(), expected, moves, hidden);
+    let before = env.svm.get_account(&s(board_addr(env.table, 1))).unwrap();
+    let code = env.send(&[ixn], &ben, &[]).err().map(|e| custom_code(&e));
+    let after = env.svm.get_account(&s(board_addr(env.table, 1))).unwrap();
+    assert_eq!(before.data, after.data, "a probe moves nothing");
+    (code, env.last_cu)
+}
+
+#[test]
+fn naming_the_opponent_as_signer_tells_nothing_about_their_board() {
+    let mut env = begun();
+    let start = env.table().start_slot;
+    let mut answers = Vec::new();
+    for hidden in [false, true] {
+        for step in 0..3 {
+            if hidden {
+                let freeze = env.table().freeze_slot().unwrap();
+                env.set_slot(freeze + 30 + step * SPS);
+            } else {
+                env.set_slot(start + (2 + step) * SPS);
+            }
+            // Ben's Board has moved on since the last step: another count, other free cells.
+            let moves = env.moves(1, 1);
+            let mut illegal = moves.clone();
+            illegal[0].piece = 200;
+            for expected in [0, env.board(1).moves, 119] {
+                answers.push((hidden, probe(&mut env, expected, illegal.clone(), hidden)));
+            }
+            if hidden {
+                env.play_hidden(1, 1).unwrap();
+            } else {
+                env.play(1, 1).unwrap();
+            }
+        }
+    }
+    for hidden in [false, true] {
+        let mut of: Vec<_> = answers
+            .iter()
+            .filter(|a| a.0 == hidden)
+            .map(|a| a.1)
+            .collect();
+        of.dedup();
+        assert_eq!(of.len(), 1, "hidden {hidden}: the answers differ: {of:?}");
+    }
 }
 
 #[test]
@@ -4179,7 +4248,7 @@ fn beat(env: &mut Env, seat: usize, expected: u16, n: u8, moves: &[MoveArg]) -> 
             table: env.table,
             board: board_addr(env.table, seat as u8),
         },
-        hidden_args(binding, expected, n, moves),
+        hidden_args(binding, PASS + seat as u64, expected, n, moves),
         vec![],
     );
     env.send(&[ixn], &kp, &[])
@@ -4230,7 +4299,7 @@ fn every_hidden_beat_has_the_same_size_and_the_same_accounts() {
                 table: env.table,
                 board: board_addr(env.table, 0),
             },
-            hidden_args(binding, 0, n, m),
+            hidden_args(binding, PASS, 0, n, m),
             vec![],
         )
     };

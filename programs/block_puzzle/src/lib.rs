@@ -100,7 +100,7 @@ pub enum BlockPuzzleError {
     NotStarted,
     #[msg("The run already began for this Player")]
     AlreadyBegan,
-    #[msg("The Player has not begun the run")]
+    #[msg("The Player has not begun the run, or the pass is not the one of their run")]
     NotBegan,
     #[msg("The run is over for this Player")]
     RunOver,
@@ -318,6 +318,7 @@ fn require_board(table: &impl Seating, board: &Board, signer: &Pubkey) -> Result
 /// What a Player sent: the move count they expect the Board to hold, the real moves, and whether it is
 /// the hidden beat (which may be empty and may repeat moves already applied).
 struct Batch<'a> {
+    pass: u64,
     expected_count: u16,
     moves: &'a [MoveArg],
     beat: bool,
@@ -334,6 +335,7 @@ fn run_moves(
     clock: &Clock,
 ) -> Result<usize> {
     let Batch {
+        pass,
         expected_count,
         moves,
         beat,
@@ -341,7 +343,8 @@ fn run_moves(
     require_binding(table, binding)?;
     require!(table.phase == TABLE_GET_READY, BlockPuzzleError::WrongPhase);
     let seat = require_board(table, board, player)?;
-    require!(board.began, BlockPuzzleError::NotBegan);
+    // Before any check that depends on how the run stands: see `Board::pass`.
+    require!(pass != 0 && board.pass == pass, BlockPuzzleError::NotBegan);
     // Only the hidden beat is answered by a finished run, and only with nothing to apply.
     require!(!board.over || beat, BlockPuzzleError::RunOver);
     let slot = clock.slot;
@@ -1376,8 +1379,10 @@ pub mod block_puzzle {
     }
 
     /// Rollup, the Player. The first instruction once the run has started: copies the Seed from
-    /// the Vault into the Player's own Board. Writes nothing public.
-    pub fn begin(ctx: Context<Begin>, binding: Binding) -> Result<()> {
+    /// the Vault into the Player's own Board, with the `pass` every later play must name (a random
+    /// number the app makes up; it reads it back from the Board after a reload). Writes nothing
+    /// public.
+    pub fn begin(ctx: Context<Begin>, binding: Binding, pass: u64) -> Result<()> {
         let clock = Clock::get()?;
         let table: &Table = &ctx.accounts.table;
         require_binding(table, &binding)?;
@@ -1390,13 +1395,14 @@ pub mod block_puzzle {
             clock.slot <= ov(table.play_end())?,
             BlockPuzzleError::PlayWindowClosed
         );
-        require!(!board.began, BlockPuzzleError::AlreadyBegan);
+        require!(!board.began(), BlockPuzzleError::AlreadyBegan);
+        require!(pass != 0, BlockPuzzleError::NotBegan);
         require!(
             ctx.accounts.seed_vault.ready,
             BlockPuzzleError::SeedNotReady
         );
         board.seed = ctx.accounts.seed_vault.seed;
-        board.began = true;
+        board.pass = pass;
         board.last_slot = clock.slot;
         board.last_ts = clock.unix_timestamp;
         Ok(())
@@ -1408,6 +1414,7 @@ pub mod block_puzzle {
     pub fn play(
         ctx: Context<Play>,
         binding: Binding,
+        pass: u64,
         expected_count: u16,
         moves: Vec<MoveArg>,
     ) -> Result<()> {
@@ -1425,6 +1432,7 @@ pub mod block_puzzle {
             &player,
             &binding,
             Batch {
+                pass,
                 expected_count,
                 moves: &moves,
                 beat: false,
@@ -1451,6 +1459,7 @@ pub mod block_puzzle {
     pub fn play_hidden(
         ctx: Context<PlayHidden>,
         binding: Binding,
+        pass: u64,
         expected_count: u16,
         beat: u8,
         count: u8,
@@ -1471,6 +1480,7 @@ pub mod block_puzzle {
             &player,
             &binding,
             Batch {
+                pass,
                 expected_count,
                 moves: moves.get(..count).ok_or(BlockPuzzleError::BadBatch)?,
                 beat: true,
@@ -1547,7 +1557,7 @@ pub mod block_puzzle {
                     outcome::played(counts, scores)
                 };
                 let mut log = blank_log(reason);
-                log.seed = if b0.began { b0.seed } else { b1.seed };
+                log.seed = if b0.began() { b0.seed } else { b1.seed };
                 log.seed_hash = seed_hash(log.seed, &table.tesoro_match, table.epoch);
                 log.start_slot = table.start_slot;
                 log.scores = scores;

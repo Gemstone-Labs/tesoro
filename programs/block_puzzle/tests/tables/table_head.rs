@@ -149,6 +149,7 @@ fn both_plays(env: &Env, table: APk) -> [Instruction; 2] {
             },
             block_puzzle::instruction::Play {
                 binding,
+                pass: PASS,
                 expected_count: 0,
                 moves: moves.clone(),
             },
@@ -161,7 +162,7 @@ fn both_plays(env: &Env, table: APk) -> [Instruction; 2] {
                 table,
                 board,
             },
-            hidden_args(binding, 0, 0, &moves),
+            hidden_args(binding, PASS, 0, 0, &moves),
             vec![],
         ),
     ]

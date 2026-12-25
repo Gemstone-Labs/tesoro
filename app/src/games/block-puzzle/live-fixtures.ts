@@ -65,6 +65,7 @@ export const fixtureBoard = (over: Partial<OwnBoard> = {}): OwnBoard => ({
   tesoroMatch: fixtureKey(1),
   epoch: 4,
   began: false,
+  pass: 0n,
   seed: 0n,
   occ: 0n,
   gems: 0n,
