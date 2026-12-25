@@ -105,7 +105,7 @@ describe("Buy Gemas sheet, for a Player with no stored 18+ confirmation", () => 
     expect(text()).not.toContain("18 or older");
     await press(/^20$/);
     await press(/^Buy 20 Gemas/);
-    expect(text()).toContain("confirm you are 18 or older");
+    expect(text()).toContain("Before your first purchase or Match, confirm you are 18 or older.");
     expect(s.ageCall).not.toHaveBeenCalled();
     await press(ask);
     expect(s.ageCall.mock.calls.map((c) => c[0])).toEqual(["confirm"]);

@@ -81,7 +81,7 @@ for (const w of ways) {
       localStorage.setItem(`tesoro:age18:${wallet.toBase58()}`, "1");
       w.call.mockRejectedValueOnce(new AgeRequiredError()).mockResolvedValueOnce(w.result);
       await enter();
-      expect(text()).toContain("confirm you are 18 or older");
+      expect(text()).toContain("Before your first purchase or Match, confirm you are 18 or older.");
       expect(s.replace).not.toHaveBeenCalled();
       await press(YES);
       expect(s.ageCall.mock.calls.map((c) => c[0])).toEqual(["confirm"]);

@@ -48,7 +48,7 @@ afterEach(() => {
 it("asks in place of Board when the boarding is refused for the 18+ confirmation, then boards", async () => {
   s.send.mockRejectedValueOnce(new AgeRequiredError());
   await press(BOARD);
-  expect(text()).toContain("confirm you are 18 or older");
+  expect(text()).toContain("Before your first purchase or Match, confirm you are 18 or older.");
   expect(button(BOARD)).toBeUndefined();
   expect(host.querySelector(".rc-error")).toBeNull();
   await press(YES);
