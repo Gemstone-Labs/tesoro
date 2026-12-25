@@ -35,6 +35,7 @@ import { GAME_IDS, gameOfProgram } from "@/lib/chain/games";
 import { HIDDEN_GAMES } from "@/lib/games";
 import type { GameId } from "@/lib/mock/types";
 import { DemoHttpError } from "../request-auth";
+import type { SentOutcome } from "@/lib/chain/sponsor-client";
 import { carNamesSeatKey, isManySeat, matchNamesSeatKey } from "../seat-keys";
 import { TxTooLarge, checkedV0 } from "@/lib/chain/tx-size";
 import { admissionFits, admit, checkOnboarding, checkQuota, exitFits, exitsBlocked, rentExitFits, onboardingAlertDue, onboardUserOf, quotaOf, recordCycle, recordFailure, takeOnboarding, type Admission, type Balance, type Limits, type Quota } from "./policy";
@@ -56,12 +57,21 @@ import { enterable } from "@/lib/chain/queue";
 import { assignedTable, canAssign } from "./assign-ix";
 import { joinOf, PlayerBusy, type Assigner, type Assignment, type LeaseRef } from "./assign";
 
+/** The chain did not take a transaction we were given. `unsent`: it never left this server, so a page may send its own copy. */
+export class SendFailed extends DemoHttpError {
+  constructor(message: string, readonly unsent: boolean) {
+    super(502, "chain", message);
+  }
+}
+
 const HOUR = 3_600_000;
 /** How many times a Game step's cost is measured before it is called too expensive (see `checkGameStepSimulation`). */
 const GAME_STEP_COST_READINGS = 3;
 const DAY = 24 * HOUR;
 /** A built message is good for this long (the blockhash lives about 90 s). */
 export const BUILD_TTL_MS = 75_000;
+/** Added to it before a missing transaction may be called gone. */
+const GONE_MARGIN_MS = 15_000;
 /**
  * Who vouches for a build request. `wallet`: the Account's wallet signed it (every instruction is open to it). `token`: only
  * the Privy login did, so only an entry is built (the wallet and the seat key sign the transaction, which `submit` checks).
@@ -1087,9 +1097,8 @@ export class Sponsor {
     return true;
   }
 
-  /** Signs as fee payer and sends the message we built, once the Player's signature is on it. */
-  async submit(txBase64: string, metaText: string, given: string, schedule: Schedule = inline): Promise<{ signature: string }> {
-    const now = this.d.now();
+  /** A transaction the page hands back: refused unless the relayer pays for it and our MAC covers its message and `metaText`. */
+  private ours(txBase64: string, metaText: string, given: string): { tx: VersionedTransaction; bytes: Uint8Array; meta: Meta } {
     let tx: VersionedTransaction;
     try {
       tx = VersionedTransaction.deserialize(Buffer.from(txBase64, "base64"));
@@ -1098,7 +1107,35 @@ export class Sponsor {
     }
     const bytes = tx.message.serialize();
     if (!macOk(this.d.macKey, bytes, metaText, given)) throw new DemoHttpError(400, "not-ours", "That is not a transaction we built.");
-    const meta = JSON.parse(metaText) as Meta;
+    if (!tx.message.staticAccountKeys[0].equals(this.relayer)) throw new DemoHttpError(400, "not-ours", "That is not a transaction we built.");
+    return { tx, bytes, meta: JSON.parse(metaText) as Meta };
+  }
+
+  /**
+   * What became of a transaction `submit` was given, for a page that got no clear answer. `expired`: it is not on chain and its
+   * blockhash is over, so it never will be. The signature is told only once it landed: it is the relayer's, and with it
+   * anyone could send a transaction that never went through `submit`.
+   */
+  async outcome(txBase64: string, metaText: string, given: string): Promise<SentOutcome> {
+    const { tx, meta } = this.ours(txBase64, metaText, given);
+    tx.sign([this.d.relayer]);
+    const signature = bs58.encode(tx.signatures[0]);
+    const { chain } = this.d;
+    // Asked before the transaction is looked for: one that lands in the last valid block is then seen.
+    const over = this.d.now() > meta.exp + GONE_MARGIN_MS && !!chain.isBlockhashValid && !(await chain.isBlockhashValid(tx.message.recentBlockhash, { commitment: "confirmed" })).value;
+    const landed = await chain.getTransaction(signature, { commitment: "confirmed", maxSupportedTransactionVersion: 0 });
+    if (!landed) return { outcome: over ? "expired" : "unknown" };
+    if (!landed.meta) return { outcome: "unknown" };
+    return landed.meta.err ? { outcome: "failed", error: JSON.stringify(landed.meta.err) } : { outcome: "landed", signature };
+  }
+
+  /**
+   * Signs as fee payer and sends the message we built, once the Player's signature is on it. Every refusal comes before the send;
+   * a send that did not work is a `SendFailed`, which says whether the transaction may be on its way.
+   */
+  async submit(txBase64: string, metaText: string, given: string, schedule: Schedule = inline): Promise<{ signature: string }> {
+    const now = this.d.now();
+    const { tx, bytes, meta } = this.ours(txBase64, metaText, given);
     if (!meta.completion) throw new DemoHttpError(409, "rebuild", "Build this transaction again.");
     if (now > meta.exp) throw new DemoHttpError(400, "expired", "That transaction expired. Try again.");
     // An entry built before the switch is not sent after it; an exit, a refund or a claim built before it still is.
@@ -1106,7 +1143,6 @@ export class Sponsor {
 
     const keys = tx.message.staticAccountKeys;
     const required = tx.message.header.numRequiredSignatures;
-    if (!keys[0].equals(this.relayer)) throw new DemoHttpError(400, "not-ours", "That is not a transaction we built.");
     const operatorKey = meta.assign ? this.d.assigner?.keypair : undefined;
     if (meta.assign && !operatorKey) throw new DemoHttpError(400, "not-ours", "That is not a transaction we built.");
     const inviteKey = meta.invite ? this.d.invite?.key : undefined;
@@ -1167,9 +1203,11 @@ export class Sponsor {
     } catch (e) {
       if (meta.assign && e instanceof ChainTransactionFailed && e.beforeBroadcast) await this.d.assigner?.release(meta.assign).catch(() => undefined);
       await recordFailure(this.d.store, meta.player, now);
+      // Refused before the network took it, and no other copy of it is on its way.
+      let unsent = false;
       if (e instanceof ChainTransactionFailed && e.beforeBroadcast && fresh) {
         if (input) await this.d.store.finishCompletion(input.signature, false, true);
-        await admitted?.undo();
+        unsent = admitted ? await admitted.undo() : true;
         await giveBack?.();
       }
       if (e instanceof ChainTransactionFailed && !e.beforeBroadcast) {
@@ -1178,7 +1216,7 @@ export class Sponsor {
       }
       // An unknown broadcast outcome retains the grant: it may still land. Definite atomic failures spent no rent.
       if (meta.ataGrant && e instanceof ChainTransactionFailed && (e.beforeBroadcast ? fresh : true)) await this.d.store.refund(meta.ataGrant, 1, now);
-      throw new DemoHttpError(502, "chain", `Transaction failed: ${(e as Error).message}`.slice(0, 300));
+      throw new SendFailed(`Transaction failed: ${(e as Error).message}`.slice(0, 300), unsent);
     }
     // The table stays held through the Match's start window; the keeper's pool snapshot drops it soon after.
     if (meta.assign) await this.d.assigner?.confirm(meta.assign).catch((e) => console.error("[sponsor] lease extend failed", e));

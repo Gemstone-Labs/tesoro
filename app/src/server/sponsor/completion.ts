@@ -108,7 +108,7 @@ export interface ClosureStore {
 }
 
 export interface CompletionChain {
-  getTransaction(signature: string, options: { commitment: "finalized"; maxSupportedTransactionVersion: 0 }): Promise<VersionedTransactionResponse | null>;
+  getTransaction(signature: string, options: { commitment: "confirmed" | "finalized"; maxSupportedTransactionVersion: 0 }): Promise<VersionedTransactionResponse | null>;
   isBlockhashValid?: Connection["isBlockhashValid"];
   sendRawTransaction?: Connection["sendRawTransaction"];
 }

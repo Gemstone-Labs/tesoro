@@ -10,7 +10,7 @@ import bs58 from "bs58";
 import { accountData, accountPda, buyIxs, cashOutIx, closeIx, config, configData, createAccountIx, ENTRY, GEMA, gameStepIx, joinMatchIx, key, matchData, openMatchIx, openTournament, T7_END, toIx } from "./fixtures";
 import { DEFAULT_LIMITS, type Limits } from "./policy";
 import { CORE_ID, type Ix } from "./rules";
-import { SELF_CONFIRM_TTL_MS, Sponsor, type ChainReads, type SponsorDeps, type WireIx } from "./service";
+import { BUILD_TTL_MS, SELF_CONFIRM_TTL_MS, SendFailed, Sponsor, type ChainReads, type SponsorDeps, type WireIx } from "./service";
 import { MemoryUsageStore } from "./store";
 import { ChainTransactionFailed } from "./chain-send";
 import { matchPda, pairPda, protectionsPda, shardOf, shardPda, tournamentPda, txpRecordPda, configPda } from "@/lib/chain/core/pdas";
@@ -604,6 +604,74 @@ describe("what counts against the day's free transactions", () => {
     expect(await counts(s, pair)).toEqual({ account: 0, global: 0, pair: 0 });
     await s.sponsor.submit(signed(built, s.player, seat), built.meta, built.mac);
     expect(await counts(s, pair)).toEqual({ account: 1, global: 1, pair: 1 });
+  });
+});
+
+describe("what the page hears of a transaction it asked us to send", () => {
+  async function purchase(s: Rig) {
+    const built = await build(s, buyIxs(s.r, s.p));
+    const tx = signed(built, s.player);
+    return { tx, built, send: () => s.sponsor.submit(tx, built.meta, built.mac), ask: () => s.sponsor.outcome(tx, built.meta, built.mac) };
+  }
+  const failsWith = (s: Rig, e: Error) => (s.deps.chain.send = async () => Promise.reject(e));
+  const failure = (p: Promise<unknown>) => p.then(() => null, (e: unknown) => e);
+
+  it("a send is called never sent only when the network refused it first and no other copy is on its way", async () => {
+    for (const [e, unsent] of [
+      [new ChainTransactionFailed("custom program error 0x1"), true],
+      [new ChainTransactionFailed("custom program error 0x1", false), false],
+      [new Error("not confirmed in time"), false],
+      [new TypeError("fetch failed"), false],
+    ] as const) {
+      const s = await setup();
+      failsWith(s, e);
+      expect(await failure((await purchase(s)).send()), e.message).toMatchObject({ code: "chain", unsent });
+    }
+    const s = await setup();
+    const p = await purchase(s);
+    let refuse!: () => void;
+    s.deps.chain.send = () => new Promise((_, reject) => (refuse = () => reject(new ChainTransactionFailed("custom program error 0x1"))));
+    const first = failure(p.send());
+    await vi.waitFor(() => expect(refuse).toBeDefined());
+    s.deps.chain.send = async () => Promise.reject(new Error("not confirmed in time"));
+    await failure(p.send());
+    refuse();
+    expect(await first).toBeInstanceOf(SendFailed);
+    expect(await first).toMatchObject({ unsent: false });
+  });
+
+  it("the outcome is the chain's: landed with its signature, or failed with its error", async () => {
+    const s = await setup();
+    const p = await purchase(s);
+    await p.send();
+    expect(await p.ask()).toEqual({ outcome: "landed", signature: bs58.encode(s.sent[0].signatures[0]) });
+    const read = s.deps.chain.getTransaction;
+    s.deps.chain.getTransaction = async (...a) => {
+      const tx = await read(...a);
+      return tx && { ...tx, meta: { ...tx.meta!, err: { InstructionError: [2, { Custom: 1 }] } } };
+    };
+    expect(await p.ask()).toEqual({ outcome: "failed", error: '{"InstructionError":[2,{"Custom":1}]}' });
+  });
+
+  it("a missing transaction is over only once its blockhash is, and its signature is never told before it lands", async () => {
+    const s = await setup();
+    const t0 = s.deps.now();
+    let valid = false;
+    s.deps.chain.isBlockhashValid = async () => ({ context: { slot: 1 }, value: valid });
+    const p = await purchase(s);
+    expect(await p.ask()).toEqual({ outcome: "unknown" });
+    s.deps.now = () => t0 + BUILD_TTL_MS + 15_001;
+    expect(await p.ask()).toEqual({ outcome: "expired" });
+    valid = true;
+    expect(await p.ask()).toEqual({ outcome: "unknown" });
+    expect(s.sent).toHaveLength(0);
+  });
+
+  it("answers only for a transaction we built", async () => {
+    const s = await setup();
+    const p = await purchase(s);
+    await refusedWith(s.sponsor.outcome(p.tx, p.built.meta.replace(/"exp":\d+/, '"exp":0'), p.built.mac), "not-ours");
+    await refusedWith(s.sponsor.outcome("x", p.built.meta, p.built.mac), "bad-request");
   });
 });
 

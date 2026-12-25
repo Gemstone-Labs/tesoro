@@ -1,7 +1,7 @@
 import { Keypair, PublicKey, TransactionInstruction } from "@solana/web3.js";
 import { describe, expect, it } from "vitest";
 import { keypairSigner, type ChainSigner } from "@/games/block-puzzle/chain";
-import { SponsorError } from "@/lib/chain/sponsor-client";
+import { SponsorError, SponsorSentError } from "@/lib/chain/sponsor-client";
 import { sendStepOff } from "./step-off-send";
 
 const wallet = keypairSigner(Keypair.generate());
@@ -48,7 +48,13 @@ describe("stepping off", () => {
     expect(allRefused.sent).toEqual([{ via: "self", signer: name(wallet), caller: name(wallet) }]);
   });
 
-  it("a seat-key step-off that failed on chain is not sent again by the wallet", async () => {
+  it("a seat-key step-off nobody confirmed does not keep the Player on the car: the wallet steps off, and the chain takes one", async () => {
+    const p = page({ sponsorSays: (s) => (s === seatKey ? new SponsorSentError("not confirmed", { tx: "", meta: "", mac: "" }) : null) });
+    await sendStepOff({ wallet, seat: seatKey, seatSigner: seatKey.publicKey, ...p.deps });
+    expect(p.sent).toEqual([{ via: "sponsor", signer: name(wallet), caller: name(wallet) }]);
+  });
+
+  it("an error that is not the sponsor's is not sent again by the wallet", async () => {
     const p = page({ sponsorSays: (s) => (s === seatKey ? new Error("step off failed: Custom 6400") : null) });
     await expect(sendStepOff({ wallet, seat: seatKey, seatSigner: seatKey.publicKey, ...p.deps })).rejects.toThrow("6400");
     expect(p.sent).toEqual([]);

@@ -5,7 +5,7 @@ import { seatKeys } from "@/lib/seat/seat-key";
 import type { GameId } from "@/lib/mock/types";
 import { QUICK_PLAY_GAMES } from "@/lib/games";
 import { getChain } from "./client";
-import { SponsorError, sponsorStatus, sponsoredSend } from "./sponsor-client";
+import { SponsorError, settled, sponsorStatus, sponsoredSend } from "./sponsor-client";
 import { sendSponsoredOrOwn } from "./sponsored-or-own";
 import { MIN_SOL_LAMPORTS } from "./config";
 import { ensureSol, type GetToken } from "./demo-client";
@@ -53,7 +53,7 @@ export const createAccountIx = async (authority: PublicKey, opts: { payer?: Publ
 /**
  * Creates the Account on the sponsor's SOL when the wallet cannot pay its rent. True when it did; false means "carry on the
  * usual way" (the wallet has the SOL, the wallet cannot take part, or the server will not sponsor it: paused, over a limit,
- * one Account per user already given). Never throws a SponsorError.
+ * one Account per user already given). Never throws a SponsorError: once it may have been sent, no second one is paid for.
  */
 export async function createAccountSponsored(signer: ChainSigner, getToken: GetToken): Promise<boolean> {
   if (!signer.signSerialized) return false;
@@ -61,7 +61,7 @@ export async function createAccountSponsored(signer: ChainSigner, getToken: GetT
   try {
     const { relayer, paused } = await sponsorStatus();
     if (paused) return false;
-    await sponsoredSend(signer, getToken, [await createAccountIx(signer.publicKey, { payer: new PublicKey(relayer), sponsored: true })]);
+    await settled(sponsoredSend(signer, getToken, [await createAccountIx(signer.publicKey, { payer: new PublicKey(relayer), sponsored: true })]));
     return true;
   } catch (e) {
     if (e instanceof SponsorError) return false;
@@ -237,7 +237,7 @@ export async function refundMatch(signer: ChainSigner, id: string, getToken?: Ge
   const relayer = seat && getToken ? await relayerKey() : null;
   if (seat && relayer && getToken) {
     try {
-      return await sponsoredSend(seat, getToken, [await getChain().refundMatchIx(seat.publicKey, relayer, id)]);
+      return await settled(sponsoredSend(seat, getToken, [await getChain().refundMatchIx(seat.publicKey, relayer, id)]));
     } catch (e) {
       if (!(e instanceof SponsorError)) throw e;
     }

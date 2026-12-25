@@ -129,8 +129,8 @@ export function quotaOf(plan: Pick<Plan, "class" | "names" | "pair" | "spend">, 
 }
 
 export interface Admission {
-  /** Gives back the quota of a transaction that was never broadcast. Does nothing while another copy of it is on its way. */
-  undo(): Promise<void>;
+  /** Gives back the quota of a transaction that was never broadcast. Does nothing, and says false, while another copy of it is on its way. */
+  undo(): Promise<boolean>;
 }
 
 /** What an admission's refusal says, by the code of the limit that stopped it. */
@@ -199,12 +199,13 @@ export async function admit(store: UsageStore, limits: Limits, quota: Quota, pla
   const refused = await store.admit(checks, [{ ...sent, cost: SENT, max: SENT, code: "already-sent" }, ...takes], now);
   if (refused === "already-sent") {
     if (!(await store.take(sent.key, 1, 2 * SENT - 1, DAY, now))) throw refusal("rebuild");
-    return { undo: async () => undefined };
+    return { undo: async () => false };
   }
   if (refused) throw refusal(refused);
   return {
     undo: async () => {
-      await store.admit([], [{ ...sent, cost: SENT, max: 2 * SENT, code: "copy-on-its-way" }, ...takes.map((t) => ({ ...t, cost: -t.cost, max: Number.MAX_SAFE_INTEGER }))], now);
+      const kept = await store.admit([], [{ ...sent, cost: SENT, max: 2 * SENT, code: "copy-on-its-way" }, ...takes.map((t) => ({ ...t, cost: -t.cost, max: Number.MAX_SAFE_INTEGER }))], now);
+      return kept === null;
     },
   };
 }

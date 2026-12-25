@@ -1,0 +1,152 @@
+import { Keypair, PublicKey, TransactionMessage } from "@solana/web3.js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { UNCONFIRMED, plainError } from "../errors";
+
+/**
+ * A free transaction is paid for once. Every step that may fall back to the Player's own SOL is run on its real send path, with
+ * the real sponsor client: once the server was asked to send it, the page finds out what became of it and never sends a second
+ * copy on its own. Only the network is replaced (`fetch`, answering as the app's routes do), with the chain sender.
+ */
+const { sendBase, ensureSol } = vi.hoisted(() => ({ sendBase: vi.fn(), ensureSol: vi.fn(async () => undefined) }));
+const ix = () => ({ programId: PublicKey.default, keys: [], data: Buffer.alloc(0) });
+vi.mock("./client", () => {
+  const builder = { accountsPartial: () => builder, instruction: async () => ix() };
+  return {
+    getChain: () => ({
+      base: { getBalance: async () => 0, getAccountInfo: async () => ({ owner: PublicKey.default, data: Buffer.alloc(0), lamports: 1 }) },
+      core: { methods: { setProfile: () => builder } },
+      refundMatchIx: async () => ix(),
+      sendBase,
+    }),
+  };
+});
+vi.mock("./demo-client", () => ({ ensureSol }));
+vi.mock("./read", async (orig) => ({ ...(await orig<typeof import("./read")>()), accountExists: async () => true }));
+vi.mock("./core/ix", async (orig) => ({ ...(await orig<typeof import("./core/ix")>()), buyGemasIxs: () => [ix()], cashOutIxs: () => [ix()], createAccountIx: () => ix() }));
+
+type Answer = { status: number; body?: unknown } | "unreachable";
+const relayer = Keypair.generate().publicKey;
+const noToken = async () => null;
+const ok = (body: unknown): Answer => ({ status: 200, body });
+const built = ok({ message: Buffer.from(new TransactionMessage({ payerKey: relayer, recentBlockhash: PublicKey.default.toBase58(), instructions: [] }).compileToV0Message().serialize()).toString("base64"), meta: "{}", mac: "mac" });
+const signer = () => ({ publicKey: Keypair.generate().publicKey, signSerialized: async (b: Uint8Array) => b, signTransaction: async (t: unknown) => t, signMessage: async () => new Uint8Array(64) }) as never;
+
+/** The app's routes: `submit` answers once, `outcomes` in turn (the last one from then on). */
+function routes(submit: Answer, outcomes: Answer[] = []) {
+  const calls: string[] = [];
+  vi.stubGlobal("fetch", async (url: string) => {
+    calls.push(url);
+    const answer: Answer | undefined = {
+      "/api/sponsor": ok({ relayer: relayer.toBase58(), paused: false, low: false }),
+      "/api/sponsor/build": built,
+      "/api/sponsor/submit": submit,
+      "/api/sponsor/outcome": outcomes.length > 1 ? outcomes.shift()! : outcomes[0],
+      "/api/age": ok({ confirmed: true }),
+    }[url];
+    if (!answer) return new Response("Not found", { status: 404 });
+    if (answer === "unreachable") throw new TypeError("Failed to fetch");
+    return new Response(typeof answer.body === "string" ? answer.body : JSON.stringify(answer.body ?? {}), { status: answer.status });
+  });
+  return calls;
+}
+
+const plan = { problem: null, quote: { amount: 10_000_000n }, amount: 10_000_000n, minReceived: 1n, freeUsdc: 0n, payWith: "usdc", maxFeeBps: 1_500 } as never;
+const match = `${Keypair.generate().publicKey.toBase58()}-1`;
+const ways: Record<string, (s: never) => Promise<unknown>> = {
+  "a purchase": async (s) => (await import("../wallet/send")).buyGemas(s, noToken, { config: null, tournament: null, account: {} } as never, plan),
+  "a cash-out": async (s) => (await import("../wallet/send")).cashOut(s, noToken, {} as never, plan),
+  "a cancelled Match": async (s) => (await import("./match-flow")).refundMatch(s, match, noToken),
+  "a profile": async (s) => (await import("../identity/chain")).saveProfile(s, noToken, "Ana", { kind: "none" } as never),
+};
+
+const chain = (message: string): Answer => ({ status: 502, body: { code: "chain", error: `Transaction failed: ${message}` } });
+/** Everything that leaves the page not knowing whether the first copy went out. */
+const unknown: Record<string, Answer> = {
+  "the server sent it and saw no confirmation": chain("not confirmed in time"),
+  "the host cut the request off": { status: 504, body: "An error occurred" },
+  "the server failed around the send": { status: 500, body: { code: "error", error: "Free transactions are unavailable." } },
+  "the connection dropped": "unreachable",
+};
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  sendBase.mockReset().mockResolvedValue("own-sig");
+  ensureSol.mockClear();
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+/** Runs `p` to its end through the page's waits. */
+async function settle(p: Promise<unknown>) {
+  const got = p.then((value) => ({ value }), (error: unknown) => ({ error }));
+  await vi.runAllTimersAsync();
+  return got as Promise<{ value?: unknown; error?: unknown }>;
+}
+const neverPaidTwice = () => expect([sendBase.mock.calls.length, ensureSol.mock.calls.length]).toEqual([0, 0]);
+
+for (const [name, send] of Object.entries(ways)) {
+  describe(`${name} the sponsor was asked to send`, () => {
+    for (const [why, answer] of Object.entries(unknown)) {
+      it(`${why}, and it landed: the page has its signature and sends nothing more`, async () => {
+        routes(answer, [ok({ outcome: "unknown" }), "unreachable", ok({ outcome: "landed", signature: "first-sig" })]);
+        expect(await settle(send(signer()))).toEqual({ value: "first-sig" });
+        neverPaidTwice();
+      });
+      it(`${why}, and nobody can say: the Player is told to check first, and nothing more is sent`, async () => {
+        routes(answer, ["unreachable"]);
+        const { error } = await settle(send(signer()));
+        expect(plainError(error)).toBe(UNCONFIRMED);
+        neverPaidTwice();
+      });
+    }
+
+    it("it failed on chain: the Player sees that, and trying again is theirs to do", async () => {
+      routes(chain('{"InstructionError":[2,{"Custom":1}]}'), [ok({ outcome: "failed", error: '{"InstructionError":[2,{"Custom":1}]}' })]);
+      const { error } = await settle(send(signer()));
+      expect(String(error)).toContain('Transaction failed: {"InstructionError"');
+      expect(plainError(error)).not.toBe(UNCONFIRMED);
+      neverPaidTwice();
+    });
+    it("it can no longer land: the Player hears it did not go through", async () => {
+      routes("unreachable", [ok({ outcome: "unknown" }), ok({ outcome: "expired" })]);
+      const { error } = await settle(send(signer()));
+      expect(plainError(error)).toMatch(/nothing was taken/i);
+      neverPaidTwice();
+    });
+    it("an app server from before this answer existed: the Player is told to check first", async () => {
+      routes(chain("not confirmed in time"));
+      expect(plainError((await settle(send(signer()))).error)).toBe(UNCONFIRMED);
+      neverPaidTwice();
+    });
+
+    for (const [why, body, status] of [
+      ["over a limit", { code: "account-limit", error: "limit", sent: false }, 429],
+      ["empty", { code: "sponsor-empty", error: "empty", sent: false }, 503],
+      ["refused by the network before it took the transaction", { code: "chain", error: "Transaction failed: custom program error: 0x1", sent: false }, 502],
+    ] as const) {
+      it(`${why}, so it was never sent: the Player's own SOL pays, once`, async () => {
+        const calls = routes({ status, body });
+        expect(await settle(send(signer()))).toEqual({ value: "own-sig" });
+        expect(sendBase).toHaveBeenCalledTimes(1);
+        expect(calls).not.toContain("/api/sponsor/outcome");
+      });
+    }
+  });
+}
+
+describe("a new Account the sponsor was asked to create", () => {
+  const create = async () => (await import("./match-flow")).createAccountSponsored(signer(), noToken);
+  it("landed, though the answer was lost: it is there, and the Player is not asked for SOL", async () => {
+    routes("unreachable", [ok({ outcome: "landed", signature: "first-sig" })]);
+    expect(await settle(create())).toEqual({ value: true });
+  });
+  it("nobody can say: the Player is told to check, not sent on to pay for a second one", async () => {
+    routes(unknown["the host cut the request off"], ["unreachable"]);
+    expect(plainError((await settle(create())).error)).toBe(UNCONFIRMED);
+  });
+  it("refused before it was sent: carries on the usual way", async () => {
+    routes({ status: 429, body: { code: "global-limit", error: "paused", sent: false } });
+    expect(await settle(create())).toEqual({ value: false });
+  });
+});

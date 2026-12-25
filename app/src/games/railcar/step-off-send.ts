@@ -1,11 +1,12 @@
 import type { PublicKey, TransactionInstruction } from "@solana/web3.js";
 import type { ChainSigner } from "@/games/block-puzzle/chain";
-import { SponsorError } from "@/lib/chain/sponsor-client";
+import { SponsorError, SponsorSentError } from "@/lib/chain/sponsor-client";
 
 /**
  * The page's step-off. The seat key the seat names signs it and the relayer pays: no wallet signature (seat-keys user story
  * 9; core takes the key through `acts_for`). Without that key on this device, or when the sponsor refuses it, the wallet
- * steps off as before: through the sponsor, else paying itself. A seat-key step-off that failed on chain is not resent.
+ * steps off as before: through the sponsor, else paying itself. The wallet also steps off when the sponsor's copy may still be
+ * on its way: the car can leave meanwhile, and the chain takes only one step-off of a seat.
  */
 export async function sendStepOff(d: {
   wallet: ChainSigner;
@@ -20,7 +21,7 @@ export async function sendStepOff(d: {
     try {
       return await d.sponsored(d.seat, [await d.build(d.seat.publicKey)]);
     } catch (e) {
-      if (!(e instanceof SponsorError)) throw e;
+      if (!(e instanceof SponsorError || e instanceof SponsorSentError)) throw e;
     }
   }
   const ix = await d.build(d.wallet.publicKey);

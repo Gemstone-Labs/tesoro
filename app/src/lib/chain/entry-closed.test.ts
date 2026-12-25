@@ -137,7 +137,7 @@ describe("the entries switch on the page's send path", () => {
   });
 
   it("a sponsored entry built while open and refused at submit because entries closed is not sent from the Player's SOL, and the next try asks again", async () => {
-    const calls = routes({ [ENTRIES]: [open, closedNow], "/api/sponsor": [paying], "/api/sponsor/build": [{ status: 200, body: builtMessage() }], "/api/sponsor/submit": [refusal("entries-closed")] });
+    const calls = routes({ [ENTRIES]: [open, closedNow], "/api/sponsor": [paying], "/api/sponsor/build": [{ status: 200, body: builtMessage() }], "/api/sponsor/submit": [{ status: 503, body: { code: "entries-closed", error: "entries-closed", sent: false } }] });
     await expect(entry.sendEntryTx(signer, noToken, build)).rejects.toThrow(ENTRIES_CLOSED);
     expect(sendBase).not.toHaveBeenCalled();
     await expect(entry.sendEntryTx(signer, noToken, build)).rejects.toThrow(ENTRIES_CLOSED);
