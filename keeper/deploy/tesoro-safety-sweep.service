@@ -5,6 +5,8 @@ Description=Tesoro safety sweep (finish Matches a Player left, refund Backer-fun
 Type=oneshot
 WorkingDirectory=%h/tesoro/repo
 EnvironmentFile=%h/.config/tesoro-keeper.env
+# Node gives each connection attempt 250 ms by default; from the keeper host that fails often.
+Environment="NODE_OPTIONS=--dns-result-order=ipv4first --network-family-autoselection-attempt-timeout=3000"
 ExecStart=/usr/bin/env pnpm --filter @tesoro/keeper exec tsx src/safety-sweep-cli.ts
 TimeoutStartSec=4min
 MemoryMax=1G
