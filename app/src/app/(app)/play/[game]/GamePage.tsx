@@ -64,6 +64,8 @@ export function GamePage({ game }: { game: GameId }) {
 
   return (
     <div className="gp">
+      {/* one heading: the two titles below are each drawn for one layout */}
+      <h1 className="sr-only">{name}</h1>
       <section className="cut cut-frame gp-hero" aria-label={name}>
         <div className="gp-art">
           <picture>
@@ -77,13 +79,13 @@ export function GamePage({ game }: { game: GameId }) {
           </span>
           <HowToPlayTab name={name} onClick={() => setHow(true)} />
           <div className="gp-art-title">
-            <h1 className="gp-title">{name}</h1>
+            <p className="gp-title" aria-hidden="true">{name}</p>
           </div>
         </div>
         <div className="cut cut-frame gp-hero-body">
           {/* desktop: the name sits over the art's dark side with the panel under it (phones show it on the art above) */}
           <div className="gp-body-title">
-            <h1 className="gp-title">{name}</h1>
+            <p className="gp-title" aria-hidden="true">{name}</p>
           </div>
           <EntryPicker value={entry} onChange={setEntry} name={`gp-entry-${game}`} />
           <div className="gp-cta">

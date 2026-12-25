@@ -20,7 +20,7 @@ export function buildRecorder(relayer: Keypair, chain: Pick<ChainReads, "latestB
     const sent = (async () => {
       const message = new TransactionMessage({
         payerKey: relayer.publicKey,
-        recentBlockhash: await chain.latestBlockhash(),
+        recentBlockhash: (await chain.latestBlockhash()).blockhash,
         instructions: [ComputeBudgetProgram.setComputeUnitLimit({ units: 1_400_000 }), refreshListingIx(game)],
       }).compileToV0Message();
       const tx = new VersionedTransaction(message);

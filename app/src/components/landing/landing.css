@@ -14,6 +14,11 @@
   --raised-2: #ebe6dc;
   --line: rgba(17, 24, 22, 0.2);
   --line-2: rgba(17, 24, 22, 0.34);
+  /* lit fills and edges, so neutral cut controls stay light under the dark text (dark art surfaces set the dark ones back) */
+  --edge-1: linear-gradient(180deg, rgba(17, 24, 22, 0.24) 0, rgba(17, 24, 22, 0.18) 100%);
+  --edge-2: linear-gradient(180deg, rgba(17, 24, 22, 0.42) 0, rgba(17, 24, 22, 0.28) 100%);
+  --surface: linear-gradient(180deg, #ffffff 0, #fbf9f5 44%, #f6f3ec 100%);
+  --surface-2: linear-gradient(180deg, #f3efe7 0, #ebe6dc 50%, #e5e0d5 100%);
   --fg: #111816;
   --fg-2: #4a5451;
   --fg-3: #5e6663;
@@ -543,7 +548,13 @@ html.lenis, html.lenis body { height: auto; }
 
 /* 10. Final CTA */
 .lp-final-frame { position: relative; min-height: max(640px, 100svh); display: flex; align-items: center; overflow: hidden; background: var(--surface-art); }
-.lp-final-frame { --fg: #eaefec; --fg-2: rgba(234, 239, 236, 0.72); --hl-facet: linear-gradient(160deg, #63f7d3 0%, #33e3b4 46%, #1fd3a2 46.5%, #0cbc8c 100%); color: var(--fg); }
+.lp-final-frame {
+  --fg: #eaefec; --fg-2: rgba(234, 239, 236, 0.72); --hl-facet: linear-gradient(160deg, #63f7d3 0%, #33e3b4 46%, #1fd3a2 46.5%, #0cbc8c 100%); color: var(--fg);
+  --edge-1: linear-gradient(180deg, rgba(234, 239, 236, 0.24) 0, rgba(234, 239, 236, 0.1) 32%, rgba(234, 239, 236, 0.06) 100%);
+  --edge-2: linear-gradient(180deg, rgba(234, 239, 236, 0.4) 0, rgba(234, 239, 236, 0.16) 36%, rgba(234, 239, 236, 0.1) 100%);
+  --surface: linear-gradient(180deg, #161d22 0, #11171b 44%, #0f1418 100%);
+  --surface-2: linear-gradient(180deg, #1d252c 0, #171e25 50%, #151b21 100%);
+}
 .lp-final-art { position: absolute; inset: 0; }
 .lp-final-art::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, rgba(9, 13, 15, 0.85) 0, rgba(9, 13, 15, 0.35) 40%, transparent 60%); }
 .lp-final-art .stand-in img { transform: scaleX(-1); filter: brightness(0.8); }

@@ -7,3 +7,10 @@ describe("redirects", () => {
     expect(redirects).toContainEqual({ source: "/play/block-burst", destination: "/play/block-puzzle", permanent: false });
   });
 });
+
+describe("framing", () => {
+  it("lets only Tesoro's own pages show a Tesoro page in a frame, on every path", async () => {
+    const headers = (await nextConfig.headers?.()) ?? [];
+    expect(headers).toContainEqual({ source: "/(.*)", headers: [{ key: "Content-Security-Policy", value: "frame-ancestors 'self'" }] });
+  });
+});

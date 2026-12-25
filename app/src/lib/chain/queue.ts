@@ -1,4 +1,5 @@
-import { TxFailedError, TxUnconfirmedError, type TxOutcome } from "../../games/block-puzzle/tx";
+import { TxExpiredError, TxFailedError, TxUnconfirmedError, type TxOutcome } from "../../games/block-puzzle/tx";
+import { AgeRequiredError } from "@/lib/age";
 import type { GameId } from "@/lib/mock/types";
 import type { ChainMatch } from "./read";
 
@@ -74,7 +75,7 @@ export type SendResult = "landed" | "failed" | "unknown";
 
 /** Classifies a send that threw. `seated` tells whether the fresh Match shows the send took effect. */
 export async function classifySend(d: Pick<QueueDeps, "readMatch" | "settle">, e: unknown, id: string, seated: (m: ChainMatch) => boolean): Promise<SendResult> {
-  if (e instanceof TxFailedError) return "failed";
+  if (e instanceof TxFailedError || e instanceof TxExpiredError) return "failed";
   if (!(e instanceof TxUnconfirmedError)) return "unknown";
   const tx = await d.settle(e);
   if (tx === "landed" || tx === "failed") return tx;
@@ -181,6 +182,8 @@ export interface MergeDeps extends QueueDeps {
   refund(id: string): Promise<unknown>;
   /** Sends those steps (the chunks and the close), so the entry is free again. Not awaited by the join; best effort, the sweep is the fallback. */
   finish?(id: string): Promise<unknown>;
+  /** Throws when the Player could not enter another Match right now (their 18+ confirmation): they then keep the Match they wait in. */
+  mayEnter?(): Promise<void>;
   /** Called once a move is certain, just before the refund (the page then shows that it is moving). */
   onMove?(): void;
   /** Waits `ms` (tests make it instant). */
@@ -218,6 +221,8 @@ const REFUND_POLL_MS = 2_000;
  * other's yet. While a Player waits alone, this looks for an OLDER open Match to take instead. Only the younger of two
  * waiting Matches ever moves, so the two can never move at once and the older one stays put.
  *
+ * The refund gives up the Player's place, so before it `mayEnter` makes sure they can take another.
+ *
  * Order: refund first, then join (through `queueEntry`), never join then refund. `refund_match` closes the Match to joiners
  * at once (it is Refunding; `finish` then pays the entry back in chunks), so from that instant the Player cannot be seated in
  * two Matches, whereas joining first would leave a window in which a third Player can take the abandoned seat. The join
@@ -227,6 +232,11 @@ const REFUND_POLL_MS = 2_000;
 export async function mergeQueue(d: MergeDeps, mine: ChainMatch): Promise<Merged> {
   if (!canMove(mine) || mine.game !== d.game || mine.entry !== d.entry) return { moved: false };
   if ((await olderCandidate(d, mine)) === null) return { moved: false };
+  try {
+    await d.mayEnter?.();
+  } catch {
+    return { moved: false };
+  }
 
   d.onMove?.();
   d.onStep?.("Found an older Match…");
@@ -249,9 +259,9 @@ export async function mergeQueue(d: MergeDeps, mine: ChainMatch): Promise<Merged
     try {
       return { moved: true, entered: await queueEntry(next) };
     } catch (e) {
-      // An unsettled send must not be repeated; anything else (too few free Gemas while the entry is on its way back, a Match
+      // An unsettled send must not be repeated, and a missing 18+ confirmation does not fix itself; anything else (too few free Gemas while the entry is on its way back, a Match
       // not joinable yet) is tried again for a while. The entry is already refunded, so there is nothing else to undo.
-      if (e instanceof QueueUnconfirmedError || waited >= REFUND_WAIT_MS) throw e;
+      if (e instanceof QueueUnconfirmedError || e instanceof AgeRequiredError || waited >= REFUND_WAIT_MS) throw e;
       await pause(REFUND_POLL_MS);
     }
   }

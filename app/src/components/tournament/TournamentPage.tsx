@@ -12,7 +12,9 @@ import { accountKeyOf } from "@/lib/chain/account-key";
 import { useDrawCheck } from "@/lib/tournament/useDrawCheck";
 import { chances, formatChance } from "@/lib/tournament/odds";
 import { useServerNow, useTournament } from "@/lib/tournament/useTournament";
+import { waitingInPool, waitingLine, winsCount } from "@/lib/tournament/waiting";
 import { ID_CHECK } from "@/lib/tournament/id-check";
+import { USDO } from "@/lib/tournament/rules";
 import { planOf, type CurrentTournament, type PastPrize, type PastTournament } from "@/lib/tournament/view";
 import { myResult, prizeCount, wholeUsd } from "@/lib/tournament/winners";
 import { day, left, prizeName, stageLine, txp, usd, when } from "@/lib/tournament/words";
@@ -67,7 +69,7 @@ export function TournamentPage() {
           {last && <Past t={last} me={me} />}
         </div>
         <div className="tn-col">
-          {c && <Prizes c={c} />}
+          {c && <Prizes c={c} now={now ?? data.now} />}
           {c && <HowItWorks c={c} />}
           {earlier.length > 0 && (
             <section className="tn-col" aria-labelledby="tn-earlier-h">
@@ -130,8 +132,9 @@ function Current({ c, now, myTxp, signedIn }: { c: CurrentTournament; now: numbe
   const plan = planOf(c.plan);
   const line = stageLine(c.stage, c, now);
   const odds = myTxp ? chances(myTxp, BigInt(c.totalTxp), plan) : null;
-  const running = c.stage === "running" && now < c.end;
-  const promised = wholeUsd(c.promised);
+  const running = winsCount(c, now);
+  const waiting = waitingInPool(c);
+  const figure = waiting !== null && waiting < USDO ? usd(waiting) : wholeUsd(waiting ?? c.promised);
   return (
     <>
       <section className="cut cut-frame tn-hero" aria-label="Prizes this Tournament">
@@ -139,8 +142,9 @@ function Current({ c, now, myTxp, signedIn }: { c: CurrentTournament; now: numbe
           <Image src={art.poolChestCut} alt="" width={176} height={176} priority />
           <h1>Tournament {c.n}</h1>
           <p className="tn-clock">{line.label}{line.at !== null && <> <b className="tnum">{left(line.at - now)}</b></>}</p>
-          <b className="tn-fig" style={{ "--n": Math.max(8, promised.length) } as React.CSSProperties}>{promised}</b>
-          <span className="tn-hero-in">in prizes</span>
+          <b className="tn-fig" style={{ "--n": Math.max(8, figure.length) } as React.CSSProperties}>{figure}</b>
+          <span className="tn-hero-in">{waiting !== null ? "waiting in the Pool" : "in prizes"}</span>
+          {waiting !== null && <p className="tn-hero-next">{waitingLine(c, now)}</p>}
         </div>
         {odds && (
           <dl className="tn-odds">
@@ -169,8 +173,9 @@ function Current({ c, now, myTxp, signedIn }: { c: CurrentTournament; now: numbe
   );
 }
 
-function Prizes({ c }: { c: CurrentTournament }) {
+function Prizes({ c, now }: { c: CurrentTournament; now: number }) {
   const plan = planOf(c.plan);
+  const growing = winsCount(c, now) && waitingInPool(c) !== null;
   const claim = ID_CHECK ? "ID check to claim" : "Claim to your wallet";
   const rows = [
     ...(plan.grand > 0n ? [{ name: "Grand prize", note: claim, amount: plan.grand, each: false }] : []),
@@ -180,7 +185,7 @@ function Prizes({ c }: { c: CurrentTournament }) {
   return (
     <section className="cut cut-card tn-card" aria-labelledby="tn-plan-h">
       <h2 id="tn-plan-h" className="tn-h">The prizes</h2>
-      {BigInt(c.totalTxp) === 0n && <p className="meta">No TXP yet: with none at the end, the whole Pool rolls into the next Tournament.</p>}
+      {BigInt(c.totalTxp) === 0n && <p className="meta">{growing ? "Prizes grow with every public win, up to what the Pool holds." : "No TXP yet: with none at the end, the whole Pool rolls into the next Tournament."}</p>}
       <ul className="tn-tiers">
         {rows.map((r) => (
           <li key={r.name}>

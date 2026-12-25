@@ -6,6 +6,7 @@ import anchor, { type Idl } from "@coral-xyz/anchor";
 import coreIdl from "../../app/src/lib/chain/idl/tesoro_core.json" with { type: "json" };
 import { PublicKey, type Keypair } from "@solana/web3.js";
 import { keypairSigner, type ChainSigner } from "../../app/src/games/block-puzzle/chain.ts";
+import { ageCall } from "../../app/src/lib/chain/age-client.ts";
 import { requestTable, setSponsorOrigin, sponsorStatus, sponsoredSendBuilt } from "../../app/src/lib/chain/sponsor-client.ts";
 import { signInto } from "../../app/src/lib/seat/seat-key.ts";
 import { buyGemasIxs, cashOutIxs, createAccountIx, joinMatchIx, openMatchIx } from "../../app/src/lib/chain/core/ix.ts";
@@ -112,6 +113,11 @@ async function waitFor(exists: (key: PublicKey) => Promise<boolean>, key: Public
   return false;
 }
 
+/** Stores the 18+ confirmation the app's server asks of every Account before it enters or buys. Once per wallet; again changes nothing. */
+export async function confirmBots(origin: string, bots: Keypair[]) {
+  for (const bot of bots) await ageCall("confirm", botSigner(bot), async () => null, origin);
+}
+
 /**
  * Pairs one round the way the app enters: the opener's open, then the joiner's join, each built and paid by the app's sponsor
  * (`/api/sponsor/build`, `/api/sponsor/submit`), which adds the table assignment to the join. A join that went out without one
@@ -131,6 +137,7 @@ export async function sponsoredPair(o: {
   const [openIx, joinIx] = botPair([bots[0].publicKey, bots[1].publicKey], index, n, new PublicKey(relayer));
   const match = matchPda(accountPda(bots[0].publicKey), n);
   const table = assignmentOf(rounds[index].game, match);
+  if (o.from !== "table") await confirmBots(origin, bots);
   const open = o.from === "open" ? (await sponsoredSendBuilt(opener, getToken, [openIx], { entry: false })).sig : null;
   let join: { sig: string; table: boolean } | null = null;
   if (o.from !== "table") {

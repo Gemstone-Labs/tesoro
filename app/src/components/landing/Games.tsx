@@ -7,10 +7,10 @@ const GAMES: LandingGame[] = ([
   {
     id: "block-puzzle",
     name: "Block Burst",
-    note: "Play anytime, 90 s",
-    body: "Play when you like. You and your opponent get the same pieces; the higher score wins.",
+    note: "Live, 90 s",
+    body: "You and your opponent get the same pieces at the same time. 90 seconds, higher score wins.",
     facts: [
-      ["Pace", "Play anytime"],
+      ["Pace", "Live"],
       ["Pieces", "Same for both Players"],
       ["Length", "90 s"],
       ["Moves", "Private"],

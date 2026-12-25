@@ -6,7 +6,7 @@ import { vi, beforeAll, describe, expect, it } from "vitest";
 import { newNonce, signedMessage, type SignedFields } from "../../lib/chain/signed-request";
 import { DemoHttpError, type AuthEnv } from "../request-auth";
 import type { Rpc } from "../history/rpc";
-import { applyForListing, featuredGames, handleListingAdmin } from "./service";
+import { applyForListing, handleListingAdmin } from "./service";
 
 const dev: AuthEnv = { production: false, devWallet: true, verifyToken: async () => null };
 const admin = Keypair.generate();
@@ -61,14 +61,13 @@ describe("studio listing paperwork", () => {
     expect(await code(handleListingAdmin({ admins: [], rpc }, signed(admin, "studios"), null, dev, NOW))).toBe("not-configured");
   });
 
-  it("refuses a payment and a feature flag before the application is accepted", async () => {
+  it("refuses a payment before the application is accepted", async () => {
     const [app] = (await call("studios")).applications;
-    expect(app).toMatchObject({ status: "applied", paidUntil: null, featured: false });
+    expect(app).toMatchObject({ status: "applied", paidUntil: null });
     expect(await code(call("studio-pay", { id: app.id, version: "invoice", code: "INV-1", months: 1, position: "500" }))).toBe("not-accepted");
-    expect(await code(call("studio-feature", { id: app.id, enabled: 1 }))).toBe("not-accepted");
   });
 
-  it("accepts once, records a $500 year, ignores a repeated reference, and features it", async () => {
+  it("accepts once, records a $500 year, and ignores a repeated reference", async () => {
     const { applications } = await call("studios");
     const id = applications[0].id;
     await call("studio-decide", { id, intent: "accepted", code: "Looks good" });
@@ -83,19 +82,6 @@ describe("studio listing paperwork", () => {
 
     const second = (await call("studio-pay", { id, version: "chain", code: "5sigABC", months: 1, position: "500" })).applications[0];
     expect(second.paidUntil! - a.paidUntil!).toBeGreaterThan(364 * 86_400);
-
-    expect(await featuredGames(rpc)).toEqual([]);
-    await call("studio-feature", { id, enabled: 1 });
-    const featured = await featuredGames(rpc);
-    expect(featured).toHaveLength(1);
-    expect(featured[0]).toMatchObject({ programId: PROGRAM, gameName: "Word Duel", studio: "Moss Labs" });
-    expect(JSON.stringify(featured)).not.toContain("moss.example/hi");
-    expect(Object.keys(featured[0])).not.toContain("contactEmail");
-  });
-
-  it("stops featuring a Game once its paid year is over", async () => {
-    await sql.exec("update public.studio_applications set paid_until = now() - interval '1 day'");
-    expect(await featuredGames(rpc)).toEqual([]);
   });
 
   it("lets a rejected program apply again", async () => {

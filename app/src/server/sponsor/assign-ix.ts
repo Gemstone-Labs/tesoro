@@ -33,6 +33,17 @@ export interface TablePick {
 }
 
 /**
+ * The table an `Assignment` account names, or null when the data is too short to be one. After the discriminator come `bump`
+ * (1 byte), the Match (32), then `generation` (u16), `index` (u16) and `epoch` (u64). All four Games lay this head out the same.
+ */
+export function assignedTable(data: Uint8Array): TablePick | null {
+  const at = 8 + 1 + 32;
+  if (data.length < at + 12) return null;
+  const b = Buffer.from(data);
+  return { generation: b.readUInt16LE(at), index: b.readUInt16LE(at + 2), epoch: b.readBigUInt64LE(at + 4) };
+}
+
+/**
  * The Game's `assign_match`: the operator binds `match` to one table at its current epoch, once. The two Accounts are the
  * Match's Players' tesoro_core Accounts. All four Games lay the instruction out the same; Vanguard's table settings live
  * under the `tables` seed instead of `config`.

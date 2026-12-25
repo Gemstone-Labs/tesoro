@@ -247,6 +247,10 @@ async function fakeSponsor(o: { tableOnJoin: boolean; paused?: boolean }) {
     for await (const chunk of req) raw += chunk;
     const body = raw ? JSON.parse(raw) : null;
     const reply = (status: number, json: unknown) => res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(json));
+    if (req.url === "/api/age") {
+      calls.push({ route: "age", step: body.step, address: body.address });
+      return reply(200, { confirmed: true });
+    }
     if (req.url === "/api/sponsor") return reply(200, { relayer: relayer.toBase58(), paused: !!o.paused, low: false });
     if (req.url === "/api/sponsor/build" && body.step === "table") {
       calls.push({ route: "build", step: "table", address: body.address });
@@ -295,6 +299,8 @@ it("pairs through the app's sponsor routes: the opener's open, then the join car
     const exists = async (key: PublicKey) =>
       key.equals(match) ? s.landed.includes("open") : key.equals(assignmentOf("holdem", match)) ? s.landed.includes("join+assign") : false;
     const r = await sponsoredPair({ origin: s.origin, bots, index: 4, n: 7n, from: "open", exists, waitMs: 1 });
+    // Both wallets confirm they are 18 or older first: the server builds no entry without it.
+    assert.deepEqual(s.calls.splice(0, 2).map(c => [c.route, c.step, c.address]), bots.map(b => ["age", "confirm", b.publicKey.toBase58()]));
     assert.deepEqual(s.calls.map(c => [c.route, c.step, c.names?.join() ?? ""]), [
       ["build", "build", "open_match"], ["submit", "open", ""], ["build", "build", "join_match"], ["submit", "join+assign", ""],
     ]);
@@ -302,7 +308,7 @@ it("pairs through the app's sponsor routes: the opener's open, then the join car
     assert.equal(s.calls[2].address, bots[1].publicKey.toBase58());
     assert.deepEqual([s.calls[0].payers, s.calls[2].payers], [[s.relayer.toBase58()], [s.relayer.toBase58()]]);
     assert.ok(s.calls.filter(c => c.route === "submit").every(c => c.signed));
-    assert.deepEqual(r, { match, open: "sig-2", join: "sig-4", table: assignmentOf("holdem", match) });
+    assert.deepEqual(r, { match, open: "sig-4", join: "sig-6", table: assignmentOf("holdem", match) });
   } finally {
     await s.close();
   }
@@ -317,6 +323,7 @@ it("asks for the table when the join travelled alone, resumes a landed open, and
   try {
     const exists = async (key: PublicKey) => key.equals(match) || (key.equals(assignmentOf("block-puzzle", match)) && s.landed.includes("assign"));
     const r = await sponsoredPair({ origin: s.origin, bots, index: 0, n: 3n, from: "join", exists, waitMs: 1 });
+    assert.deepEqual(s.calls.splice(0, 2).map(c => c.route), ["age", "age"]);
     assert.deepEqual(s.calls.map(c => [c.route, c.step]), [["build", "build"], ["submit", "join"], ["build", "table"], ["submit", "t"]]);
     assert.equal(s.calls[2].address, bots[1].publicKey.toBase58());
     assert.equal(r.open, null);

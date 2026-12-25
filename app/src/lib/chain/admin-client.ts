@@ -22,12 +22,12 @@ export async function fetchReview(signer: ChainSigner, getToken: () => Promise<s
   return json as ReviewReply;
 }
 
-/** Client side of /api/admin/listing: one signed call (list, accept or reject, record a payment, feature). */
+/** Client side of /api/admin/listing: one signed call (list, accept or reject, record a payment). */
 export async function callListing(
   signer: ChainSigner,
   getToken: () => Promise<string | null>,
-  step: "studios" | "studio-decide" | "studio-pay" | "studio-feature",
-  fields: Partial<Record<"id" | "intent" | "code" | "version" | "months" | "position" | "enabled", string | number>> = {},
+  step: "studios" | "studio-decide" | "studio-pay",
+  fields: Partial<Record<"id" | "intent" | "code" | "version" | "months" | "position", string | number>> = {},
 ): Promise<import("@/server/listing/service").AdminReply> {
   const address = signer.publicKey.toBase58();
   const ts = Date.now();

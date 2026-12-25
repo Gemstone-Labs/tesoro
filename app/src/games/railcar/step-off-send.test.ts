@@ -1,8 +1,8 @@
 import { Keypair, PublicKey, TransactionInstruction } from "@solana/web3.js";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { keypairSigner, type ChainSigner } from "@/games/block-puzzle/chain";
-import { SponsorError } from "@/lib/chain/sponsor-client";
-import { sendStepOff } from "./step-off-send";
+import { SponsorError, SponsorSentError } from "@/lib/chain/sponsor-client";
+import { sendStepOff, stepOffSettled } from "./step-off-send";
 
 const wallet = keypairSigner(Keypair.generate());
 const seatKey = keypairSigner(Keypair.generate());
@@ -24,7 +24,7 @@ const name = (s: ChainSigner) => s.publicKey.toBase58();
 describe("stepping off", () => {
   it("the seat key the seat names steps off through the sponsor: the wallet signs nothing", async () => {
     const p = page();
-    await sendStepOff({ wallet, seat: seatKey, seatSigner: seatKey.publicKey, ...p.deps });
+    await sendStepOff({ car: "car", wallet, seat: seatKey, seatSigner: seatKey.publicKey, ...p.deps });
     expect(p.sent).toEqual([{ via: "sponsor", signer: name(seatKey), caller: name(seatKey) }]);
   });
 
@@ -34,23 +34,78 @@ describe("stepping off", () => {
       [seatKey, Keypair.generate().publicKey],
     ] as const) {
       const p = page();
-      await sendStepOff({ wallet, seat, seatSigner, ...p.deps });
+      await sendStepOff({ car: "car", wallet, seat, seatSigner, ...p.deps });
       expect(p.sent).toEqual([{ via: "sponsor", signer: name(wallet), caller: name(wallet) }]);
     }
   });
 
   it("a sponsor refusal of the seat key falls back to the wallet; a refusal of the wallet's too ends with the wallet paying", async () => {
     const seatRefused = page({ sponsorSays: (s) => (s === seatKey ? new SponsorError("Free transactions are paused.", "sponsor-paused", 503) : null) });
-    await sendStepOff({ wallet, seat: seatKey, seatSigner: seatKey.publicKey, ...seatRefused.deps });
+    await sendStepOff({ car: "car", wallet, seat: seatKey, seatSigner: seatKey.publicKey, ...seatRefused.deps });
     expect(seatRefused.sent).toEqual([{ via: "sponsor", signer: name(wallet), caller: name(wallet) }]);
     const allRefused = page({ sponsorSays: () => new SponsorError("Free transactions are paused.", "sponsor-paused", 503) });
-    await sendStepOff({ wallet, seat: seatKey, seatSigner: seatKey.publicKey, ...allRefused.deps });
+    await sendStepOff({ car: "car", wallet, seat: seatKey, seatSigner: seatKey.publicKey, ...allRefused.deps });
     expect(allRefused.sent).toEqual([{ via: "self", signer: name(wallet), caller: name(wallet) }]);
   });
 
-  it("a seat-key step-off that failed on chain is not sent again by the wallet", async () => {
+  it("a seat-key step-off nobody confirmed does not keep the Player on the car: the wallet steps off, and the chain takes one", async () => {
+    const p = page({ sponsorSays: (s) => (s === seatKey ? new SponsorSentError("not confirmed", { tx: "", meta: "", mac: "" }) : null) });
+    await sendStepOff({ car: "car", wallet, seat: seatKey, seatSigner: seatKey.publicKey, ...p.deps });
+    expect(p.sent).toEqual([{ via: "sponsor", signer: name(wallet), caller: name(wallet) }]);
+  });
+
+  it("an error that is not the sponsor's is not sent again by the wallet", async () => {
     const p = page({ sponsorSays: (s) => (s === seatKey ? new Error("step off failed: Custom 6400") : null) });
-    await expect(sendStepOff({ wallet, seat: seatKey, seatSigner: seatKey.publicKey, ...p.deps })).rejects.toThrow("6400");
+    await expect(sendStepOff({ car: "car", wallet, seat: seatKey, seatSigner: seatKey.publicKey, ...p.deps })).rejects.toThrow("6400");
     expect(p.sent).toEqual([]);
+  });
+});
+
+describe("boarding again after a step-off whose first copy has no outcome", () => {
+  const asked: string[] = [];
+  let outcomes: Record<string, string> = {};
+  beforeEach(() => {
+    vi.useFakeTimers();
+    asked.length = 0;
+    vi.stubGlobal("fetch", async (_url: string, init: { body: string }) => {
+      const { tx } = JSON.parse(init.body) as { tx: string };
+      asked.push(tx);
+      return Response.json({ outcome: outcomes[tx], signature: "sig", error: "null" });
+    });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+  const copy = (tx: string) => new SponsorSentError("not confirmed", { tx, meta: "{}", mac: "" });
+  const stepOff = (car: string, says: (s: ChainSigner) => Error | null) => sendStepOff({ car, wallet, seat: seatKey, seatSigner: seatKey.publicKey, ...page({ sponsorSays: says }).deps });
+  const board = async (car: string, who = wallet.publicKey) => {
+    const got = stepOffSettled(car, who).then(() => "boards", (e: Error) => e.message);
+    await vi.runAllTimersAsync();
+    return got;
+  };
+  const wait = "Your step-off from this car is still finishing. Board again in a minute.";
+
+  it("waits for that copy: landing late, it would take the Player off the seat they just took again", async () => {
+    await stepOff("late", (s) => (s === seatKey ? copy("late-seat") : null));
+    outcomes = { "late-seat": "unknown" };
+    expect(await board("late")).toBe(wait);
+    expect([await board("another car"), await board("late", Keypair.generate().publicKey)]).toEqual(["boards", "boards"]);
+    outcomes = { "late-seat": "failed" };
+    expect(await board("late")).toBe("boards");
+    asked.length = 0;
+    expect(await board("late")).toBe("boards");
+    expect(asked).toEqual([]);
+  });
+  it("waits for the wallet's sponsored copy too, when the wallet had to pay for a third", async () => {
+    await stepOff("both", (s) => copy(s === seatKey ? "both-seat" : "both-wallet"));
+    outcomes = { "both-seat": "expired", "both-wallet": "unknown" };
+    expect(await board("both")).toBe(wait);
+    outcomes["both-wallet"] = "expired";
+    expect(await board("both")).toBe("boards");
+  });
+  it("an ordinary step-off leaves nothing to wait for", async () => {
+    await stepOff("plain", () => null);
+    expect([await board("plain"), asked]).toEqual(["boards", []]);
   });
 });

@@ -19,6 +19,9 @@ export function gameQuery(game: GameId): string {
   return game === "block-puzzle" ? "" : `game=${game}&`;
 }
 
+/** Practice as offered to a visitor with no Account. */
+export const PRACTICE_FREE = "Practice free · no account";
+
 /** The free practice page of a Game. */
 export function practiceHref(game: HistoryGame): string {
   if (game === "block-puzzle") return "/play/practice";

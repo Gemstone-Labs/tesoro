@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { Button } from "@/components/ui";
 import { setLimitsOpen } from "@/lib/identity/limits-sheet";
+import "./enter.css";
 
 export interface AgeConfirmProps {
   busy?: boolean;
@@ -11,12 +12,12 @@ export interface AgeConfirmProps {
   onDecline: () => void;
 }
 
-/** Asked once per Account before its first Match entry. Declining cancels the entry; the Entry Limit line never blocks. */
+/** Asked once per Account, before its first purchase or Match entry. Declining cancels that; the Entry Limit line never blocks. */
 export function AgeConfirm({ busy, error, onConfirm, onDecline }: AgeConfirmProps) {
   return (
-    <div className="enter-age" role="group" aria-label="Before your first Match">
+    <div className="enter-age" role="group" aria-label="Before your first purchase or Match">
       <p className="status">
-        Before your first Match, confirm you are 18 or older. This is part of our <Link href="/terms" target="_blank" rel="noreferrer">Terms</Link>.
+        Before your first purchase or Match, confirm you are 18 or older. This is part of our <Link href="/terms" target="_blank" rel="noreferrer">Terms</Link>.
       </p>
       <p className="meta">
         You can set an Entry Limit on how many Gemas you enter each week.{" "}

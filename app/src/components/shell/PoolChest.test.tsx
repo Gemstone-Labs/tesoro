@@ -25,6 +25,17 @@ describe("PoolChest", () => {
     expect(html).not.toContain("TXP</small>");
   });
 
+  it("says Prizes instead of $0 while the money waits for a first win, and keeps $0 when there is none", () => {
+    state.data = { now: 0, setUp: true, current: { ...current, totalTxp: "0", pool: "0", rollover: "474812500", promised: "0" }, past: [] };
+    const html = renderToStaticMarkup(<PoolChest />);
+    expect(html).toContain("<b>Prizes</b>");
+    expect(html).toContain("<span>Tournament 7</span>");
+    expect(html).toContain('aria-label="Prizes this Tournament: $474.81 waiting in the Pool.');
+    expect(html).not.toContain(">$0<");
+    state.data = { now: 0, setUp: true, current: { ...current, totalTxp: "0", pool: "0", promised: "0" }, past: [] };
+    expect(renderToStaticMarkup(<PoolChest />)).toContain('aria-label="Prizes this Tournament: $0.');
+  });
+
   it("adds your TXP when signed in", () => {
     state.me = true;
     const html = renderToStaticMarkup(<PoolChest />);

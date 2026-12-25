@@ -1,6 +1,10 @@
 import { EnterMatch } from "@/components/match/EnterMatch";
 import { FreeChallenge } from "@/components/match/FreeChallenge";
 import { FREE_PREFIX } from "@/lib/friends/free";
+import type { Metadata } from "next";
+import { BRAND } from "@/lib/brand";
+
+export const metadata: Metadata = { title: `Challenge · ${BRAND.name}` };
 
 /**
  * A Challenge link. A paid one shows the Challenge and joins it once the Player taps Accept Challenge; the page reads the

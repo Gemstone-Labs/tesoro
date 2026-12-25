@@ -205,7 +205,7 @@ export function HowItWorks() {
         <FlowPhone />
         <p className="lp-flow-foot" data-reveal>
           <span className="lp-hold k-foot">
-            <b>Draws return both entries.</b> No Match fee.
+            <b>A tie returns both entries.</b> Tesoro takes a fee when you buy Gemas, not when you play.
           </span>
         </p>
       </div>

@@ -50,6 +50,9 @@ export const PayWithUsdo: Story = { args: view({ usdo: 25n * M, payWith: "usdo" 
 export const NotEnoughUsdc: Story = { args: view({ usdc: 4n * M }) };
 export const NoAmount: Story = { args: view({ gemas: 0n }) };
 export const Working: Story = { args: view({ step: "working" }) };
+/** Opened again while the last purchase has no outcome yet, and after it landed. */
+export const LastStillGoing: Story = { args: view({ step: "earlier" }) };
+export const LastWentThrough: Story = { args: view({ step: "done", bought: 20n, earlier: true }) };
 export const Done: Story = { args: view({ step: "done", bought: 10n }) };
 export const DoneBackToTheGame: Story = { args: view({ step: "done", bought: 5n, back: { href: "/play/block-puzzle", label: "Play Block Burst" } }) };
 export const Failed: Story = { args: view({ step: "error", error: "The fee changed while you were looking. Check the new fee and try again." }) };

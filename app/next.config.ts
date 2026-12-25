@@ -11,6 +11,8 @@ const nextConfig: NextConfig = {
     // The Game id stays `block-puzzle`; people type the display name.
     { source: "/play/block-burst", destination: "/play/block-puzzle", permanent: false },
   ],
+  // Another site cannot show Tesoro inside its page. Wallet browsers and shared links open it as the top page, which this allows.
+  headers: async () => [{ source: "/(.*)", headers: [{ key: "Content-Security-Policy", value: "frame-ancestors 'self'" }] }],
 };
 
 export default nextConfig;

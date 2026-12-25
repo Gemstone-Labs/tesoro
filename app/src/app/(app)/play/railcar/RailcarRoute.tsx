@@ -27,6 +27,7 @@ export function RailcarRoute() {
         error={r.error}
         brake={r.brake}
         watch={r.watch}
+        age={r.age}
         actions={{ onBoard: r.signedIn ? () => void r.board() : undefined, boardDisabled: r.readsFailing, onSignIn: () => auth.openSignIn(), onStepOff: () => void r.stepOff(), onJump: () => void r.jump(), onPlayAgain: r.playAgain, onShare: share, onHowTo: () => setHow(true) }}
       />
       <HowToPlay game="railcar" open={how} onClose={() => setHow(false)} end="game-page" practiceHref={practiceHref("railcar")} />

@@ -14,7 +14,7 @@ function rig(fail = false) {
   let release: () => void = () => undefined;
   const gate = new Promise<void>((r) => (release = r));
   const chain = {
-    latestBlockhash: async () => "11111111111111111111111111111111",
+    latestBlockhash: async () => ({ blockhash: "11111111111111111111111111111111", lastValidBlockHeight: 1 }),
     send: async (raw: Uint8Array) => {
       sent.push(VersionedTransaction.deserialize(raw));
       await gate;

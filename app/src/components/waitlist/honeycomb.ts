@@ -1,8 +1,10 @@
-import { CLIP_IDS } from "./clips";
+import { CLIP_GAMES, CLIP_IDS } from "./clips";
 
 export type Rect = { left: number; top: number; right: number; bottom: number };
 export const DRIFT_SPEED = 28; // CSS pixels per second along the diagonal, at every viewport size.
 export const HIGHLIGHT_MS = 3000;
+
+const gameOf = (clip: number) => CLIP_GAMES[clip - 1];
 
 /** An even number of flat-top columns makes both copies meet at the same stagger. */
 export function buildHoneycomb(viewWidth: number, viewHeight: number) {
@@ -29,8 +31,10 @@ export function buildHoneycomb(viewWidth: number, viewHeight: number) {
         grid[column - 1]?.[row + (column % 2 ? 1 : -1)],
         ...(column === columns - 1 ? [grid[0][row + riseRows], grid[0][row + riseRows + 1]] : []),
       ]);
-      const clip = Array.from({ length: CLIP_IDS.length }, (_, n) => CLIP_IDS[(column * 3 + row * 5 + n) % CLIP_IDS.length])
-        .find((id) => !used.has(id))!;
+      const order = CLIP_IDS.map((_, n) => CLIP_IDS[(column * 3 + row * 7 + n) % CLIP_IDS.length]);
+      const usedGames = new Set([...used].flatMap((id) => (id === undefined ? [] : [gameOf(id)])));
+      // Another Game than every neighbour's; where the loop's seam leaves none, at least another clip.
+      const clip = order.find((id) => !usedGames.has(gameOf(id))) ?? order.find((id) => !used.has(id))!;
       grid[column][row] = clip;
       tiles.push({ id: `${column}-${row}`, column, row, clip, x: column * columnStep,
         y: row * rowStep + (column % 2 ? rowStep / 2 : 0) - height / 2 - rise - rowStep });

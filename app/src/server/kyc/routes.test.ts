@@ -22,6 +22,7 @@ function deps(o: Partial<KycDeps> = {}): KycDeps {
     kyc: Keypair.generate(),
     nullifierSecret: new Uint8Array(32).fill(1),
     store: new MemoryKycStore(),
+    confirmNetwork: async () => undefined,
     kycBalance: async () => 0,
     now: () => Math.floor(Date.now() / 1000),
     ...o,

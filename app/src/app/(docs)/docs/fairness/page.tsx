@@ -58,8 +58,7 @@ export default function Page() {
         <li><b>The random-number service</b> to deliver honest randomness.</li>
       </ul>
       <p>
-        The rest of the trust assumptions, including the price feed, cross-chain messaging and admin keys, are listed in{" "}
-        <Link href="/docs/risks">Risks and limits</Link>.
+        The other things you rely on are listed in <Link href="/docs/risks">Risks and limits</Link>.
       </p>
     </DocPage>
   );

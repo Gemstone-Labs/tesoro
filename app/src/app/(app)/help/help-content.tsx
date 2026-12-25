@@ -1,5 +1,6 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { CLUSTER } from "@/lib/cluster-settings";
 import { RAILCAR_SHOWN } from "@/lib/games";
 import { ID_CHECK } from "@/lib/tournament/id-check";
 
@@ -100,7 +101,8 @@ export const TOPICS: { id: string; title: string; qs: { q: string; a: ReactNode 
   ] },
   { id: "account", title: "Account", qs: [
     { q: "How do I sign in?", a: <p>Use your email or Solana wallet. Use the same method each time to reach your Account.</p> },
-    { q: "Is this real money?", a: <p>Test funds have no real value. Never send real money to a test wallet.</p> },
+    // The answer is about test mode, so the question goes with it.
+    ...(CLUSTER.id === "test" ? [{ q: "Is this real money?", a: <p>Not today. Tesoro is in test mode, so every dollar, Gema and prize here is test money with no real value. Never send real money to your test wallet.</p> }] : []),
   ] },
   { id: "trouble", title: "Troubleshooting", qs: [
     { q: "Why can’t I enter?", a: <p>Check your Gemas in Wallet and your Entry Limit, Break or Self-Exclusion in Account. USDO must be spent on Gemas before you play.</p> },

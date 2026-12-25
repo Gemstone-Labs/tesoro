@@ -61,6 +61,30 @@ export const requireSolana = (url: string, guard: Guard = clusterGuard) => refus
 /** Older names for the same checks; they follow the active cluster. */
 export const requireDevnet = requireSolana;
 
+interface NamedEnv {
+  NODE_ENV?: string;
+  TESORO_CLUSTER?: string;
+  NEXT_PUBLIC_TESORO_CLUSTER?: string;
+}
+/** Written out in full: Next inlines the public name only then. */
+const namedEnv = (): NamedEnv => ({ NODE_ENV: process.env.NODE_ENV, TESORO_CLUSTER: process.env.TESORO_CLUSTER, NEXT_PUBLIC_TESORO_CLUSTER: process.env.NEXT_PUBLIC_TESORO_CLUSTER });
+
+/**
+ * Before the server signs a claim: its RPC must be on the active cluster's network, and a production build must name that
+ * cluster (elsewhere an unset name means test). Two names that disagree are refused.
+ */
+export async function requireNamedNetwork(url: string, env: NamedEnv = namedEnv(), guard: Guard = clusterGuard): Promise<void> {
+  const names = new Set([env.TESORO_CLUSTER, env.NEXT_PUBLIC_TESORO_CLUSTER].map((n) => n?.trim()).filter(Boolean));
+  const refuse = (code: string, why: string) => {
+    console.error(`[cluster] claim signing refused: ${why}`);
+    return new DemoHttpError(503, code, "Prize claims are not available right now. Try again later.");
+  };
+  if (names.size > 1) throw refuse("cluster-not-named", "TESORO_CLUSTER and NEXT_PUBLIC_TESORO_CLUSTER disagree");
+  if (names.size === 0 && env.NODE_ENV === "production") throw refuse("cluster-not-named", "TESORO_CLUSTER is not set");
+  const network = await guard.solana(url);
+  if (!network.ok) throw refuse("wrong-cluster", `the RPC's ${network.reason}`);
+}
+
 /**
  * The SOL top-ups are test-mode helpers: on the mainnet cluster the Player
  * pays their own fees, whichever relayer keys the host happens to hold (a copied test env must not

@@ -119,7 +119,6 @@ The keeper loads `app/.env.local` for any variable its own env leaves unset (loc
 | `KEEPER_HOODI_RPC` | O (publicnode) | R: the Ethereum RPC (Alchemy) | `https://eth-mainnet.g.alchemy.com/v2/<key>` |
 | `KEEPER_HYPEREVM_RPC` | O (testnet) | R: HyperEVM mainnet (Alchemy) | `https://hyperliquid-mainnet.g.alchemy.com/v2/<key>` |
 | `KEEPER_SECRET_KEY` (or `KEEPER_KEYPAIR` file) | R | R | keypair JSON array |
-| `KEEPER_ORACLE_SECRET_KEY` (or `KEEPER_ORACLE` file) | R | R for Seasons | keypair JSON array |
 | `KEEPER_EVM_PRIVATE_KEY` (or `KEEPER_EVM_ENV` file) | R | R | 0x hex |
 | `KEEPER_KEYS_FROM_ENV` | `1` on hosted | `1` | refuse key files |
 | `KEEPER_FUNDER` | O | O | funder keypair file (test top-ups) |
@@ -140,7 +139,7 @@ The keeper loads `app/.env.local` for any variable its own env leaves unset (loc
 | `KEEPER_STATE_DIR` | O | R: separate dir per cluster | `~/.local/state/tesoro-keeper-mainnet` |
 | `KEEPER_INTERVAL_SECS` (devnet price writer only), `KEEPER_WATCHDOG_SECS`, `KEEPER_JOB_LIMIT_SECS`, `KEEPER_RPC_TIMEOUT_MS` | O | O | loop timing |
 | `KEEPER_MAX_SOL_PER_HOUR`, `KEEPER_MAX_LZ_FEE_SOL`, `KEEPER_MAX_LZ_SOL_PER_HOUR`, `KEEPER_MAX_ETH_PER_HOUR`, `KEEPER_MAX_HYPE_PER_HOUR`, `KEEPER_YIELD_BUDGET_SHARE` | O | review before launch | spend caps |
-| `KEEPER_YIELD_*`, `KEEPER_ETH_YIELD_MINS`, `KEEPER_TREASURY_*`, `KEEPER_PRICE_REFRESH_SECS`, `KEEPER_SEASON_GRACE_SECS`, `KEEPER_DUEL_END_GRACE_SECS` | O | O | job tuning |
+| `KEEPER_YIELD_*`, `KEEPER_ETH_YIELD_MINS`, `KEEPER_TREASURY_*`, `KEEPER_PRICE_REFRESH_SECS`, `KEEPER_DUEL_END_GRACE_SECS` | O | O | job tuning |
 
 ### Tooling
 
@@ -153,6 +152,7 @@ The keeper loads `app/.env.local` for any variable its own env leaves unset (loc
 
 - `TESORO_CLUSTER=mainnet` with `NEXT_PUBLIC_SOLANA_RPC`, `NEXT_PUBLIC_ETHEREUM_RPC` or `NEXT_PUBLIC_HYPEREVM_RPC` unset fails the build or first page load with `<NAME> is not set; mainnet has no default RPC`.
 - `TESORO_BASE_RPC` / `TESORO_GPA_RPC` are read per request on the server; unset on mainnet they throw `... mainnet has no default RPC` on the first call.
+- A production build prepares and signs big-prize claims only when `TESORO_CLUSTER` or `NEXT_PUBLIC_TESORO_CLUSTER` is set, the two do not disagree, and `TESORO_BASE_RPC` is on that cluster's network.
 - On start the server logs `[cluster] ... is Solana mainnet-beta` or refuses spending routes with the genesis it found.
 
 ## Hand-off: what the founder does

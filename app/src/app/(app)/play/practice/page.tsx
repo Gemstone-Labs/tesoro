@@ -9,6 +9,10 @@ import { RAILCAR_SHOWN } from "@/lib/games";
 import { RailcarPractice } from "@/games/railcar/practice/RailcarPractice";
 import { practiceSeed } from "@/lib/practice-seed";
 import { VanguardPractice } from "@/games/vanguard/practice/VanguardPractice";
+import type { Metadata } from "next";
+import { BRAND } from "@/lib/brand";
+
+export const metadata: Metadata = { title: `Practice · ${BRAND.name}` };
 
 /**
  * Practice, nothing staked: Block Burst with a random Seed, or `?game=holdem` / `?game=trading-duel` / `?game=vanguard`

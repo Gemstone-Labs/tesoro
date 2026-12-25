@@ -26,5 +26,5 @@ export async function handleBuild(sponsor: Pick<Sponsor, "build" | "buildTable">
 /** A join the Player pays for, with its table assigned: the wallet signs the request, or the login alone (`entry`). Never a Seat key. */
 export async function handleAssign(sponsor: Pick<Sponsor, "buildSelfPaid">, nonces: NonceStore, body: unknown, authorization: string | null, identityToken: string | null = null, env?: AuthEnv, now?: number) {
   const req = await verifySignedRequest("tesoro-sponsor", ["assign", "entry"] as const, body, authorization, { nonces, env, now, tokenOnly: ["entry"], identityToken });
-  return sponsor.buildSelfPaid(req.address, parseIntentText(req.fields.intent), req.sub, req.step === "entry" ? { kind: "token" } : { kind: "wallet" });
+  return sponsor.buildSelfPaid(req.address, parseIntentText(req.fields.intent), req.step === "entry" ? { kind: "token" } : { kind: "wallet" });
 }

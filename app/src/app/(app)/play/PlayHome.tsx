@@ -58,6 +58,8 @@ export function PlayHome() {
 
   return (
     <div className="play-home">
+      {/* phones show no page title: the heading is for screen readers */}
+      <h1 className="sr-only">Play</h1>
       {slot}
       <LiveWins />
       <QuickPlay />

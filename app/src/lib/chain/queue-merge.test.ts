@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { TxFailedError, TxUnconfirmedError } from "../../games/block-puzzle/tx";
 import { QueueUnconfirmedError, canMove, isOlder, mergeQueue, type MergeDeps } from "./queue";
 import type { ChainMatch } from "./read";
+import { AgeRequiredError } from "../age";
 
 const NOW = 1_800_000_000_000;
 const OLD = "alice-0";
@@ -124,6 +125,14 @@ describe("two Players opened a Match within a moment of each other", () => {
     expect(await mergeQueue({ ...ben.deps, finish }, ben.view(YOUNG)!)).toEqual({ moved: true, entered: { id: OLD, via: "joined" } });
   });
 
+  it("a join refused for the 18+ confirmation stops at once: trying again for a minute and a half cannot help", async () => {
+    const ben = world("ben", both());
+    const join = vi.fn(async () => Promise.reject(new AgeRequiredError()));
+    const pause = vi.fn(async () => undefined);
+    await expect(mergeQueue({ ...ben.deps, join, pause }, ben.view(YOUNG)!)).rejects.toBeInstanceOf(AgeRequiredError);
+    expect([join.mock.calls.length, pause.mock.calls.length]).toEqual([1, 0]);
+  });
+
   it("the older Match never moves", async () => {
     const matches = both();
     const alice = world("alice", matches);
@@ -206,6 +215,33 @@ describe("a move that goes wrong", () => {
     });
     expect(await mergeQueue(ben.deps, ben.view(YOUNG)!)).toEqual({ moved: false });
     expect(matches.get(YOUNG)!.status).toBe("open");
+  });
+
+  it("a Player who may not enter right now keeps their place: nothing is refunded and the page never says it is moving", async () => {
+    for (const e of [new AgeRequiredError(), new Error("unreadable")]) {
+      const matches = both();
+      const ben = world("ben", matches);
+      ben.deps.onMove = vi.fn();
+      ben.deps.mayEnter = vi.fn(async () => {
+        throw e;
+      });
+      expect(await mergeQueue(ben.deps, ben.view(YOUNG)!)).toEqual({ moved: false });
+      expect(ben.calls).toEqual([]);
+      expect(ben.deps.onMove).not.toHaveBeenCalled();
+      expect(matches.get(YOUNG)!.status).toBe("open");
+    }
+  });
+
+  it("whether the Player may enter is asked before the refund, and only when there is an older Match to go to", async () => {
+    const matches = both();
+    const ben = world("ben", matches);
+    ben.deps.mayEnter = vi.fn(async () => void ben.calls.push("may enter"));
+    await mergeQueue(ben.deps, ben.view(YOUNG)!);
+    expect(ben.calls).toEqual(["may enter", `refund ${YOUNG}`, `join ${OLD}`]);
+    const alone = world("ben", new Map([[YOUNG, match(YOUNG)]]));
+    alone.deps.mayEnter = vi.fn(async () => undefined);
+    await mergeQueue(alone.deps, alone.view(YOUNG)!);
+    expect(alone.deps.mayEnter).not.toHaveBeenCalled();
   });
 
   it("a refund that timed out and cannot be settled throws and enters nothing", async () => {

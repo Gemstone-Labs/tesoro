@@ -35,6 +35,8 @@ function routes(answers: Record<string, Answer[]>) {
   const calls: string[] = [];
   const left = Object.fromEntries(Object.entries(answers).map(([path, list]) => [path, [...list]]));
   vi.stubGlobal("fetch", async (url: string) => {
+    // These Players confirmed they are 18 or older (entry-age.test.ts covers the ones who did not).
+    if (url === "/api/age") return new Response(JSON.stringify({ confirmed: true }), { status: 200 });
     calls.push(url);
     const list = left[url];
     if (!list) throw new Error(`no route ${url}`);
@@ -135,7 +137,7 @@ describe("the entries switch on the page's send path", () => {
   });
 
   it("a sponsored entry built while open and refused at submit because entries closed is not sent from the Player's SOL, and the next try asks again", async () => {
-    const calls = routes({ [ENTRIES]: [open, closedNow], "/api/sponsor": [paying], "/api/sponsor/build": [{ status: 200, body: builtMessage() }], "/api/sponsor/submit": [refusal("entries-closed")] });
+    const calls = routes({ [ENTRIES]: [open, closedNow], "/api/sponsor": [paying], "/api/sponsor/build": [{ status: 200, body: builtMessage() }], "/api/sponsor/submit": [{ status: 503, body: { code: "entries-closed", error: "entries-closed", sent: false } }] });
     await expect(entry.sendEntryTx(signer, noToken, build)).rejects.toThrow(ENTRIES_CLOSED);
     expect(sendBase).not.toHaveBeenCalled();
     await expect(entry.sendEntryTx(signer, noToken, build)).rejects.toThrow(ENTRIES_CLOSED);

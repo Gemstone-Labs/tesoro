@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { usdoMintPda } from "../../lib/chain/core/pdas";
 import { createAtaIdempotentIx } from "../../lib/chain/core/token";
 import { claimBigIxs, resolveBigIx } from "../../lib/chain/core/tournament-ix";
+import { DemoHttpError } from "../request-auth";
 import { cosignClaim, MAX_EXPIRY_SECS, prepareClaim, type CosignDeps } from "./cosign";
 import { nullifierOf } from "./nullifier";
 import { MemoryKycStore } from "./store";
@@ -18,7 +19,7 @@ async function setUp() {
   const sponsor = Keypair.generate();
   await store.putSession("s-ana", ana.publicKey.toBase58(), "test");
   await store.result("s-ana", "verified", "person-ana", null);
-  const deps: CosignDeps = { kyc: Keypair.generate(), provider: { name: "test" }, nullifierSecret: SECRET, store, kycBalance: async () => 0, now: () => NOW };
+  const deps: CosignDeps = { kyc: Keypair.generate(), provider: { name: "test" }, nullifierSecret: SECRET, store, confirmNetwork: async () => undefined, kycBalance: async () => 0, now: () => NOW };
   return { deps, store, ana, sponsor };
 }
 
@@ -53,6 +54,19 @@ describe("the KYC co-sign endpoint", () => {
     expect(nacl.sign.detached.verify(signed.message.serialize(), signed.signatures[k], c.deps.kyc.publicKey.toBytes())).toBe(true);
     expect(signed.signatures[0].every((b) => b === 0)).toBe(true);
     expect(out.claim).toMatchObject({ n: 4n, prize: 1, expiry: NOW + 600 });
+  });
+
+  it("signs nothing and gives no nullifier until the server's network is confirmed", async () => {
+    const c = await setUp();
+    c.deps.confirmNetwork = async () => {
+      throw new DemoHttpError(503, "wrong-cluster", "Not available right now.");
+    };
+    const issued = vi.spyOn(c.store, "nullifier");
+    for (const deps of [c.deps, { ...c.deps, skipIdCheck: true }]) {
+      expect(await refusal({ ...c, deps }, tx(c.ana.publicKey, claim(c)))).toBe("wrong-cluster");
+      await expect(prepareClaim(deps, c.ana.publicKey.toBase58(), 4n)).rejects.toMatchObject({ code: "wrong-cluster" });
+    }
+    expect(issued).not.toHaveBeenCalled();
   });
 
   it("signs a claim whose rent a sponsor pays, without the USDO account creation", async () => {

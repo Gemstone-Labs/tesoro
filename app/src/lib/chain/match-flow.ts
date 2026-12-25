@@ -1,11 +1,12 @@
 import "./polyfill";
 import { ComputeBudgetProgram, PublicKey, type TransactionInstruction } from "@solana/web3.js";
 import { isSeatKey, type ChainSigner } from "@/games/block-puzzle/chain";
+import { TxExpiredError } from "@/games/block-puzzle/tx";
 import { seatKeys } from "@/lib/seat/seat-key";
 import type { GameId } from "@/lib/mock/types";
 import { QUICK_PLAY_GAMES } from "@/lib/games";
 import { getChain } from "./client";
-import { SponsorError, sponsorStatus, sponsoredSend } from "./sponsor-client";
+import { SponsorError, settled, sponsorStatus, sponsoredSend } from "./sponsor-client";
 import { sendSponsoredOrOwn } from "./sponsored-or-own";
 import { MIN_SOL_LAMPORTS } from "./config";
 import { ensureSol, type GetToken } from "./demo-client";
@@ -23,6 +24,8 @@ import { canJoinSeat, mergeQueue, queueEntry, type Entered, type MergeDeps, type
 import { CHALLENGE_TEXT, challengeOffer, type ChallengeProblem } from "./challenge-offer";
 import { fetchAccountState, fetchMatch, listLiveMatchIds, listQueueMatchIds, queueSeats, type AccountSnapshot, type ChainMatch } from "./read";
 import { filterByLease, freshLeases } from "./presence";
+import { requireStoredAge } from "./age-client";
+import { AGE_UNREAD_TEXT } from "@/lib/age";
 import { BRAND } from "../brand";
 
 export { GAME_IDS } from "./games";
@@ -53,7 +56,7 @@ export const createAccountIx = async (authority: PublicKey, opts: { payer?: Publ
 /**
  * Creates the Account on the sponsor's SOL when the wallet cannot pay its rent. True when it did; false means "carry on the
  * usual way" (the wallet has the SOL, the wallet cannot take part, or the server will not sponsor it: paused, over a limit,
- * one Account per user already given). Never throws a SponsorError.
+ * one Account per user already given, or its copy can no longer land). Never throws a SponsorError: while it may still land, no second one is paid for.
  */
 export async function createAccountSponsored(signer: ChainSigner, getToken: GetToken): Promise<boolean> {
   if (!signer.signSerialized) return false;
@@ -61,10 +64,10 @@ export async function createAccountSponsored(signer: ChainSigner, getToken: GetT
   try {
     const { relayer, paused } = await sponsorStatus();
     if (paused) return false;
-    await sponsoredSend(signer, getToken, [await createAccountIx(signer.publicKey, { payer: new PublicKey(relayer), sponsored: true })]);
+    await settled(sponsoredSend(signer, getToken, [await createAccountIx(signer.publicKey, { payer: new PublicKey(relayer), sponsored: true })]));
     return true;
   } catch (e) {
-    if (e instanceof SponsorError) return false;
+    if (e instanceof SponsorError || e instanceof TxExpiredError) return false;
     throw e;
   }
 }
@@ -179,6 +182,25 @@ export async function enterQuickPlay(signer: ChainSigner, entry: number, getToke
   return enterOnce(snap.accountKey.toBase58(), games, headToHead(signer, snap.accountKey, getToken, entry, onStep));
 }
 
+/** Waiting Matches whose Player could not be shown to be 18 or older, and when to look again. */
+const staysPut = new Map<string, number>();
+const AGE_LOOK_AGAIN_MS = 60_000;
+
+/**
+ * Before a waiting Match moves: the Account's 18+ confirmation, which the new entry needs. The page looks for an older Match every
+ * few seconds and the check can take a wallet signature, so a record that could not be read is read again a minute later, and
+ * a missing one, or a wallet that declined, is not asked about again for this Match.
+ */
+async function mayLeave(signer: ChainSigner, getToken: GetToken, match: string): Promise<void> {
+  if ((staysPut.get(match) ?? 0) > Date.now()) throw new Error(AGE_UNREAD_TEXT);
+  try {
+    await requireStoredAge(signer, getToken);
+  } catch (e) {
+    staysPut.set(match, e instanceof Error && e.message === AGE_UNREAD_TEXT ? Date.now() + AGE_LOOK_AGAIN_MS : Infinity);
+    throw e;
+  }
+}
+
 /**
  * The Player's own waiting Queue Match, if an older open Match at the same entry has appeared: refunds this one and joins the
  * older (see `mergeQueue`). `{ moved: false }` leaves everything as it was. Throws only when a send's fate is unknown.
@@ -187,7 +209,7 @@ export async function mergeIntoOlderMatch(signer: ChainSigner, getToken: GetToke
   const snap = await fetchAccountState(signer.publicKey, { fresh: true });
   const lock = queueLockName(snap.accountKey.toBase58(), mine.game);
   return withEntryLock(lock, async () => {
-    const r = await mergeQueue({ ...plainQueueDeps(signer, snap.accountKey, getToken, mine.game, mine.entry, on.onStep), onMove: on.onMove }, mine);
+    const r = await mergeQueue({ ...plainQueueDeps(signer, snap.accountKey, getToken, mine.game, mine.entry, on.onStep), mayEnter: () => mayLeave(signer, getToken, mine.id), onMove: on.onMove }, mine);
     if (r.moved) rememberQueueEntry(lock, r.entered.id);
     return r;
   });
@@ -232,14 +254,16 @@ export async function joinChallenge(signer: ChainSigner, key: string, getToken: 
  */
 export async function refundMatch(signer: ChainSigner, id: string, getToken?: GetToken): Promise<string> {
   // The seat key of this Match cancels it with no wallet signature; any trouble (no key on this device, the relayer paused or
-  // refusing) falls through to the wallet, which can always do it.
+  // refusing) falls through to the wallet, which can always do it, and which pays when the seat key's copy can no longer land.
+  let walletPays = false;
   const seat = getToken && !isSeatKey(signer) ? await seatKeys().find(id, signer.publicKey).catch(() => null) : null;
   const relayer = seat && getToken ? await relayerKey() : null;
   if (seat && relayer && getToken) {
     try {
-      return await sponsoredSend(seat, getToken, [await getChain().refundMatchIx(seat.publicKey, relayer, id)]);
+      return await settled(sponsoredSend(seat, getToken, [await getChain().refundMatchIx(seat.publicKey, relayer, id)]));
     } catch (e) {
-      if (!(e instanceof SponsorError)) throw e;
+      walletPays = e instanceof TxExpiredError;
+      if (!walletPays && !(e instanceof SponsorError)) throw e;
     }
   }
   return getToken
@@ -247,6 +271,6 @@ export async function refundMatch(signer: ChainSigner, id: string, getToken?: Ge
         const ix = await getChain().refundMatchIx(signer.publicKey, payer, id);
         // The server sets the compute budget of a sponsored transaction itself.
         return sponsored ? [ix] : [ComputeBudgetProgram.setComputeUnitLimit({ units: 400_000 }), ix];
-      })
+      }, { walletPays })
     : getChain().refundMatch(signer, id);
 }

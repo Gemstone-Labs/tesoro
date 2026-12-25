@@ -49,6 +49,22 @@ describe("Tournament page", () => {
     expect(html).toMatch(/href="\/play"[^>]*>Play for TXP/);
   });
 
+  it("before anyone has TXP: what waits in the Pool and what starts the prizes, never $0 in prizes", () => {
+    const noPlan = { grand: "0", bigEach: "0", bigCount: 0, smallPrize: "25000000", smallCount: 0, remainder: "0" };
+    const fresh = { ...view.current!, totalTxp: "0", pool: "0", rollover: "474812500", promised: "0", carried: "474812500", plan: noPlan };
+    state.data = { ...view, current: fresh };
+    const html = renderToStaticMarkup(<TournamentPage />);
+    expect(html).toContain("$474</b>");
+    expect(html).toContain("waiting in the Pool");
+    expect(html).toContain("The first public win starts this Tournament’s prizes.");
+    expect(html).toContain("Prizes grow with every public win, up to what the Pool holds.");
+    expect(html).not.toContain("in prizes<");
+    state.data = { ...view, current: { ...fresh, rollover: "0", carried: "0" } };
+    const empty = renderToStaticMarkup(<TournamentPage />);
+    expect(empty).toContain("in prizes<");
+    expect(empty).not.toContain("waiting in the Pool");
+  });
+
   it("gives a signed-in Player their TXP and estimated chances, labelled as estimates, and says what a loss adds", () => {
     state.me = "Someone";
     const html = renderToStaticMarkup(<TournamentPage />);

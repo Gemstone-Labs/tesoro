@@ -8,6 +8,7 @@ const { sendBase, sponsoredSend, status } = vi.hoisted(() => ({ sendBase: vi.fn(
 vi.mock("./client", () => ({ getChain: () => ({ base: {}, sendBase }) }));
 vi.mock("./sponsor-client", async (orig) => ({ ...(await orig<typeof import("./sponsor-client")>()), sponsorStatus: async () => ({ relayer: Keypair.generate().publicKey.toBase58(), paused: false, low: false, closed: status.closed }), entriesStatus: async () => ({ closed: status.closed }), sponsoredSend, sponsoredSendBuilt: async (...a: unknown[]) => ({ sig: await (sponsoredSend as (...x: unknown[]) => Promise<string>)(...a), table: false }) }));
 vi.mock("./demo-client", () => ({ ensureSol: async () => undefined }));
+vi.mock("./age-client", async (orig) => ({ ...(await orig<typeof import("./age-client")>()), requireStoredAge: async () => undefined }));
 
 const k = () => Keypair.generate().publicKey;
 
