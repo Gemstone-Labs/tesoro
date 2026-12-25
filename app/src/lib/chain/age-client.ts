@@ -50,6 +50,9 @@ export async function requireStoredAge(signer: ChainSigner, getToken: () => Prom
   if (!stored) throw new AgeRequiredError();
 }
 
+/** The sponsor built an entry for this wallet, which it does only for an Account whose confirmation is stored. */
+export const ageIsStored = (signer: ChainSigner): void => void confirmed.add(signer.publicKey.toBase58());
+
 /** The sponsor refused for the 18+ confirmation: no other way to pay is tried. Any other error passes. */
 export function stopForAge(e: unknown): void {
   if (!(e instanceof SponsorError)) return;

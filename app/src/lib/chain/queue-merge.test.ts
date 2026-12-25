@@ -217,6 +217,33 @@ describe("a move that goes wrong", () => {
     expect(matches.get(YOUNG)!.status).toBe("open");
   });
 
+  it("a Player who may not enter right now keeps their place: nothing is refunded and the page never says it is moving", async () => {
+    for (const e of [new AgeRequiredError(), new Error("unreadable")]) {
+      const matches = both();
+      const ben = world("ben", matches);
+      ben.deps.onMove = vi.fn();
+      ben.deps.mayEnter = vi.fn(async () => {
+        throw e;
+      });
+      expect(await mergeQueue(ben.deps, ben.view(YOUNG)!)).toEqual({ moved: false });
+      expect(ben.calls).toEqual([]);
+      expect(ben.deps.onMove).not.toHaveBeenCalled();
+      expect(matches.get(YOUNG)!.status).toBe("open");
+    }
+  });
+
+  it("whether the Player may enter is asked before the refund, and only when there is an older Match to go to", async () => {
+    const matches = both();
+    const ben = world("ben", matches);
+    ben.deps.mayEnter = vi.fn(async () => void ben.calls.push("may enter"));
+    await mergeQueue(ben.deps, ben.view(YOUNG)!);
+    expect(ben.calls).toEqual(["may enter", `refund ${YOUNG}`, `join ${OLD}`]);
+    const alone = world("ben", new Map([[YOUNG, match(YOUNG)]]));
+    alone.deps.mayEnter = vi.fn(async () => undefined);
+    await mergeQueue(alone.deps, alone.view(YOUNG)!);
+    expect(alone.deps.mayEnter).not.toHaveBeenCalled();
+  });
+
   it("a refund that timed out and cannot be settled throws and enters nothing", async () => {
     const matches = both();
     const ben = world("ben", matches);

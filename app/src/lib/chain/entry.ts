@@ -1,7 +1,7 @@
 import { PublicKey, type TransactionInstruction } from "@solana/web3.js";
 import type { ChainSigner } from "@/games/block-puzzle/chain";
 import { type DemoError, ensureSol, type GetToken } from "./demo-client";
-import { requireStoredAge, stopForAge } from "./age-client";
+import { ageIsStored, requireStoredAge, stopForAge } from "./age-client";
 import { getChain } from "./client";
 import { MIN_SOL_LAMPORTS } from "./config";
 import { ENTRIES_CLOSED, ENTRIES_UNCONFIRMED } from "./entries-closed";
@@ -86,6 +86,7 @@ export async function sendEntryTx(
   if (relayer && signer.signSerialized) {
     try {
       const sent = await sponsoredSendBuilt(signer, getToken, await build(relayer, true), { entry: opts.entry !== false, hint: opts.hint });
+      ageIsStored(signer);
       return { sig: sent.sig, sponsored: true, table: sent.table };
     } catch (e) {
       stopIfClosed(e);

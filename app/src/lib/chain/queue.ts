@@ -182,6 +182,8 @@ export interface MergeDeps extends QueueDeps {
   refund(id: string): Promise<unknown>;
   /** Sends those steps (the chunks and the close), so the entry is free again. Not awaited by the join; best effort, the sweep is the fallback. */
   finish?(id: string): Promise<unknown>;
+  /** Throws when the Player could not enter another Match right now (their 18+ confirmation): they then keep the Match they wait in. */
+  mayEnter?(): Promise<void>;
   /** Called once a move is certain, just before the refund (the page then shows that it is moving). */
   onMove?(): void;
   /** Waits `ms` (tests make it instant). */
@@ -219,6 +221,8 @@ const REFUND_POLL_MS = 2_000;
  * other's yet. While a Player waits alone, this looks for an OLDER open Match to take instead. Only the younger of two
  * waiting Matches ever moves, so the two can never move at once and the older one stays put.
  *
+ * The refund gives up the Player's place, so before it `mayEnter` makes sure they can take another.
+ *
  * Order: refund first, then join (through `queueEntry`), never join then refund. `refund_match` closes the Match to joiners
  * at once (it is Refunding; `finish` then pays the entry back in chunks), so from that instant the Player cannot be seated in
  * two Matches, whereas joining first would leave a window in which a third Player can take the abandoned seat. The join
@@ -228,6 +232,11 @@ const REFUND_POLL_MS = 2_000;
 export async function mergeQueue(d: MergeDeps, mine: ChainMatch): Promise<Merged> {
   if (!canMove(mine) || mine.game !== d.game || mine.entry !== d.entry) return { moved: false };
   if ((await olderCandidate(d, mine)) === null) return { moved: false };
+  try {
+    await d.mayEnter?.();
+  } catch {
+    return { moved: false };
+  }
 
   d.onMove?.();
   d.onStep?.("Found an older Match…");

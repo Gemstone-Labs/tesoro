@@ -23,6 +23,8 @@ import { canJoinSeat, mergeQueue, queueEntry, type Entered, type MergeDeps, type
 import { CHALLENGE_TEXT, challengeOffer, type ChallengeProblem } from "./challenge-offer";
 import { fetchAccountState, fetchMatch, listLiveMatchIds, listQueueMatchIds, queueSeats, type AccountSnapshot, type ChainMatch } from "./read";
 import { filterByLease, freshLeases } from "./presence";
+import { requireStoredAge } from "./age-client";
+import { AGE_UNREAD_TEXT } from "@/lib/age";
 import { BRAND } from "../brand";
 
 export { GAME_IDS } from "./games";
@@ -179,6 +181,25 @@ export async function enterQuickPlay(signer: ChainSigner, entry: number, getToke
   return enterOnce(snap.accountKey.toBase58(), games, headToHead(signer, snap.accountKey, getToken, entry, onStep));
 }
 
+/** Waiting Matches whose Player could not be shown to be 18 or older, and when to look again. */
+const staysPut = new Map<string, number>();
+const AGE_LOOK_AGAIN_MS = 60_000;
+
+/**
+ * Before a waiting Match moves: the Account's 18+ confirmation, which the new entry needs. The page looks for an older Match every
+ * few seconds and the check can take a wallet signature, so a record that could not be read is read again a minute later, and
+ * a missing one, or a wallet that declined, is not asked about again for this Match.
+ */
+async function mayLeave(signer: ChainSigner, getToken: GetToken, match: string): Promise<void> {
+  if ((staysPut.get(match) ?? 0) > Date.now()) throw new Error(AGE_UNREAD_TEXT);
+  try {
+    await requireStoredAge(signer, getToken);
+  } catch (e) {
+    staysPut.set(match, e instanceof Error && e.message === AGE_UNREAD_TEXT ? Date.now() + AGE_LOOK_AGAIN_MS : Infinity);
+    throw e;
+  }
+}
+
 /**
  * The Player's own waiting Queue Match, if an older open Match at the same entry has appeared: refunds this one and joins the
  * older (see `mergeQueue`). `{ moved: false }` leaves everything as it was. Throws only when a send's fate is unknown.
@@ -187,7 +208,7 @@ export async function mergeIntoOlderMatch(signer: ChainSigner, getToken: GetToke
   const snap = await fetchAccountState(signer.publicKey, { fresh: true });
   const lock = queueLockName(snap.accountKey.toBase58(), mine.game);
   return withEntryLock(lock, async () => {
-    const r = await mergeQueue({ ...plainQueueDeps(signer, snap.accountKey, getToken, mine.game, mine.entry, on.onStep), onMove: on.onMove }, mine);
+    const r = await mergeQueue({ ...plainQueueDeps(signer, snap.accountKey, getToken, mine.game, mine.entry, on.onStep), mayEnter: () => mayLeave(signer, getToken, mine.id), onMove: on.onMove }, mine);
     if (r.moved) rememberQueueEntry(lock, r.entered.id);
     return r;
   });
