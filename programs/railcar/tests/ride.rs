@@ -1562,6 +1562,26 @@ fn a_draw_that_never_comes_refunds_the_car() {
     assert_refunded(&env, &riders);
 }
 
+#[test]
+fn a_draw_after_cores_deadline_starts_no_ride() {
+    // The rollup stops for a day during the draw: hours pass, a handful of slots do.
+    let mut env = Env::new(2);
+    let (car, _riders) = boarded(&mut env, 5);
+    env.set_time(env.now + COUNTDOWN_SECS);
+    env.check(&car).expect("depart");
+    env.start_ride(&car).expect("start");
+    let t = env.table(car.table);
+    env.set_clock(t.started_slot() + 10, t.deadline_abs());
+    let late = env.callback(car.table, [1; 32]).unwrap_err();
+    assert_eq!(code(&late), rcode(railcar::RailcarError::StaleRequest));
+    env.signal(car.table).expect("void");
+    let t = env.table(car.table);
+    assert_eq!(
+        (t.phase, t.outcome, t.reason),
+        (PHASE_OVER, OUTCOME_REFUND, railcar::state::REASON_NO_DRAW)
+    );
+}
+
 // =========================================================================================
 // Boarding
 // =========================================================================================
