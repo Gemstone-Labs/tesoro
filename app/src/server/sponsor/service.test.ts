@@ -13,7 +13,7 @@ import { CORE_ID, type Ix } from "./rules";
 import { Sponsor, type ChainReads, type SponsorDeps, type WireIx } from "./service";
 import { MemoryUsageStore } from "./store";
 import { ChainTransactionFailed } from "./chain-send";
-import { matchPda, protectionsPda, shardOf, shardPda, tournamentPda, txpRecordPda, configPda } from "@/lib/chain/core/pdas";
+import { matchPda, pairPda, protectionsPda, shardOf, shardPda, tournamentPda, txpRecordPda, configPda } from "@/lib/chain/core/pdas";
 import { AWAY_BYTES } from "@/lib/chain/away-plan";
 import { mayPayYourself } from "@/lib/chain/entry";
 import { SponsorError } from "@/lib/chain/sponsor-client";
@@ -386,10 +386,14 @@ describe("pause and limits", () => {
     await expect(build(s, [closeIx("close_match", s.r, match)])).resolves.toMatchObject({ class: "exit" });
   });
   it("builds per Account per day are limited, admissions and exits counted apart", async () => {
-    const s = await setup({ limits: { buildsPerDay: 2 } });
+    const s = await setup({ limits: { admissionBuildsPerDay: 2, buildsPerDay: 1 } });
     await build(s, [openMatchIx(s.r, s.p, s.game)]);
     await build(s, [openMatchIx(s.r, s.p, s.game)]);
     await refusedWith(build(s, [openMatchIx(s.r, s.p, s.game)]), "account-limit");
+    const match = matchPda(accountPda(s.p), 1n);
+    s.put(match, await matchData({ opener: accountPda(s.p), game: s.game, a: { player: accountPda(s.p), signer: key() } }));
+    await build(s, [closeIx("close_match", s.r, match)]);
+    await refusedWith(build(s, [closeIx("close_match", s.r, match)]), "account-limit");
   });
   it("a failed send is counted, and failures stop the Player's exits for the day", async () => {
     const s = await setup({ sendFails: true, limits: { failuresPerDay: 3, exitFailuresPerDay: 3 } });
@@ -401,6 +405,129 @@ describe("pause and limits", () => {
     }
     await refusedWith(build(s, [closeIx("close_match", s.r, matches[3])]), "too-many-failures");
     await refusedWith(build(s, [openMatchIx(s.r, s.p, s.game)]), "too-many-failures");
+  });
+});
+
+describe("what counts against the day's free transactions", () => {
+  const DAY = 24 * 3600 * 1000;
+  /** The Player's count, the pair's and everyone's, as the store holds them. */
+  const counts = async (s: Rig, pair?: PublicKey) => ({
+    account: await s.deps.store.used(`acct:${s.p.toBase58()}`, DAY, s.deps.now()),
+    global: await s.deps.store.used("global", DAY, s.deps.now()),
+    ...(pair ? { pair: await s.deps.store.used(`pair:${pair.toBase58()}`, DAY, s.deps.now()) } : {}),
+  });
+  async function entry(s: Rig, n = 1n) {
+    const seat = Keypair.generate();
+    const built = await build(s, [openMatchIx(s.r, s.p, s.game, { n, seat: seat.publicKey })]);
+    const tx = signed(built, s.player, seat);
+    return { send: () => s.sponsor.submit(tx, built.meta, built.mac) };
+  }
+
+  it("an entry counts once, when it is sent", async () => {
+    const s = await setup();
+    const e = await entry(s);
+    expect(await counts(s)).toEqual({ account: 0, global: 0 });
+    await e.send();
+    expect(await counts(s)).toEqual({ account: 1, global: 1 });
+  });
+  it("entries that are never sent use up nothing but the Player's own builds, which have their own limit", async () => {
+    const s = await setup({ limits: { accountPerDay: 2, admissionBuildsPerDay: 5 } });
+    for (let i = 1n; i <= 5n; i++) await entry(s, i);
+    expect(await counts(s)).toEqual({ account: 0, global: 0 });
+    await refusedWith(entry(s, 6n), "account-limit");
+    // a purchase shares that limit, a finish does not
+    await refusedWith(build(s, buyIxs(s.r, s.p)), "account-limit");
+    const match = matchPda(accountPda(s.p), 1n);
+    s.put(match, await matchData({ opener: accountPda(s.p), game: s.game, a: { player: accountPda(s.p), signer: key() } }));
+    await expect(build(s, [closeIx("close_match", s.r, match)])).resolves.toMatchObject({ class: "exit" });
+  });
+  it("an entry the network refused before taking it is given back, and stays a failure", async () => {
+    const s = await setup({ sendFails: true });
+    const e = await entry(s);
+    await refusedWith(e.send(), "chain");
+    expect(await counts(s)).toEqual({ account: 0, global: 0 });
+    expect(await s.deps.store.used(`fail:${s.p.toBase58()}`, DAY, s.deps.now())).toBe(1);
+  });
+  it("an entry that reached the chain and failed there stays counted: its fee was paid", async () => {
+    const s = await setup();
+    s.deps.chain.send = async () => {
+      throw new ChainTransactionFailed("custom program error 0x1", false);
+    };
+    await refusedWith((await entry(s)).send(), "chain");
+    expect(await counts(s)).toEqual({ account: 1, global: 1 });
+  });
+  it("an entry whose outcome is unknown stays counted: it may still land", async () => {
+    const s = await setup();
+    s.deps.chain.send = async () => {
+      throw new Error("not confirmed in time");
+    };
+    await refusedWith((await entry(s)).send(), "chain");
+    expect(await counts(s)).toEqual({ account: 1, global: 1 });
+  });
+  it("the same transaction sent twice, one after the other or at once, counts once", async () => {
+    const s = await setup();
+    const first = await entry(s, 1n);
+    await first.send();
+    await first.send();
+    expect(await counts(s)).toEqual({ account: 1, global: 1 });
+    const second = await entry(s, 2n);
+    await Promise.all([second.send(), second.send()]);
+    expect(await counts(s)).toEqual({ account: 2, global: 2 });
+  });
+  it("two entries at once for the last free transaction: one is sent, the other is refused and takes nothing", async () => {
+    const s = await setup({ limits: { accountPerDay: 1 } });
+    const [a, b] = [await entry(s, 1n), await entry(s, 2n)];
+    const results = await Promise.allSettled([a.send(), b.send()]);
+    expect(results.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
+    expect(results.find((r) => r.status === "rejected")).toMatchObject({ reason: { status: 429, code: "account-limit" } });
+    expect(s.sent).toHaveLength(1);
+    expect(await counts(s)).toEqual({ account: 1, global: 1 });
+    // and the next build says so before the Player signs anything
+    await refusedWith(entry(s, 3n), "account-limit");
+  });
+  it("a refused copy cannot free the count of the same transaction while another copy is on its way", async () => {
+    const s = await setup();
+    const e = await entry(s);
+    let refuseFirst!: () => void;
+    let sends = 0;
+    s.deps.chain.send = () => {
+      sends++;
+      if (sends > 1) return Promise.resolve("sig");
+      return new Promise((_, reject) => (refuseFirst = () => reject(new ChainTransactionFailed("custom program error 0x1"))));
+    };
+    const first = e.send();
+    first.catch(() => undefined);
+    await vi.waitFor(() => expect(sends).toBe(1));
+    await e.send();
+    refuseFirst();
+    await refusedWith(first, "chain");
+    expect(await counts(s)).toEqual({ account: 1, global: 1 });
+  });
+  it("a transaction whose count was given back is not sent again: it is built anew", async () => {
+    const s = await setup();
+    const e = await entry(s);
+    const send = s.deps.chain.send;
+    s.deps.chain.send = async () => {
+      throw new ChainTransactionFailed("custom program error 0x1");
+    };
+    await refusedWith(e.send(), "chain");
+    s.deps.chain.send = send;
+    await refusedWith(e.send(), "rebuild");
+    expect(s.sent).toHaveLength(0);
+    await (await entry(s)).send();
+    expect(await counts(s)).toEqual({ account: 1, global: 1 });
+  });
+  it("a join counts for the pair when it is sent", async () => {
+    const s = await setup();
+    const opener = accountPda(key());
+    s.put(matchPda(opener, 2n), await matchData({ opener, n: 2n, game: s.game }));
+    const seat = Keypair.generate();
+    const join = joinMatchIx(s.r, s.p, s.game, { opener, n: 2n, seat: seat.publicKey });
+    const pair = pairPda(opener, accountPda(s.p));
+    const built = await build(s, [join]);
+    expect(await counts(s, pair)).toEqual({ account: 0, global: 0, pair: 0 });
+    await s.sponsor.submit(signed(built, s.player, seat), built.meta, built.mac);
+    expect(await counts(s, pair)).toEqual({ account: 1, global: 1, pair: 1 });
   });
 });
 
@@ -809,6 +936,7 @@ describe("round trips of a sponsored join (runtime-perf 02)", () => {
           "send": 1,
         },
         "db": {
+          "admit": 1,
           "extend": 1,
           "held": 1,
           "prepareCompletion": 1,

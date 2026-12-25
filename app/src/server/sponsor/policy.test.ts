@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkOnboarding, onboardUserOf, takeOnboarding, admissionFits, admit, DEFAULT_LIMITS, exitFits, recordCycle, recordFailure, type Limits } from "./policy";
+import { checkOnboarding, onboardUserOf, takeOnboarding, admissionFits, admit as send, checkQuota, DEFAULT_LIMITS, exitFits, quotaOf, recordCycle, recordFailure, type Limits } from "./policy";
 import { key } from "./fixtures";
 import { MATCH_SUNK, type Plan } from "./rules";
 import { MemoryUsageStore } from "./store";
@@ -7,6 +7,9 @@ import { MemoryUsageStore } from "./store";
 const plan = (over: Partial<Plan> = {}): Plan => ({ kind: "core", names: ["open_match"], class: "admission", spend: { refundable: 10n, sunk: 100n }, cu: 1, obligations: [], pair: null, signers: [], seatSigners: [], playerSigns: false, entries: [], opens: [], onboarding: false, invite: false, noGemas: false, ...over });
 const limits = (over: Partial<Limits> = {}): Limits => ({ ...DEFAULT_LIMITS, ...over });
 const DAY = 24 * 3600 * 1000;
+let sent = 0;
+/** Sends a transaction of its own for `p`. */
+const admit = (s: MemoryUsageStore, l: Limits, p: Plan, player: string, now: number) => send(s, l, quotaOf(p), player, `tx${sent++}`, now);
 const refusal = (p: Promise<unknown>, code: string) => expect(p).rejects.toMatchObject({ code });
 
 describe("admission limits", () => {
@@ -71,6 +74,22 @@ describe("admission limits", () => {
     const a = await admit(s, l, plan(), "a", 0);
     await a.undo();
     await admit(s, l, plan(), "a", 1);
+  });
+  it("a build is refused exactly when the send would be, and takes nothing", async () => {
+    const pair = key();
+    const cases: [Partial<Limits>, string][] = [[{ accountPerDay: 1 }, "account-limit"], [{ pairPerDay: 1 }, "pair-limit"], [{ accountSunkPerDay: 199 }, "cost-limit"], [{ globalPerDay: 1 }, "global-limit"]];
+    for (const [over, code] of cases) {
+      const s = new MemoryUsageStore();
+      const quota = quotaOf(plan({ pair }));
+      await checkQuota(s, limits(over), quota, "a", 0);
+      await checkQuota(s, limits(over), quota, "a", 0);
+      await admit(s, limits(over), plan({ pair }), "a", 0);
+      await refusal(checkQuota(s, limits(over), quota, "a", 0), code);
+      await refusal(admit(s, limits(over), plan({ pair }), "a", 0), code);
+    }
+    const s = new MemoryUsageStore();
+    await admit(s, limits({ accountSunkPerDay: 200 }), plan(), "a", 0);
+    await checkQuota(s, limits({ accountSunkPerDay: 200 }), quotaOf(plan()), "a", 0);
   });
   it("failures and cancel cycles stop further admissions, not exits", async () => {
     const s = new MemoryUsageStore();

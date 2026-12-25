@@ -1,8 +1,9 @@
 /**
  * The relayer's sponsored transactions. A Player's wallet asks for the instructions it wants paid; this module accepts
- * them against the allow-list (./rules), takes the quota (./policy), and builds the transaction itself: it adds the
+ * them against the allow-list (./rules), checks the quota (./policy), and builds the transaction itself: it adds the
  * compute budget, sets the relayer as fee payer and compiles the message. It never signs a transaction a client built:
- * the Player signs the message we built and sends it back with our MAC, and we sign (only) after the bytes match.
+ * the Player signs the message we built and sends it back with our MAC, and we sign (only) after the bytes match. The quota
+ * is taken then, so a build that is never sent uses up none of it.
  *
  * Exits are not limited and not paused. Admissions hold a completion reserve for the exits they make possible.
  */
@@ -22,6 +23,7 @@ import { freshKeys, type PresenceStore } from "../presence/lease";
 import { TABLE_WAIT_SECS, tableRefundBy } from "@/lib/chain/match-status";
 import { coreInstructionsOf } from "../open-match/core-ix";
 import type { RawTx } from "../history/webhook";
+import bs58 from "bs58";
 import nacl from "tweetnacl";
 import { BN, BorshInstructionCoder, type Idl } from "@coral-xyz/anchor";
 import coreIdl from "@/lib/chain/idl/tesoro_core.json";
@@ -35,7 +37,7 @@ import type { GameId } from "@/lib/mock/types";
 import { DemoHttpError } from "../request-auth";
 import { carNamesSeatKey, isManySeat, matchNamesSeatKey } from "../seat-keys";
 import { TxTooLarge, checkedV0 } from "@/lib/chain/tx-size";
-import { admissionFits, admit, checkOnboarding, exitFits, exitsBlocked, rentExitFits, onboardingAlertDue, onboardUserOf, recordCycle, recordFailure, takeOnboarding, type Balance, type Limits } from "./policy";
+import { admissionFits, admit, checkOnboarding, checkQuota, exitFits, exitsBlocked, rentExitFits, onboardingAlertDue, onboardUserOf, quotaOf, recordCycle, recordFailure, takeOnboarding, type Admission, type Balance, type Limits, type Quota } from "./policy";
 import { listingKeys } from "./listed";
 import { GAME_UPDATING } from "@/lib/chain/game-listing";
 import { ENTRIES_CLOSED } from "@/lib/chain/entries-closed";
@@ -233,6 +235,8 @@ interface Meta {
   /** Full fee and rent cost authenticated with the built message. Older builds expire in75s. */
   cost?: string;
   admission?: boolean;
+  /** What it takes from the day's limits when it is sent. */
+  quota?: Quota;
   /** The transaction opens or joins a Match or a car: refused at the send too while entries are closed. */
   entries?: boolean;
   ataGrant?: string | null;
@@ -759,7 +763,8 @@ export class Sponsor {
     const bucket = plan.class === "admission" ? "build" : "buildx";
     // A token-only request names its Account without proving it owns it, so it spends its own user's count, never the Account's.
     const counted = auth.kind === "token" && sub ? `user:${sub}` : who;
-    if (!(await this.d.store.take(`${bucket}:${counted}`, 1, this.d.limits.buildsPerDay, DAY, now))) throw new DemoHttpError(429, "account-limit", "Too many requests today.");
+    const buildLimit = plan.class === "admission" ? this.d.limits.admissionBuildsPerDay : this.d.limits.buildsPerDay;
+    if (!(await this.d.store.take(`${bucket}:${counted}`, 1, buildLimit, DAY, now))) throw new DemoHttpError(429, "account-limit", "Too many requests today.");
 
     const fee = SIGNATURE_LAMPORTS * BigInt(1 + plan.signers.length + (joining ? 1 : 0)) + (BigInt(plan.cu) * BigInt(PRIORITY_MICROLAMPORTS)) / 1_000_000n;
     const balance = await this.balance();
@@ -767,6 +772,7 @@ export class Sponsor {
     let reserve = 0n;
     let fronted = 0n;
     let onboard: string | null = null;
+    let quota: Quota | undefined;
 
     if (plan.onboarding) {
       // A new Player has no Account and no Gemas: the gate is one Account per user, a daily cap, and the Invite when it is on.
@@ -793,8 +799,9 @@ export class Sponsor {
       if (!(await this.admissionFitsAfterRelease(balance, plan.spend.refundable + plan.spend.sunk + fee, reserve))) {
         throw new DemoHttpError(503, "sponsor-paused", "Free transactions are used up for now. You can still play: pay the network fee from your own SOL.");
       }
+      quota = quotaOf(plan);
       try {
-        await admit(this.d.store, this.d.limits, plan, who, now);
+        await checkQuota(this.d.store, this.d.limits, quota, who, now);
       } catch (e) {
         if (e instanceof RuleError) throw refuse(e);
         throw e;
@@ -848,7 +855,7 @@ export class Sponsor {
       const a = await r.account(new PublicKey(match));
       return a && a.owner.equals(CORE_ID) ? matchSeedOf(a.data) : null;
     });
-    const meta: Meta = { completion: completionEffects(ixs), seeds, player: who, exp: now + BUILD_TTL_MS, reserve: reserve.toString(), fronted: fronted.toString(), cycle: plan.names.includes("refund_match"), fee: fee.toString(), onboard, invite: plan.invite, cost: (fee + plan.spend.sunk + plan.spend.refundable).toString(), admission: plan.class === "admission", entries: opensOrJoins(plan), ataGrant: facts.ataGrant, assign: held.assignment ? { leaseKey: held.assignment.leaseKey, holder: held.assignment.holder, lockKey: held.assignment.lockKey, claim: held.assignment.claim } : undefined };
+    const meta: Meta = { completion: completionEffects(ixs), seeds, player: who, exp: now + BUILD_TTL_MS, reserve: reserve.toString(), fronted: fronted.toString(), cycle: plan.names.includes("refund_match"), fee: fee.toString(), onboard, invite: plan.invite, cost: (fee + plan.spend.sunk + plan.spend.refundable).toString(), admission: plan.class === "admission", quota, entries: opensOrJoins(plan), ataGrant: facts.ataGrant, assign: held.assignment ? { leaseKey: held.assignment.leaseKey, holder: held.assignment.holder, lockKey: held.assignment.lockKey, claim: held.assignment.claim } : undefined };
     const metaText = JSON.stringify(meta);
     return { message: Buffer.from(bytes).toString("base64"), meta: metaText, mac: mac(this.d.macKey, bytes, metaText), expiresAt: meta.exp, class: plan.class, ...(joining && !held.assignment ? { table: true } : {}) };
   }
@@ -1066,21 +1073,24 @@ export class Sponsor {
         throw new DemoHttpError(503, "sponsor-paused", "Free transactions are used up for now. You can still play: pay the network fee from your own SOL.");
       }
     }
+    tx.sign([this.d.relayer, ...(inviteKey ? [inviteKey] : []), ...(operatorKey ? [operatorKey] : [])]);
+    // The day's quota is taken when the transaction is really sent, and given back only when nothing was broadcast.
+    let admitted: Admission | null = null;
     // One sponsored Account per user: the slot is taken when the transaction is really sent and given back if it fails.
     let giveBack: (() => Promise<void>) | null = null;
-    if (meta.onboard) {
-      try {
-        giveBack = await takeOnboarding(this.d.store, this.d.limits, meta.onboard, now);
-      } catch (e) {
-        if (e instanceof RuleError) throw refuse(e);
-        throw e;
-      }
+    try {
+      if (meta.quota) admitted = await admit(this.d.store, this.d.limits, meta.quota, meta.player, bs58.encode(tx.signatures[0]), now);
+      if (meta.onboard) giveBack = await takeOnboarding(this.d.store, this.d.limits, meta.onboard, now);
+    } catch (e) {
+      await admitted?.undo();
+      if (e instanceof RuleError) throw refuse(e);
+      throw e;
     }
     if (meta.ataGrant && !(await this.d.store.take(meta.ataGrant, 1, 1, ATA_GRANT_WINDOW_MS, now))) {
+      await admitted?.undo();
       await giveBack?.();
       throw new DemoHttpError(409, "setup-already-funded", "This payout token account was already funded.");
     }
-    tx.sign([this.d.relayer, ...(inviteKey ? [inviteKey] : []), ...(operatorKey ? [operatorKey] : [])]);
 
     const hasCompletion = Object.values(meta.completion).some((keys) => keys.length > 0);
     const input = hasCompletion ? completionInput(tx, meta.completion, BigInt(meta.reserve), meta.seeds ?? {}) : null;
@@ -1090,6 +1100,7 @@ export class Sponsor {
       // A fresh ensure may acquire a hold too. The RPC only reports journal freshness.
       if (fresh && input && (input.creates.length || input.ensures.length)) holdAdded(this.d.store);
     } catch (e) {
+      await admitted?.undo();
       await giveBack?.();
       if (meta.ataGrant) await this.d.store.refund(meta.ataGrant, 1, now);
       throw e;
@@ -1103,6 +1114,7 @@ export class Sponsor {
       await recordFailure(this.d.store, meta.player, now);
       if (e instanceof ChainTransactionFailed && e.beforeBroadcast && fresh) {
         if (input) await this.d.store.finishCompletion(input.signature, false, true);
+        await admitted?.undo();
         await giveBack?.();
       }
       if (e instanceof ChainTransactionFailed && !e.beforeBroadcast) {

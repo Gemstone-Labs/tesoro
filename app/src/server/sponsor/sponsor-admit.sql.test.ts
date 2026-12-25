@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
 import { PublicKey } from "@solana/web3.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { admit, DEFAULT_LIMITS, recordCycle, recordFailure, type Limits } from "./policy";
+import { admit as send, DEFAULT_LIMITS, quotaOf, recordCycle, recordFailure, type Limits } from "./policy";
 import type { Plan } from "./rules";
 import { MemoryUsageStore, type UsageStore } from "./store";
 
@@ -43,6 +43,9 @@ beforeEach(async () => {
 
 const pairOf = (n: number) => new PublicKey(Buffer.alloc(32, n));
 const plan = (o: { pair?: PublicKey; sunk?: bigint } = {}) => ({ pair: o.pair ?? null, spend: { refundable: 0n, sunk: o.sunk ?? 0n } }) as unknown as Plan;
+let sent = 0;
+/** Sends a transaction of its own for `p`. */
+const admit = (store: UsageStore, limits: Limits, p: Plan, player: string, now: number, signature = `tx${sent++}`) => send(store, limits, quotaOf(p), player, signature, now);
 const outcome = (p: Promise<unknown>) => p.then(() => "ok", (e: { code?: string; message?: string }) => `${e.code}: ${e.message}`);
 const sqlStore = async (): Promise<UsageStore> => (await import("./supabase-store")).supabaseUsageStore;
 async function counters(store: UsageStore, keys: string[]) {
@@ -128,7 +131,31 @@ describe("sponsor_admit (migration 0037)", () => {
       admit: async (...a: Parameters<UsageStore["admit"]>) => (calls.push(...a[1].map((t) => t.key.split(":")[0])), memory.admit(...a)),
     });
     await admit(store, DEFAULT_LIMITS, plan({ pair: pairOf(6), sunk: 1n }), "a", 0);
-    expect(calls).toEqual(["acct", "pair", "sunk", "global"]);
+    expect(calls).toEqual(["sent", "acct", "pair", "sunk", "global"]);
+  });
+
+  it("a copy of a sent transaction takes nothing, and its quota goes back only while no copy is on its way", async () => {
+    const answers = [];
+    for (const store of [new MemoryUsageStore(), await sqlStore()]) {
+      const p = plan({ pair: pairOf(7), sunk: 3n });
+      const keys = ["acct:a", `pair:${pairOf(7).toBase58()}`, "sunk:a", "global"];
+      const seen: unknown[] = [];
+      const alone = await admit(store, DEFAULT_LIMITS, p, "a", 0, "alone");
+      seen.push(await counters(store, keys));
+      await alone.undo();
+      seen.push(await counters(store, keys));
+      seen.push(await outcome(admit(store, DEFAULT_LIMITS, p, "a", 0, "alone")));
+      const copied = await admit(store, DEFAULT_LIMITS, p, "a", 0, "copied");
+      await (await admit(store, DEFAULT_LIMITS, p, "a", 0, "copied")).undo();
+      await copied.undo();
+      seen.push(await counters(store, keys));
+      answers.push(seen);
+    }
+    const [memory, sql] = answers;
+    expect(sql).toEqual(memory);
+    const pair = `pair:${pairOf(7).toBase58()}`;
+    const one = { "acct:a": 1, [pair]: 1, "sunk:a": 3, global: 1 };
+    expect(memory).toEqual([one, { "acct:a": 0, [pair]: 0, "sunk:a": 0, global: 0 }, "rebuild: That transaction did not go through. Try again.", one]);
   });
 
   it("is open to the server role only", async () => {

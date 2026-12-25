@@ -1,13 +1,13 @@
 /**
  * What the relayer is willing to spend, and on whom. Admissions (new Accounts, Matches, purchases) are limited per Account,
- * per Account pair and per day, and failed transactions and repeated cycles count against the Account. Exits
+ * per Account pair and per day, counted when they are sent; failed transactions and repeated cycles count against the Account. Exits
  * (a Game's finalize and refunds, closes, cash-outs) are never limited by any of this: they are
  * authorised by the obligation, and their fees come out of the balance the admissions had to leave untouched.
  *
  * The numbers are starting values; the founder sets the final ones before mainnet (spec "Open", sponsor limits).
  */
 import { RuleError, type Plan } from "./rules";
-import type { AdmitTake, UsageStore } from "./store";
+import type { AdmitCheck, AdmitTake, UsageStore } from "./store";
 
 const DAY = 24 * 60 * 60 * 1000;
 const LIFETIME = 100 * 365 * DAY;
@@ -31,8 +31,13 @@ export interface Limits {
   exitFailuresPerDay: number;
   /** Exits that undo an admission (cancel, refund) per day, before admissions stop. */
   cyclesPerDay: number;
-  /** Calls to build a sponsored transaction per Account per day, whatever they are (stops build spam on exits). */
+  /** Calls to build a finish, a table request or another exit per Account per day (stops build spam on exits). */
   buildsPerDay: number;
+  /**
+   * Admissions built per Account per day, sent or not. Only a sent one counts against `accountPerDay`, so this is what limits
+   * building: a build costs the server its reads, and a built join holds a table until it is sent or its lease ends.
+   */
+  admissionBuildsPerDay: number;
   /** Game steps (finalize, refund_untabled) the relayer may send per Match: it fronts a receipt's rent for each, so a page cannot repeat them. */
   gameStepsPerMatch: number;
   /** Game steps that front a receipt's rent, across all Players per day (the keeper's sweep returns the rent within 14 days). */
@@ -58,6 +63,7 @@ export const DEFAULT_LIMITS: Limits = {
   exitFailuresPerDay: 50,
   cyclesPerDay: 20,
   buildsPerDay: 2_000,
+  admissionBuildsPerDay: 300,
   gameStepsPerMatch: 3,
   rentExitsPerDay: 2_000,
   completionReserve: 300_000n,
@@ -78,14 +84,25 @@ const k = {
   sunk: (a: string) => `sunk:${a}`,
   fail: (a: string) => `fail:${a}`,
   cycle: (a: string) => `cycle:${a}`,
+  sent: (signature: string) => `sent:${signature}`,
   /** One sponsored Account per user: the Privy user id, or the address where there is no Privy (local dev). */
   onboardUser: (u: string) => `v2:onboard-user:${u}`,
   onboardDay: () => "onboard-day",
   onboardAlert: () => "onboard-alert",
 };
 
+/** What a transaction takes from the day's limits when it is sent. Travels in the build's signed meta, so it is JSON-safe. */
+export interface Quota {
+  /** The pair counter of a join. */
+  pair: string | null;
+  /** Lamports it costs the relayer for good. */
+  sunk: number;
+}
+
+export const quotaOf = (plan: Pick<Plan, "pair" | "spend">): Quota => ({ pair: plan.pair?.toBase58() ?? null, sunk: Number(plan.spend.sunk) });
+
 export interface Admission {
-  /** Gives back the quota when the transaction was never sent. */
+  /** Gives back the quota of a transaction that was never broadcast. Does nothing while another copy of it is on its way. */
   undo(): Promise<void>;
 }
 
@@ -97,28 +114,60 @@ const ADMIT_REFUSALS: Record<string, string> = {
   "pair-limit": "These two Accounts have played enough Matches today.",
   "cost-limit": "This Account's free transactions for today are used up. Try again tomorrow.",
   "global-limit": "Free transactions are paused for today.",
+  rebuild: "That transaction did not go through. Try again.",
 };
 
+function quotaLimits(limits: Limits, quota: Quota, player: string): { checks: AdmitCheck[]; takes: AdmitTake[] } {
+  return {
+    checks: [
+      { key: k.fail(player), max: limits.failuresPerDay, windowMs: DAY, code: "too-many-failures" },
+      { key: k.cycle(player), max: limits.cyclesPerDay, windowMs: DAY, code: "too-many-cycles" },
+    ],
+    // The day's shared counter comes last: it is the row every admission locks.
+    takes: [
+      { key: k.account(player), cost: 1, max: limits.accountPerDay, windowMs: DAY, code: "account-limit" },
+      ...(quota.pair ? [{ key: k.pair(quota.pair), cost: 1, max: limits.pairPerDay, windowMs: DAY, code: "pair-limit" }] : []),
+      { key: k.sunk(player), cost: quota.sunk, max: limits.accountSunkPerDay, windowMs: DAY, code: "cost-limit" },
+      { key: k.global(), cost: 1, max: limits.globalPerDay, windowMs: DAY, code: "global-limit" },
+    ].filter((t) => t.cost !== 0),
+  };
+}
+
+const refusal = (code: string) => new RuleError(code, ADMIT_REFUSALS[code]);
+
+/** Refuses a build whose transaction would not fit the day's limits. Takes nothing: `admit` does, when it is sent. */
+export async function checkQuota(store: UsageStore, limits: Limits, quota: Quota, player: string, now: number): Promise<void> {
+  const { checks, takes } = quotaLimits(limits, quota, player);
+  // A check refuses at its max, a take past it.
+  const full = takes.map(({ cost, max, ...t }) => ({ ...t, max: max - cost + 1 }));
+  const refused = await store.admit([...checks, ...full], [], now);
+  if (refused) throw refusal(refused);
+}
+
 /**
- * Takes the quota for an admission or throws a RuleError that says which limit stopped it. All limits are checked and taken in one
- * store call, so a refusal takes nothing. The day's shared counter comes last: it is the row every admission locks.
+ * The states of a sent transaction's own counter, which only grows: `SENT` once its quota is taken, one more for each further
+ * copy submitted, and `2 * SENT` once the quota was given back. Each step is one atomic store call that a maximum refuses when
+ * the counter is past the state it needs, so a copy on its way and the return of the quota exclude each other.
  */
-export async function admit(store: UsageStore, limits: Limits, plan: Plan, player: string, now: number): Promise<Admission> {
-  const checks = [
-    { key: k.fail(player), max: limits.failuresPerDay, windowMs: DAY, code: "too-many-failures" },
-    { key: k.cycle(player), max: limits.cyclesPerDay, windowMs: DAY, code: "too-many-cycles" },
-  ];
-  const takes: AdmitTake[] = [
-    { key: k.account(player), cost: 1, max: limits.accountPerDay, windowMs: DAY, code: "account-limit" },
-    ...(plan.pair ? [{ key: k.pair(plan.pair.toBase58()), cost: 1, max: limits.pairPerDay, windowMs: DAY, code: "pair-limit" }] : []),
-    { key: k.sunk(player), cost: Number(plan.spend.sunk), max: limits.accountSunkPerDay, windowMs: DAY, code: "cost-limit" },
-    { key: k.global(), cost: 1, max: limits.globalPerDay, windowMs: DAY, code: "global-limit" },
-  ].filter((t) => t.cost !== 0);
-  const refused = await store.admit(checks, takes, now);
-  if (refused) throw new RuleError(refused, ADMIT_REFUSALS[refused]);
+const SENT = 1_000;
+
+/**
+ * Takes the quota of a transaction about to be sent, or throws a RuleError that says which limit stopped it. All limits are
+ * checked and taken in one store call, so a refusal takes nothing. A further copy of the same transaction (`signature`) takes
+ * nothing: the chain runs it once.
+ */
+export async function admit(store: UsageStore, limits: Limits, quota: Quota, player: string, signature: string, now: number): Promise<Admission> {
+  const { checks, takes } = quotaLimits(limits, quota, player);
+  const sent = { key: k.sent(signature), windowMs: DAY };
+  const refused = await store.admit(checks, [{ ...sent, cost: SENT, max: SENT, code: "already-sent" }, ...takes], now);
+  if (refused === "already-sent") {
+    if (!(await store.take(sent.key, 1, 2 * SENT - 1, DAY, now))) throw refusal("rebuild");
+    return { undo: async () => undefined };
+  }
+  if (refused) throw refusal(refused);
   return {
     undo: async () => {
-      for (const t of takes) await store.refund(t.key, t.cost, now);
+      await store.admit([], [{ ...sent, cost: SENT, max: 2 * SENT, code: "copy-on-its-way" }, ...takes.map((t) => ({ ...t, cost: -t.cost, max: Number.MAX_SAFE_INTEGER }))], now);
     },
   };
 }
