@@ -564,7 +564,27 @@ async function runStep(ctx: RunCtx, d: TournamentDeps, config: CoreConfig, t: To
       const groups = step.prizes.map((p) =>
         paySmallIxs({ n, prize: p.prize, record: p.record.address, account: p.record.account, wallet: wallets.get(p.record.account.toBase58()) ?? PublicKey.default, excluded: p.record.excluded, usdoMint: config.usdoMint, payer }),
       );
-      return many("pay_small", groups, (c) => `pay_small x${c} (${step.prizes.length} due)`);
+      const what = (c: number) => `pay_small x${c} (${step.prizes.length} due)`;
+      let sent = 0;
+      let paid = 0;
+      let next = 0;
+      for (const tx of pack(payer, "pay_small", groups)) {
+        const own = groups.slice(next, (next += tx.count));
+        const r = await one(what(tx.count), tx.ixs, unitsFor("pay_small", tx.count));
+        sent += r.sent;
+        if (r.ok) paid += tx.count;
+        else if (ctx.budget.exhausted()) break;
+        // Core pays only into a USDO account its wallet still owns, and a winner can give theirs away. The prizes of a refused
+        // transaction go out one by one, so that prize holds up nobody else's; the next run tries it again.
+        else if (own.length > 1) {
+          for (const ixs of own) {
+            const alone = await one(what(1), ixs, unitsFor("pay_small", 1));
+            sent += alone.sent;
+            paid += +alone.ok;
+          }
+        }
+      }
+      return { ok: paid === groups.length, sent };
     }
     case "roll_over":
       return one("roll_over", [rollOverIx(n)], 60_000);

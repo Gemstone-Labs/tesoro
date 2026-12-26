@@ -4,7 +4,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import { Keypair, VersionedTransaction, type PublicKey } from "@solana/web3.js";
+import { Keypair, TransactionInstruction, VersionedTransaction, type PublicKey } from "@solana/web3.js";
 import { claimBigIxs, drawCallbackIx, excludeIx } from "../../app/src/lib/chain/core/tournament-ix.ts";
 import { compileTx } from "../../app/src/lib/chain/tx-fit.ts";
 import { cosignClaim, prepareClaim, type CosignDeps } from "../../app/src/server/kyc/cosign.ts";
@@ -16,6 +16,7 @@ import { BOT_PURCHASES, botScores, botPurchase, botCashOut } from "./paid-bots.t
 import { readWallet, readCore } from "../../app/src/lib/chain/core/state.ts";
 import { CORE_ID, reservePda, poolPda, rolloverPda, shardPda, usdoMintPda } from "../../app/src/lib/chain/core/pdas.ts";
 import { ORAO_PROGRAM_ID, oraoFulfilledData } from "../../app/src/lib/chain/core/orao.ts";
+import { TOKEN_PROGRAM_ID, ataOf, createAtaIdempotentIx } from "../../app/src/lib/chain/core/token.ts";
 import { bigFlag, decodeTxpRecord, readShards, readTournaments, smallIsDone, type TournamentState } from "../../app/src/lib/chain/core/tournament-state.ts";
 import { oraoRandomness, recomputeDraw } from "../../app/src/lib/tournament/draw-check.ts";
 import { indexTournament, keepSealedRecords, keptRecords, tournamentEvents, tournamentScan } from "../../app/src/server/tournament/history.ts";
@@ -191,6 +192,44 @@ describe("the Tournament run in LiteSVM", { skip: coreBuilt() ? false : "needs t
     const drawn = await tournament(w, 1n);
     assert.deepEqual(Array.from({ length: drawn.plan.smallCount }, (_, i) => smallIsDone(drawn, i)), [true, true, true, true]);
     assert.equal(players.reduce((sum, p) => sum + w.usdo(p.wallet.publicKey), 0n), 100n * USDO);
+  });
+
+  it("pays every other small prize when one winner's USDO account cannot take theirs", async () => {
+    const w = CoreSvm.create();
+    const k = harness(w);
+    const players = Array.from({ length: 5 }, () => w.player());
+    await k.run();
+    await w.credit(1n, players.map((p) => ({ account: p.account, txp: 4_000n })), 380n * USDO, w.admin.publicKey);
+    const t = await tournament(w, 1n);
+    w.setTime(t.end + t.rules.sealGraceSecs);
+    await k.run();
+    w.setTime((await tournament(w, 1n)).sealedAt + t.rules.reviewSecs);
+    await k.run();
+    w.send([drawCallbackIx(1n, 0n, new Uint8Array(32).fill(42))], w.admin);
+
+    const line = w.records(1n).map((key) => decodeTxpRecord(key, w.info(key)!.data)).map((r) => ({ address: r.address.toBase58(), account: r.account.toBase58(), txp: r.txp, sealedStart: r.sealedStart, excluded: r.excluded }));
+    const before = await tournament(w, 1n);
+    const small = (await recomputeDraw({ programId, n: 1n, randomness: before.randomness, totalTxp: before.totalTxp, plan: before.plan }, line)).filter((d) => d.kind === "small");
+    const winnerOf = (arg: number) => small.find((d) => d.arg === arg)!.record!.account;
+    // The winner of the first prize gave their USDO account to another wallet, so core refuses to pay into it.
+    const gone = players.find((p) => p.account.toBase58() === winnerOf(0))!;
+    const usdo = ataOf(gone.wallet.publicKey, usdoMintPda());
+    const setOwner = new TransactionInstruction({
+      programId: TOKEN_PROGRAM_ID,
+      keys: [{ pubkey: usdo, isSigner: false, isWritable: true }, { pubkey: gone.wallet.publicKey, isSigner: true, isWritable: false }],
+      data: Buffer.concat([Buffer.from([6, 2, 1]), Keypair.generate().publicKey.toBuffer()]),
+    });
+    w.send([createAtaIdempotentIx(gone.wallet.publicKey, gone.wallet.publicKey, usdoMintPda()), setOwner], gone.wallet);
+
+    await k.run();
+    const drawn = await tournament(w, 1n);
+    const theirs = small.map((d) => winnerOf(d.arg) === gone.account.toBase58());
+    assert.ok(theirs.includes(false), "somebody else won a small prize too");
+    assert.deepEqual(small.map((d) => smallIsDone(drawn, d.arg)), theirs.map((x) => !x));
+    // Their own prize stays open for the claim window, then goes to the Rollover with the rest.
+    w.setTime(drawn.drawnAt + t.rules.claimSecs + 1);
+    await k.run();
+    assert.equal((await tournament(w, 1n)).stage, "closed");
   });
 
   it("takes a Tournament from open to closed, the same after a restart in sealing and in the payouts", async () => {
