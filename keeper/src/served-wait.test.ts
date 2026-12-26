@@ -58,16 +58,21 @@ describe("readUntil: a HARD deadline", () => {
     assert.equal(r.ok, true);
   });
 
-  it("never starts a read after the deadline and cuts the last sleep to it", async () => {
-    const starts: number[] = [];
-    const { value: r, took } = await onFakeTime(() => {
-      const began = Date.now();
-      return readUntil<string>({ read: async () => (starts.push(Date.now() - began), "stale"), matches: match, deadline: began + 100, pollMs: 60 });
+  for (const { pollMs, starts } of [
+    { pollMs: 300, starts: [0] }, // the first sleep is already longer than the time left
+    { pollMs: 60, starts: [0, 60] }, // the second one is
+  ]) {
+    it(`never starts a read after the deadline and cuts the last sleep to it (a read every ${pollMs} ms)`, async () => {
+      const read: number[] = [];
+      const { value: r, took } = await onFakeTime(() => {
+        const began = Date.now();
+        return readUntil<string>({ read: async () => (read.push(Date.now() - began), "stale"), matches: match, deadline: began + 100, pollMs });
+      });
+      assert.equal(r.ok, false);
+      assert.deepEqual(read, starts, "a read started at or after the deadline");
+      assert.equal(took, 100, "the last sleep was not cut to the deadline");
     });
-    assert.equal(r.ok, false);
-    assert.deepEqual(starts, [0, 60], "a read started at or after the deadline");
-    assert.equal(took, 100, "the last sleep was not cut to the deadline");
-  });
+  }
 
   it("makes no read at all when the deadline has already passed", async () => {
     let calls = 0;

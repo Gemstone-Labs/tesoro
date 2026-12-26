@@ -34,6 +34,13 @@ describe("pollConfirm speed", () => {
     const { took } = await onFakeTime(() => pollConfirm(fakeConn([null, null, { err: null, confirmationStatus: "confirmed" }]), { signature: "s", lastValidBlockHeight: 150 }));
     assert.equal(took, 800, "three checks, two waits");
   });
+
+  it("takes about that long on the real clock too: the mocked one does not see slow work between the waits", async () => {
+    const t = performance.now();
+    await pollConfirm(fakeConn([null, null, { err: null, confirmationStatus: "confirmed" }]), { signature: "s", lastValidBlockHeight: 150 });
+    const took = performance.now() - t;
+    assert.ok(took >= 700 && took < 5000, `took ${Math.round(took)} ms`);
+  });
 });
 
 describe("SharedReads", () => {
