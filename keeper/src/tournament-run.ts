@@ -1,7 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { PublicKey, type AccountInfo, type Connection, type TransactionInstruction } from "@solana/web3.js";
+import { PublicKey, SystemProgram, type AccountInfo, type Connection, type TransactionInstruction } from "@solana/web3.js";
 import { openTournamentIx, MAX_OPENS_PER_TX } from "../../app/src/lib/chain/core/ix.ts";
+import { ASSOCIATED_TOKEN_PROGRAM_ID } from "../../app/src/lib/chain/core/token.ts";
 import { ORAO_NETWORK_STATE, ORAO_UNANSWERED_LAMPORTS, oraoAnswer, oraoTreasury } from "../../app/src/lib/chain/core/orao.ts";
 import { CORE_ID, shardOf } from "../../app/src/lib/chain/core/pdas.ts";
 import { readCore, type CoreConfig } from "../../app/src/lib/chain/core/state.ts";
@@ -40,6 +41,7 @@ import {
   type TxpRecordState,
   type TxpShardState,
 } from "../../app/src/lib/chain/core/tournament-state.ts";
+import { programErrorName } from "../../app/src/lib/chain/program-errors.ts";
 import { verifyRecords, recomputeDraw, type DrawnPrize } from "../../app/src/lib/tournament/draw-check.ts";
 import { drawWindow, type DrawWindow } from "../../app/src/lib/tournament/rules.ts";
 import { act, log, type Ctx } from "./act.ts";
@@ -160,6 +162,12 @@ export function fileAskMemo(path: string): AskMemo {
 
 // ---- Planning a Tournament ------------------------------------------------------------------------------------------
 
+/** A small prize due, with the sealed record its point falls on. */
+export interface SmallPrize {
+  prize: number;
+  record: TxpRecordState;
+}
+
 export type Step =
   | { do: "wait"; why: string }
   | { do: "done" }
@@ -168,7 +176,7 @@ export type Step =
   | { do: "request_draw" }
   | DrawStep
   | { do: "resolve_big"; prizes: { prize: number; record: PublicKey | null }[] }
-  | { do: "pay_small"; prizes: { prize: number; record: TxpRecordState }[] }
+  | { do: "pay_small"; prizes: SmallPrize[] }
   | { do: "roll_over" }
   | { do: "close_tournament" }
   | { do: "close_records"; records: TxpRecordState[] }
@@ -253,6 +261,8 @@ export interface TournamentDeps {
   infos(keys: PublicKey[]): Promise<(AccountInfo<Uint8Array> | null)[]>;
   send(ixs: TransactionInstruction[], units: number): Promise<string>;
   memo: AskMemo;
+  /** The day a Tournament's refused small prizes were last alerted (its "window" is the day). */
+  unpaidMemo: AskMemo;
   limits: DrawLimits;
   /** One alert per key (the founders' mail); never throws. */
   alert(key: string, title: string, detail: string): Promise<void>;
@@ -275,7 +285,7 @@ export interface TournamentHistory {
 
 type Reader = Pick<Connection, "getMultipleAccountsInfo" | "getProgramAccounts">;
 
-export const realTournamentDeps = (ctx: Ctx, extra: Pick<TournamentDeps, "memo" | "limits" | "alert" | "history">): TournamentDeps => {
+export const realTournamentDeps = (ctx: Ctx, extra: Pick<TournamentDeps, "memo" | "unpaidMemo" | "limits" | "alert" | "history">): TournamentDeps => {
   const conn = ctx.conn as unknown as Reader;
   return {
     read: () => readCore(conn),
@@ -576,35 +586,18 @@ async function runStep(ctx: RunCtx, d: TournamentDeps, config: CoreConfig, t: To
         step.prizes.map((p) => [resolveBigIx(n, p.prize, p.record)]),
         (c) => `resolve_big x${c}`,
       );
-    case "pay_small": {
-      const wallets = await walletsOf(d, step.prizes.map((p) => p.record.account));
-      const groups = step.prizes.map((p) =>
-        paySmallIxs({ n, prize: p.prize, record: p.record.address, account: p.record.account, wallet: wallets.get(p.record.account.toBase58()) ?? PublicKey.default, excluded: p.record.excluded, usdoMint: config.usdoMint, payer }),
-      );
-      const what = (c: number) => `pay_small x${c} (${step.prizes.length} due)`;
-      let sent = 0;
-      let paid = 0;
-      let next = 0;
-      for (const tx of pack(payer, "pay_small", groups)) {
-        const own = groups.slice(next, (next += tx.count));
-        const r = await one(what(tx.count), tx.ixs, unitsFor("pay_small", tx.count));
-        sent += r.sent;
-        if (r.ok) paid += tx.count;
-        else if (ctx.budget.exhausted()) break;
-        // Core pays only into a USDO account its wallet still owns, and a winner can give theirs away. The prizes of a refused
-        // transaction go out one by one, so that prize holds up nobody else's; the next run tries it again.
-        else if (own.length > 1) {
-          for (const ixs of own) {
-            const alone = await one(what(1), ixs, unitsFor("pay_small", 1));
-            sent += alone.sent;
-            paid += +alone.ok;
-          }
-        }
+    case "pay_small":
+      return paySmall(ctx, d, config, t, step.prizes);
+    case "roll_over": {
+      const r = await one("roll_over", [rollOverIx(n)], 60_000);
+      const unpaid = Array.from({ length: t.plan.smallCount }, (_, prize) => prize).filter((prize) => !smallIsDone(t, prize));
+      if (r.sent && unpaid.length) {
+        const detail = `${prizesText(unpaid, t.plan.smallPrize)} were still unpaid when the claim window ended, and went to the Rollover.`;
+        log("tournament", subject, `UNPAID ${detail}`);
+        await d.alert(`unpaid-rolled-over:${n}`, `Tournament ${n}: unpaid small prizes went to the Rollover`, detail);
       }
-      return { ok: paid === groups.length, sent };
+      return r;
     }
-    case "roll_over":
-      return one("roll_over", [rollOverIx(n)], 60_000);
     case "close_tournament":
       return one("close_tournament", [closeTournamentIx(n, t.payer)], 60_000);
     case "close_records":
@@ -613,6 +606,83 @@ async function runStep(ctx: RunCtx, d: TournamentDeps, config: CoreConfig, t: To
       return many("close_shard", step.shards.map((s) => [closeShardIx(n, s.index, s.payer)]), (c) => `close_shard x${c}`);
   }
 }
+
+/**
+ * Pays the small prizes due, several to a transaction. When a program refuses a transaction its prizes go out one by one: core
+ * pays only into a USDO account its wallet still owns, and a winner can give theirs away, which must hold up nobody else's.
+ * Anything else that fails (the RPC, a lost blockhash, the spend cap) says nothing about a prize and ends this run's payments.
+ * The next run tries every unpaid prize again. Each refused prize is logged with its amount and reason, and alerted once a day.
+ */
+async function paySmall(ctx: RunCtx, d: TournamentDeps, config: CoreConfig, t: TournamentState, prizes: SmallPrize[]): Promise<{ ok: boolean; sent: number }> {
+  const n = t.n;
+  const subject = `n=${n}`;
+  const payer = ctx.payer.publicKey;
+  const wallets = await walletsOf(d, prizes.map((p) => p.record.account));
+  const walletOf = (p: SmallPrize) => wallets.get(p.record.account.toBase58()) ?? PublicKey.default;
+  const groups = prizes.map((p) => paySmallIxs({ n, prize: p.prize, record: p.record.address, account: p.record.account, wallet: walletOf(p), excluded: p.record.excluded, usdoMint: config.usdoMint, payer }));
+  let sent = 0;
+  let paid = 0;
+  /** Why the payments stopped before the last prize; null while they go on. */
+  let stopped: string | null = null;
+  const refused: { prize: SmallPrize; why: string }[] = [];
+  /** Sends one transaction; returns the reason when a program refused it. */
+  const pay = async (ixs: TransactionInstruction[], count: number): Promise<string | null> => {
+    let why: string | null = null;
+    const r = await act(ctx, "tournament", subject, `pay_small x${count} (${prizes.length} due)`, () =>
+      d.send(ixs, unitsFor("pay_small", count)).catch((e) => {
+        why = refusalOf(e);
+        throw e;
+      }),
+    );
+    sent += +(r.ok && r.detail !== "dry-run");
+    if (r.ok) paid += count;
+    else if (why === null) stopped = r.detail;
+    return why;
+  };
+  let next = 0;
+  for (const tx of pack(payer, "pay_small", groups)) {
+    const from = next;
+    next += tx.count;
+    const why = await pay(tx.ixs, tx.count);
+    if (why !== null && tx.count === 1) refused.push({ prize: prizes[from], why });
+    else if (why !== null)
+      for (let i = from; i < next && stopped === null; i++) {
+        const alone = await pay(groups[i], 1);
+        if (alone !== null) refused.push({ prize: prizes[i], why: alone });
+      }
+    if (stopped !== null) break;
+  }
+  const each = t.plan.smallPrize;
+  for (const r of refused) log("tournament", subject, `UNPAID small prize ${r.prize.prize}: ${usdoText(each)} USDO to ${walletOf(r.prize).toBase58()}, refused: ${r.why}`);
+  const waiting = prizes.length - paid - refused.length;
+  if (waiting) log("tournament", subject, `UNPAID ${waiting} small prize(s), ${usdoText(each * BigInt(waiting))} USDO, wait for the next run: ${stopped}`);
+  const day = BigInt(Math.floor(ctx.now / 86_400));
+  if (refused.length && !d.unpaidMemo.tried(n, day)) {
+    d.unpaidMemo.mark(n, day);
+    const reasons = [...new Set(refused.map((r) => r.why))].join("; ");
+    await d.alert(`unpaid-small:${n}`, `Tournament ${n}: ${refused.length} small prize(s) refused`, `${prizesText(refused.map((r) => r.prize.prize), each)} cannot be paid: ${reasons}. The keeper tries again every run until ${iso(claimUntil(t))}; then they go to the Rollover. The wallets are in the keeper log.`);
+  }
+  return { ok: paid === prizes.length, sent };
+}
+
+/**
+ * Why a program refused the transaction; null when nothing refused it, so a later try may go through unchanged. The System
+ * program refuses only when the keeper's wallet is short of SOL, which is no prize's doing either.
+ */
+export function refusalOf(e: unknown): string | null {
+  const logs = (e as { logs?: unknown } | null)?.logs;
+  const text = [String((e as Error)?.message ?? e), ...(Array.isArray(logs) ? logs : [])].join("\n");
+  if (!/InstructionError|Error processing Instruction|Program \w+ failed: /.test(text)) return null;
+  const [, program, why] = /Program (\w+) failed: ([^\n"]+)/.exec(text) ?? [];
+  if (program === SystemProgram.programId.toBase58()) return null;
+  if (program === ASSOCIATED_TOKEN_PROGRAM_ID.toBase58() && /: 0x0$/.test(why)) return "the winner's USDO account belongs to another wallet";
+  return programErrorName(e) ?? (program ? `${program}: ${why}` : firstLine(e));
+}
+
+const usdoText = (base: bigint) => (Number(base) / 1e6).toString();
+/** "3 small prizes of 25 USDO (75 USDO; numbers 0, 4, 9)"; the first 20 numbers. */
+const prizesText = (numbers: number[], each: bigint) =>
+  `${numbers.length} small prize(s) of ${usdoText(each)} USDO (${usdoText(each * BigInt(numbers.length))} USDO; numbers ${numbers.slice(0, 20).join(", ")}${numbers.length > 20 ? ", ..." : ""})`;
 
 function skipBudget(subject: string, what: string) {
   log("tournament", subject, `SKIP ${what}: its most-it-can-cost would go over the hourly spend cap`);

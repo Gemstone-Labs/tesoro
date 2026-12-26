@@ -81,7 +81,7 @@ The sponsor server assigns each joining Player's Match to a table in the join's 
 | Running, seal grace over | `seal` in batches of up to 18 records, then `finish_seal` |
 | Sealed, review over, previous Tournament drawing or later | `request_draw`, alone in its transaction |
 | Drawing | the draw step (below) |
-| Drawn | `resolve_big` in order; then `pay_small` for every small prize not paid (creating the winner's USDO account: ~0.00204 SOL rent for each new winner, so a big Tournament's payouts spread over several hours of the keeper's cap); after the claim window, `roll_over` |
+| Drawn | `resolve_big` in order; then `pay_small` for every small prize not paid (creating the winner's USDO account: ~0.00204 SOL rent for each new winner, so a big Tournament's payouts spread over several hours of the keeper's cap); a prize a program refuses (a winner who gave their USDO account away) is tried on its own every run, logged as `UNPAID` with its amount and reason and alerted once a day (`<KEEPER_STATE_DIR>/tournament-unpaid.json`), and an RPC failure just ends the run's payments; after the claim window, `roll_over` |
 | Rolled over | `close_tournament` |
 | Closed | `close_record` for every TXP record, then `close_shard`; rent goes back to whoever paid it |
 

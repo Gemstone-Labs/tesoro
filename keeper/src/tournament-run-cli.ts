@@ -35,7 +35,7 @@ async function main() {
     const db = historyRpc();
     if (!db) log("tournament", "-", "no SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY: no Tournament history, and no TXP record is closed");
     const history = db ? realTournamentHistory(conn, db, (m) => log("tournament", "-", m)) : undefined;
-    const deps = realTournamentDeps(ctx, { memo: fileAskMemo(join(stateDir(), "tournament-asks.json")), limits: drawLimits(), alert, history });
+    const deps = realTournamentDeps(ctx, { memo: fileAskMemo(join(stateDir(), "tournament-asks.json")), unpaidMemo: fileAskMemo(join(stateDir(), "tournament-unpaid.json")), limits: drawLimits(), alert, history });
     const sent = await meter.inJob("tournament-run", () => tournamentRun(ctx, deps));
     log("tournament", "-", `${s.dryRun ? "DRY-RUN " : ""}${sent} transaction(s) sent`);
     for (const line of meter.report()) log("credits", "-", line.replace(/^credits /, ""));

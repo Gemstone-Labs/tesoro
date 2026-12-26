@@ -5,11 +5,13 @@ import { readFileSync } from "node:fs";
 import { MAGICBLOCK_WINDOW_SECS } from "../../app/src/lib/tournament/rules.ts";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { Keypair, PublicKey } from "@solana/web3.js";
+import { Keypair, PublicKey, SendTransactionError, SystemProgram } from "@solana/web3.js";
+import { CORE_ID } from "../../app/src/lib/chain/core/pdas.ts";
+import { ASSOCIATED_TOKEN_PROGRAM_ID } from "../../app/src/lib/chain/core/token.ts";
 import { ORAO_PROGRAM_ID, oraoFulfilledData } from "../../app/src/lib/chain/core/orao.ts";
 import { recordFilters, type TournamentState, type TxpRecordState } from "../../app/src/lib/chain/core/tournament-state.ts";
 import { Budget } from "./act.ts";
-import { drawStep, memoryAskMemo, missedTournaments, planTournament, scanRecords, sealBatches, tournamentRun, type DrawInputs, type TournamentDeps, type TournamentHistory, type TournamentView } from "./tournament-run.ts";
+import { drawStep, memoryAskMemo, missedTournaments, planTournament, refusalOf, scanRecords, sealBatches, tournamentRun, type DrawInputs, type TournamentDeps, type TournamentHistory, type TournamentView } from "./tournament-run.ts";
 
 const NOW = 1_800_000_000;
 const DAY = 86_400;
@@ -189,6 +191,7 @@ describe("a run over several Tournaments", () => {
         return "sig";
       },
       memo: memoryAskMemo(),
+      unpaidMemo: memoryAskMemo(),
       limits: { magicblockMaxLamports: 1n, oraoMaxLamports: 1n },
       alert: async () => undefined,
       overBudget: () => false,
@@ -224,6 +227,32 @@ describe("a run over several Tournaments", () => {
   it("ends well when every Tournament went as far as it could", async () => {
     const r = await run([sealing(1n), sealing(2n)]);
     assert.deepEqual(r, { landed: [1n, 2n], error: null });
+  });
+});
+
+describe("why a small prize was not paid", () => {
+  const preflight = (program: PublicKey, code: number, extra: string[] = []) =>
+    new SendTransactionError({
+      action: "simulate",
+      signature: "",
+      transactionMessage: `Transaction simulation failed: Error processing Instruction 1: custom program error: 0x${code.toString(16)}`,
+      logs: [`Program ${program.toBase58()} invoke [1]`, ...extra, `Program ${program.toBase58()} failed: custom program error: 0x${code.toString(16)}`],
+    });
+
+  it("names what a program refused", () => {
+    assert.equal(refusalOf(preflight(ASSOCIATED_TOKEN_PROGRAM_ID, 0)), "the winner's USDO account belongs to another wallet");
+    assert.equal(refusalOf(preflight(CORE_ID, 2015, ["Program log: AnchorError caused by account: recipient. Error Code: ConstraintTokenOwner. Error Number: 2015."])), "ConstraintTokenOwner");
+    assert.equal(refusalOf(new Error('transaction abc failed: {"InstructionError":[1,{"Custom":0}]}')), 'transaction abc failed: {"InstructionError":[1,{"Custom":0}]}');
+  });
+
+  it("blames no prize for the network, the blockhash or a keeper wallet short of SOL", () => {
+    for (const e of [
+      new Error("fetch failed"),
+      new Error("429 Too Many Requests"),
+      new SendTransactionError({ action: "simulate", signature: "", transactionMessage: "Transaction simulation failed: Blockhash not found" }),
+      preflight(SystemProgram.programId, 1),
+    ])
+      assert.equal(refusalOf(e), null, String(e));
   });
 });
 

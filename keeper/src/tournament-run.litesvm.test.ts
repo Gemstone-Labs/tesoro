@@ -43,7 +43,7 @@ const SOL = 1_000_000_000n;
 const LIMITS: DrawLimits = { magicblockMaxLamports: 1_000_000n, oraoMaxLamports: 10_000_000n };
 
 interface Harness {
-  run(o?: { crashAfter?: number; memo?: AskMemo; limits?: DrawLimits; overBudget?: boolean; missRecord?: boolean; changeAccount?: boolean }): Promise<{ sent: number; crashed: boolean }>;
+  run(o?: { crashAfter?: number; memo?: AskMemo; limits?: DrawLimits; overBudget?: boolean; missRecord?: boolean; changeAccount?: boolean; offline?: boolean }): Promise<{ sent: number; crashed: boolean; attempts: number }>;
   alerts: string[];
   keeper: Keypair;
 }
@@ -61,11 +61,13 @@ function harness(w: CoreSvm, rpc?: Rpc): Harness {
   w.airdrop(keeper.publicKey, 100n * SOL);
   const alerts: string[] = [];
   const sharedMemo = memoryAskMemo();
+  const unpaidMemo = memoryAskMemo();
   return {
     keeper,
     alerts,
     async run(o = {}) {
       let landed = 0;
+      let attempts = 0;
       const deps: TournamentDeps = {
         read: () => readCore(w.reader()),
         tournaments: (ns) => readTournaments(w.reader(), ns),
@@ -77,12 +79,15 @@ function harness(w: CoreSvm, rpc?: Rpc): Harness {
         shards: (n) => readShards(w.reader(), n),
         infos: async (keys) => keys.map((k) => w.info(k)),
         async send(ixs, units) {
+          attempts += 1;
+          if (o.offline) throw new Error("fetch failed");
           w.send(ixs, keeper, units);
           landed += 1;
           if (o.crashAfter !== undefined && landed >= o.crashAfter) throw new Error("keeper killed after the transaction landed");
           return `sig-${landed}`;
         },
         memo: o.memo ?? sharedMemo,
+        unpaidMemo,
         limits: o.limits ?? LIMITS,
         alert: async (_key, title) => void alerts.push(title),
         overBudget: () => o.overBudget ?? false,
@@ -90,7 +95,7 @@ function harness(w: CoreSvm, rpc?: Rpc): Harness {
       };
       const ctx = { settings: { dryRun: false, hourlyCapLamports: 1e15 }, budget: new Budget(1e15), conn: { getBalance: async () => Number(w.lamports(keeper.publicKey)) }, payer: keeper, now: w.now } as never;
       const sent = await tournamentRun(ctx, deps);
-      return { sent, crashed: o.crashAfter !== undefined && landed >= o.crashAfter };
+      return { sent, crashed: o.crashAfter !== undefined && landed >= o.crashAfter, attempts };
     },
   };
 }
@@ -194,7 +199,8 @@ describe("the Tournament run in LiteSVM", { skip: coreBuilt() ? false : "needs t
     assert.equal(players.reduce((sum, p) => sum + w.usdo(p.wallet.publicKey), 0n), 100n * USDO);
   });
 
-  it("pays every other small prize when one winner's USDO account cannot take theirs", async () => {
+  /** Tournament 1 drawn over five equal winners, its small prizes due; `gone` won prize 0 and `other` owns their USDO account now. */
+  async function smallPrizesDue() {
     const w = CoreSvm.create();
     const k = harness(w);
     const players = Array.from({ length: 5 }, () => w.player());
@@ -208,28 +214,89 @@ describe("the Tournament run in LiteSVM", { skip: coreBuilt() ? false : "needs t
     w.send([drawCallbackIx(1n, 0n, new Uint8Array(32).fill(42))], w.admin);
 
     const line = w.records(1n).map((key) => decodeTxpRecord(key, w.info(key)!.data)).map((r) => ({ address: r.address.toBase58(), account: r.account.toBase58(), txp: r.txp, sealedStart: r.sealedStart, excluded: r.excluded }));
-    const before = await tournament(w, 1n);
-    const small = (await recomputeDraw({ programId, n: 1n, randomness: before.randomness, totalTxp: before.totalTxp, plan: before.plan }, line)).filter((d) => d.kind === "small");
-    const winnerOf = (arg: number) => small.find((d) => d.arg === arg)!.record!.account;
-    // The winner of the first prize gave their USDO account to another wallet, so core refuses to pay into it.
-    const gone = players.find((p) => p.account.toBase58() === winnerOf(0))!;
+    const { randomness, totalTxp, plan } = await tournament(w, 1n);
+    const small = (await recomputeDraw({ programId, n: 1n, randomness, totalTxp, plan }, line)).filter((d) => d.kind === "small");
+    const wonBy = (p: Player) => small.filter((d) => d.record!.account === p.account.toBase58()).length;
+    const gone = players.find((p) => p.account.toBase58() === small.find((d) => d.arg === 0)!.record!.account)!;
+    const other = Keypair.generate();
+    w.airdrop(other.publicKey, SOL);
     const usdo = ataOf(gone.wallet.publicKey, usdoMintPda());
-    const setOwner = new TransactionInstruction({
-      programId: TOKEN_PROGRAM_ID,
-      keys: [{ pubkey: usdo, isSigner: false, isWritable: true }, { pubkey: gone.wallet.publicKey, isSigner: true, isWritable: false }],
-      data: Buffer.concat([Buffer.from([6, 2, 1]), Keypair.generate().publicKey.toBuffer()]),
-    });
-    w.send([createAtaIdempotentIx(gone.wallet.publicKey, gone.wallet.publicKey, usdoMintPda()), setOwner], gone.wallet);
+    const handOver = (from: Keypair, to: PublicKey) =>
+      new TransactionInstruction({
+        programId: TOKEN_PROGRAM_ID,
+        keys: [{ pubkey: usdo, isSigner: false, isWritable: true }, { pubkey: from.publicKey, isSigner: true, isWritable: false }],
+        data: Buffer.concat([Buffer.from([6, 2, 1]), to.toBuffer()]),
+      });
+    assert.ok(wonBy(gone) < small.length, "somebody else won a small prize too");
+    return {
+      w, k, plan, gone, unpaid: wonBy(gone), total: small.length,
+      giveAway: () => w.send([createAtaIdempotentIx(gone.wallet.publicKey, gone.wallet.publicKey, usdoMintPda()), handOver(gone.wallet, other.publicKey)], gone.wallet),
+      giveBack: () => w.send([handOver(other, gone.wallet.publicKey)], other),
+      /** Small prizes marked paid on the chain, and what the winners hold: always the same money. */
+      async paid() {
+        const now = await tournament(w, 1n);
+        const marked = small.filter((d) => smallIsDone(now, d.arg)).length;
+        assert.equal(players.reduce((sum, p) => sum + w.usdo(p.wallet.publicKey), 0n), BigInt(marked) * plan.smallPrize);
+        return marked;
+      },
+      expire: async () => w.setTime((await tournament(w, 1n)).drawnAt + t.rules.claimSecs + 1),
+    };
+  }
 
+  it("pays every other small prize when one winner's USDO account cannot take theirs", async () => {
+    const { w, k, plan, unpaid, total, giveAway, paid, expire } = await smallPrizesDue();
+    giveAway();
     await k.run();
-    const drawn = await tournament(w, 1n);
-    const theirs = small.map((d) => winnerOf(d.arg) === gone.account.toBase58());
-    assert.ok(theirs.includes(false), "somebody else won a small prize too");
-    assert.deepEqual(small.map((d) => smallIsDone(drawn, d.arg)), theirs.map((x) => !x));
-    // Their own prize stays open for the claim window, then goes to the Rollover with the rest.
-    w.setTime(drawn.drawnAt + t.rules.claimSecs + 1);
+    assert.equal(await paid(), total - unpaid);
+    assert.deepEqual(k.alerts, [`Tournament 1: ${unpaid} small prize(s) refused`]);
+    await k.run();
+    assert.equal(k.alerts.length, 1, "one alert a day");
+
+    // At the end of the claim window exactly the unpaid small prizes and the unclaimed big ones go to the Rollover.
+    const left = BigInt(unpaid) * plan.smallPrize + plan.grand + plan.bigEach * BigInt(plan.bigCount);
+    assert.equal(w.pool(1n), left);
+    const rollover = w.rollover();
+    await expire();
     await k.run();
     assert.equal((await tournament(w, 1n)).stage, "closed");
+    assert.equal(w.rollover() - rollover, left);
+    assert.deepEqual(k.alerts.slice(1), ["Tournament 1: unpaid small prizes went to the Rollover"]);
+  });
+
+  it("stops at a failure that says nothing about a prize, and pays them all on the next run", async () => {
+    const { k, total, paid } = await smallPrizesDue();
+    // The big prizes resolve first, so the small ones are what the outage meets.
+    await k.run({ crashAfter: 1 });
+    assert.equal(await paid(), 0);
+    const r = await k.run({ offline: true });
+    assert.deepEqual([r.sent, r.attempts], [0, 1], "no prize is tried on its own while the network is down");
+    assert.deepEqual([await paid(), k.alerts], [0, []]);
+    await k.run();
+    assert.deepEqual([await paid(), k.alerts], [total, []]);
+  });
+
+  it("pays a refused small prize once its winner's USDO account is theirs again", async () => {
+    const { w, k, plan, gone, unpaid, total, giveAway, giveBack, paid } = await smallPrizesDue();
+    giveAway();
+    await k.run();
+    assert.equal(await paid(), total - unpaid);
+    giveBack();
+    await k.run();
+    assert.equal(await paid(), total);
+    assert.equal(w.usdo(gone.wallet.publicKey), BigInt(unpaid) * plan.smallPrize);
+  });
+
+  it("pays each small prize once when the keeper dies while they go out one by one", async () => {
+    const { k, unpaid, total, giveAway, paid } = await smallPrizesDue();
+    giveAway();
+    await k.run({ crashAfter: 1 });
+    assert.equal(await paid(), 0, "the first run only resolved the big prizes");
+    const r = await k.run({ crashAfter: 1 });
+    assert.equal(r.crashed, true);
+    const before = await paid();
+    assert.ok(before > 0 && before < total - unpaid, `died after ${before} of ${total - unpaid}`);
+    await k.run();
+    assert.equal(await paid(), total - unpaid);
   });
 
   it("takes a Tournament from open to closed, the same after a restart in sealing and in the payouts", async () => {
