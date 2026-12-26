@@ -209,10 +209,9 @@ describe("a run over several Tournaments", () => {
       memo: memoryAskMemo(),
       limits: { magicblockMaxLamports: 1n, oraoMaxLamports: 1n },
       alert: async () => true,
-      overBudget: () => false,
       ...o,
     };
-    const ctx = { settings: { dryRun: false, hourlyCapLamports: 1e15 }, budget: new Budget(1e15), conn: { getBalance: async () => 1 }, payer: Keypair.generate(), now: NOW } as never;
+    const ctx = { settings: { dryRun: false, hourlyCapLamports: 1e15 }, budget: new Budget(1e15), payer: Keypair.generate(), now: NOW } as never;
     const error = await tournamentRun(ctx, deps).then(() => null, (e: Error) => e.message);
     return { landed, error };
   }

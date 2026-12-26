@@ -1,6 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import { log } from "./act.ts";
+import { postAlert } from "./alerts.ts";
+import { stateDir } from "./history.ts";
 import { ALERT_BUDGET_MS, deliver } from "./safety-sweep.ts";
 
 export interface BoxedAlert {
@@ -100,4 +102,32 @@ export async function endRun(error: unknown, send: () => Promise<number>, heartb
   }
   await heartbeat.ping(error ? "fail" : "ok");
   return error;
+}
+
+/** A timer job's alerts: `alert` puts one in the job's box, `flush` posts what waits and returns how many did not arrive or could not be kept. */
+export function jobAlerts(job: string, dryRun: boolean, env: NodeJS.ProcessEnv = process.env) {
+  const box = fileAlertBox(join(stateDir(env), `${job}-alerts.json`));
+  const [base, secret] = [env.NOTIFY_URL, env.NOTIFY_SECRET];
+  const now = () => Math.floor(Date.now() / 1000);
+  let lost = 0;
+  return {
+    /** True when the alert is kept until the app took it; false when no mail is set up. */
+    async alert(key: string, title: string, detail: string): Promise<boolean> {
+      const mailed = Boolean(base && secret);
+      let isNew = true;
+      try {
+        if (!dryRun && mailed) isNew = box.put({ key, title, detail }, now());
+      } catch (e) {
+        lost++;
+        throw e;
+      } finally {
+        if (isNew) log(job, "-", `ALERT ${title}: ${detail}`);
+      }
+      return mailed;
+    },
+    async flush(): Promise<number> {
+      if (dryRun || !base || !secret) return lost;
+      return lost + (await box.send((a, timeoutMs) => postAlert(base, secret, { kind: "alert", ...a, source: job }, fetch, timeoutMs), now()));
+    },
+  };
 }

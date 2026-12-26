@@ -1,5 +1,6 @@
 import { Connection } from "@solana/web3.js";
-import { Budget, log, type Ctx } from "./act.ts";
+import { log, type Ctx } from "./act.ts";
+import { jobAlerts } from "./alert-box.ts";
 import { postAlert } from "./alerts.ts";
 import { KEEPER_CLI_FLAGS, exitOnUnknownFlag } from "./cli-args.ts";
 import { meter } from "./credits.ts";
@@ -8,6 +9,7 @@ import { heartbeatFrom, HEARTBEAT_ENV } from "./heartbeat.ts";
 import { janitor, PARTS, type PartName } from "./janitor.ts";
 import { realJanitorDeps } from "./janitor-chain.ts";
 import { buildRuntime, clusterNow, newConnection, solanaFetch } from "./runtime.ts";
+import { jobBudget } from "./spend.ts";
 
 /**
  * The daily janitor, started by a systemd timer. Closes old receipts, old pair counters and
@@ -37,9 +39,9 @@ async function run(argv: string[], s: ReturnType<typeof settings>, heartbeat: Re
   if (bad.length) throw new Error(`unknown part(s) ${bad.join(",")}: ${PARTS.join(", ")}`);
   const conn = newConnection(s.rpc, s.gpaRpc);
   const payer = await loadPayer(conn, s, (m) => log("wallet", "-", m), new Connection(s.gpaRpc, { fetch: solanaFetch }));
-  const ctx: Ctx = { ...buildRuntime(s, conn, payer), budget: new Budget(s.hourlyCapLamports) };
+  const { alert, flush } = jobAlerts("janitor-spend", s.dryRun);
+  const ctx: Ctx = { ...buildRuntime(s, conn, payer), budget: jobBudget(s, conn, payer.publicKey, alert) };
   ctx.now = await clusterNow(conn);
-  ctx.budget.observe(await conn.getBalance(payer.publicKey));
   const report = await meter.inJob("janitor", () => janitor(ctx, realJanitorDeps(ctx), only.length ? (only as PartName[]) : PARTS));
   for (const p of report.parts) log("janitor", p.name, `${p.error ? `ERROR ${p.error}` : `${p.actions} action(s)`}${p.note ? ` (${p.note})` : ""}`);
   const base = process.env.NOTIFY_URL;
@@ -50,7 +52,7 @@ async function run(argv: string[], s: ReturnType<typeof settings>, heartbeat: Re
   }
   for (const line of meter.report()) log("credits", "-", line.replace(/^credits /, ""));
   const failed = report.parts.some((p) => p.error);
-  if (!s.dryRun) await heartbeat.ping(failed ? "fail" : "ok");
+  if (!s.dryRun) await heartbeat.ping((await flush()) || failed ? "fail" : "ok");
   process.exit(failed ? 1 : 0);
 }
 
