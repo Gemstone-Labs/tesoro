@@ -35,7 +35,7 @@ The meter (`src/credits.ts`) counts 10 Helius credits for `getProgramAccounts` a
 
 ## Alerts
 
-Alert emails go to both founders through the app (`POST <NOTIFY_URL>alert` with `NOTIFY_SECRET`). Off when either is unset.
+Alert emails go to both founders through the app (`POST <NOTIFY_URL>alert` with `NOTIFY_SECRET`). Off when either is unset. The Tournament run keeps each alert in `<KEEPER_STATE_DIR>/tournament-alerts.json` until the app took it and posts it again every run; a run that leaves one behind fails.
 
 | Alert | Sent by | When |
 |---|---|---|
@@ -44,6 +44,7 @@ Alert emails go to both founders through the app (`POST <NOTIFY_URL>alert` with 
 | A Match is stuck | safety sweep | a Match the sweep sent to twice is still in the same place |
 | The database missed a Match | safety sweep | a Match that needed the sweep was found only by the hourly chain scan |
 | A janitor part failed | janitor | one of its parts threw |
+| Small prizes refused | Tournament run | a program refused them; once a day per Tournament while they stay unpaid, and once more if they go to the Rollover |
 | A draw ask failed | Tournament run | `ask_magicblock`, `commit_orao` or `ask_orao` failed (for example a cost over `KEEPER_DRAW_*_MAX_LAMPORTS`), ORAO's network state is unreadable, or an ask was not sent because it could go over the hourly cap; once per Tournament and window |
 
 ## Dead-keeper monitor
@@ -53,7 +54,7 @@ Alert emails go to both founders through the app (`POST <NOTIFY_URL>alert` with 
 | Env var | Pinged by | Monitor period / grace |
 |---|---|---|
 | `SWEEP_HEARTBEAT_URL` | the safety sweep | 5 min / 15 min |
-| `TOURNAMENT_HEARTBEAT_URL` | the Tournament run (`ok` when nothing failed) | 5 min / 15 min |
+| `TOURNAMENT_HEARTBEAT_URL` | the Tournament run (`fail` when a step or a draw ask failed, a small prize stayed unpaid or an alert did not reach the app; the one exception, once alerted, is a winner who gave their USDO account away) | 5 min / 15 min |
 | `JANITOR_HEARTBEAT_URL` | the daily janitor | 1 day / 6 h |
 | `POOL_HEARTBEAT_URL` | the Table pool repair | 15 min / 45 min |
 | `REVEAL_HEARTBEAT_URL` | the Hold'em reveal job (`fail` when a reveal, a timeout claim or a commit stayed due for three runs, a table's bytes did not decode, or the tables could not be read) | 1 min / 5 min |
@@ -83,7 +84,7 @@ The sponsor server assigns each joining Player's Match to a table in the join's 
 | Running, seal grace over | `seal` in batches of up to 18 records, then `finish_seal` |
 | Sealed, review over, previous Tournament drawing or later | `request_draw`, alone in its transaction |
 | Drawing | the draw step (below) |
-| Drawn | `resolve_big` in order; then `pay_small` for every small prize not paid (creating the winner's USDO account: ~0.00204 SOL rent for each new winner, so a big Tournament's payouts spread over several hours of the keeper's cap); a prize a program refuses (a winner who gave their USDO account away) is tried on its own every run, logged as `UNPAID` with its amount and reason and alerted once a day (`<KEEPER_STATE_DIR>/tournament-unpaid.json`), and an RPC failure just ends the run's payments; after the claim window, `roll_over` |
+| Drawn | `resolve_big` in order; then `pay_small` for every small prize not paid (creating the winner's USDO account: ~0.00204 SOL rent for each new winner, so a big Tournament's payouts spread over several hours of the keeper's cap); a prize a program refuses (a winner who gave their USDO account away) is tried on its own every run, logged as `UNPAID` with its amount and reason and alerted once a day; an RPC failure ends the run's payments and fails the run; after the claim window, `roll_over` |
 | Rolled over | `close_tournament` |
 | Closed | `close_record` for every TXP record, then `close_shard`; rent goes back to whoever paid it |
 

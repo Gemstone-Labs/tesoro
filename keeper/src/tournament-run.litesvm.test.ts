@@ -43,7 +43,7 @@ const SOL = 1_000_000_000n;
 const LIMITS: DrawLimits = { magicblockMaxLamports: 1_000_000n, oraoMaxLamports: 10_000_000n };
 
 interface Harness {
-  run(o?: { crashAfter?: number; memo?: AskMemo; limits?: DrawLimits; overBudget?: boolean; missRecord?: boolean; changeAccount?: boolean; offline?: boolean }): Promise<{ sent: number; crashed: boolean; attempts: number }>;
+  run(o?: { crashAfter?: number; memo?: AskMemo; limits?: DrawLimits; overBudget?: boolean; missRecord?: boolean; changeAccount?: boolean; offline?: boolean; short?: boolean; noMail?: boolean }): Promise<{ sent: number; crashed: boolean; attempts: number; error: string | null }>;
   alerts: string[];
   keeper: Keypair;
 }
@@ -61,7 +61,7 @@ function harness(w: CoreSvm, rpc?: Rpc): Harness {
   w.airdrop(keeper.publicKey, 100n * SOL);
   const alerts: string[] = [];
   const sharedMemo = memoryAskMemo();
-  const unpaidMemo = memoryAskMemo();
+  const told = new Map<string, number>();
   return {
     keeper,
     alerts,
@@ -81,21 +81,29 @@ function harness(w: CoreSvm, rpc?: Rpc): Harness {
         async send(ixs, units) {
           attempts += 1;
           if (o.offline) throw new Error("fetch failed");
-          w.send(ixs, keeper, units);
+          w.send(ixs, keeper, o.short ? 1_000 : units);
           landed += 1;
           if (o.crashAfter !== undefined && landed >= o.crashAfter) throw new Error("keeper killed after the transaction landed");
           return `sig-${landed}`;
         },
         memo: o.memo ?? sharedMemo,
-        unpaidMemo,
         limits: o.limits ?? LIMITS,
-        alert: async (_key, title) => void alerts.push(title),
+        // Once a day per key, as the CLI's alert box does.
+        alert: async (key, title) => {
+          if (o.noMail) return false;
+          if (w.now - (told.get(key) ?? -86_400) >= 86_400) alerts.push(title), told.set(key, w.now);
+          return true;
+        },
         overBudget: () => o.overBudget ?? false,
         history: rpc && svmHistory(w, rpc),
       };
       const ctx = { settings: { dryRun: false, hourlyCapLamports: 1e15 }, budget: new Budget(1e15), conn: { getBalance: async () => Number(w.lamports(keeper.publicKey)) }, payer: keeper, now: w.now } as never;
-      const sent = await tournamentRun(ctx, deps);
-      return { sent, crashed: o.crashAfter !== undefined && landed >= o.crashAfter, attempts };
+      let error: string | null = null;
+      await tournamentRun(ctx, deps).catch((e: Error) => {
+        if (!/failed: see the log$/.test(e.message)) throw e;
+        error = e.message;
+      });
+      return { sent: landed, crashed: o.crashAfter !== undefined && landed >= o.crashAfter, attempts, error };
     },
   };
 }
@@ -243,10 +251,22 @@ describe("the Tournament run in LiteSVM", { skip: coreBuilt() ? false : "needs t
     };
   }
 
+  it("keeps failing while a refusal is the keeper's to fix, alerted or not", async () => {
+    const { k, total, paid } = await smallPrizesDue();
+    await k.run({ crashAfter: 1 });
+    const short = await k.run({ short: true });
+    assert.ok(short.attempts > 1, "each prize was tried on its own");
+    assert.deepEqual(k.alerts, [`Tournament 1: ${total} small prize(s) refused`]);
+    for (const r of [short, await k.run({ short: true })]) assert.match(r.error ?? "", /Tournament\(s\) 1 failed/);
+    const fixed = await k.run();
+    assert.deepEqual([fixed.error, await paid()], [null, total]);
+  });
+
   it("pays every other small prize when one winner's USDO account cannot take theirs", async () => {
     const { w, k, plan, unpaid, total, giveAway, paid, expire } = await smallPrizesDue();
     giveAway();
-    await k.run();
+    assert.notEqual((await k.run({ noMail: true })).error, null, "nobody was told");
+    assert.equal((await k.run()).error, null, "the founders are told, and only the winner can fix it");
     assert.equal(await paid(), total - unpaid);
     assert.deepEqual(k.alerts, [`Tournament 1: ${unpaid} small prize(s) refused`]);
     await k.run();
@@ -270,6 +290,7 @@ describe("the Tournament run in LiteSVM", { skip: coreBuilt() ? false : "needs t
     assert.equal(await paid(), 0);
     const r = await k.run({ offline: true });
     assert.deepEqual([r.sent, r.attempts], [0, 1], "no prize is tried on its own while the network is down");
+    assert.match(r.error ?? "", /Tournament\(s\) 1 failed/);
     assert.deepEqual([await paid(), k.alerts], [0, []]);
     await k.run();
     assert.deepEqual([await paid(), k.alerts], [total, []]);
@@ -660,7 +681,9 @@ describe("the draw step with the ORAO backup", { skip: coreBuilt() ? false : "ne
   it("a draw ask the spend cap holds back raises an alert, and the next run asks", async () => {
     const { w, k, drawFrom } = await drawingWithBackup();
     w.setTime(drawFrom + 150 + 5);
-    assert.equal((await k.run({ overBudget: true })).sent, 0);
+    const held = await k.run({ overBudget: true });
+    assert.equal(held.sent, 0);
+    assert.match(held.error ?? "", /Tournament\(s\) 1 failed/, "alerted, and still failed");
     assert.deepEqual(k.alerts, ["Tournament 1: a draw ask failed"]);
     assert.equal((await tournament(w, 1n)).req.window, 0n);
     await k.run();
@@ -718,7 +741,9 @@ describe("the draw step with the ORAO backup", { skip: coreBuilt() ? false : "ne
 
       // A restart later in window 24 remembers the try: no repeat, no new alert.
       w.setTime(drawFrom + 3_600 + 300);
-      assert.equal((await k.run({ memo, limits: tight })).sent, 0);
+      const later = await k.run({ memo, limits: tight });
+      assert.equal(later.sent, 0);
+      assert.match(later.error ?? "", /Tournament\(s\) 1 failed/, "the window's ask failed, so the run fails until a later one works");
       assert.equal(k.alerts.length, 1);
 
       // A restart that lost its memory tries once more and fails the same way (repeated fee-cap failure).
@@ -728,7 +753,7 @@ describe("the draw step with the ORAO backup", { skip: coreBuilt() ? false : "ne
 
       // Window 25 is MagicBlock's: the keeper asks it, naming the empty ORAO candidate; no late ask_orao.
       w.setTime(drawFrom + 3_600 + 600 + 5);
-      await k.run({ memo, limits: tight });
+      assert.equal((await k.run({ memo, limits: tight })).error, null);
       const t25 = await tournament(w, 1n);
       assert.deepEqual([t25.req.asked, t25.req.window, t25.req.pending], ["magicblock", 25n, true]);
       assert.equal(k.alerts.length, 2);

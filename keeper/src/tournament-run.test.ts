@@ -60,14 +60,16 @@ describe("the draw step", () => {
 
   it("asks MagicBlock in window 0 and then waits for it", () => {
     assert.deepEqual(step({ t: t(), now: at(5) }), { do: "ask_magicblock", window: 0n, latestOrao: null });
-    assert.equal(step({ t: t({ asked: "magicblock", window: 0n, pending: true }), now: at(60) }).do, "wait");
+    const waits = step({ t: t({ asked: "magicblock", window: 0n, pending: true }), now: at(60) });
+    assert.deepEqual([waits.do, "failing" in waits], ["wait", false]);
   });
 
   it("asks again in the next MagicBlock window, but never with under 30 s left in it", () => {
     const asked0 = t({ asked: "magicblock", window: 0n, pending: true });
     assert.deepEqual(step({ t: asked0, now: at(150) }), { do: "ask_magicblock", window: 1n, latestOrao: null });
     assert.deepEqual(step({ t: asked0, now: at(270) }), { do: "ask_magicblock", window: 1n, latestOrao: null });
-    assert.equal(step({ t: asked0, now: at(271) }).do, "wait");
+    const late = step({ t: asked0, now: at(271) });
+    assert.deepEqual([late.do, "failing" in late], ["wait", true], "nobody asked in this window");
     assert.deepEqual(step({ t: t({ asked: "magicblock", window: 22n, pending: true }), now: at(3_570) }), { do: "ask_magicblock", window: 23n, latestOrao: null });
     assert.equal(step({ t: t({ asked: "magicblock", window: 22n, pending: true }), now: at(3_571) }).do, "wait");
   });
@@ -77,8 +79,10 @@ describe("the draw step", () => {
     assert.deepEqual(step({ t: mb23, now: at(3_600) }), { do: "commit_orao", window: 24n, latestOrao: null });
     const committed = t({ asked: "orao", window: 24n, pending: true });
     assert.deepEqual(step({ t: committed, now: at(3_610) }), { do: "ask_orao", window: 24n, request: CANDIDATE });
-    assert.equal(step({ t: committed, now: at(3_610), triedAsk: () => true }).do, "wait", "already tried in this window");
-    assert.equal(step({ t: committed, now: at(3_610), oraoRequest: { owner: ORAO_PROGRAM_ID, data: new Uint8Array(749) } }).do, "wait", "ORAO's request exists: wait for its answer");
+    const tried = step({ t: committed, now: at(3_610), triedAsk: () => true });
+    assert.deepEqual([tried.do, "failing" in tried], ["wait", true], "already tried in this window, and the ask failed");
+    const asked = step({ t: committed, now: at(3_610), oraoRequest: { owner: ORAO_PROGRAM_ID, data: new Uint8Array(749) } });
+    assert.deepEqual([asked.do, "failing" in asked], ["wait", false], "ORAO's request exists: wait for its answer");
   });
 
   it("without the backup, MagicBlock keeps its 150 s windows after the hour", () => {
@@ -191,9 +195,8 @@ describe("a run over several Tournaments", () => {
         return "sig";
       },
       memo: memoryAskMemo(),
-      unpaidMemo: memoryAskMemo(),
       limits: { magicblockMaxLamports: 1n, oraoMaxLamports: 1n },
-      alert: async () => undefined,
+      alert: async () => true,
       overBudget: () => false,
       ...o,
     };
@@ -222,6 +225,16 @@ describe("a run over several Tournaments", () => {
     const r = await run([tState({ n: 1n, address: tournamentPda(1n), stage: "closed" }), sealing(2n)], { history });
     assert.deepEqual(r.landed, [2n], "no record closes without its copy, and Tournament 2 is sealed");
     assert.match(r.error ?? "", /Tournament\(s\) 1, 2 failed/);
+  });
+
+  it("takes the others on when one Tournament's step is not sent, and fails at the end", async () => {
+    let first = true;
+    const send = async () => {
+      if (first) return ((first = false), Promise.reject(new Error("fetch failed")));
+      return "sig";
+    };
+    const r = await run([sealing(1n), sealing(2n)], { send, tournaments: async (ns) => ns.map((n) => (first ? sealing(n) : null)) });
+    assert.match(r.error ?? "", /Tournament\(s\) 1 failed/);
   });
 
   it("ends well when every Tournament went as far as it could", async () => {
