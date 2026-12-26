@@ -17,7 +17,6 @@ const facts = (over: Partial<VanguardFacts> = {}): VanguardFacts => ({
   status: STATUS.live,
   entropyDeadline: 1400,
   setupDeadline: 1480,
-  vrfReady: false,
   deadline: 2000,
   capDeadline: 3000,
   pendingKind: PENDING.none,
@@ -84,7 +83,6 @@ describe("Vanguard Match step: the rollup", () => {
     const f = facts({ status: STATUS.setup });
     assert.equal(step(f, 1400 + GRACE_SECS).do, "assist_setup");
     assert.equal(step(f, 1401 + GRACE_SECS).do, "claim_timeout");
-    assert.equal(step({ ...f, vrfReady: true }, 9_999).do, "assist_setup", "once the randomness is in, only the deal is left");
   });
 
   it("claims a timeout only GRACE_SECS after an expired turn", () => {
@@ -119,20 +117,16 @@ describe("Vanguard Match step: the rollup", () => {
 
 describe("setup that stalls", () => {
   it("deals when the deal would go through, whatever the randomness request did", () => {
-    assert.equal(setupMove({ canDeal: true, dealClosed: false, canRequest: true, now: 100, setupStartedAt: 0 }), "deal");
+    assert.equal(setupMove({ canDeal: true, canRequest: true, now: 100, setupStartedAt: 0 }), "deal");
   });
 
   it("asks for the randomness once both secrets are in and the Match's request was not made", () => {
-    assert.equal(setupMove({ canDeal: false, dealClosed: false, canRequest: true, now: 100 + SETUP_ASSIST_SECS, setupStartedAt: 100 }), "request_vrf");
+    assert.equal(setupMove({ canDeal: false, canRequest: true, now: 100 + SETUP_ASSIST_SECS, setupStartedAt: 100 }), "request_vrf");
   });
 
   it("leaves the first seconds to the Players' clients, and does nothing while a secret is missing or the request was made", () => {
-    assert.equal(setupMove({ canDeal: false, dealClosed: false, canRequest: true, now: 103, setupStartedAt: 100 }), "wait");
-    assert.equal(setupMove({ canDeal: false, dealClosed: false, canRequest: false, now: 500, setupStartedAt: 100 }), "wait");
-  });
-
-  it("claims the timeout where the deployed program closed the setup before the deal", () => {
-    assert.equal(setupMove({ canDeal: false, dealClosed: true, canRequest: false, now: 500, setupStartedAt: 100 }), "claim_timeout");
+    assert.equal(setupMove({ canDeal: false, canRequest: true, now: 103, setupStartedAt: 100 }), "wait");
+    assert.equal(setupMove({ canDeal: false, canRequest: false, now: 500, setupStartedAt: 100 }), "wait");
   });
 });
 

@@ -1,5 +1,5 @@
 [Unit]
-Description=Tesoro table clock (end Duel, Block Burst and Vanguard windows no page ended)
+Description=Tesoro table clock (end Trading Duel and Block Burst windows no page ended)
 
 [Service]
 Type=oneshot

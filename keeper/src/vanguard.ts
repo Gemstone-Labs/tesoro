@@ -5,14 +5,12 @@ import {
   CU,
   SLOT,
   TABLE_PHASE,
-  VANGUARD_PROGRAM_ID,
   canFinalizeTable,
   tableOf,
   type Assignment,
   type TableState,
 } from "../../app/src/games/vanguard/chain.ts";
 import { PENDING, STATUS, type Battle } from "../../app/src/games/vanguard/decode.ts";
-import { programErrorName } from "../../app/src/lib/chain/program-errors.ts";
 import { act, finalizeOrRaced, log, type Ctx } from "./act.ts";
 import { refund } from "./blockpuzzle.ts";
 import { holdemTableStep, type HoldemTableFacts } from "./holdem.ts";
@@ -53,8 +51,6 @@ export interface VanguardFacts {
   status: number;
   entropyDeadline: number;
   setupDeadline: number;
-  /** The randomness is in: from here on only a `deal` moves the setup, however late. */
-  vrfReady: boolean;
   deadline: number;
   capDeadline: number;
   pendingKind: number;
@@ -112,7 +108,6 @@ export function vanguardStep(f: VanguardFacts, now: number, deadline: number, sl
     return { do: "wait", why: `action declared in slot ${f.pendingSlot}, resolvable from the next slot` };
   }
   if (f.status === STATUS.setup) {
-    if (f.vrfReady) return { do: "assist_setup", why: "the randomness is in, waiting for the deal" };
     const at = Math.min(f.entropyDeadline, f.setupDeadline) + GRACE_SECS;
     if (now > at) return { do: "claim_timeout", why: "setup past its entropy deadline" };
     return { do: "assist_setup", why: `in setup, keeper steps in ${when(at + 1, now)}` };
@@ -140,7 +135,6 @@ export function vanguardFacts(a: Assignment | null, live: TableState | null, b: 
     status: b?.status ?? STATUS.created,
     entropyDeadline: b?.entropyDeadline ?? 0,
     setupDeadline: b?.setupDeadline ?? 0,
-    vrfReady: live?.vrfReady ?? false,
     deadline: b?.deadline ?? 0,
     capDeadline: b?.capDeadline ?? 0,
     pendingKind: b?.pendingKind ?? PENDING.none,
@@ -149,18 +143,16 @@ export function vanguardFacts(a: Assignment | null, live: TableState | null, b: 
   };
 }
 
-export type SetupMove = "deal" | "request_vrf" | "wait" | "claim_timeout";
+export type SetupMove = "deal" | "request_vrf" | "wait";
 
 /**
  * Setup the Players' clients did not finish. The Armies are never read, so what is possible comes from simulations:
  * `canDeal` (the deal would go through: both secrets and the randomness are in) wins; `canRequest` (the request
  * would go through: both secrets are in and the Match's one request was not made) asks for the randomness, no sooner
  * than SETUP_ASSIST_SECS into setup. The request is made once per Match; a lost answer ends in a cancel and a refund.
- * `dealClosed`: the program before the 2026-12-26 audit fixes refuses a deal past the setup deadline; there only a claim is left.
  */
-export function setupMove(i: { canDeal: boolean; dealClosed: boolean; canRequest: boolean; now: number; setupStartedAt: number }): SetupMove {
+export function setupMove(i: { canDeal: boolean; canRequest: boolean; now: number; setupStartedAt: number }): SetupMove {
   if (i.canDeal) return "deal";
-  if (i.dealClosed) return "claim_timeout";
   if (!i.canRequest || i.now < i.setupStartedAt + SETUP_ASSIST_SECS) return "wait";
   return "request_vrf";
 }
@@ -237,14 +229,11 @@ export async function vanguard(ctx: Ctx, match: PublicKey, m: any, st: string, s
 async function assistSetup(ctx: Ctx, a: Assignment, b: Battle, tee: Connection, subject: string, tag: string): Promise<number> {
   const limit = ComputeBudgetProgram.setComputeUnitLimit({ units: CU.resolve });
   const deal = await ctx.vanguard.dealIx(ctx.payer.publicKey, a);
-  const dealRefused = await simulate(tee, ctx.payer, [limit, deal]);
-  const canDeal = !dealRefused;
-  const dealClosed = !!dealRefused && programErrorName(dealRefused, VANGUARD_PROGRAM_ID.toBase58()) === "SetupClosed";
-  const request = canDeal || dealClosed ? null : await ctx.vanguard.requestVrfIx(ctx.payer.publicKey, a, b.oracleQueue);
+  const canDeal = !(await simulate(tee, ctx.payer, [limit, deal]));
+  const request = canDeal ? null : await ctx.vanguard.requestVrfIx(ctx.payer.publicKey, a, b.oracleQueue);
   const canRequest = request ? !(await simulate(tee, ctx.payer, [request])) : false;
-  const move = setupMove({ canDeal, dealClosed, canRequest, now: ctx.now, setupStartedAt: b.entropyDeadline - ENTROPY_SECS });
+  const move = setupMove({ canDeal, canRequest, now: ctx.now, setupStartedAt: b.entropyDeadline - ENTROPY_SECS });
   if (move === "deal") return +(await act(ctx, "match", subject, "deal (both secrets and the randomness are in)", () => ctx.vanguard.deal(ctx.hsigner, a))).ok;
-  if (move === "claim_timeout") return +(await act(ctx, "match", subject, "claim_timeout (setup closed before the deal)", () => ctx.vanguard.claimTimeout(ctx.hsigner, a))).ok;
   if (move === "request_vrf") {
     return +(await act(ctx, "match", subject, "request_vrf (both secrets are in, no request yet)", () => ctx.vanguard.requestVrf(ctx.hsigner, a, b.oracleQueue))).ok;
   }

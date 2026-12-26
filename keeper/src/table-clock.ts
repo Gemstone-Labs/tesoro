@@ -3,8 +3,6 @@ import { PublicKey, type Connection } from "@solana/web3.js";
 import { BLOCK_PUZZLE_PROGRAM_ID } from "../../app/src/games/block-puzzle/chain.ts";
 import * as burst from "../../app/src/games/block-puzzle/live-chain.ts";
 import * as duel from "../../app/src/games/trading-duel/chain.ts";
-import * as vanguard from "../../app/src/games/vanguard/chain.ts";
-import { STATUS, decodeBattle, type Battle } from "../../app/src/games/vanguard/decode.ts";
 import { programErrorName } from "../../app/src/lib/chain/program-errors.ts";
 import type { ClusterSettings } from "../../app/src/lib/cluster-settings.ts";
 import { log, type Ctx } from "./act.ts";
@@ -12,19 +10,18 @@ import { keeperCluster } from "./cluster.ts";
 import { WrongCluster } from "./holdem-reveal.ts";
 
 /**
- * The table clock job: ends what a Trading Duel, Block Burst or Vanguard Match left on its table when every page closed. The
+ * The table clock job: ends what a Trading Duel or Block Burst Match left on its table when every page closed. The
  * instructions are anyone's to send, and the Players' pages send them; when no page does, the table would stay taken and both
  * entries locked until tesoro_core's own refund, 24 hours after the Assignment. One run reads each Game's tables from the
  * rollup, sends what is due and exits; a timer starts it every minute (keeper/deploy/tesoro-table-clock.timer).
  *
  *  - Trading Duel: `expire_start` past the start window, `end_match` past the grid.
  *  - Block Burst: `close` past the check-in window, the Seed window or the run.
- *  - Vanguard: `claim_timeout` past the start window or a setup window, `deal` once the randomness is in. A Match being
- *    played is left alone: ending a turn there decides who loses, and this job does not know who is still playing.
  *  - Each: `commit_table` for a finished table whose result was never committed (the Sponsor was dry).
  *
  * The program decides every outcome from its own clock, so a step sent twice or beside a page's is refused and harmless.
- * Hold'em has its own job (holdem-reveal.ts).
+ * Hold'em has its own job (holdem-reveal.ts). Vanguard is left out: its `claim_timeout` names no phase, so one that lands
+ * late could end a turn of the Match being played.
  */
 
 /** A window is left to the Players' pages this long past its end, seconds. */
@@ -35,12 +32,16 @@ export const CLOCK_OP_SECS = 5;
 export const CLOCK_WORK_SECS = 15;
 /** Steps sent at the same time, per Game. */
 export const CLOCK_SENDS_AT_ONCE = 8;
+/** Of those, how many take steps an earlier run left open first: new work, however much arrives, never keeps them waiting. */
+export const CLOCK_RETRIES_AT_ONCE = 2;
+/** Tables one read asks for (the RPC's limit per call). */
+export const CLOCK_TABLES_PER_READ = 100;
 /** Runs in a row that left the same step open before the run fails and the monitor is told. */
 export const CLOCK_RUNS_BEFORE_STUCK = 3;
 /** The TableConfig (a base-layer read) is kept this long, seconds. */
 export const CLOCK_CONFIG_TTL_SECS = 600;
 
-export type ClockStep = "expire_start" | "end_match" | "close" | "claim_timeout" | "deal" | "commit_table";
+export type ClockStep = "expire_start" | "end_match" | "close" | "commit_table";
 /** What is due on a table. `clock` changes when the step took effect: a deadline that moved on, or another phase. */
 export interface Due {
   step: ClockStep;
@@ -67,21 +68,6 @@ export function burstDue(t: burst.Table, slot: number): Due | null {
   return null;
 }
 
-export interface VanguardView {
-  table: vanguard.TableState;
-  battle: Battle | null;
-}
-export function vanguardDue({ table: t, battle: b }: VanguardView, now: number): Due | null {
-  const P = vanguard.TABLE_PHASE;
-  if (t.dirty && (t.phase === P.over || t.phase === P.idle)) return { step: "commit_table", clock: "dirty" };
-  if (!b || !b.tesoroMatch.equals(t.tesoroMatch)) return null;
-  if (t.phase === P.waiting && b.status === STATUS.created && over(b.startDeadline, now)) return { step: "claim_timeout", clock: `start ${b.startDeadline}` };
-  if (t.phase !== P.live || b.status !== STATUS.setup) return null;
-  if (t.vrfReady) return { step: "deal", clock: "deal" };
-  if (over(Math.min(b.entropyDeadline, b.setupDeadline), now)) return { step: "claim_timeout", clock: `setup ${b.entropyDeadline}` };
-  return null;
-}
-
 export interface TableRef {
   generation: number;
   index: number;
@@ -93,15 +79,15 @@ export interface ClockGame {
   id: string;
   /** The Game's current generation and how many tables it may have (base layer), or null when it has none. */
   config(): Promise<{ generation: number; maxTables: number } | null>;
-  /** The tables `indexes` as the rollup has them, in order. Throws when the rollup does not answer. */
+  /** The tables `indexes`, at most `CLOCK_TABLES_PER_READ`, as the rollup has them, in order. Throws when it does not answer. */
   read(generation: number, indexes: number[], now: number): Promise<ClockRead[]>;
   send(step: ClockStep, ref: TableRef): Promise<unknown>;
 }
 
 export interface ClockState {
   configs: Record<string, { generation: number; maxTables: number; at: number; source: string }>;
-  /** Steps still open after a run sent them, with how many runs in a row. */
-  owed: Record<string, number>;
+  /** Steps still open after a run sent them: how many runs in a row, and the last try, unix seconds. */
+  owed: Record<string, { runs: number; tried: number }>;
 }
 export const emptyClockState = (): ClockState => ({ configs: {}, owed: {} });
 
@@ -143,9 +129,18 @@ export async function clockRun(games: ClockGame[], prev: ClockState, o: ClockOpt
   const workMs = o.workMs ?? CLOCK_WORK_SECS * 1000;
   const report: ClockReport = { done: [], open: [], stuck: [], unread: [], state: { configs: { ...prev.configs }, owed: {} } };
 
+  const nowS = () => o.now + Math.floor((Date.now() - started) / 1000);
+  /** Tables nothing was seen of: what earlier runs left open on them stays open. */
+  const unseen = (name: string, why: unknown, of: (key: string) => boolean) => {
+    report.unread.push(name);
+    say(name, `ERROR not looked at: ${firstLine(why)}`);
+    for (const [key, was] of Object.entries(prev.owed)) if (of(key)) report.state.owed[key] = was;
+  };
   const leaveOpen = (key: string, name: string, why: string, tried: boolean) => {
-    const runs = (prev.owed[key] ?? 0) + (tried ? 1 : 0);
-    if (runs) report.state.owed[key] = runs;
+    const before = prev.owed[key];
+    const runs = (before?.runs ?? 0) + (tried ? 1 : 0);
+    if (tried) report.state.owed[key] = { runs, tried: nowS() };
+    else if (before) report.state.owed[key] = before;
     report.open.push(name);
     if (runs >= CLOCK_RUNS_BEFORE_STUCK) report.stuck.push(name);
     say(name, `${tried ? "ERROR" : "WARN"} still due after ${runs} run(s): ${why}`);
@@ -171,24 +166,41 @@ export async function clockRun(games: ClockGame[], prev: ClockState, o: ClockOpt
     const cfg = await configOf(g);
     if (!cfg) return;
     const { generation } = cfg;
-    const nowS = () => o.now + Math.floor((Date.now() - started) / 1000);
-    const reads = await limited("the table read", opMs, () => g.read(generation, Array.from({ length: cfg.maxTables }, (_, i) => i), nowS()));
+    const at = (index: number) => `${g.id} g${generation}/t${index}`;
+    // Side by side, each on its own: a part that fails or answers too late loses only its own tables.
+    const parts = Array.from({ length: Math.ceil(cfg.maxTables / CLOCK_TABLES_PER_READ) }, (_, p) =>
+      Array.from({ length: Math.min(CLOCK_TABLES_PER_READ, cfg.maxTables - p * CLOCK_TABLES_PER_READ) }, (_, i) => p * CLOCK_TABLES_PER_READ + i),
+    );
+    const reads = (
+      await Promise.all(
+        parts.map(async (indexes) => {
+          try {
+            return await limited("the table read", opMs, () => g.read(generation, indexes, nowS()));
+          } catch (e) {
+            const keys = indexes.map((i) => `${at(i)}:`);
+            unseen(`${at(indexes[0])}-${indexes[indexes.length - 1]}`, e, (key) => keys.some((k) => key.startsWith(k)));
+            return indexes.map((): ClockRead => null);
+          }
+        }),
+      )
+    ).flat();
     const work: { index: number; name: string; key: string; due: Due }[] = [];
     reads.forEach((r, index) => {
-      const at = `${g.id} g${generation}/t${index}`;
       if (r instanceof Error) {
-        report.unread.push(at);
-        say(at, `ERROR the table's bytes do not decode with this build: ${firstLine(r)}`);
-      } else if (r?.due) work.push({ index, name: `${at} ${r.due.step}`, key: `${at}:${r.epoch}:${r.due.step}:${r.due.clock}`, due: r.due });
+        report.unread.push(at(index));
+        say(at(index), `ERROR the table's bytes do not decode with this build: ${firstLine(r)}`);
+      } else if (r?.due) work.push({ index, name: `${at(index)} ${r.due.step}`, key: `${at(index)}:${r.epoch}:${r.due.step}:${r.due.clock}`, due: r.due });
     });
-    // What failed before goes last, so tables that fail every run cannot keep the others waiting.
-    work.sort((a, b) => (prev.owed[a.key] ?? 0) - (prev.owed[b.key] ?? 0) || a.index - b.index);
+    const fresh = work.filter((w) => !prev.owed[w.key]);
+    // The one tried longest ago first: a step that keeps failing goes to the back, so every one gets its turn.
+    const retries = work.filter((w) => prev.owed[w.key]).sort((a, b) => prev.owed[a.key].tried - prev.owed[b.key].tried);
 
     /** Whether the same step is still due on the table, from a fresh read. */
     const stillDue = async (w: (typeof work)[number]) => {
       const [r] = await limited("the table read", opMs, () => g.read(generation, [w.index], nowS()));
       if (r instanceof Error) throw r;
-      return !!r?.due && `${g.id} g${generation}/t${w.index}:${r.epoch}:${r.due.step}:${r.due.clock}` === w.key;
+      if (!r) throw new Error("the rollup did not give the table");
+      return !!r.due && `${at(w.index)}:${r.epoch}:${r.due.step}:${r.due.clock}` === w.key;
     };
     async function step(w: (typeof work)[number]) {
       let why = "nothing changed after the send";
@@ -206,8 +218,9 @@ export async function clockRun(games: ClockGame[], prev: ClockState, o: ClockOpt
       say(w.name, "done: the table moved on");
     }
     await Promise.all(
-      Array.from({ length: Math.min(CLOCK_SENDS_AT_ONCE, work.length) }, async () => {
-        for (let w = work.shift(); w; w = work.shift()) {
+      Array.from({ length: CLOCK_SENDS_AT_ONCE }, async (_, worker) => {
+        const [mine, others] = worker < CLOCK_RETRIES_AT_ONCE ? [retries, fresh] : [fresh, retries];
+        for (let w = mine.shift() ?? others.shift(); w; w = mine.shift() ?? others.shift()) {
           if (o.dryRun) say(w.name, "DRY-RUN would send");
           else if (Date.now() - started >= workMs) leaveOpen(w.key, w.name, "not reached in this run", false);
           else await step(w);
@@ -220,17 +233,14 @@ export async function clockRun(games: ClockGame[], prev: ClockState, o: ClockOpt
     games.map((g) =>
       game(g).catch((e) => {
         if (e instanceof WrongCluster) throw e;
-        report.unread.push(g.id);
-        say(g.id, `ERROR not looked at: ${firstLine(e)}`);
-        // Nothing was seen of this Game: what earlier runs left open stays open.
-        for (const [key, runs] of Object.entries(prev.owed)) if (key.startsWith(`${g.id} `)) report.state.owed[key] = runs;
+        unseen(g.id, e, (key) => key.startsWith(`${g.id} `));
       }),
     ),
   );
   return report;
 }
 
-/** The three Games' chain access: batched rollup reads, and the keeper key for the sends. */
+/** The two Games' chain access: batched rollup reads, and the keeper key for the sends. */
 export function realClockGames(ctx: Ctx, cluster: ClusterSettings = keeperCluster()): ClockGame[] {
   const config = (program: any, address: PublicKey) => async () => {
     const genesis = await ctx.conn.getGenesisHash();
@@ -238,37 +248,30 @@ export function realClockGames(ctx: Ctx, cluster: ClusterSettings = keeperCluste
     const c = await program.account.tableConfig.fetchNullable(address);
     return c ? { generation: c.generation as number, maxTables: c.maxTables as number } : null;
   };
-  /** Reads `perTable` accounts for each table in calls of up to 100, and decodes each table on its own. */
+  /** Reads the tables in one call and decodes each on its own. */
   const reader =
-    (tee: () => Promise<Connection>, program: PublicKey, addresses: (ref: TableRef) => PublicKey[], view: (address: PublicKey, data: (Buffer | null)[], slot: number, now: number) => { epoch: number; due: Due | null }): ClockGame["read"] =>
+    (tee: () => Promise<Connection>, program: PublicKey, pda: (generation: number, index: number) => PublicKey, view: (address: PublicKey, data: Buffer, slot: number, now: number) => { epoch: number; due: Due | null }): ClockGame["read"] =>
     async (generation, indexes, now) => {
       const conn = await tee();
-      const per = addresses({ generation, index: 0 }).length;
-      const chunk = Math.floor(100 / per);
-      const out: ClockRead[] = [];
-      for (let i = 0; i < indexes.length; i += chunk) {
-        const keys = indexes.slice(i, i + chunk).map((index) => addresses({ generation, index }));
-        const { context, value } = await conn.getMultipleAccountsInfoAndContext(keys.flat());
-        keys.forEach((k, j) => {
-          const data = value.slice(j * per, (j + 1) * per).map((info) => (info && (info.owner.equals(DELEGATION_PROGRAM_ID) || info.owner.equals(program)) ? info.data : null));
-          if (!data[0]) return out.push(null);
-          try {
-            out.push(view(k[0], data, context.slot, now));
-          } catch (e) {
-            out.push(e instanceof Error ? e : new Error(String(e)));
-          }
-        });
-      }
-      return out;
+      const keys = indexes.map((index) => pda(generation, index));
+      const { context, value } = await conn.getMultipleAccountsInfoAndContext(keys);
+      return value.map((info, j): ClockRead => {
+        if (!info || !(info.owner.equals(DELEGATION_PROGRAM_ID) || info.owner.equals(program))) return null;
+        try {
+          return view(keys[j], info.data, context.slot, now);
+        } catch (e) {
+          return e instanceof Error ? e : new Error(String(e));
+        }
+      });
     };
   const decode = (program: any, data: Buffer) => program.coder.accounts.decode("table", data);
-  const { duel: td, burst: bb, vanguard: vg, hsigner } = ctx;
+  const { duel: td, burst: bb, hsigner } = ctx;
   return [
     {
       id: "trading-duel",
       config: config(td.program, duel.configPda()),
-      read: reader(() => td.teeConnection(hsigner), duel.TRADING_DUEL_PROGRAM_ID, (r) => [duel.tablePda(r.generation, r.index)], (address, [data], _slot, now) => {
-        const t = duel.decodeTable(address, decode(td.program, data!));
+      read: reader(() => td.teeConnection(hsigner), duel.TRADING_DUEL_PROGRAM_ID, duel.tablePda, (address, data, _slot, now) => {
+        const t = duel.decodeTable(address, decode(td.program, data));
         return { epoch: t.epoch, due: duelDue(t, now) };
       }),
       // `expire_start` names the Books writable only when the seats are open, and an abandoned start can have either.
@@ -283,45 +286,11 @@ export function realClockGames(ctx: Ctx, cluster: ClusterSettings = keeperCluste
     {
       id: "block-burst",
       config: config(bb.program, burst.configPda()),
-      read: reader(() => bb.teeConnection(hsigner), BLOCK_PUZZLE_PROGRAM_ID, (r) => [burst.tablePda(r.generation, r.index)], (address, [data], slot) => {
-        const t = burst.decodeTable(address, decode(bb.program, data!));
+      read: reader(() => bb.teeConnection(hsigner), BLOCK_PUZZLE_PROGRAM_ID, burst.tablePda, (address, data, slot) => {
+        const t = burst.decodeTable(address, decode(bb.program, data));
         return { epoch: t.epoch, due: burstDue(t, slot) };
       }),
       send: (step, ref) => (step === "commit_table" ? bb.commitTable(hsigner, ref) : bb.close(hsigner, ref)),
     },
-    {
-      id: "vanguard",
-      config: config(vg.program, vanguard.tablesPda()),
-      read: reader(
-        () => vg.teeConnection(hsigner),
-        vanguard.VANGUARD_PROGRAM_ID,
-        (r) => {
-          const { table, battle } = vanguard.addresses(r);
-          return [table, battle];
-        },
-        (address, [data, battle], _slot, now) => {
-          const table = vanguard.decodeTable(address, decode(vg.program, data!));
-          return { epoch: table.epoch, due: vanguardDue({ table, battle: battle ? decodeBattle(battle) : null }, now) };
-        },
-      ),
-      send: async (step, ref) => {
-        if (step === "commit_table") return vg.commitTable(hsigner, ref);
-        if (step === "claim_timeout") return vg.claimTimeout(hsigner, ref);
-        return dealOrClaim(
-          () => vg.deal(hsigner, ref),
-          () => vg.claimTimeout(hsigner, ref),
-        );
-      },
-    },
   ];
-}
-
-/** The program before the 2026-12-26 audit fixes refuses a deal past the setup deadline and ends the Match on a claim instead. */
-export async function dealOrClaim(deal: () => Promise<unknown>, claim: () => Promise<unknown>): Promise<unknown> {
-  try {
-    return await deal();
-  } catch (e) {
-    if (programErrorName(e, vanguard.VANGUARD_PROGRAM_ID.toBase58()) !== "SetupClosed") throw e;
-    return claim();
-  }
 }

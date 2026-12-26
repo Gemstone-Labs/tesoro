@@ -13,8 +13,6 @@ export const USAGE = "Usage: holdem-reveal-cli [--dry-run] [--once] [--rpc <url>
 
 /** The systemd unit real runs happen in (keeper/deploy). */
 export const REVEAL_UNIT = "tesoro-holdem-reveal.service";
-/** Whether a process with this `/proc/self/cgroup` runs inside that unit. */
-export const inRevealUnit = (cgroup: string) => cgroup.split("\n").some((line) => line.trim().endsWith(`/${REVEAL_UNIT}`));
 
 /** One run of the job. Returns the exit code. holdem-reveal-cli.ts decides whether a real run may start here. */
 export async function revealMain(): Promise<number> {

@@ -11,6 +11,7 @@ import { configSource, revealContext } from "./holdem-reveal.ts";
 import { newConnection } from "./runtime.ts";
 import { clockHealthy, clockRun, emptyClockState, realClockGames, type ClockState } from "./table-clock.ts";
 import { fileSessionStore, readOnly } from "./tee-session.ts";
+import { requireUnit } from "./unit.ts";
 
 const USAGE = "Usage: table-clock-cli [--dry-run] [--once] [--rpc <url>] [--gpa-rpc <url>]\n  --dry-run  print the steps that are due; send nothing and write nothing";
 
@@ -20,6 +21,7 @@ const USAGE = "Usage: table-clock-cli [--dry-run] [--once] [--rpc <url>] [--gpa-
  */
 async function main(): Promise<number> {
   exitOnUnknownFlag(process.argv.slice(2), KEEPER_CLI_FLAGS, USAGE);
+  if (!process.argv.includes("--dry-run")) requireUnit("tesoro-table-clock.service", "the table clock job");
   const s = settings();
   const path = join(stateDir(), "table-clock.json");
   let code = 1;
