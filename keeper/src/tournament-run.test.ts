@@ -1,5 +1,5 @@
 import anchor from "@coral-xyz/anchor";
-import { txpRecordPda } from "../../app/src/lib/chain/core/pdas.ts";
+import { tournamentPda, txpRecordPda } from "../../app/src/lib/chain/core/pdas.ts";
 import { loadIdl } from "./runtime.ts";
 import { readFileSync } from "node:fs";
 import { MAGICBLOCK_WINDOW_SECS } from "../../app/src/lib/tournament/rules.ts";
@@ -8,7 +8,8 @@ import { describe, it } from "node:test";
 import { Keypair, PublicKey } from "@solana/web3.js";
 import { ORAO_PROGRAM_ID, oraoFulfilledData } from "../../app/src/lib/chain/core/orao.ts";
 import { recordFilters, type TournamentState, type TxpRecordState } from "../../app/src/lib/chain/core/tournament-state.ts";
-import { drawStep, memoryAskMemo, missedTournaments, planTournament, scanRecords, sealBatches, type DrawInputs, type TournamentView } from "./tournament-run.ts";
+import { Budget } from "./act.ts";
+import { drawStep, memoryAskMemo, missedTournaments, planTournament, scanRecords, sealBatches, tournamentRun, type DrawInputs, type TournamentDeps, type TournamentHistory, type TournamentView } from "./tournament-run.ts";
 
 const NOW = 1_800_000_000;
 const DAY = 86_400;
@@ -168,6 +169,61 @@ describe("planning a Tournament", () => {
     assert.equal(notKept.do, "wait", "no record closes before the history keeps a copy");
     assert.equal((await planTournament(view(closed, { shards: async () => [shard] }))).do, "close_shards");
     assert.equal((await planTournament(view(closed, { shards: async () => Array(16).fill(null) }))).do, "done");
+  });
+});
+
+describe("a run over several Tournaments", () => {
+  /** Runs once over `states` (Tournaments 1, 2, ...); returns the Tournaments something was sent for and how the run ended. */
+  async function run(states: TournamentState[], o: Partial<TournamentDeps> = {}) {
+    const latest = { ...states.at(-1)!, end: NOW + DAY };
+    const landed: bigint[] = [];
+    const deps: TournamentDeps = {
+      read: async () => ({ config: { tournamentSecs: 7 * DAY, sealGraceSecs: DAY, usdoMint: k(), latestTournament: BigInt(states.length) }, tournament: latest }) as never,
+      // One step each is enough here: a Tournament that moved reads as gone.
+      tournaments: async (ns) => ns.map((n) => (landed.includes(n) ? null : (states[Number(n) - 1] ?? null))),
+      records: async (n) => [record({ n, address: txpRecordPda(n, k()) })],
+      shards: async () => [{ address: k(), n: 1n, index: 0, records: 1n, totalTxp: 1n, sealed: 1n, payer: k() }],
+      infos: async (keys) => keys.map(() => null),
+      send: async (ixs) => {
+        landed.push(states.find((t) => ixs[0].keys.some((m) => m.pubkey.equals(t.address)))!.n);
+        return "sig";
+      },
+      memo: memoryAskMemo(),
+      limits: { magicblockMaxLamports: 1n, oraoMaxLamports: 1n },
+      alert: async () => undefined,
+      overBudget: () => false,
+      ...o,
+    };
+    const ctx = { settings: { dryRun: false, hourlyCapLamports: 1e15 }, budget: new Budget(1e15), conn: { getBalance: async () => 1 }, payer: Keypair.generate(), now: NOW } as never;
+    const error = await tournamentRun(ctx, deps).then(() => null, (e: Error) => e.message);
+    return { landed, error };
+  }
+  /** A Tournament whose records are due for sealing. */
+  const sealing = (n: bigint) => tState({ n, address: tournamentPda(n), end: NOW - 2 * DAY });
+
+  it("takes the others on when one Tournament's records cannot be read, and fails at the end", async () => {
+    const records = async (n: bigint) => {
+      if (n === 1n) throw new Error("the records did not come back");
+      return [record({ n, address: txpRecordPda(n, k()) })];
+    };
+    const r = await run([sealing(1n), sealing(2n), sealing(3n)], { records });
+    assert.deepEqual(r.landed, [2n, 3n]);
+    assert.match(r.error ?? "", /Tournament\(s\) 1 failed/);
+  });
+
+  it("takes every Tournament on while the history does not answer, and fails at the end", async () => {
+    const down = async () => {
+      throw new Error("the database is unreachable");
+    };
+    const history: TournamentHistory = { kept: down, keep: down, index: down, done: down };
+    const r = await run([tState({ n: 1n, address: tournamentPda(1n), stage: "closed" }), sealing(2n)], { history });
+    assert.deepEqual(r.landed, [2n], "no record closes without its copy, and Tournament 2 is sealed");
+    assert.match(r.error ?? "", /Tournament\(s\) 1, 2 failed/);
+  });
+
+  it("ends well when every Tournament went as far as it could", async () => {
+    const r = await run([sealing(1n), sealing(2n)]);
+    assert.deepEqual(r, { landed: [1n, 2n], error: null });
   });
 });
 

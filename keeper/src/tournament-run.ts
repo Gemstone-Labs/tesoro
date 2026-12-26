@@ -387,7 +387,7 @@ type RunCtx = Pick<Ctx, "settings" | "budget" | "conn" | "payer" | "now">;
 /** Most steps one Tournament takes in one run (each step re-reads the chain). */
 const MAX_STEPS = 40;
 
-/** Runs the Tournament run once: opens what is due, then takes every Tournament as far as it goes now. Returns transactions sent. */
+/** Runs the Tournament run once: opens what is due, then takes every Tournament as far as it goes now. Returns transactions sent; throws at the end when a Tournament failed. */
 export async function tournamentRun(ctx: RunCtx, d: TournamentDeps): Promise<number> {
   const core = await d.read();
   if (!core.config) {
@@ -398,14 +398,31 @@ export async function tournamentRun(ctx: RunCtx, d: TournamentDeps): Promise<num
   const latest = (await d.read()).config?.latestTournament ?? 0n;
   const all = Array.from({ length: Number(latest) }, (_, i) => BigInt(i + 1));
   const states = await d.tournaments(all);
+  const history = ctx.settings.dryRun ? undefined : d.history;
+  const failed = new Set<bigint>();
+  const fail = (n: bigint, what: string, e: unknown) => {
+    failed.add(n);
+    log("tournament", `n=${n}`, `FAIL ${what}: ${firstLine(e)}`);
+  };
+  // Each Tournament goes as far as it can on its own: the chain alone decides its steps, so neither a history that does not
+  // answer nor another Tournament's failure holds up a draw or a prize.
   for (const t of states) {
     if (!t) continue;
-    const history = ctx.settings.dryRun ? undefined : d.history;
-    if (history && (await history.done(t.n))) continue;
+    try {
+      if (history && (await history.done(t.n))) continue;
+    } catch (e) {
+      fail(t.n, "reading the history", e);
+    }
     if (history) await keepRecords(d, history, t);
-    sent += await advance(ctx, d, core.config, t);
+    try {
+      sent += await advance(ctx, d, core.config, t);
+    } catch (e) {
+      fail(t.n, "this run", e);
+    }
     if (history) await indexHistory(d, history, t.n);
   }
+  // The run still fails, after everything it could do, so its heartbeat reports it.
+  if (failed.size) throw new Error(`${sent} transaction(s) sent, but Tournament(s) ${[...failed].join(", ")} failed: see the log`);
   return sent;
 }
 
