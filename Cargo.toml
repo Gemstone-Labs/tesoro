@@ -26,3 +26,7 @@ codegen-units = 1
 # Smaller binary: the upgrade buffer costs the full rent of the program.
 [profile.release.package.trading_duel]
 opt-level = "s"
+
+# Vanguard's unit tests run thousands of simulated setups and Matches, a minute of work unoptimized. Overflow checks stay on.
+[profile.test.package.vanguard]
+opt-level = 2
