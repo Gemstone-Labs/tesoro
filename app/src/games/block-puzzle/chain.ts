@@ -23,9 +23,7 @@ import { hasTeeConnection, openTeeConnection } from "../../lib/chain/tee-auth";
 import bs58 from "bs58";
 import nacl from "tweetnacl";
 import { MAGICBLOCK } from "../../lib/cluster-settings";
-import { TxFailedError, TxUnconfirmedError, txOutcome, type TxOutcome } from "./tx";
-
-export { TxFailedError, TxUnconfirmedError, type TxOutcome };
+import { sendSettled } from "./tx";
 
 export const TESORO_CORE_PROGRAM_ID = TESORO_CORE;
 export const BLOCK_PUZZLE_PROGRAM_ID = new PublicKey("5WVV5k7ZrLP4LQ6mTpToLppF41cq2kasmW2bTnXVo7dj");
@@ -143,45 +141,14 @@ export class BlockPuzzleChain {
     return this.sendSigned(signed, lastValidBlockHeight);
   }
 
-  /**
-   * Sends a fully signed base-layer transaction and waits for it to confirm. Once sent, it throws
-   * only `TxFailedError` (landed and failed) or `TxUnconfirmedError` (may still land: see `txOutcome`).
-   */
+  /** Sends a fully signed base-layer transaction and waits for its outcome (`sendSettled`). */
   async sendSigned(signed: Transaction, lastValidBlockHeight?: number): Promise<string> {
     return this.sendSignedRaw(signed.serialize(), lastValidBlockHeight);
   }
 
   /** `sendSigned` for already serialized bytes (a v0 transaction built elsewhere). */
   async sendSignedRaw(raw: Uint8Array, lastValidBlockHeight?: number): Promise<string> {
-    const sig = await this.base.sendRawTransaction(raw, { skipPreflight: true });
-    // Poll instead of websockets: works through any RPC proxy.
-    let err: unknown = null;
-    let landed = false;
-    for (let i = 0; i < 90 && !landed; i++) {
-      try {
-        if (i % 10 === 9) await this.base.sendRawTransaction(raw, { skipPreflight: true }).catch(() => undefined);
-        const st = (await this.base.getSignatureStatuses([sig])).value[0];
-        if (st && (st.confirmationStatus === "confirmed" || st.confirmationStatus === "finalized")) {
-          landed = true;
-          err = st.err;
-          continue;
-        }
-      } catch {
-        // A failed status read says nothing about the transaction: keep waiting.
-      }
-      await sleep(500);
-    }
-    if (!landed) throw new TxUnconfirmedError(sig, lastValidBlockHeight);
-    if (err) {
-      const t = await this.base.getTransaction(sig, { maxSupportedTransactionVersion: 0, commitment: "confirmed" }).catch(() => null);
-      throw new TxFailedError(sig, err, t?.meta?.logMessages ?? []);
-    }
-    return sig;
-  }
-
-  /** What became of a base-layer transaction that threw `TxUnconfirmedError`. */
-  txOutcome(e: TxUnconfirmedError): Promise<TxOutcome> {
-    return txOutcome(this.base, e.sig, e.lastValidBlockHeight);
+    return sendSettled(this.base, raw, lastValidBlockHeight);
   }
 
   /** `blockhash`: a recent rollup hash the caller holds, which saves the round trip for one. */

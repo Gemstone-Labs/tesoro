@@ -73,7 +73,7 @@ const matchAsset = (game: GameId): number => (game === "holdem" ? 1 : 0);
  * Opens a Match: public (the Queue) or private (a Challenge: the winner takes both entries, no TXP). `n` comes from the
  * Account, so the key is known before the transaction lands. `opponent`: the one Account that may join a Challenge.
  */
-export async function openEntry(a: EntryArgs & { private: boolean; opponent?: PublicKey }): Promise<OpenedEntry> {
+export async function openEntry(a: EntryArgs & { private: boolean; opponent?: PublicKey; /** Told the Match's key before anything is sent. */ onKey?(key: string): void }): Promise<OpenedEntry> {
   walletOnly(a.signer);
   const game = GAME_IDS[a.game];
   await assertGameListed(getChain().base, game, undefined, a.private);
@@ -83,6 +83,7 @@ export async function openEntry(a: EntryArgs & { private: boolean; opponent?: Pu
   // the key exists before the Match does, and is kept under the Match's key: a reload finds it again
   const seat = await seatFor(a.signer, key);
   const both = cosigned(a.signer, seat);
+  a.onKey?.(key);
   const { sig } = await sendEntryTx(
     both,
     a.getToken,

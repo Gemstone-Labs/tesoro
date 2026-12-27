@@ -691,7 +691,7 @@ export function useRailcar(): RailcarPage {
           seat,
           seatSigner: s.signer,
           build: (caller) => stepOffFor(read.current!, { caller, car: loaded.car, seat: s }),
-          sponsored: (signer, ixs) => sponsoredSend(signer, getToken, ixs),
+          sponsored: (signer, ixs) => sponsoredSend(signer, getToken, ixs, { leaveUnclear: true }),
           selfPaid: (signer, ixs) => getChain().sendBase(signer, [ComputeBudgetProgram.setComputeUnitLimit({ units: SELF_PAID_UNITS }), ...ixs]),
         });
         remember(meKey, null);

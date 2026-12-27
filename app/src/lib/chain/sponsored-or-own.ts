@@ -7,7 +7,7 @@ import { getChain } from "./client";
 import { MIN_SOL_LAMPORTS } from "./config";
 import { ensureSol, type GetToken } from "./demo-client";
 import { sendAfterLast, type Paid, type Sending } from "./last-sent";
-import { SponsorError, settled, sponsorStatus, sponsoredSend } from "./sponsor-client";
+import { SponsorError, sponsorStatus, sponsoredSend } from "./sponsor-client";
 
 export interface SponsoredOrOwnOptions {
   onFund?: () => void;
@@ -24,7 +24,7 @@ export interface SponsoredOrOwnOptions {
  * `sponsored` says the sponsor account repays it); when it cannot or will not (paused, over a limit, a wallet that cannot
  * take part), the wallet pays its own rent and fee, topping up on the test cluster. Each step travels alone: the relayer
  * only sponsors lone sign-up instructions. The wallet pays only when the relayer's copy was never sent or can no longer land;
- * once it may have been sent, this waits for its outcome (`settled`). A purchase that expired is not made again on the
+ * once it may have been sent, its outcome is waited for (`sponsoredSend`). A purchase that expired is not made again on the
  * Player's behalf: the wallet pays when they press Buy again.
  */
 export async function sendSponsoredOrOwn(signer: ChainSigner, getToken: GetToken, build: (payer: PublicKey, sponsored: boolean) => Promise<TransactionInstruction[]>, opts: SponsoredOrOwnOptions = {}): Promise<string> {
@@ -32,7 +32,7 @@ export async function sendSponsoredOrOwn(signer: ChainSigner, getToken: GetToken
     if (signer.signSerialized && !opts.walletPays && !last?.walletPays) {
       try {
         const { relayer, paused } = await sponsorStatus();
-        if (!paused) return await settled(sponsoredSend(signer, getToken, await build(new PublicKey(relayer), true), { beforeSend: last?.before }));
+        if (!paused) return await sponsoredSend(signer, getToken, await build(new PublicKey(relayer), true), { beforeSend: last?.before });
       } catch (e) {
         const over = e instanceof SponsorError || (e instanceof TxExpiredError && opts.paid?.move !== "purchase");
         if (over) last?.unsent();

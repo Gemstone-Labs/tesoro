@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { TxFailedError, TxUnconfirmedError } from "../../games/block-puzzle/tx";
 import { QueueUnconfirmedError, canMove, isOlder, mergeQueue, type MergeDeps } from "./queue";
 import type { ChainMatch } from "./read";
+import { SponsorSentError } from "./sponsor-client";
 import { AgeRequiredError } from "../age";
 
 const NOW = 1_800_000_000_000;
@@ -71,7 +72,6 @@ function world(me: string, matches: Map<string, ChainMatch>, list?: string[]) {
     pause: vi.fn(async () => {
       for (const [id, m] of matches) if (m.running === "refunding") matches.set(id, { ...m, status: "refunded", running: null });
     }),
-    settle: vi.fn(async () => "unknown" as const),
     unfinished: vi.fn(async () => [...matches.keys()].map((id) => view(id)!).filter((m) => m.seat !== null && (m.status === "open" || m.status === "active"))),
     newId: () => NEW,
   };
@@ -258,7 +258,6 @@ describe("a move that goes wrong", () => {
   it("a refund that timed out but landed goes on to join", async () => {
     const matches = both();
     const ben = world("ben", matches);
-    ben.deps.settle = vi.fn(async () => "landed" as const);
     ben.deps.refund = vi.fn(async (id: string) => {
       matches.set(id, { ...matches.get(id)!, status: "active", running: "refunding" });
       throw new TxUnconfirmedError("sig", 1000);
@@ -403,5 +402,22 @@ describe("what never moves", () => {
     expect(canMove(match(YOUNG, { seat: 0 }))).toBe(true);
     expect(canMove(match(YOUNG, { seat: 1 }))).toBe(false);
     expect(canMove(match(YOUNG, { seat: null }))).toBe(false);
+  });
+});
+
+describe("a sponsored entry nobody can tell the fate of", () => {
+  const unclear = () => new SponsorSentError("Sent, but not confirmed yet.", { tx: "", meta: "", mac: "" });
+
+  it("after the refund, a join that may have landed is not followed by a second entry", async () => {
+    const matches = new Map([
+      [OLD, match(OLD, { openedAt: NOW })],
+      [YOUNG, match(YOUNG, { openedAt: NOW + 11_000 })],
+    ]);
+    const ben = world("ben", matches);
+    ben.deps.join = vi.fn(async () => Promise.reject(unclear()));
+    ben.deps.rememberEntry = vi.fn();
+    await expect(mergeQueue(ben.deps, ben.view(YOUNG)!)).rejects.toBeInstanceOf(QueueUnconfirmedError);
+    expect([vi.mocked(ben.deps.join).mock.calls.length, vi.mocked(ben.deps.open).mock.calls.length]).toEqual([1, 0]);
+    expect(ben.deps.rememberEntry).toHaveBeenCalledWith(OLD);
   });
 });

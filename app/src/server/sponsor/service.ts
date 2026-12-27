@@ -1029,7 +1029,7 @@ export class Sponsor {
    * message and sends it. Only a lone `join_match` is accepted, with the Player as the only other signer and as fee payer, and
    * no instruction may name the operator: the operator's signature then can authorize nothing but the `assign_match` we add.
    */
-  async buildSelfPaid(player: PublicKey, raw: unknown, auth: BuildAuth = { kind: "wallet" }): Promise<{ tx: string; expiresAt: number; meta: string; mac: string }> {
+  async buildSelfPaid(player: PublicKey, raw: unknown, auth: BuildAuth = { kind: "wallet" }): Promise<{ tx: string; expiresAt: number; meta: string; mac: string; lastValid: number }> {
     if (auth.kind === "seat") throw new DemoHttpError(403, "wallet-only", "This needs your wallet.");
     this.refuseWhileClosed();
     const assigner = this.d.assigner;
@@ -1073,9 +1073,10 @@ export class Sponsor {
         ...ixs.map((i) => new TransactionInstruction({ programId: i.programId, keys: i.keys, data: Buffer.from(i.data) })),
         assignment.ix,
       ];
+      const { blockhash, lastValidBlockHeight } = await this.d.chain.latestBlockhash();
       let message;
       try {
-        message = checkedV0(player, (await this.d.chain.latestBlockhash()).blockhash, instructions, await this.d.lookupTables());
+        message = checkedV0(player, blockhash, instructions, await this.d.lookupTables());
       } catch (e) {
         if (e instanceof TxTooLarge) throw new DemoHttpError(400, "too-large", `This transaction is too large (${e.message}).`);
         throw e;
@@ -1086,7 +1087,7 @@ export class Sponsor {
       // `confirmSelfPaid`, which asks base whether the Assignment exists.
       const confirms: SelfPaidMeta = { player: who, match: join.match.toBase58(), game: join.game, exp: now + SELF_CONFIRM_TTL_MS, assign: { leaseKey: assignment.leaseKey, holder: assignment.holder, lockKey: assignment.lockKey, claim: assignment.claim } };
       const meta = JSON.stringify(confirms);
-      return { tx: Buffer.from(tx.serialize()).toString("base64"), expiresAt: now + BUILD_TTL_MS, meta, mac: mac(this.d.macKey, SELF_CONFIRM, meta) };
+      return { tx: Buffer.from(tx.serialize()).toString("base64"), expiresAt: now + BUILD_TTL_MS, meta, mac: mac(this.d.macKey, SELF_CONFIRM, meta), lastValid: lastValidBlockHeight };
     } catch (e) {
       await this.dropTable(assignment, who);
       throw e;
@@ -1132,8 +1133,8 @@ export class Sponsor {
 
   /**
    * What became of a transaction `submit` was given, for a page that got no clear answer. `expired`: it is not on chain and
-   * never will be (`lookUpTx`), so a page may send another in its place. The signature is told only once the chain has it: it is the relayer's, and with it
-   * anyone could send a transaction that never went through `submit`.
+   * never will be (`lookUpTx`), so a page may send another in its place. The signature is told only once the chain has it: it is the relayer's,
+   * and is kept back until then.
    */
   async outcome(txBase64: string, metaText: string, given: string): Promise<SentOutcome> {
     const { tx, meta } = this.ours(txBase64, metaText, given);

@@ -108,7 +108,7 @@ export async function sendEntryTx(
   if (opts.assign) {
     try {
       // Inside the send: after the funding wait, the assignment route's answer and the wallet's signature.
-      const send = async (signed: Uint8Array) => (await stillOpen(), getChain().sendSignedRaw(signed));
+      const send = async (signed: Uint8Array, lastValid?: number) => (await stillOpen(), getChain().sendSignedRaw(signed, lastValid));
       return { sig: await assignedSend(payerSigner, getToken, own, send), sponsored: false, table: false };
     } catch (e) {
       stopIfClosed(e);

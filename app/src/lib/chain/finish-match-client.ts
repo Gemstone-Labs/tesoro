@@ -39,7 +39,7 @@ async function sponsoredDeps(signer: ChainSigner, getToken: GetToken): Promise<F
       if (progress.stage !== "closed" || !payer) return { kind: "stalled", reason: "unread" };
       return { kind: "close", ix: closeMatchIx(relayer, address, payer) };
     },
-    send: (step) => sponsoredSend(signer, getToken, [step.ix]),
+    send: (step) => sponsoredSend(signer, getToken, [step.ix], { leaveUnclear: true }),
   };
 }
 

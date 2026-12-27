@@ -38,6 +38,11 @@ export function recentQueueEntry(name: string, now = Date.now()): string | null 
   }
 }
 
+/** Forgets what is remembered under `name`. */
+export function forgetQueueEntry(name: string): void {
+  rememberQueueEntry(name, "", 0);
+}
+
 /**
  * Runs `fn` while holding every lock in `names`, taken in the order given. Callers pass the Games in one fixed order, so two
  * Quick plays (or a Quick play and a single-Game entry) can never wait on each other.

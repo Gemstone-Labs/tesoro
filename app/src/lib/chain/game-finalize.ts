@@ -30,7 +30,7 @@ export async function stepFree(
       const { relayer, paused } = await sponsorStatus();
       if (!paused) {
         const ix = await ixFor(new PublicKey(relayer));
-        return ix ? await sponsoredSend(signer, getToken, Array.isArray(ix) ? ix : [ix]) : "";
+        return ix ? await sponsoredSend(signer, getToken, Array.isArray(ix) ? ix : [ix], { leaveUnclear: true }) : "";
       }
     } catch (e) {
       if (!(e instanceof SponsorError && (e.selfPay || WALLET_TAKES_OVER.has(e.code)))) throw e;

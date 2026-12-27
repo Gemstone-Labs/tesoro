@@ -1,6 +1,6 @@
 import { PublicKey } from "@solana/web3.js";
 import { describe, expect, it, vi } from "vitest";
-import { TxFailedError, TxUnconfirmedError, txOutcome, type TxOutcome } from "../../games/block-puzzle/tx";
+import { TxExpiredError, TxFailedError, TxUnconfirmedError, txOutcome } from "../../games/block-puzzle/tx";
 import { QueueUnconfirmedError, canJoinSeat, queueEntry, type QueueDeps } from "./queue";
 import type { ChainMatch } from "./read";
 
@@ -38,7 +38,7 @@ function match(id: string, over: Partial<ChainMatch> = {}): ChainMatch {
 }
 
 /** A devnet stand-in: Matches by id, the list read (stale on purpose) and recorded sends. */
-function world(opts: { list: string[]; matches: Map<string, ChainMatch>; settle?: TxOutcome }) {
+function world(opts: { list: string[]; matches: Map<string, ChainMatch> }) {
   const calls: string[] = [];
   const deps: QueueDeps = {
     game: "block-puzzle",
@@ -52,7 +52,6 @@ function world(opts: { list: string[]; matches: Map<string, ChainMatch>; settle?
     open: vi.fn(async (id: string) => {
       calls.push(`open ${id}`);
     }),
-    settle: vi.fn(async () => opts.settle ?? "unknown"),
     unfinished: vi.fn(async () => {
       calls.push("unfinished");
       return [];
@@ -74,7 +73,7 @@ describe("queueEntry for Block Burst Live", () => {
 describe("queueEntry (OC-04)", () => {
   it("a join that timed out but landed continues in that Match and never opens a second", async () => {
     const matches = new Map([[A, match(A)]]);
-    const { deps, calls } = world({ list: [A], matches, settle: "landed" });
+    const { deps, calls } = world({ list: [A], matches });
     deps.join = vi.fn(async () => {
       // The join lands after the client gave up waiting.
       matches.set(A, match(A, { status: "active", seat: 1 }));
@@ -90,7 +89,7 @@ describe("queueEntry (OC-04)", () => {
       [A, match(A)],
       [B, match(B)],
     ]);
-    const { deps } = world({ list: [A, B], matches, settle: "unknown" });
+    const { deps } = world({ list: [A, B], matches });
     deps.join = vi.fn(async () => {
       matches.set(A, match(A, { status: "active", seat: 1 }));
       throw new TxUnconfirmedError("sigA", 1000);
@@ -158,12 +157,12 @@ describe("queueEntry (OC-04)", () => {
       [A, match(A)],
       [B, match(B)],
     ]);
-    const { deps, calls } = world({ list: [A, B], matches, settle: "expired" });
+    const { deps, calls } = world({ list: [A, B], matches });
     deps.join = vi.fn(async (id: string) => {
       calls.push(`join ${id}`);
       if (id === A) {
         matches.set(A, match(A, { status: "active", opponent: "other" }));
-        throw new TxUnconfirmedError("sigA", 1000);
+        throw new TxExpiredError();
       }
     });
     await expect(queueEntry(deps)).resolves.toEqual({ id: B, via: "joined" });
@@ -175,7 +174,7 @@ describe("queueEntry (OC-04)", () => {
       [A, match(A)],
       [B, match(B)],
     ]);
-    const { deps } = world({ list: [A, B], matches, settle: "unknown" });
+    const { deps } = world({ list: [A, B], matches });
     deps.join = vi.fn(async () => {
       throw new TxUnconfirmedError("sigA", 1000);
     });
@@ -236,7 +235,7 @@ describe("queueEntry (OC-04)", () => {
 
   it("an open that timed out but landed returns the opened Match", async () => {
     const matches = new Map<string, ChainMatch>();
-    const { deps } = world({ list: [], matches, settle: "unknown" });
+    const { deps } = world({ list: [], matches });
     deps.open = vi.fn(async (id: string) => {
       matches.set(id, match(id, { seat: 0 }));
       throw new TxUnconfirmedError("sigOpen", 1000);

@@ -112,7 +112,6 @@ export class QuickPlayWorld {
         this.debit(player, entry);
         log.push(`open ${id}`);
       },
-      settle: async () => "unknown",
       unfinished: async () => this.seatsOf(player, game).map((e) => this.view(e, player)),
       newId: () => `${player}-${this.counter++}`,
     };

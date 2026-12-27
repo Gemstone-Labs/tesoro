@@ -5,6 +5,9 @@ import { getChain } from "./client";
 import { newNonce } from "./signed-request";
 import { sentOutcome, type SentCopy } from "./sponsor-client";
 
+/** What a purchase or cash-out that can no longer land says: the wallet pays for the next one (`Sending.walletPays`). */
+export const NEVER_LANDED = "That didn’t go through, so nothing was taken. If you try again, your wallet pays the network fee.";
+
 /**
  * The last purchase and cash-out each wallet sent, kept in the browser from just before the send until it has an outcome. A
  * Player can close the sheet, reload or press the button in another tab meanwhile; the next one is sent only once the last is settled.
@@ -153,7 +156,8 @@ export async function sendAfterLast({ move, amount, warned }: Paid, wallet: stri
   } catch (e) {
     // Nothing it did is on chain. Any other error leaves it open: it may still land.
     if (e instanceof TxFailedError) end(null);
-    if (e instanceof TxExpiredError) end({ id, at: Date.now(), state: "expired", amount: amount.toString() });
-    throw e;
+    if (!(e instanceof TxExpiredError)) throw e;
+    end({ id, at: Date.now(), state: "expired", amount: amount.toString() });
+    throw new TxExpiredError(NEVER_LANDED, { cause: e });
   }
 }
