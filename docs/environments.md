@@ -93,7 +93,9 @@ Never reuse a test key on mainnet. The single-purpose mainnet keys are ticket 36
 
 ### Stopping things
 
-Three switches on the app's web project (server only, optional, off when unset). Each is on only at exactly `1`. Changing one takes a new deployment of the web project; pages that are already open then follow it, because they ask the server. A page loaded before the release that added a switch does not know it: with `TESORO_PURCHASES_CLOSED` on, such a page lets the Player's wallet pay for the purchase until it is reloaded. So release the code well before anyone needs the switch.
+Three switches on the app's web project (server only, optional, off when unset). Set `1` to turn one on. `TESORO_PURCHASES_CLOSED` also takes `true`, `on` and `yes`, is off when empty or `0`, `false`, `off` or `no`, and stops sales on any other value, with a line in the server log. The other two are on only at exactly `1`. Changing one takes a new deployment of the web project; pages that are already open then follow it, because they ask the server. A page loaded before the release that added a switch does not know it: with `TESORO_PURCHASES_CLOSED` on, such a page lets the Player's wallet pay for the purchase until it is reloaded. So release the code well before anyone needs the switch.
+
+After the deployment that sets `TESORO_PURCHASES_CLOSED`, check that `GET /api/sponsor/purchases` answers `{"closed":true}`. Until it does, Gemas are still on sale.
 
 | Var | What stops at `1` | What goes on | What it does not do |
 |---|---|---|---|
