@@ -115,9 +115,9 @@ describe("a purchase while buying is stopped", () => {
   it("cash-outs never ask: sponsored, and paid by the wallet", async () => {
     const calls = routes({ [PURCHASES_ROUTE]: [closed] });
     expect(await cashOut(player() as never, noToken, {} as never, plan())).toBe("sponsored-sig");
-    routes({ [PURCHASES_ROUTE]: [closed], "/api/sponsor": [status(true)] });
+    const empty = routes({ [PURCHASES_ROUTE]: [closed], [BUILD]: [{ status: 503, body: { code: "sponsor-empty", error: "empty" } }] });
     expect(await cashOut(player() as never, noToken, {} as never, plan())).toBe("own-sig");
-    expect(calls).not.toContain(PURCHASES_ROUTE);
+    expect([...calls, ...empty]).not.toContain(PURCHASES_ROUTE);
   });
 });
 

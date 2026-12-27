@@ -93,13 +93,15 @@ Never reuse a test key on mainnet. The single-purpose mainnet keys are ticket 36
 
 ### Stopping things
 
-Three switches on the app's web project (server only, optional, off when unset). Each is on only at exactly `1`. Changing one takes a new deployment of the web project; pages that are already open then follow it, because they ask the server. A page loaded before the release that added a switch does not know it: with `TESORO_PURCHASES_CLOSED` on, such a page lets the Player's wallet pay for the purchase until it is reloaded. So release the code well before anyone needs the switch.
+Three switches on the app's web project (server only, optional, off when unset). Each is on only at exactly `1`. Changing one takes a new deployment of the web project; pages that are already open then follow it, because they ask the server. None of them keeps a Player's money in: exits go on under all three.
+
+A page loaded before the release that added a switch does not know it, so release the code well before anyone needs one. With `TESORO_PURCHASES_CLOSED` on, such a page lets the Player's wallet pay for the purchase until it is reloaded. With `TESORO_SPONSOR_PAUSED` on, a page from before exits were exempt asks the Player's wallet to pay for them until it is reloaded.
 
 | Var | What stops at `1` | What goes on | What it does not do |
 |---|---|---|---|
 | `TESORO_PURCHASES_CLOSED` | Buying Gemas in our app, whether the relayer or the Player pays the fee. The Wallet and the Buy Gemas sheet say "Buying Gemas is paused for now. You can still cash out." | Entries, open Matches, cash-outs, refunds, claims, new Accounts | `tesoro_core` has no such stop: a direct call to `buy_gemas` still buys. A purchase already handed to the network is not recalled: it lands or expires, and the page says which |
 | `TESORO_ENTRIES_CLOSED` | Opening and joining Matches, and boarding cars, in our app | Purchases, open Matches, cash-outs, refunds, claims | A direct call to the programs still enters. Players can still buy Gemas they cannot play with: set `TESORO_PURCHASES_CLOSED` too |
-| `TESORO_SPONSOR_PAUSED` | The relayer paying for entries, purchases and new Accounts | All of it, for a Player who pays the network fee and rent in SOL | It closes nothing. The server would still pay for exits and profiles, but our pages stop asking it for anything: cash-outs, cancelled Matches and saving a result then need SOL in the Player's wallet. `set_sponsor` with `paused` has the same effect on the pages, up to 15 seconds later |
+| `TESORO_SPONSOR_PAUSED` | The relayer paying for entries, purchases, new Accounts and profiles | All of it, for a Player who pays the network fee and rent in SOL. The relayer still pays for every exit: cash-outs, cancelled Matches, saving a result, refunds, stepping off a car | It closes nothing, and it does not stop the relayer's SOL from being spent: exits go on until the SOL is gone, within the limits on failed transactions. After that a Player needs SOL for them. `set_sponsor` with `paused` on chain does the same, up to 15 seconds later |
 
 While a page cannot reach our server it buys nothing and enters nothing, also when the switches are off.
 

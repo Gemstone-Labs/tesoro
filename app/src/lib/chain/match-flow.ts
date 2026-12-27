@@ -7,11 +7,10 @@ import type { GameId } from "@/lib/mock/types";
 import { QUICK_PLAY_GAMES } from "@/lib/games";
 import { getChain } from "./client";
 import { SponsorError, sponsorStatus, sponsoredSend } from "./sponsor-client";
-import { sendSponsoredOrOwn } from "./sponsored-or-own";
+import { exitRelayer, sendSponsoredOrOwn } from "./sponsored-or-own";
 import { MIN_SOL_LAMPORTS } from "./config";
 import { ensureSol, type GetToken } from "./demo-client";
 import { openEntry, joinEntry } from "./entry-flow";
-import { relayerKey } from "./entry";
 import { accountPda } from "./core/pdas";
 import { parseAccountKey } from "./account-key";
 import { decodeAccount } from "./core/state";
@@ -305,11 +304,11 @@ export async function joinChallenge(signer: ChainSigner, key: string, getToken: 
  * the wallet pays.
  */
 export async function refundMatch(signer: ChainSigner, id: string, getToken?: GetToken): Promise<string> {
-  // The seat key of this Match cancels it with no wallet signature; any trouble (no key on this device, the relayer paused or
+  // The seat key of this Match cancels it with no wallet signature; any trouble (no key on this device, the server
   // refusing) falls through to the wallet, which can always do it, and which pays when the seat key's copy can no longer land.
   let walletPays = false;
   const seat = getToken && !isSeatKey(signer) ? await seatKeys().find(id, signer.publicKey).catch(() => null) : null;
-  const relayer = seat && getToken ? await relayerKey() : null;
+  const relayer = seat && getToken ? await exitRelayer() : null;
   if (seat && relayer && getToken) {
     try {
       return await sponsoredSend(seat, getToken, [await getChain().refundMatchIx(seat.publicKey, relayer, id)]);
@@ -323,6 +322,6 @@ export async function refundMatch(signer: ChainSigner, id: string, getToken?: Ge
         const ix = await getChain().refundMatchIx(signer.publicKey, payer, id);
         // The server sets the compute budget of a sponsored transaction itself.
         return sponsored ? [ix] : [ComputeBudgetProgram.setComputeUnitLimit({ units: 400_000 }), ix];
-      }, { walletPays })
+      }, { walletPays, exit: true })
     : getChain().refundMatch(signer, id);
 }

@@ -36,6 +36,21 @@ describe("sendSponsoredOrOwn", () => {
     expect(m.ensureSol).not.toHaveBeenCalled();
   });
 
+  it("asks the server for an exit while it is paused, and pays itself only when that is refused", async () => {
+    m.paused = true;
+    expect(await sendSponsoredOrOwn(signer, async () => null, build, { exit: true })).toBe("sponsored");
+    expect(seen).toEqual([{ payer: relayer, sponsored: true }]);
+    m.sponsoredSend.mockRejectedValueOnce(new SponsorError("empty", "sponsor-empty", 503));
+    expect(await sendSponsoredOrOwn(signer, async () => null, build, { exit: true })).toBe("own");
+  });
+
+  it("an exit whose copy may be on chain is not paid for a second time, paused or not", async () => {
+    m.paused = true;
+    m.sponsoredSend.mockRejectedValueOnce(new Error("We could not confirm it yet."));
+    await expect(sendSponsoredOrOwn(signer, async () => null, build, { exit: true })).rejects.toThrow("could not confirm");
+    expect(m.sendBase).not.toHaveBeenCalled();
+  });
+
   it("pays its own rent when the relayer is paused, refuses, or the wallet cannot take part", async () => {
     m.paused = true;
     expect(await sendSponsoredOrOwn(signer, async () => null, build)).toBe("own");

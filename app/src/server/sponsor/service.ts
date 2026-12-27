@@ -5,7 +5,8 @@
  * the Player signs the message we built and sends it back with our MAC, and we sign (only) after the bytes match. The quota
  * is taken then, so a build that is never sent uses up none of it.
  *
- * Exits are not limited and not paused. Profile saves are limited in number and by what they cost. Admissions hold a completion reserve for the exits they make possible.
+ * Exits are not limited and not paused: the pages count on it, so that no pause keeps a Player's money in. Everything else stops
+ * while paused. Profile saves are limited in number and by what they cost. Admissions hold a completion reserve for the exits they make possible.
  */
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import {
@@ -852,8 +853,10 @@ export class Sponsor {
         throw e;
       }
     }
+    if (plan.class !== "exit" && (await this.d.paused())) {
+      throw new DemoHttpError(503, "sponsor-paused", "Free transactions are paused. You can still play: pay the network fee from your own SOL.");
+    }
     if (plan.class === "admission") {
-      if (await this.d.paused()) throw new DemoHttpError(503, "sponsor-paused", "Free transactions are paused. You can still play: pay the network fee from your own SOL.");
       // The Gemas that fund an entry must be in the Player's Account; a purchase and a new Account need none (a purchase needs the Account).
       await this.requireGemas(r, plan, player);
       if (plan.noGemas && !plan.onboarding) await this.requireAccount(r, player);

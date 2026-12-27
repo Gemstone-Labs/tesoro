@@ -34,5 +34,5 @@ export async function buyGemas(signer: ChainSigner, getToken: GetToken, core: Pi
 export async function cashOut(signer: ChainSigner, getToken: GetToken, config: CoreConfig, plan: CashOutPlan, warned?: string): Promise<string> {
   if (plan.problem || !plan.quote) throw new Error(plan.problem?.kind === "short" ? "You don't have that much cash." : "You can cash out $1.00 or more.");
   const wallet = signer.publicKey;
-  return sendSponsoredOrOwn(signer, getToken, async (payer) => cashOutIxs(config, { wallet, payer, amount: plan.amount, minReceived: plan.minReceived }), { paid: { move: "cash-out", amount: plan.quote.received, warned } });
+  return sendSponsoredOrOwn(signer, getToken, async (payer) => cashOutIxs(config, { wallet, payer, amount: plan.amount, minReceived: plan.minReceived }), { exit: true, paid: { move: "cash-out", amount: plan.quote.received, warned } });
 }

@@ -31,13 +31,15 @@ describe("finalizeFree", () => {
     expect(await finalizeFree(g, signer, getToken, {} as never)).toBe("");
     expect(send).not.toHaveBeenCalled();
   });
-  it("pays from the wallet only when free transactions are paused or empty", async () => {
+  it("pays from the wallet when the server cannot pay, not because it is paused", async () => {
     send.mockRejectedValue(new SponsorError("empty", "sponsor-empty", 503));
     const g = game();
     expect(await finalizeFree(g, signer, getToken, {} as never)).toBe("own-sig");
     status.mockResolvedValue({ relayer: relayer.toBase58(), paused: true, low: false });
+    send.mockResolvedValue("free-sig");
     const h = game();
-    expect(await finalizeFree(h, signer, getToken, {} as never)).toBe("own-sig");
+    expect(await finalizeFree(h, signer, getToken, {} as never)).toBe("free-sig");
+    expect(h.finalize).not.toHaveBeenCalled();
   });
   it("does not fall back to the wallet for a refusal or a chain failure (the Match moved on)", async () => {
     send.mockRejectedValue(new SponsorError("Transaction failed", "chain", 502));
@@ -48,7 +50,7 @@ describe("finalizeFree", () => {
 });
 
 describe("refundUntabledFree and closeAssignmentFree", () => {
-  it("send the Game's own instruction with the relayer as caller, and pay from the wallet when paused", async () => {
+  it("send the Game's own instruction with the relayer as caller, also while it is paused", async () => {
     const g = { refundUntabledIx: vi.fn(async (c: PublicKey) => ixFor(c)), refundUntabled: vi.fn(async () => "own"), closeAssignmentIx: vi.fn(async (c: PublicKey) => ixFor(c)), closeAssignment: vi.fn(async () => "own") };
     const match = Keypair.generate().publicKey;
     expect(await refundUntabledFree(g, signer, getToken, match)).toBe("free-sig");
@@ -56,7 +58,8 @@ describe("refundUntabledFree and closeAssignmentFree", () => {
     expect(await closeAssignmentFree(g, signer, getToken, {} as never)).toBe("free-sig");
     expect(g.closeAssignmentIx).toHaveBeenCalledWith(relayer, {});
     status.mockResolvedValue({ relayer: relayer.toBase58(), paused: true, low: false });
-    expect(await closeAssignmentFree(g, signer, getToken, {} as never)).toBe("own");
+    expect(await closeAssignmentFree(g, signer, getToken, {} as never)).toBe("free-sig");
+    expect(g.closeAssignment).not.toHaveBeenCalled();
   });
 });
 

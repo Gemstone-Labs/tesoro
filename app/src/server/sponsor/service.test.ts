@@ -540,12 +540,43 @@ describe("purchases closed", () => {
 });
 
 describe("pause and limits", () => {
-  it("paused: admissions stop, exits still work", async () => {
+  it("paused: every way to get money out is still built and sent, on the relayer's SOL", async () => {
     const s = await setup({ paused: true });
-    await refusedWith(build(s, [openMatchIx(s.r, s.p, s.game)]), "sponsor-paused");
-    const match = matchPda(accountPda(s.p), 1n);
-    s.put(match, await matchData({ opener: accountPda(s.p), game: s.game, a: { player: accountPda(s.p), signer: key() } }));
-    await expect(build(s, [closeIx("close_match", s.r, match)])).resolves.toMatchObject({ class: "exit" });
+    const me = accountPda(s.p);
+    const [open, joined] = [matchPda(me, 1n), matchPda(me, 2n)];
+    s.put(open, await matchData({ opener: me, game: s.game, a: { player: me, signer: key() } }));
+    s.put(joined, await matchData({ opener: me, n: 2n, game: s.game, a: { player: me, signer: key() }, b: { player: accountPda(key()), signer: key() } }));
+    s.deps.chain.simulate = async () => ({ err: null, lamports: 10n * SOL - 5_000n });
+    const ways: Record<string, Ix[]> = {
+      "a cash-out": cashOutIx(s.r, s.p, { withAccount: false }),
+      "a cash-out that makes the USDC account": cashOutIx(s.r, s.p),
+      "a cancelled Match": [closeIx("refund_match", s.r, open)],
+      "a saved result": [gameStepIx(s.game, "finalize", joined, s.r)],
+      "a refund of a Match that got no table": [gameStepIx(s.game, "refund_untabled", joined, s.r)],
+      "a closed Assignment": [gameStepIx(s.game, "close_assignment", joined, s.r)],
+      "a closed Match": [closeIx("close_match", s.r, joined)],
+    };
+    for (const [name, ixs] of Object.entries(ways)) {
+      const built = await build(s, ixs);
+      expect(built.class, name).toBe("exit");
+      await expect(s.sponsor.submit(signed(built, s.player), built.meta, built.mac), name).resolves.toMatchObject({ signature: expect.any(String) });
+    }
+    expect(s.sent).toHaveLength(Object.keys(ways).length);
+  });
+  it("paused: everything else is refused, and the Player may pay for it", async () => {
+    const s = await setup({ paused: true });
+    const fresh = await setup({ paused: true, noAccount: true });
+    const name = toIx(await setProfileIx(s.p, "Ana", { kind: "default" }, { payer: s.r, sponsored: true }));
+    for (const ixs of [[openMatchIx(s.r, s.p, s.game)], buyIxs(s.r, s.p), [name]]) await refusedWith(build(s, ixs), "sponsor-paused");
+    await refusedWith(build(fresh, [createAccountIx(fresh.r, fresh.p)]), "sponsor-paused");
+  });
+  it("paused: the limits on exits stay: too many failures, and SOL that does not cover the fee", async () => {
+    const s = await setup({ paused: true, sendFails: true, limits: { failuresPerDay: 1, exitFailuresPerDay: 1 } });
+    const built = await build(s, cashOutIx(s.r, s.p, { withAccount: false }));
+    await refusedWith(s.sponsor.submit(signed(built, s.player), built.meta, built.mac), "chain");
+    await refusedWith(build(s, cashOutIx(s.r, s.p, { withAccount: false })), "too-many-failures");
+    const empty = await setup({ paused: true, balance: 0n });
+    await refusedWith(build(empty, cashOutIx(empty.r, empty.p, { withAccount: false })), "sponsor-empty");
   });
   it("a balance that only covers the floor refuses admissions but not an exit", async () => {
     const match = matchPda(accountPda(key()), 1n);
