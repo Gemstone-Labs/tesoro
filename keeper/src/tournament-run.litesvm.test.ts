@@ -210,8 +210,8 @@ describe("the Tournament run in LiteSVM", { skip: coreBuilt() ? false : "needs t
   });
 
   /** Tournament 1 drawn over five equal winners, its small prizes due; `gone` won prize 0 and `other` owns their USDO account now. */
-  async function smallPrizesDue() {
-    const w = CoreSvm.create();
+  async function smallPrizesDue(claimSecs = SHORT.claimSecs) {
+    const w = CoreSvm.create({ settings: { ...SHORT, claimSecs } });
     const k = harness(w);
     const players = Array.from({ length: 5 }, () => w.player());
     await k.run();
@@ -330,7 +330,7 @@ describe("the Tournament run in LiteSVM", { skip: coreBuilt() ? false : "needs t
   });
 
   it("spreads the small prizes over the hours the cap allows: alerted, no failure, none lost", async () => {
-    const { k, total, paid } = await smallPrizesDue();
+    const { k, total, paid } = await smallPrizesDue(86_400);
     await k.run({ crashAfter: 1 });
     // The cap allows one lamport less than all of them may cost, so the last transaction waits.
     let lines: SpendLine[] = [];
@@ -344,6 +344,22 @@ describe("the Tournament run in LiteSVM", { skip: coreBuilt() ? false : "needs t
     assert.deepEqual([(await k.run({ budget: budget() })).error, await paid()], [null, first], "a minute later");
     lines = lines.map((l) => ({ ...l, at: l.at - 3_600_001 }));
     assert.deepEqual([(await k.run({ budget: budget() })).error, await paid()], [null, total]);
+  });
+
+  it("holds small prizes back only while the cap can still pay them before their claim window ends", async () => {
+    const { w, k, total, paid, expire } = await smallPrizesDue(86_400);
+    await k.run({ crashAfter: 1 });
+    const cap = 10 * PRIZE_LAMPORTS;
+    const spent = () => new Budget(cap, { log: { append() {}, since: (at: number) => ({ lines: [{ at, sig: "refunds", lamports: cap }], damaged: 0 }) } });
+    const until = (await tournament(w, 1n)).drawnAt + 86_400;
+    assert.deepEqual([(await k.run({ budget: spent() })).error, await paid()], [null, 0], "a day is left: they wait");
+    w.setTime(until - 600);
+    // The day's Tournaments nobody opened wait for the cap and fail the run, but not Tournament 1.
+    assert.doesNotMatch((await k.run({ budget: spent() })).error ?? "", /Tournament\(s\) 1\b/);
+    assert.equal(await paid(), total, "ten minutes are left");
+    await expire();
+    await k.run();
+    assert.ok(!k.alerts.includes("Tournament 1: unpaid small prizes go to the Rollover"));
   });
 
   it("pays a refused small prize once its winner's USDO account is theirs again", async () => {

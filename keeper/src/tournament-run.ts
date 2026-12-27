@@ -487,6 +487,18 @@ export const OPEN_LAMPORTS = 5_000_000;
 export const PRIZE_LAMPORTS = 2_039_280 + 10_000;
 /** Small prizes leave the rest of the cap to the next Tournament's opening. */
 export const PAYOUT_SHARE = 0.8;
+/** Hours kept free at the end of a claim window for what the count below cannot know: refunds using up the cap, a keeper that is down. */
+const SPARE_HOURS = 3;
+
+/**
+ * Whether `prizes` small prizes may still wait for the hourly cap with `secsLeft` until they go to the Rollover. The cap needs
+ * a number of hours to pay them all, each to a new winner; from the moment only those and `SPARE_HOURS` are left, waiting could cost a
+ * winner their prize, so they are paid whatever was spent.
+ */
+export function mayWaitForCap(prizes: number, secsLeft: number, capLamports: number): boolean {
+  const perHour = Math.max(1, Math.floor((capLamports * PAYOUT_SHARE) / PRIZE_LAMPORTS));
+  return secsLeft > (Math.ceil(prizes / perHour) + SPARE_HOURS) * 3_600;
+}
 
 /** Opens every Tournament that is due (at most `MAX_OPENS_PER_TX` per transaction); those that did not open go into `failed`. */
 async function openDue(ctx: RunCtx, d: Pick<TournamentDeps, "send">, core: Awaited<ReturnType<typeof readCore>>, failed: Set<bigint>): Promise<number> {
@@ -643,7 +655,8 @@ const WINNER_CAN_FIX: ReadonlySet<string> = new Set([ACCOUNT_GIVEN_AWAY]);
  * pays only into a USDO account its wallet still owns, and a winner can give theirs away, which must hold up nobody else's.
  * Anything else that fails (the RPC, a lost blockhash, the spend cap) says nothing about a prize and ends this run's payments.
  * The next run tries every unpaid prize again. Each refused prize is logged with its amount and reason, and alerted once a day.
- * Prizes the hourly cap holds back are alerted and go out in the next hours. Every other prize left unpaid fails the run, with
+ * Prizes the hourly cap holds back are alerted and go out in the next hours, at the latest near the end of the claim window
+ * (`mayWaitForCap`). Every other prize left unpaid fails the run, with
  * one exception: a refusal only the winner can correct (`WINNER_CAN_FIX`), once
  * alerted. One winner must not hold the monitor on "failed", hiding other failures, for a claim window.
  */
@@ -654,6 +667,7 @@ async function paySmall(ctx: RunCtx, d: TournamentDeps, config: CoreConfig, t: T
   const wallets = await walletsOf(d, prizes.map((p) => p.record.account));
   const walletOf = (p: SmallPrize) => wallets.get(p.record.account.toBase58()) ?? PublicKey.default;
   const groups = prizes.map((p) => paySmallIxs({ n, prize: p.prize, record: p.record.address, account: p.record.account, wallet: walletOf(p), excluded: p.record.excluded, usdoMint: config.usdoMint, payer }));
+  const canWait = mayWaitForCap(prizes.length, claimUntil(t) - ctx.now, ctx.budget.capLamports);
   let sent = 0;
   let paid = 0;
   /** Why the payments stopped before the last prize; null while they go on. */
@@ -667,7 +681,7 @@ async function paySmall(ctx: RunCtx, d: TournamentDeps, config: CoreConfig, t: T
         why = refusalOf(e);
         throw e;
       }),
-      { atMost: PRIZE_LAMPORTS * count, upTo: PAYOUT_SHARE },
+      canWait ? { atMost: PRIZE_LAMPORTS * count, upTo: PAYOUT_SHARE } : undefined,
     );
     sent += +(r.ok && r.detail !== "dry-run");
     if (r.ok) paid += count;
@@ -696,7 +710,7 @@ async function paySmall(ctx: RunCtx, d: TournamentDeps, config: CoreConfig, t: T
     await d.alert(
       `payouts-capped:${n}`,
       `Tournament ${n}: the small prizes are paid over the next hours`,
-      `${waiting} small prize(s), ${usdoText(each * BigInt(waiting))} USDO, are still due. A new winner costs the keeper about 0.002 SOL of rent, so the hourly spend cap (${ctx.budget.capLamports / 1e9} SOL) spreads them. The keeper pays the rest every hour until ${iso(claimUntil(t))}; a higher KEEPER_MAX_SOL_PER_HOUR pays them sooner.`,
+      `${waiting} small prize(s), ${usdoText(each * BigInt(waiting))} USDO, are still due. A new winner costs the keeper about 0.002 SOL of rent, so the hourly spend cap (${ctx.budget.capLamports / 1e9} SOL) spreads them. The keeper pays the rest every hour, and what is left near the end of the claim window (${iso(claimUntil(t))}) whatever was spent; a higher KEEPER_MAX_SOL_PER_HOUR pays them sooner.`,
     );
   }
   let planned = !uncovered && (stopped === null || stopped === "budget") && refused.every((r) => WINNER_CAN_FIX.has(r.why));

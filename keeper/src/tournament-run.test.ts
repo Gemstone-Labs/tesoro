@@ -11,7 +11,7 @@ import { ASSOCIATED_TOKEN_PROGRAM_ID } from "../../app/src/lib/chain/core/token.
 import { ORAO_PROGRAM_ID, oraoFulfilledData } from "../../app/src/lib/chain/core/orao.ts";
 import { recordFilters, type TournamentState, type TxpRecordState } from "../../app/src/lib/chain/core/tournament-state.ts";
 import { Budget } from "./act.ts";
-import { drawStep, memoryAskMemo, missedTournaments, planTournament, refusalOf, scanRecords, sealBatches, tournamentRun, type DrawInputs, type TournamentDeps, type TournamentHistory, type TournamentView } from "./tournament-run.ts";
+import { PAYOUT_SHARE, PRIZE_LAMPORTS, drawStep, memoryAskMemo, missedTournaments, mayWaitForCap, planTournament, refusalOf, scanRecords, sealBatches, tournamentRun, type DrawInputs, type TournamentDeps, type TournamentHistory, type TournamentView } from "./tournament-run.ts";
 
 const NOW = 1_800_000_000;
 const DAY = 86_400;
@@ -251,6 +251,20 @@ describe("a run over several Tournaments", () => {
   it("ends well when every Tournament went as far as it could", async () => {
     const r = await run([sealing(1n), sealing(2n)]);
     assert.deepEqual(r, { landed: [1n, 2n], error: null });
+  });
+});
+
+describe("how long small prizes may wait for the hourly cap", () => {
+  const H = 3_600;
+  it("until the hours the cap needs for them, plus three, are all that is left", () => {
+    // 0.5 SOL an hour, 80% of it for prizes: 195 new winners an hour, so 850 take 5 hours.
+    const cap = 500_000_000;
+    assert.equal(Math.ceil(850 / Math.floor((cap * PAYOUT_SHARE) / PRIZE_LAMPORTS)), 5);
+    assert.deepEqual([mayWaitForCap(850, 8 * H + 1, cap), mayWaitForCap(850, 8 * H, cap)], [true, false]);
+    assert.deepEqual([mayWaitForCap(1, 4 * H + 1, cap), mayWaitForCap(1, 4 * H, cap)], [true, false]);
+  });
+  it("with a cap under one prize, one prize an hour", () => {
+    assert.deepEqual([mayWaitForCap(10, 13 * H + 1, 0), mayWaitForCap(10, 13 * H, 0)], [true, false]);
   });
 });
 
