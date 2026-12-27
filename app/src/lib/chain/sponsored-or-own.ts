@@ -4,7 +4,7 @@ import type { ChainSigner } from "@/games/block-puzzle/chain";
 import { TxExpiredError } from "@/games/block-puzzle/tx";
 import { stopForAge } from "./age-client";
 import { getChain } from "./client";
-import { MIN_SOL_LAMPORTS } from "./config";
+import { EXIT_SOL_LAMPORTS, MIN_SOL_LAMPORTS } from "./config";
 import { ensureSol, type GetToken } from "./demo-client";
 import { stopForPurchases } from "./purchases";
 import { sendAfterLast, type Paid, type Sending } from "./last-sent";
@@ -53,7 +53,7 @@ export async function sendSponsoredOrOwn(signer: ChainSigner, getToken: GetToken
       }
     }
     await opts.beforeOwn?.();
-    await ensureSol(signer, getToken, MIN_SOL_LAMPORTS, opts.onFund);
+    await ensureSol(signer, getToken, opts.exit ? EXIT_SOL_LAMPORTS : MIN_SOL_LAMPORTS, opts.onFund);
     return getChain().sendBase(signer, await build(signer.publicKey, false), async (sig, lastValid) => {
       await opts.beforeOwnSend?.();
       await last?.before({ sig, lastValid });

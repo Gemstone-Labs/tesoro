@@ -11,3 +11,5 @@ export const DEV_WALLET = process.env.NODE_ENV !== "production" && process.env.N
 
 /** Below this SOL balance the demo faucet tops the wallet up (rent and fees for Match, Session, Boards). */
 export const MIN_SOL_LAMPORTS = 50_000_000;
+/** What a wallet needs to pay for its own way out: the rent of one small account (0.002 SOL) and the fees, with room to spare. */
+export const EXIT_SOL_LAMPORTS = 5_000_000;

@@ -4,7 +4,7 @@ import { Assigner, MemoryLeaseStore, MemoryTablePool, START_WINDOW_MS } from "./
 import { GAME_IDS } from "@/lib/chain/games";
 import { CORE_WINDOW_SECS, TABLE_WAIT_SECS } from "@/lib/chain/match-status";
 import { coreIx, rawTx } from "../open-match/test-tx";
-import { Keypair, PublicKey, VersionedMessage, VersionedTransaction } from "@solana/web3.js";
+import { Keypair, PublicKey, SystemProgram, VersionedMessage, VersionedTransaction } from "@solana/web3.js";
 import { describe, expect, it, vi } from "vitest";
 import nacl from "tweetnacl";
 import bs58 from "bs58";
@@ -19,7 +19,7 @@ import { matchPda, pairPda, protectionsPda, shardOf, shardPda, tournamentPda, tx
 import { AWAY_BYTES } from "@/lib/chain/away-plan";
 import { mayPayYourself } from "@/lib/chain/entry";
 import { SponsorError } from "@/lib/chain/sponsor-client";
-import { ataOf } from "@/lib/chain/core/token";
+import { ASSOCIATED_TOKEN_PROGRAM_ID, TOKEN_PROGRAM_ID, ataOf } from "@/lib/chain/core/token";
 import { setProfileIx } from "@/lib/identity/chain";
 import { TRADING_DUEL_PROGRAM_ID } from "@/games/trading-duel/chain";
 
@@ -570,6 +570,28 @@ describe("pause and limits", () => {
     for (const ixs of [[openMatchIx(s.r, s.p, s.game)], buyIxs(s.r, s.p), [name]]) await refusedWith(build(s, ixs), "sponsor-paused");
     await refusedWith(build(fresh, [createAccountIx(fresh.r, fresh.p)]), "sponsor-paused");
   });
+  it("built just before the pause: an entry, a purchase, a profile and a new Account are not sent during it, an exit is", async () => {
+    const s = await setup();
+    const fresh = await setup({ noAccount: true });
+    const name = toIx(await setProfileIx(s.p, "Ana", { kind: "default" }, { payer: s.r, sponsored: true }));
+    const seat = Keypair.generate();
+    const before = [];
+    for (const ixs of [[openMatchIx(s.r, s.p, s.game, { seat: seat.publicKey })], buyIxs(s.r, s.p), [name]]) before.push({ s, built: await build(s, ixs) });
+    before.push({ s: fresh, built: await build(fresh, [createAccountIx(fresh.r, fresh.p)]) });
+    const cash = await build(s, cashOutIx(s.r, s.p));
+    s.deps.paused = fresh.deps.paused = async () => true;
+    for (const { s: at, built } of before) await refusedWith(at.sponsor.submit(signed(built, at.player, seat), built.meta, built.mac), "sponsor-paused");
+    expect([...s.sent, ...fresh.sent]).toHaveLength(0);
+    await s.sponsor.submit(signed(cash, s.player), cash.meta, cash.mac);
+    expect(s.sent).toHaveLength(1);
+  });
+  it("sent before the pause: its request arriving twice is not told that nothing was sent", async () => {
+    const s = await setup();
+    const built = await build(s, buyIxs(s.r, s.p));
+    await s.sponsor.submit(signed(built, s.player), built.meta, built.mac);
+    s.deps.paused = async () => true;
+    await expect(s.sponsor.submit(signed(built, s.player), built.meta, built.mac)).resolves.toMatchObject({ signature: expect.any(String) });
+  });
   it("paused: the limits on exits stay: too many failures, and SOL that does not cover the fee", async () => {
     const s = await setup({ paused: true, sendFails: true, limits: { failuresPerDay: 1, exitFailuresPerDay: 1 } });
     const built = await build(s, cashOutIx(s.r, s.p, { withAccount: false }));
@@ -968,11 +990,28 @@ describe("cashing out", () => {
     await s.sponsor.submit(signed(built, s.player), built.meta, built.mac);
     await refusedWith(build(s, cashOutIx(s.r, s.p)), "setup-already-funded");
   });
-  it("does not fund a token account that exists", async () => {
+  it("to a USDC account that exists: what the page asks for is built, paused or not, without the step that creates it", async () => {
+    // The step that creates the account is not signed when the account is there.
+    for (const paused of [false, true]) {
+      const s = await setup({ paused });
+      s.accounts.set(ataOf(s.p, config.usdcMint).toBase58(), { owner: TOKEN_PROGRAM_ID, data: new Uint8Array(165) });
+      for (let i = 0; i < 2; i++) {
+        const built = await build(s, cashOutIx(s.r, s.p));
+        expect(BigInt(JSON.parse(built.meta).cost)).toBeLessThan(100_000n);
+        await s.sponsor.submit(signed(built, s.player), built.meta, built.mac);
+      }
+      const programs = s.sent.flatMap((t) => t.message.staticAccountKeys.map(String));
+      expect(s.sent).toHaveLength(2);
+      expect(programs).not.toContain(ASSOCIATED_TOKEN_PROGRAM_ID.toBase58());
+    }
+  });
+  it("the rent of a missing USDC account counts once per wallet", async () => {
     const s = await setup();
-    const ixs = cashOutIx(s.r, s.p);
-    s.accounts.set(ataOf(s.p, config.usdcMint).toBase58(), { owner: key(), data: new Uint8Array(165) });
-    await refusedWith(build(s, ixs), "bad-setup");
+    s.accounts.set(ataOf(s.p, config.usdcMint).toBase58(), { owner: SystemProgram.programId, data: new Uint8Array(0) });
+    const built = await build(s, cashOutIx(s.r, s.p));
+    expect(BigInt(JSON.parse(built.meta).cost)).toBeGreaterThan(2_000_000n);
+    await s.sponsor.submit(signed(built, s.player), built.meta, built.mac);
+    await refusedWith(build(s, cashOutIx(s.r, s.p)), "setup-already-funded");
   });
   it("gives the grant back after a definitive failure", async () => {
     const s = await setup({ sendFails: true });

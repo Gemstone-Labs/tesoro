@@ -89,6 +89,12 @@ describe("while free transactions are paused", () => {
     });
   }
 
+  it("when the wallet has to pay for an exit, a little SOL is enough: no top-up to the 0.05 an entry asks for", async () => {
+    server("sponsor-empty");
+    for (const name of ["a cash-out", "a cancelled Match, by the wallet"]) await exits[name](newSigner());
+    expect((ensureSol.mock.calls as unknown as unknown[][]).map((c) => c[2])).toEqual([5_000_000, 5_000_000]);
+  });
+
   it("a settled Match is still closed by the relayer, its rent back to whoever paid it", async () => {
     const { finishMatchFree } = await import("./finish-match-client");
     expect(await finishMatchFree(newSigner(), noToken, match)).toMatchObject({ done: true, signatures: ["free"] });
