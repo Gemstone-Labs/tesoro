@@ -4,7 +4,7 @@ import { Assigner, MemoryLeaseStore, MemoryTablePool, START_WINDOW_MS } from "./
 import { GAME_IDS } from "@/lib/chain/games";
 import { CORE_WINDOW_SECS, TABLE_WAIT_SECS } from "@/lib/chain/match-status";
 import { coreIx, rawTx } from "../open-match/test-tx";
-import { Keypair, PublicKey, VersionedMessage, VersionedTransaction } from "@solana/web3.js";
+import { Keypair, PublicKey, SystemProgram, VersionedMessage, VersionedTransaction } from "@solana/web3.js";
 import { describe, expect, it, vi } from "vitest";
 import nacl from "tweetnacl";
 import bs58 from "bs58";
@@ -19,7 +19,7 @@ import { matchPda, pairPda, protectionsPda, shardOf, shardPda, tournamentPda, tx
 import { AWAY_BYTES } from "@/lib/chain/away-plan";
 import { mayPayYourself } from "@/lib/chain/entry";
 import { SponsorError } from "@/lib/chain/sponsor-client";
-import { ataOf } from "@/lib/chain/core/token";
+import { ASSOCIATED_TOKEN_PROGRAM_ID, TOKEN_PROGRAM_ID, ataOf } from "@/lib/chain/core/token";
 import { setProfileIx } from "@/lib/identity/chain";
 import { TRADING_DUEL_PROGRAM_ID } from "@/games/trading-duel/chain";
 
@@ -453,13 +453,161 @@ describe("entries closed between the build and the send", () => {
   });
 });
 
-describe("pause and limits", () => {
-  it("paused: admissions stop, exits still work", async () => {
+describe("purchases closed", () => {
+  const refusal = async (promise: Promise<unknown>) => {
+    const e = await promise.then(() => null, (x) => x);
+    return e && [e.status, e.code, mayPayYourself(new SponsorError(e.message, e.code, e.status))];
+  };
+  const closedFor = [503, "purchases-closed", false];
+
+  it("no purchase is built, whatever comes with it, and the refusal is not one the Player may pay around", async () => {
+    const s = await setup();
+    s.deps.purchasesClosed = () => true;
+    expect(await refusal(build(s, buyIxs(s.r, s.p)))).toEqual(closedFor);
+    expect(await refusal(build(s, buyIxs(s.r, s.p, { now: T7_END + 5 })))).toEqual(closedFor);
+    const fresh = await setup({ noAccount: true });
+    fresh.deps.purchasesClosed = () => true;
+    expect(await refusal(build(fresh, [createAccountIx(fresh.r, fresh.p), ...buyIxs(fresh.r, fresh.p)]))).toEqual(closedFor);
+    s.deps.purchasesClosed = () => false;
+    await expect(build(s, buyIxs(s.r, s.p))).resolves.toMatchObject({ class: "admission" });
+  });
+
+  it("a paused sponsor does not hide it: the Player is not sent to their own SOL", async () => {
     const s = await setup({ paused: true });
-    await refusedWith(build(s, [openMatchIx(s.r, s.p, s.game)]), "sponsor-paused");
-    const match = matchPda(accountPda(s.p), 1n);
-    s.put(match, await matchData({ opener: accountPda(s.p), game: s.game, a: { player: accountPda(s.p), signer: key() } }));
-    await expect(build(s, [closeIx("close_match", s.r, match)])).resolves.toMatchObject({ class: "exit" });
+    s.deps.purchasesClosed = () => true;
+    expect(await refusal(build(s, buyIxs(s.r, s.p)))).toEqual(closedFor);
+  });
+
+  it("everything else goes on: a new Account, an entry, a cash-out, a refund, a close and a finish are built and sent", async () => {
+    const fresh = await setup({ noAccount: true });
+    fresh.deps.purchasesClosed = () => true;
+    await expect(build(fresh, [createAccountIx(fresh.r, fresh.p)])).resolves.toMatchObject({ class: "admission" });
+    const s = await setup();
+    s.deps.purchasesClosed = () => true;
+    await expect(build(s, [openMatchIx(s.r, s.p, s.game)])).resolves.toMatchObject({ class: "admission" });
+    const me = accountPda(s.p);
+    const [open, joined] = [matchPda(me, 1n), matchPda(me, 2n)];
+    s.put(open, await matchData({ opener: me, game: s.game, a: { player: me, signer: key() } }));
+    s.put(joined, await matchData({ opener: me, n: 2n, game: s.game, a: { player: me, signer: key() }, b: { player: accountPda(key()), signer: key() } }));
+    for (const ixs of [cashOutIx(s.r, s.p, { withAccount: false }), [closeIx("refund_match", s.r, open)], [gameStepIx(s.game, "finalize", joined, s.r)], [closeIx("close_match", s.r, joined)]]) {
+      const built = await build(s, ixs);
+      await expect(s.sponsor.submit(signed(built, s.player), built.meta, built.mac)).resolves.toMatchObject({ signature: expect.any(String) });
+    }
+  });
+
+  it("a purchase signed before the switch and submitted after it is refused, and nothing reaches the chain", async () => {
+    const s = await setup();
+    const built = await build(s, buyIxs(s.r, s.p));
+    s.deps.purchasesClosed = () => true;
+    expect(await refusal(s.sponsor.submit(signed(built, s.player), built.meta, built.mac))).toEqual(closedFor);
+    expect(s.sent).toHaveLength(0);
+    s.deps.purchasesClosed = () => false;
+    await s.sponsor.submit(signed(built, s.player), built.meta, built.mac);
+    expect(s.sent).toHaveLength(1);
+  });
+
+  it("a purchase sent before the switch is never called refused when its request arrives twice", async () => {
+    const s = await setup();
+    const built = await build(s, buyIxs(s.r, s.p));
+    await s.sponsor.submit(signed(built, s.player), built.meta, built.mac);
+    s.deps.purchasesClosed = () => true;
+    await expect(s.sponsor.submit(signed(built, s.player), built.meta, built.mac)).resolves.toMatchObject({ signature: expect.any(String) });
+    expect(new Set(s.sent.map((t) => bs58.encode(t.signatures[0]))).size).toBe(1);
+  });
+
+  it("while the store is down: a purchase is known to be unsent with the switch off, so the wallet can pay at once, and unknown with it on", async () => {
+    const s = await setup();
+    const built = await build(s, buyIxs(s.r, s.p));
+    const down = async () => Promise.reject(new Error("database gone"));
+    Object.assign(s.deps.store, { used: down, take: down, admit: down });
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const submit = () => s.sponsor.submit(signed(built, s.player), built.meta, built.mac).catch((e: unknown) => e);
+    expect(await submit()).toMatchObject({ status: 500, code: "error" });
+    s.deps.purchasesClosed = () => true;
+    const e = await submit();
+    expect(e).toBeInstanceOf(Error);
+    expect(e).not.toBeInstanceOf(DemoHttpError);
+    expect(s.sent).toHaveLength(0);
+    log.mockRestore();
+  });
+
+  it("a cash-out signed before the switch is still sent after it", async () => {
+    const s = await setup();
+    const built = await build(s, cashOutIx(s.r, s.p, { withAccount: false }));
+    s.deps.purchasesClosed = () => true;
+    await expect(s.sponsor.submit(signed(built, s.player), built.meta, built.mac)).resolves.toMatchObject({ signature: expect.any(String) });
+  });
+});
+
+describe("pause and limits", () => {
+  it("paused: every way to get money out is still built and sent, on the relayer's SOL", async () => {
+    const s = await setup({ paused: true });
+    const me = accountPda(s.p);
+    const [open, joined] = [matchPda(me, 1n), matchPda(me, 2n)];
+    s.put(open, await matchData({ opener: me, game: s.game, a: { player: me, signer: key() } }));
+    s.put(joined, await matchData({ opener: me, n: 2n, game: s.game, a: { player: me, signer: key() }, b: { player: accountPda(key()), signer: key() } }));
+    s.deps.chain.simulate = async () => ({ err: null, lamports: 10n * SOL - 5_000n });
+    const ways: Record<string, Ix[]> = {
+      "a cash-out": cashOutIx(s.r, s.p, { withAccount: false }),
+      "a cash-out that makes the USDC account": cashOutIx(s.r, s.p),
+      "a cancelled Match": [closeIx("refund_match", s.r, open)],
+      "a saved result": [gameStepIx(s.game, "finalize", joined, s.r)],
+      "a refund of a Match that got no table": [gameStepIx(s.game, "refund_untabled", joined, s.r)],
+      "a closed Assignment": [gameStepIx(s.game, "close_assignment", joined, s.r)],
+      "a closed Match": [closeIx("close_match", s.r, joined)],
+    };
+    for (const [name, ixs] of Object.entries(ways)) {
+      const built = await build(s, ixs);
+      expect(built.class, name).toBe("exit");
+      await expect(s.sponsor.submit(signed(built, s.player), built.meta, built.mac), name).resolves.toMatchObject({ signature: expect.any(String) });
+    }
+    expect(s.sent).toHaveLength(Object.keys(ways).length);
+  });
+  it("paused: everything else is refused, and the Player may pay for it", async () => {
+    const s = await setup({ paused: true });
+    const fresh = await setup({ paused: true, noAccount: true });
+    const name = toIx(await setProfileIx(s.p, "Ana", { kind: "default" }, { payer: s.r, sponsored: true }));
+    for (const ixs of [[openMatchIx(s.r, s.p, s.game)], buyIxs(s.r, s.p), [name]]) await refusedWith(build(s, ixs), "sponsor-paused");
+    await refusedWith(build(fresh, [createAccountIx(fresh.r, fresh.p)]), "sponsor-paused");
+  });
+  it("built just before the pause: an entry, a purchase, a profile and a new Account are not sent during it, an exit is", async () => {
+    const s = await setup();
+    const fresh = await setup({ noAccount: true });
+    const name = toIx(await setProfileIx(s.p, "Ana", { kind: "default" }, { payer: s.r, sponsored: true }));
+    const seat = Keypair.generate();
+    const before = [];
+    for (const ixs of [[openMatchIx(s.r, s.p, s.game, { seat: seat.publicKey })], buyIxs(s.r, s.p), [name]]) before.push({ s, built: await build(s, ixs) });
+    before.push({ s: fresh, built: await build(fresh, [createAccountIx(fresh.r, fresh.p)]) });
+    const cash = await build(s, cashOutIx(s.r, s.p));
+    s.deps.paused = fresh.deps.paused = async () => true;
+    for (const { s: at, built } of before) await refusedWith(at.sponsor.submit(signed(built, at.player, seat), built.meta, built.mac), "sponsor-paused");
+    expect([...s.sent, ...fresh.sent]).toHaveLength(0);
+    await s.sponsor.submit(signed(cash, s.player), cash.meta, cash.mac);
+    expect(s.sent).toHaveLength(1);
+  });
+  it("a pause that cannot be read at the send refuses what is not an exit, and says that nothing was sent", async () => {
+    const s = await setup();
+    const [buy, cash] = [await build(s, buyIxs(s.r, s.p)), await build(s, cashOutIx(s.r, s.p))];
+    s.deps.paused = async () => Promise.reject(new Error("fetch failed"));
+    await refusedWith(s.sponsor.submit(signed(buy, s.player), buy.meta, buy.mac), "sponsor-paused");
+    expect(s.sent).toHaveLength(0);
+    await s.sponsor.submit(signed(cash, s.player), cash.meta, cash.mac);
+    expect(s.sent).toHaveLength(1);
+  });
+  it("sent before the pause: its request arriving twice is not told that nothing was sent", async () => {
+    const s = await setup();
+    const built = await build(s, buyIxs(s.r, s.p));
+    await s.sponsor.submit(signed(built, s.player), built.meta, built.mac);
+    s.deps.paused = async () => true;
+    await expect(s.sponsor.submit(signed(built, s.player), built.meta, built.mac)).resolves.toMatchObject({ signature: expect.any(String) });
+  });
+  it("paused: the limits on exits stay: too many failures, and SOL that does not cover the fee", async () => {
+    const s = await setup({ paused: true, sendFails: true, limits: { failuresPerDay: 1, exitFailuresPerDay: 1 } });
+    const built = await build(s, cashOutIx(s.r, s.p, { withAccount: false }));
+    await refusedWith(s.sponsor.submit(signed(built, s.player), built.meta, built.mac), "chain");
+    await refusedWith(build(s, cashOutIx(s.r, s.p, { withAccount: false })), "too-many-failures");
+    const empty = await setup({ paused: true, balance: 0n });
+    await refusedWith(build(empty, cashOutIx(empty.r, empty.p, { withAccount: false })), "sponsor-empty");
   });
   it("a balance that only covers the floor refuses admissions but not an exit", async () => {
     const match = matchPda(accountPda(key()), 1n);
@@ -851,11 +999,28 @@ describe("cashing out", () => {
     await s.sponsor.submit(signed(built, s.player), built.meta, built.mac);
     await refusedWith(build(s, cashOutIx(s.r, s.p)), "setup-already-funded");
   });
-  it("does not fund a token account that exists", async () => {
+  it("to a USDC account that exists: what the page asks for is built, paused or not, without the step that creates it", async () => {
+    // The step that creates the account is not signed when the account is there.
+    for (const paused of [false, true]) {
+      const s = await setup({ paused });
+      s.accounts.set(ataOf(s.p, config.usdcMint).toBase58(), { owner: TOKEN_PROGRAM_ID, data: new Uint8Array(165) });
+      for (let i = 0; i < 2; i++) {
+        const built = await build(s, cashOutIx(s.r, s.p));
+        expect(BigInt(JSON.parse(built.meta).cost)).toBeLessThan(100_000n);
+        await s.sponsor.submit(signed(built, s.player), built.meta, built.mac);
+      }
+      const programs = s.sent.flatMap((t) => t.message.staticAccountKeys.map(String));
+      expect(s.sent).toHaveLength(2);
+      expect(programs).not.toContain(ASSOCIATED_TOKEN_PROGRAM_ID.toBase58());
+    }
+  });
+  it("the rent of a missing USDC account counts once per wallet", async () => {
     const s = await setup();
-    const ixs = cashOutIx(s.r, s.p);
-    s.accounts.set(ataOf(s.p, config.usdcMint).toBase58(), { owner: key(), data: new Uint8Array(165) });
-    await refusedWith(build(s, ixs), "bad-setup");
+    s.accounts.set(ataOf(s.p, config.usdcMint).toBase58(), { owner: SystemProgram.programId, data: new Uint8Array(0) });
+    const built = await build(s, cashOutIx(s.r, s.p));
+    expect(BigInt(JSON.parse(built.meta).cost)).toBeGreaterThan(2_000_000n);
+    await s.sponsor.submit(signed(built, s.player), built.meta, built.mac);
+    await refusedWith(build(s, cashOutIx(s.r, s.p)), "setup-already-funded");
   });
   it("gives the grant back after a definitive failure", async () => {
     const s = await setup({ sendFails: true });

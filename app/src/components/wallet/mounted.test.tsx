@@ -31,6 +31,8 @@ vi.mock("@/lib/chain/client", () => ({ getChain: () => ({ base: {} }) }));
 const { BuyGemasSheet } = await import("./BuyGemasSheet");
 const { CashOutSheet } = await import("./CashOutSheet");
 const { AGE_UNREAD_TEXT, AgeRequiredError } = await import("@/lib/age");
+const { PURCHASES_CLOSED, PurchasesClosedError } = await import("@/lib/chain/purchases-closed");
+const { PURCHASES_ROUTE, resetPurchasesForTest } = await import("@/lib/chain/purchases");
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const END = 1_900_000_000;
@@ -46,7 +48,14 @@ const button = (label: RegExp) => {
 };
 const press = (label: RegExp) => act(async () => { button(label).click(); });
 
+/** What the app's server says of the purchases switch; `rest` answers every other route. */
+const sale = { closed: false };
+const serve = (rest: () => Promise<Response> = async () => new Response("{}", { status: 404 })) => vi.stubGlobal("fetch", async (url: string) => (url === PURCHASES_ROUTE ? Response.json(sale) : rest()));
+
 beforeEach(() => {
+  resetPurchasesForTest();
+  sale.closed = false;
+  serve();
   vi.useFakeTimers({ toFake: ["Date"] });
   HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.setAttribute("open", ""); };
   host = document.createElement("div");
@@ -61,6 +70,7 @@ afterEach(() => {
   act(() => root.unmount());
   host.remove();
   vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
 
 describe("Buy Gemas sheet, kept open while a Tournament ends", () => {
@@ -147,6 +157,46 @@ describe("Buy Gemas sheet, for a Player with no stored 18+ confirmation", () => 
   });
 });
 
+describe("Buy Gemas sheet, while buying is stopped", () => {
+  const open = async () => act(async () => root.render(<BuyGemasSheet open onClose={() => {}} intent={null} />));
+  beforeEach(() => {
+    localStorage.clear();
+    s.wallet = demoWallet({ tournament: { n: 7n, start: END - 604_800, end: END, sealGraceSecs: 3_600, pool: 0n } });
+    vi.setSystemTime((END - 100) * 1000);
+  });
+
+  it("opened after it stopped: says so, and there is nothing to press", async () => {
+    sale.closed = true;
+    await open();
+    expect(text()).toContain(PURCHASES_CLOSED);
+    expect(button(/^Buy Gemas$/).disabled).toBe(true);
+    expect(text()).not.toContain("nothing was taken");
+  });
+
+  it("open since before it stopped: the press ends in the same calm line and says nothing was taken, never in an error", async () => {
+    await open();
+    s.buyGemas.mockImplementationOnce(async () => {
+      sale.closed = true;
+      await (await import("@/lib/chain/purchases")).readPurchases();
+      throw new PurchasesClosedError();
+    });
+    await press(/^Buy 10 Gemas/);
+    expect(text()).toContain("nothing was taken");
+    expect(text()).toContain(PURCHASES_CLOSED);
+    expect(() => button(/^Try again$/)).toThrow();
+    expect(button(/^Buy Gemas$/).disabled).toBe(true);
+  });
+
+  it("a purchase sent before it stopped is followed to its end and shown as gone through", async () => {
+    sale.closed = true;
+    localStorage.setItem("tesoro:last-purchase:Ana", JSON.stringify({ id: "first", at: Date.now(), state: "sent", amount: "20000000", tx: { tx: "tx", meta: "{}", mac: "mac" } }));
+    serve(async () => Response.json({ outcome: "landed", signature: "first-sig" }));
+    await open();
+    await act(async () => void (await new Promise((r) => setTimeout(r, 20))));
+    expect(text()).toContain("+20 GemasYour last purchase went through.");
+  });
+});
+
 describe("Cash out sheet, open when an Account refresh fails", () => {
   it("shows the failure with Try again instead of $0.00, and the balance again once a read succeeds", async () => {
     s.wallet = demoWallet();
@@ -219,9 +269,8 @@ describe("a sheet opened again before the last purchase or cash-out had an outco
     s.cashOut.mockClear();
     s.wallet = demoWallet({ usdo: 50_000_000n, tournament: { n: 7n, start: END - 604_800, end: END, sealGraceSecs: 3_600, pool: 0n } });
     vi.setSystemTime((END - 100) * 1000);
-    vi.stubGlobal("fetch", () => new Promise<Response>((resolve) => (answer = (outcome) => resolve(Response.json(outcome)))));
+    serve(() => new Promise<Response>((resolve) => (answer = (outcome) => resolve(Response.json(outcome)))));
   });
-  afterEach(() => vi.unstubAllGlobals());
   const hear = (outcome: object) => act(async () => { answer(outcome); await new Promise((r) => setTimeout(r, 20)); });
 
   for (const [move, c] of Object.entries(cases)) {

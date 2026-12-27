@@ -18,13 +18,12 @@ const stageOf = (m: Read): Progress["stage"] => (m.inner.stage.closed ? "closed"
 /**
  * The steps that finish a Match, sent through the relayer so the Player's wallet pays nothing. On the paid-entry core the
  * Game's `finalize` settles the Match in one step; what is left is `close_match`, which returns the account's rent to its
- * payer. Null when free transactions are paused: the keeper's janitor closes the account then, no Gemas wait on it.
+ * payer, and which the server pays for while free transactions are paused too. Null when the wallet cannot sign one: the keeper's
+ * janitor closes the account then, no Gemas wait on it.
  */
 async function sponsoredDeps(signer: ChainSigner, getToken: GetToken): Promise<FinishDeps | null> {
   if (!signer.signSerialized) return null;
-  const status = await sponsorStatus();
-  if (status.paused) return null;
-  const relayer = new PublicKey(status.relayer);
+  const relayer = new PublicKey((await sponsorStatus()).relayer);
   const payers = new Map<string, PublicKey>();
 
   return {

@@ -5,7 +5,8 @@
  * the Player signs the message we built and sends it back with our MAC, and we sign (only) after the bytes match. The quota
  * is taken then, so a build that is never sent uses up none of it.
  *
- * Exits are not limited and not paused. Profile saves are limited in number and by what they cost. Admissions hold a completion reserve for the exits they make possible.
+ * Exits are not limited and not paused: the pages count on it, so that no pause keeps a Player's money in. Everything else stops
+ * while paused. Profile saves are limited in number and by what they cost. Admissions hold a completion reserve for the exits they make possible.
  */
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import {
@@ -31,7 +32,7 @@ import { BN, BorshInstructionCoder, type Idl } from "@coral-xyz/anchor";
 import coreIdl from "@/lib/chain/idl/tesoro_core.json";
 import { accountPda, configPda, pairPda, poolPda, protectionsPda, shardOf, shardPda, tournamentPda, txpRecordPda } from "@/lib/chain/core/pdas";
 import { decodeAccount, decodeConfig, decodeMatch, type CoreConfig, type CoreMatch } from "@/lib/chain/core/state";
-import { ataOf } from "@/lib/chain/core/token";
+import { TOKEN_PROGRAM_ID, ataOf } from "@/lib/chain/core/token";
 import { gameRecordPda } from "@/lib/chain/game-record";
 import { GAME_IDS, gameOfProgram } from "@/lib/chain/games";
 import { HIDDEN_GAMES } from "@/lib/games";
@@ -44,9 +45,10 @@ import { admissionFits, admit, checkOnboarding, checkQuota, exitFits, exitsBlock
 import { listingKeys } from "./listed";
 import { GAME_UPDATING } from "@/lib/chain/game-listing";
 import { ENTRIES_CLOSED } from "@/lib/chain/entries-closed";
+import { PURCHASES_CLOSED, PURCHASES_CLOSED_CODE } from "@/lib/chain/purchases-closed";
 import { AGE_REQUIRED, AGE_REQUIRED_TEXT, AGE_UNREAD, AGE_UNREAD_TEXT } from "@/lib/age";
 import { isAwayAt } from "@/lib/chain/away-plan";
-import { CORE_ID, PRIORITY_MICROLAMPORTS, RECEIPT_RENT, SETTLEMENT_RECEIPT_BYTES, TOKEN_ACCOUNT_RENT, RuleError, SIGNATURE_LAMPORTS, coreName, opensOrJoins, planCore, planTransaction, type Ix, type Plan } from "./rules";
+import { CORE_ID, PRIORITY_MICROLAMPORTS, RECEIPT_RENT, SETTLEMENT_RECEIPT_BYTES, RuleError, SIGNATURE_LAMPORTS, coreName, opensOrJoins, planCore, planTransaction, type Ix, type Plan } from "./rules";
 import { decodeSeatMark, joinPage, seatMarkPda } from "@/lib/chain/many-seat";
 import { loadCar } from "@/lib/chain/many-seat-plan";
 import type { Reader } from "@/lib/chain/tx-fit";
@@ -83,6 +85,7 @@ export type BuildAuth = { kind: "wallet" } | { kind: "token" } | { kind: "seat";
 /** The steps that only move a seat's own refund or rent: a seat key keeps vouching for them after its seat was refunded. */
 const SEAT_CLEANUP_NAMES = new Set(["refund_many_seat_page", "close_seat_mark", "close_seat_page", "close_many_seat_match"]);
 const JOIN_CAR_AT = (coreIdl.instructions.find((i) => i.name === "join_many_seat_match")!.accounts as { name: string }[]).findIndex((a) => a.name === "match_state");
+const PAUSED = "Free transactions are paused. You can still play: pay the network fee from your own SOL.";
 const ENTRY_NAMES = new Set(["open_match", "join_match", "join_many_seat_match", "open_car", "check_departure"]);
 /** What a seat key may ask the sponsor for (by instruction name): a Game's finish steps and the Match's own finish, never a move of value. */
 export const SEAT_STEP_NAMES: ReadonlySet<string> = new Set([
@@ -176,6 +179,8 @@ export interface SponsorDeps {
    * sponsored or self-paid, and `status` says so, so the page sends none from the Player's own SOL either.
    */
   closed?(): boolean;
+  /** Buying Gemas is stopped: no purchase is built or sent. The page asks `/api/sponsor/purchases` before one the wallet pays for. */
+  purchasesClosed?(): boolean;
   /** Whether `authority`'s 18+ confirmation is stored; throws when that cannot be read. */
   ageConfirmed(authority: string): Promise<boolean>;
   now(): number;
@@ -254,6 +259,8 @@ interface Meta {
   quota?: Quota;
   /** The transaction opens or joins a Match or a car: refused at the send too while entries are closed. */
   entries?: boolean;
+  /** The transaction buys Gemas: refused at the send too while purchases are closed. */
+  buys?: boolean;
   ataGrant?: string | null;
   /** The table lease taken for the `assign_match` that rides with the join; the operator signs the transaction too. */
   assign?: LeaseRef;
@@ -456,6 +463,10 @@ export class Sponsor {
     if (this.d.closed?.()) throw new DemoHttpError(503, "entries-closed", ENTRIES_CLOSED);
   }
 
+  private refuseWhilePurchasesClosed() {
+    if (this.d.purchasesClosed?.()) throw new DemoHttpError(503, PURCHASES_CLOSED_CODE, PURCHASES_CLOSED);
+  }
+
   /**
    * A purchase or an entry is only for a Player who confirmed they are 18 or older. An unreadable record refuses too. Nothing
    * else asks: a Match already entered, its refund and its close, claims and cash-outs never wait for this.
@@ -627,11 +638,12 @@ export class Sponsor {
 
   /**
    * What the Config and the chain must say about a purchase, a cash-out, the Tournaments a transaction opens and the accounts a close
-   * carries. Returns the token account grant a cash-out's USDC account takes (once per wallet, ever), and the rent it costs.
+   * carries. Returns the token account grant a cash-out's USDC account takes (once per wallet, ever) and the rent it costs (null when
+   * the plan names none), and whether that account exists already (`hasAccount`).
    */
-  private async requireChainFacts(r: Reads, plan: Plan, player: PublicKey): Promise<{ ataGrant: string | null; rent: bigint }> {
+  private async requireChainFacts(r: Reads, plan: Plan, player: PublicKey): Promise<{ ataGrant: string | null; rent: bigint | null; hasAccount: boolean }> {
     const needsConfig = plan.opens.length > 0 || !!plan.buy || !!plan.cashOut || !!plan.closes;
-    if (!needsConfig) return { ataGrant: null, rent: 0n };
+    if (!needsConfig) return { ataGrant: null, rent: null, hasAccount: false };
     const cfg = await r.account(configPda());
     let config: CoreConfig;
     try {
@@ -651,7 +663,8 @@ export class Sponsor {
       if (!b.reserve.equals(config.reserve) || !b.feeAccount.equals(config.feeAccount) || !b.usdoMint.equals(config.usdoMint)) throw bad("bad-account", "The purchase names the wrong Reserve, fee account or USDO.");
     }
     let ataGrant: string | null = null;
-    let rent = 0n;
+    let rent: bigint | null = null;
+    let hasAccount = false;
     if (plan.cashOut) {
       const c = plan.cashOut;
       if (!c.wallet.equals(player)) throw bad("bad-signer", "The Player must cash out their own Gemas.");
@@ -659,10 +672,11 @@ export class Sponsor {
       if (!c.reserve.equals(config.reserve) || !c.feeAccount.equals(config.feeAccount) || !c.usdoMint.equals(config.usdoMint)) throw bad("bad-account", "The cash-out names the wrong Reserve, fee account or USDO.");
       if (c.ata) {
         if (!c.ata.mint.equals(config.usdcMint)) throw bad("bad-setup", "The token account must be the USDC one.");
-        if (await r.account(c.ata.address)) throw bad("bad-setup", "The token account already exists; no setup is needed.");
-        if (!this.d.chain.rent) throw new DemoHttpError(503, "not-configured", "Token account funding is not configured.");
-        rent = await this.d.chain.rent(165);
-        ataGrant = ataGrantKey(player, c.ata.mint);
+        // Whether the Player already has the USDC token account.
+        hasAccount = !!(await r.account(c.ata.address))?.owner.equals(TOKEN_PROGRAM_ID);
+        if (!hasAccount && !this.d.chain.rent) throw new DemoHttpError(503, "not-configured", "Token account funding is not configured.");
+        rent = hasAccount ? 0n : await this.d.chain.rent!(165);
+        if (!hasAccount) ataGrant = ataGrantKey(player, c.ata.mint);
       }
     }
     if (plan.closes) {
@@ -675,7 +689,7 @@ export class Sponsor {
         if (writable === undefined || writable !== k.isWritable) throw bad("bad-account", "A remaining account does not belong to this Match's close.");
       }
     }
-    return { ataGrant, rent };
+    return { ataGrant, rent, hasAccount };
   }
 
   /**
@@ -795,13 +809,16 @@ export class Sponsor {
     const now = this.d.now();
     const who = player.toBase58();
     const r = this.reads();
-    const ixs = parseIntent(raw);
+    let ixs = parseIntent(raw);
     const plan = await this.plan(r, ixs, player);
     r.prefetch(this.accountsToCheck(plan, player, auth));
     await this.checkAuth(r, auth, plan, ixs, player);
     if (plan.kind === "game" && plan.spend.refundable > 0n) plan.spend.refundable += (await this.receiptRent()) - RECEIPT_RENT;
     const facts = await this.requireChainFacts(r, plan, player);
-    if (facts.rent > 0n) plan.spend.sunk += facts.rent - TOKEN_ACCOUNT_RENT;
+    if (facts.rent !== null) plan.spend.sunk = facts.rent;
+    // The page always asks for the USDC account in front of a cash-out. One that exists is not created again:
+    // the relayer signs no rent for it, and no grant is taken.
+    if (facts.hasAccount) ixs = ixs.slice(1);
     await this.requireJoinPage(r, ixs);
     await this.requireParty(r, plan, player);
     if (facts.ataGrant && (await this.d.store.used(facts.ataGrant, ATA_GRANT_WINDOW_MS, now)) >= 1) throw new DemoHttpError(409, "setup-already-funded", "This token account was already funded. Restore it using the SOL returned when it was closed.");
@@ -822,6 +839,7 @@ export class Sponsor {
     const fee = SIGNATURE_LAMPORTS * BigInt(1 + plan.signers.length + (joining ? 1 : 0)) + (BigInt(plan.cu) * BigInt(PRIORITY_MICROLAMPORTS)) / 1_000_000n;
     const enters = opensOrJoins(plan);
     if (enters) this.refuseWhileClosed();
+    if (plan.buy) this.refuseWhilePurchasesClosed();
     const [balance] = await Promise.all([this.balance(), enters || plan.buy ? this.requireAge(player) : null]);
     await this.checkLow(balance.lamports);
     let reserve = 0n;
@@ -842,8 +860,10 @@ export class Sponsor {
         throw e;
       }
     }
+    if (plan.class !== "exit" && (await this.d.paused())) {
+      throw new DemoHttpError(503, "sponsor-paused", PAUSED);
+    }
     if (plan.class === "admission") {
-      if (await this.d.paused()) throw new DemoHttpError(503, "sponsor-paused", "Free transactions are paused. You can still play: pay the network fee from your own SOL.");
       // The Gemas that fund an entry must be in the Player's Account; a purchase and a new Account need none (a purchase needs the Account).
       await this.requireGemas(r, plan, player);
       if (plan.noGemas && !plan.onboarding) await this.requireAccount(r, player);
@@ -917,7 +937,7 @@ export class Sponsor {
       const a = await r.account(new PublicKey(match));
       return a && a.owner.equals(CORE_ID) ? matchSeedOf(a.data) : null;
     });
-    const meta: Meta = { completion: completionEffects(ixs), seeds, player: who, exp: now + BUILD_TTL_MS, lastValid: lastValidBlockHeight, reserve: reserve.toString(), fronted: fronted.toString(), cycle: plan.names.includes("refund_match"), fee: fee.toString(), onboard, invite: plan.invite, cost: (fee + plan.spend.sunk + plan.spend.refundable).toString(), admission: plan.class === "admission", quota: quota ?? undefined, entries: enters, ataGrant: facts.ataGrant, assign: held.assignment ? { leaseKey: held.assignment.leaseKey, holder: held.assignment.holder, lockKey: held.assignment.lockKey, claim: held.assignment.claim } : undefined };
+    const meta: Meta = { completion: completionEffects(ixs), seeds, player: who, exp: now + BUILD_TTL_MS, lastValid: lastValidBlockHeight, reserve: reserve.toString(), fronted: fronted.toString(), cycle: plan.names.includes("refund_match"), fee: fee.toString(), onboard, invite: plan.invite, cost: (fee + plan.spend.sunk + plan.spend.refundable).toString(), admission: plan.class === "admission", quota: quota ?? undefined, entries: enters, buys: !!plan.buy, ataGrant: facts.ataGrant, assign: held.assignment ? { leaseKey: held.assignment.leaseKey, holder: held.assignment.holder, lockKey: held.assignment.lockKey, claim: held.assignment.claim } : undefined };
     const metaText = JSON.stringify(meta);
     return { message: Buffer.from(bytes).toString("base64"), meta: metaText, mac: mac(this.d.macKey, bytes, metaText), expiresAt: meta.exp, class: plan.class, ...(joining && !held.assignment ? { table: true } : {}) };
   }
@@ -1177,8 +1197,15 @@ export class Sponsor {
       if (!sig || !nacl.sign.detached.verify(bytes, sig, keys[i].toBytes())) throw new DemoHttpError(400, "unsigned", "The transaction is not signed by the Player.");
     }
     tx.sign([this.d.relayer, ...(inviteKey ? [inviteKey] : []), ...(operatorKey ? [operatorKey] : [])]);
+    // A request that arrives twice may find its purchase already sent: refusing it would tell the page that nothing was bought. Asked
+    // only while closed: a store that fails here leaves it unknown whether the purchase went out.
+    if (meta.buys && this.d.purchasesClosed?.() && !(await sentAlready(this.d.store, bs58.encode(tx.signatures[0]), now))) this.refuseWhilePurchasesClosed();
+    // Built before the pause: like an entry or a purchase, it is not sent during it. Only an exit has no `quota`. A pause that cannot
+    // be read counts as one: a clean refusal lets the page go on at once.
+    const stopped = !!meta.quota && (await this.d.paused().catch(() => true)) && !(await sentAlready(this.d.store, bs58.encode(tx.signatures[0]), now));
     let sending = false;
     try {
+      if (stopped) throw new DemoHttpError(503, "sponsor-paused", PAUSED);
       if (meta.assign && !(await this.d.assigner!.hold(meta.assign))) throw new DemoHttpError(409, "rebuild", "Build this transaction again.");
       return await this.broadcast(tx, meta, now, schedule, () => (sending = true));
     } catch (e) {
