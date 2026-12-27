@@ -367,6 +367,8 @@ export interface HoldemChainOptions {
   teeWs?: string;
   /** Called once per confirmed step; useful for evidence logs. */
   onTx?: (step: string, layer: "base" | "tee", signature: string) => void;
+  /** A page's client looks up a move whose reply was lost (`TeeSender`); the keeper reads the table itself. */
+  lookUpLostMoves?: boolean;
 }
 
 export class HoldemChain {
@@ -375,7 +377,8 @@ export class HoldemChain {
   readonly tesoro: anchor.Program<any>;
   private readonly teeRpc: string;
   private readonly teeWs: string;
-  private readonly tee = new TeeSender(() => this.onTx);
+  private readonly tee = new TeeSender(() => this.onTx, () => this.lookUpLostMoves);
+  private readonly lookUpLostMoves: boolean;
   /** Step logger; a UI may replace it while it is mounted. */
   onTx?: HoldemChainOptions["onTx"];
 
@@ -384,6 +387,7 @@ export class HoldemChain {
     this.teeRpc = opts.teeRpc ?? TEE_RPC;
     this.teeWs = opts.teeWs ?? TEE_WS;
     this.onTx = opts.onTx;
+    this.lookUpLostMoves = opts.lookUpLostMoves ?? false;
     const provider = new anchor.AnchorProvider(
       this.base,
       // Read-only provider (anchor's Node `Wallet` is not in the browser build): transactions are

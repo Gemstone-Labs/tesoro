@@ -37,9 +37,8 @@ const refused = (e: unknown): boolean => e instanceof SendTransactionError || bl
 
 /** After a lost reply the rollup is asked for this long whether the transaction ran: it runs one within a second or so of getting it. */
 export const LOST_LOOK_MS = 10_000;
-/** Off unless a page asks for it: the keeper's timed jobs read the table after every send, so for them a lost reply ends the send at once. */
-let lookMs = 0;
-export const lookUpLostMoves = (): void => void (lookMs = LOST_LOOK_MS);
+/** It is asked no longer once it has answered for this long that it does not have it. */
+export const NOT_THERE_MS = 3_000;
 
 /** Nobody could say whether the transaction ran: it may have. Its message is the lost reply's own, so `plainError` reads it as before. */
 export class LostReplyError extends Error {
@@ -66,12 +65,17 @@ export async function handToRollup(conn: Connection, signed: Transaction): Promi
 
 /**
  * Waits until the rollup says what became of a transaction it was handed. A reply that was lost, for the send or for a look, is not taken for a
- * failure in a page (`lookUpLostMoves`): the rollup is asked for `LOST_LOOK_MS` more, and only then does the page hear of that error ("try again").
+ * failure when the caller asks to `lookUp`: the rollup is asked for `LOST_LOOK_MS` more, and only then does the caller hear of that error.
  */
-export async function rollupOutcome(conn: Connection, step: string, { sig, lost }: Handed): Promise<string> {
+export async function rollupOutcome(conn: Connection, step: string, { sig, lost }: Handed, lookUp = false): Promise<string> {
+  const lookMs = lookUp ? LOST_LOOK_MS : 0;
+  let notThere: number | undefined;
   let until = lost === undefined ? Infinity : Date.now() + lookMs;
   for (let i = 0; i < TEE_POLL_TRIES && Date.now() < until; i++) {
-    const look = conn.getSignatureStatuses([sig]).then((r) => r.value[0], (e: unknown) => {
+    const look = conn.getSignatureStatuses([sig]).then((r) => {
+      if (!r.value[0]) notThere ??= Date.now();
+      return r.value[0];
+    }, (e: unknown) => {
       lost ??= e;
       until = Math.min(until, Date.now() + lookMs);
       return null;
@@ -83,6 +87,7 @@ export async function rollupOutcome(conn: Connection, step: string, { sig, lost 
       throw new Error(`${step} failed ${sig}: ${JSON.stringify(st.err)}\n${t?.meta?.logMessages?.join("\n") ?? ""}`);
     }
     if (st) return sig;
+    if (lost !== undefined && notThere !== undefined && Date.now() - notThere >= NOT_THERE_MS) break;
     await sleep(TEE_POLL_MS);
   }
   throw new LostReplyError(lost ?? new Error(`${step} not confirmed ${sig}`));
@@ -93,7 +98,14 @@ export class TeeSender {
   private readonly hashes = new Map<Connection, { hash: string; at: number; sent: Set<string> }>();
 
   /** `onTx` is read when a step confirms, not when it is sent: a UI replaces or clears the logger while it is mounted. */
-  constructor(private readonly onTx: () => OnTx | undefined = () => undefined) {}
+  constructor(
+    private readonly onTx: () => OnTx | undefined = () => undefined,
+    /**
+     * Whether a move whose reply was lost is looked up before the send ends (`rollupOutcome`). Only for a Game where pressing again could be
+     * a second move or the wrong advice, and only in a page. Elsewhere it holds back the next press: a Railcar Jump is ranked by when it lands.
+     */
+    private readonly lookUp: () => boolean = () => false,
+  ) {}
 
   private async blockhash(conn: Connection, fresh = false): Promise<{ hash: string; sent: Set<string> }> {
     const seen = this.hashes.get(conn);
@@ -142,7 +154,7 @@ export class TeeSender {
     }
     if (handed.lost !== undefined) this.expireHash(conn);
     try {
-      const sig = await rollupOutcome(conn, step, handed);
+      const sig = await rollupOutcome(conn, step, handed, this.lookUp());
       this.onTx()?.(step, "tee", sig);
       return sig;
     } catch (e) {
