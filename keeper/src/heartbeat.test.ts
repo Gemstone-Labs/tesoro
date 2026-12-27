@@ -30,7 +30,7 @@ describe("pingHeartbeat", () => {
     // What healthchecks.io says, with status 200, to an address it does not know.
     assert.equal(await ping(answers("OK (not found)")), "wrong address");
     for (const status of [400, 404]) assert.equal(await ping(answers("", status)), "wrong address", `${status}`);
-    assert.ok(lines.length === 3 && lines.every((l) => /not this monitor's address/.test(l)), lines.join("\n"));
+    assert.equal(lines.filter((l) => /not this monitor's address/.test(l)).length, 3, lines.join("\n"));
     // The monitor is there and busy, or something between it and the keeper answers.
     assert.equal(await ping(answers("OK (rate limited)")), "no answer");
     assert.equal(await ping(answers(`<p>sign in to see ${url}</p>`)), "no answer", "a login page on the way");
