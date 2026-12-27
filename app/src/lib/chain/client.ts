@@ -19,7 +19,6 @@ import { SOLANA_DEVNET_RPC } from "@/lib/solana-network";
 import { BASE_RPC_URL } from "./config";
 import { rpcFetch } from "./rpc-fetch";
 import { SplitConnection, routeGpa } from "./split-connection";
-import { lookUpLostMoves } from "./tee-sender";
 
 /**
  * No RPC call waits forever (20 s), and a brief outage of the browser RPC is retried. In test mode the last
@@ -35,7 +34,6 @@ let vanguard: VanguardChain | null = null;
 /** One client per tab: base-layer connection plus the two IDL programs. */
 export function getChain(): BlockPuzzleChain {
   if (!chain) {
-    lookUpLostMoves();
     chain = new BlockPuzzleChain({
       base: new SplitConnection(BASE_RPC_URL, routeGpa, { commitment: "confirmed", fetch: browserFetch }),
       coreIdl: coreIdl as Idl,
@@ -46,7 +44,7 @@ export function getChain(): BlockPuzzleChain {
 
 /** The Hold'em client (table on the private rollup), sharing the base-layer connection. */
 export function getHoldem(): HoldemChain {
-  if (!holdem) holdem = new HoldemChain(holdemIdl as unknown as Holdem, coreIdl, { base: getChain().base });
+  if (!holdem) holdem = new HoldemChain(holdemIdl as unknown as Holdem, coreIdl, { base: getChain().base, lookUpLostMoves: true });
   return holdem;
 }
 
@@ -58,7 +56,7 @@ export function getTradingDuel(): TradingDuelChain {
 
 /** The Vanguard client (Battle and Armies on the private rollup), sharing the base-layer connection. */
 export function getVanguard(): VanguardChain {
-  if (!vanguard) vanguard = new VanguardChain(vanguardIdl as unknown as Vanguard, coreIdl, { base: getChain().base });
+  if (!vanguard) vanguard = new VanguardChain(vanguardIdl as unknown as Vanguard, coreIdl, { base: getChain().base, lookUpLostMoves: true });
   return vanguard;
 }
 

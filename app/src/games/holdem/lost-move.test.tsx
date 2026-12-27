@@ -7,7 +7,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import idl from "@/lib/chain/idl/holdem.json";
-import { LOST_LOOK_MS, TeeSender, lookUpLostMoves } from "@/lib/chain/tee-sender";
+import { LOST_LOOK_MS, TeeSender } from "@/lib/chain/tee-sender";
 import { PHASE, STATUS, TABLE_PHASE, decodeAssignment, decodeTable, type Table } from "./chain";
 import { HoldemMatchView } from "./HoldemMatchView";
 
@@ -33,6 +33,8 @@ const soon = (secs: number) => Date.now() / 1000 + secs;
 /** The rollup: `sends` and `reads` say whether its replies arrive; `takes` is what a move does to the table when it lands. */
 const net = { sends: true, reads: true, table: idle, takes: null as ((t: Table) => Table) | null };
 const sent = vi.fn();
+/** Throws what the program says when the test has it refuse a move. */
+const refuse = vi.fn(async () => {});
 let root: Root;
 let host: HTMLElement;
 
@@ -54,20 +56,21 @@ const said = () => host.querySelector("[role=alert]")?.textContent ?? null;
 beforeEach(async () => {
   vi.useFakeTimers();
   vi.stubGlobal("fetch", () => new Promise(() => {}));
-  lookUpLostMoves();
   sent.mockClear();
   // Ana (seat 1) faces Ben's bet: 50 to call.
   const table = { ...idle, status: STATUS.live, tablePhase: TABLE_PHASE.live, handNo: 1, phase: PHASE.flop, toAct: 1, deadline: soon(30), revealOwed: false, missed: [0, 0], stacks: [900n, 950n], bets: [100n, 50n], committed: [100n, 50n], bigBlind: 100n, smallBlind: 50n, lastRaise: 100n } as unknown as Table;
   const assignment = { ...decodeAssignment(key, coder.decode("assignment", Buffer.from(fixture.assignment, "hex"))), generation: table.generation, index: table.index, epoch: table.epoch, tesoroMatch: table.tesoroMatch };
   Object.assign(net, { sends: true, reads: true, table, takes: null });
-  const sender = new TeeSender();
+  const sender = new TeeSender(undefined, () => true);
   mocks.game = {
     readAssignment: async () => assignment,
-    readTable: async () => (net.reads ? { ...net.table } : lose()),
+    // As `HoldemChain.readTable`: a read that failed is null.
+    readTable: async () => (net.reads ? { ...net.table } : null),
     readOwnHole: async () => null,
     claimTimeout: async () => "sig",
-    act: (p: never, _a: unknown, action: unknown) => {
+    act: async (p: never, _a: unknown, action: unknown) => {
       sent(action);
+      await refuse();
       return sender.send(conn as never, "act", [SystemProgram.transfer({ fromPubkey: signer.publicKey, toPubkey: key, lamports: 1 })], p);
     },
   };
@@ -108,6 +111,30 @@ describe("a Hold'em move whose reply was lost", () => {
     expect(sent).toHaveBeenCalledTimes(2);
   });
 
+  it.each([
+    ["was confirmed", (t: Table): Table => ({ ...t, bets: [300n, 100n], stacks: [700n, 900n], deadline: soon(30) }), "Your move went through. Reading the table again…"],
+    ["was refused, because the clock had already ended the turn", (t: Table): Table => ({ ...t, handNo: 2, bets: [300n, 100n], missed: [0, 1], deadline: soon(30) }), "Reading the table again…"],
+  ])("%s, and only the read after it fails while Ben raises: the buttons stay locked and the page says why, until the table is read", async (how, takes, says) => {
+    Object.assign(net, { reads: false, takes });
+    if (how !== "was confirmed") {
+      net.table = takes(net.table);
+      refuse.mockRejectedValueOnce(new Error("act failed: Error Message: It is not your turn."));
+    }
+    await press("Call 50");
+    for (let i = 0; i < 10; i++) {
+      await pass(1_000);
+      await type("c");
+      await act(async () => button("Call")!.click());
+    }
+    expect(sent).toHaveBeenCalledTimes(1);
+    expect(button("Call")!.disabled).toBe(true);
+    expect(said()).toBe(says);
+    net.reads = true;
+    await pass(2_000);
+    expect(said()).toBeNull();
+    expect(button("Call 200")!.disabled).toBe(false);
+  });
+
   it("never arrived: the page says it is not sure, never \"try again\", and the Player can act on the table just read", async () => {
     net.sends = false;
     await press("Call 50");
@@ -118,7 +145,7 @@ describe("a Hold'em move whose reply was lost", () => {
     expect(said()).toBe(NOT_SURE);
     expect(host.textContent).not.toMatch(/try again/i);
     expect(button("Call 50")!.disabled).toBe(false);
-    net.sends = true;
+    Object.assign(net, { sends: true, takes: (t: Table) => ({ ...t, bets: [100n, 100n], toAct: 0, deadline: soon(30) }) });
     await press("Call 50");
     expect(said()).toBeNull();
     expect(sent).toHaveBeenCalledTimes(2);

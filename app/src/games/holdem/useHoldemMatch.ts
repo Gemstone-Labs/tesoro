@@ -28,7 +28,7 @@ import {
 import { commitPhase, setCommitPending, type CommitState } from "@/lib/chain/commit-pending";
 import { LostReplyError } from "@/lib/chain/tee-sender";
 import { plainError } from "@/lib/errors";
-import { moveCounted, turnKey } from "./lost-move";
+import { moveCounted, turnKey, type LastMove } from "./lost-move";
 import { timeoutClaimDue } from "./timeout";
 import { closedStreetId, owesReveal, readOrder, revealPacer, sendReveal, sharedReveal } from "./reveal";
 import { absenceLine } from "@/lib/absence-copy";
@@ -60,8 +60,8 @@ export interface HoldemView {
   error: string | null;
   sigs: { label: string; sig: string; layer: "base" | "tee" }[];
   busy: string | null;
-  /** The turn (`turnKey`) on which a move's reply was lost and nobody could say whether it counted. */
-  unsure: string | null;
+  /** The Player's last move, on which turn (`turnKey`), while there is something to say about it. */
+  lastMove: { turn: string; is: LastMove } | null;
   /** The tesoro_core refund deadline passed on an unfinished Match. */
   refundable: boolean;
   /** The result is in and waiting to be committed to the chain (the Match is over, the rollup has not handed it back). */
@@ -110,7 +110,7 @@ export function useHoldemMatch(id: string | null, signer: ChainSigner | null, on
     error: null,
     sigs: [],
     busy: null,
-    unsure: null,
+    lastMove: null,
     refundable: false,
     commit: null,
   });
@@ -497,8 +497,8 @@ export function useHoldemMatch(id: string | null, signer: ChainSigner | null, on
   // -- Player decisions -----------------------------------------------------------------------
 
   const run = useCallback(
-    async (label: string, fn: () => Promise<string | void>, onLost?: () => Promise<void>) => {
-      patch({ busy: label, error: null, unsure: null });
+    async (label: string, fn: () => Promise<string | void>) => {
+      patch({ busy: label, error: null, lastMove: null });
       try {
         const sig = await fn();
         // Rollup steps were logged by the client; this catches base-layer ones (refund).
@@ -506,13 +506,11 @@ export function useHoldemMatch(id: string | null, signer: ChainSigner | null, on
         const a = assignRef.current;
         if (p && id !== null && a) {
           const t = await readShown(a);
-          // This Player's decision closed the street: its page starts the reveal at once. The decision is done when the
-          // table shows it; the reveal's confirmation is not waited for, so the controls are free for the next turn.
           if (t) reveal(a, t);
         }
       } catch (e) {
-        if (onLost && e instanceof LostReplyError) await onLost();
-        else patch({ error: errText(e) });
+        // Only a timeout claim gets here: it names its deadline and the page claims by itself too, so a lost one needs no word.
+        if (!(e instanceof LostReplyError)) patch({ error: errText(e) });
       } finally {
         patch({ busy: null });
       }
@@ -521,34 +519,45 @@ export function useHoldemMatch(id: string | null, signer: ChainSigner | null, on
   );
 
   /**
-   * After a move whose reply was lost: reads the table until it answers, and returns, which frees the buttons, only once that table is on
-   * screen. `act` is pressed only on a table the Player has seen.
+   * After every move: reads the table until it answers, and returns, which frees the buttons, only once that table is on screen. `act`
+   * is pressed only on a table the Player has seen.
    */
-  const lookAfterLost = useCallback(
-    async (a: Assignment, before: Table | null) => {
+  const lookAfterMove = useCallback(
+    async (a: Assignment, before: Table | null, is: LastMove) => {
       const seat = seatRef.current;
       while (!left.current && stage.current !== "settled") {
         const t = await readShown(a).catch(() => null);
-        if (t) {
+        // A confirmed move ended its turn: a table that still shows the turn was read too early.
+        if (t && !(is === "confirmed" && before && turnKey(t) === turnKey(before))) {
+          // This Player's decision closed the street: its page starts the reveal at once and does not wait for its confirmation.
+          reveal(a, t);
           while (pacer.holding()) await sleep(50);
-          if (seat !== null && tableOf(a, t) && !moveCounted(before, t, seat)) patch({ unsure: turnKey(t) });
-          else patch({ unsure: null });
+          patch({ lastMove: is === "unsure" && seat !== null && tableOf(a, t) && !moveCounted(before, t, seat) ? { turn: turnKey(t), is } : null });
           return;
         }
-        if (before) patch({ unsure: turnKey(before) });
+        if (before) patch({ lastMove: { turn: turnKey(before), is } });
         await sleep(1_000);
       }
     },
-    [readShown, pacer, patch],
+    [readShown, reveal, pacer, patch],
   );
 
   const act = useCallback(
-    (action: Action, label: string) => {
+    async (action: Action, label: string) => {
       const a = assignRef.current!;
       const before = onScreen.current;
-      return run(label, () => getHoldem().act(p!, a, action), () => lookAfterLost(a, before));
+      patch({ busy: label, error: null, lastMove: null });
+      let is: LastMove = "confirmed";
+      try {
+        await getHoldem().act(p!, a, action);
+      } catch (e) {
+        is = e instanceof LostReplyError ? "unsure" : "refused";
+        if (is === "refused") patch({ error: errText(e) });
+      }
+      await lookAfterMove(a, before, is);
+      patch({ busy: null });
     },
-    [p, run, lookAfterLost],
+    [p, patch, lookAfterMove],
   );
   const claimTimeout = useCallback(
     () =>
@@ -559,8 +568,7 @@ export function useHoldemMatch(id: string | null, signer: ChainSigner | null, on
         const seat = seatRef.current;
         const t = await getHoldem().readTable(p!, a);
         if (t && seat !== null && tableOf(a, t) && timeoutClaimDue(t, seat, now(), 0)) return getHoldem().claimTimeout(p!, a, t.deadline);
-        // The page claims by itself too, and a claim names its deadline: one that was lost needs no word to the Player.
-      }, async () => {}),
+      }),
     [p, run],
   );
 
