@@ -1,6 +1,6 @@
-import { readFileSync } from "node:fs";
 import { KEEPER_CLI_FLAGS, exitOnUnknownFlag } from "./cli-args.ts";
-import { REVEAL_UNIT, USAGE, inRevealUnit, revealMain } from "./holdem-reveal-main.ts";
+import { REVEAL_UNIT, USAGE, revealMain } from "./holdem-reveal-main.ts";
+import { requireUnit } from "./unit.ts";
 
 /**
  * The Hold'em reveal job (see holdem-reveal.ts). A real run happens only inside its systemd unit, started by the timer
@@ -12,18 +12,7 @@ import { REVEAL_UNIT, USAGE, inRevealUnit, revealMain } from "./holdem-reveal-ma
  */
 async function main() {
   exitOnUnknownFlag(process.argv.slice(2), KEEPER_CLI_FLAGS, USAGE);
-  if (!process.argv.includes("--dry-run")) {
-    let cgroup = "";
-    try {
-      cgroup = readFileSync("/proc/self/cgroup", "utf8");
-    } catch {
-      // no cgroup file: not inside the unit
-    }
-    if (!inRevealUnit(cgroup)) {
-      console.error(`A real run of the Hold'em reveal job starts only inside its systemd unit:\n  systemctl --user start ${REVEAL_UNIT}\nTo look without sending or saving anything, add --dry-run.`);
-      process.exit(2);
-    }
-  }
+  if (!process.argv.includes("--dry-run")) requireUnit(REVEAL_UNIT, "the Hold'em reveal job");
   process.exit(await revealMain());
 }
 

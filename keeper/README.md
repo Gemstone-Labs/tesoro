@@ -4,7 +4,7 @@ Off-chain service for what no Player transaction can carry (ADR 0016). Every ste
 
 ## What runs
 
-Five systemd timers each start a command that runs once and exits. The four TypeScript CLIs accept `--dry-run`. Notify cron uses `curl`.
+Each systemd timer starts a command that runs once and exits. The TypeScript CLIs accept `--dry-run`. Notify cron uses `curl`.
 
 | Run | Started by | What it does |
 |---|---|---|
@@ -12,6 +12,7 @@ Five systemd timers each start a command that runs once and exits. The four Type
 | Safety sweep | `deploy/tesoro-safety-sweep.timer` (5 min) | refunds an Open Match nobody joined past its deadline, finalizes an Active Match whose committed Table holds a result, refunds a joined Match that got no table in 5 minutes, closes a Closed Match (`close_match`, rent back to its payer); hourly balance check |
 | Janitor | `deploy/tesoro-janitor.timer` (daily 03:30 UTC) | receipts, pair records, Assignments, Listings |
 | Hold'em reveal | `deploy/tesoro-holdem-reveal.timer` (1 min) | reads every Hold'em table of the current generation from the rollup in one call and does the steps anyone may send when no Player's page has (`src/holdem-reveal.ts`): the `reveal` a closed street is owed; `claim_timeout` for a turn clock 30 s over, unless the other Player missed their last turn too (both left: the Match refunds both at its deadline) (it reads the table again and names that read's deadline; `KEEPER_HOLDEM_CLAIM_TIMEOUTS=0` turns it off); `commit_table` for a finished table whose result is not committed, once the Sponsor can pay, and again for a result whose commit never reached base (the rules of `src/recommit.ts`). Every call has a 5 s limit and a run reports within 30 s; work not tried yet goes before work that was tried and failed, and two of the eight workers take the tried work first. A real run happens only inside the unit: run one by hand with `systemctl --user start tesoro-holdem-reveal.service`; the CLI refuses a real run started any other way, so systemd's one instance and 45 s limit are the only run control. `--dry-run` runs anywhere, prints the generation and where its TableConfig came from, and writes nothing. The rollup login is kept in `tee-session.json` in the state folder (mode 600) and reused until an hour before it expires. It needs the base layer for the TableConfig, every 10 minutes (it runs on with the remembered one when base is down), and to look at base's copy of a table whose result may not have arrived. |
+| Table clock | `deploy/tesoro-table-clock.timer` (1 min) | ends what a Trading Duel or Block Burst Match left on its table when every page closed, 30 s after its window (`src/table-clock.ts`): `expire_start` and `end_match`; `close`; `commit_table` for a result never committed. Two of its eight workers per Game take steps an earlier run left open first, the one tried longest ago before the others. A real run happens only inside its unit, as for the Hold'em reveal. Vanguard is left out: its `claim_timeout` names no phase, so one that lands late could end a turn |
 | Table-pool repair | `deploy/tesoro-table-pool.timer` (15 min) | republishes each Table's live epoch to `table_pool`, Sponsor balance alerts |
 | Notify cron | `deploy/tesoro-notify-cron.timer` (5 min) | calls the app's `/api/cron/notify` |
 | Admin | by hand: `src/admin-cli.ts <tables\|refill>` | Tables, Sponsors, Fuel |
@@ -34,7 +35,7 @@ The meter (`src/credits.ts`) counts 10 Helius credits for `getProgramAccounts` a
 
 ## Alerts
 
-Alert emails go to both founders through the app (`POST <NOTIFY_URL>alert` with `NOTIFY_SECRET`). Off when either is unset.
+Alert emails go to both founders through the app (`POST <NOTIFY_URL>alert` with `NOTIFY_SECRET`). Off when either is unset. The Tournament run keeps each alert in `<KEEPER_STATE_DIR>/tournament-alerts.json` until the app took it and posts it again every run; a run that leaves one behind fails. A file it cannot read is set aside as `tournament-alerts.json.unreadable-<ms>` and fails that run; while the file cannot be written nothing is posted and every run fails. So that one process writes it, a real run starts only inside its unit (`systemctl --user start tesoro-tournament-run.service`).
 
 | Alert | Sent by | When |
 |---|---|---|
@@ -43,6 +44,7 @@ Alert emails go to both founders through the app (`POST <NOTIFY_URL>alert` with 
 | A Match is stuck | safety sweep | a Match the sweep sent to twice is still in the same place |
 | The database missed a Match | safety sweep | a Match that needed the sweep was found only by the hourly chain scan |
 | A janitor part failed | janitor | one of its parts threw |
+| Small prizes refused | Tournament run | a program refused them; once a day per Tournament while they stay unpaid, and once more if they go to the Rollover |
 | A draw ask failed | Tournament run | `ask_magicblock`, `commit_orao` or `ask_orao` failed (for example a cost over `KEEPER_DRAW_*_MAX_LAMPORTS`), ORAO's network state is unreadable, or an ask was not sent because it could go over the hourly cap; once per Tournament and window |
 
 ## Dead-keeper monitor
@@ -52,10 +54,11 @@ Alert emails go to both founders through the app (`POST <NOTIFY_URL>alert` with 
 | Env var | Pinged by | Monitor period / grace |
 |---|---|---|
 | `SWEEP_HEARTBEAT_URL` | the safety sweep | 5 min / 15 min |
-| `TOURNAMENT_HEARTBEAT_URL` | the Tournament run (`ok` when nothing failed) | 5 min / 15 min |
+| `TOURNAMENT_HEARTBEAT_URL` | the Tournament run (`fail` when a step or a draw ask failed, a small prize stayed unpaid, or an alert was not saved or did not reach the app; the one exception, once alerted, is a winner who gave their USDO account away) | 5 min / 15 min |
 | `JANITOR_HEARTBEAT_URL` | the daily janitor | 1 day / 6 h |
 | `POOL_HEARTBEAT_URL` | the Table pool repair | 15 min / 45 min |
 | `REVEAL_HEARTBEAT_URL` | the Hold'em reveal job (`fail` when a reveal, a timeout claim or a commit stayed due for three runs, a table's bytes did not decode, or the tables could not be read) | 1 min / 5 min |
+| `CLOCK_HEARTBEAT_URL` | the table clock (`fail` when a step stayed open for three runs, or a Game or a table could not be read) | 1 min / 5 min |
 
 ## Safety sweep
 
@@ -81,7 +84,7 @@ The sponsor server assigns each joining Player's Match to a table in the join's 
 | Running, seal grace over | `seal` in batches of up to 18 records, then `finish_seal` |
 | Sealed, review over, previous Tournament drawing or later | `request_draw`, alone in its transaction |
 | Drawing | the draw step (below) |
-| Drawn | `resolve_big` in order; then `pay_small` for every small prize not paid (creating the winner's USDO account: ~0.00204 SOL rent for each new winner, so a big Tournament's payouts spread over several hours of the keeper's cap); after the claim window, `roll_over` |
+| Drawn | `resolve_big` in order; then `pay_small` for every small prize not paid (creating the winner's USDO account: ~0.00204 SOL rent for each new winner, so a big Tournament's payouts spread over several hours of the keeper's cap); a prize a program refuses (a winner who gave their USDO account away) is tried on its own every run, logged as `UNPAID` with its amount and reason and alerted once a day; an RPC failure ends the run's payments and fails the run; after the claim window, `roll_over` |
 | Rolled over | `close_tournament` |
 | Closed | `close_record` for every TXP record, then `close_shard`; rent goes back to whoever paid it |
 

@@ -1,7 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { PublicKey, type AccountInfo, type Connection, type TransactionInstruction } from "@solana/web3.js";
+import { PublicKey, SystemProgram, type AccountInfo, type Connection, type TransactionInstruction } from "@solana/web3.js";
 import { openTournamentIx, MAX_OPENS_PER_TX } from "../../app/src/lib/chain/core/ix.ts";
+import { ASSOCIATED_TOKEN_PROGRAM_ID } from "../../app/src/lib/chain/core/token.ts";
 import { ORAO_NETWORK_STATE, ORAO_UNANSWERED_LAMPORTS, oraoAnswer, oraoTreasury } from "../../app/src/lib/chain/core/orao.ts";
 import { CORE_ID, shardOf } from "../../app/src/lib/chain/core/pdas.ts";
 import { readCore, type CoreConfig } from "../../app/src/lib/chain/core/state.ts";
@@ -40,9 +41,10 @@ import {
   type TxpRecordState,
   type TxpShardState,
 } from "../../app/src/lib/chain/core/tournament-state.ts";
+import { programErrorName } from "../../app/src/lib/chain/program-errors.ts";
 import { verifyRecords, recomputeDraw, type DrawnPrize } from "../../app/src/lib/tournament/draw-check.ts";
 import { drawWindow, type DrawWindow } from "../../app/src/lib/tournament/rules.ts";
-import { act, log, type Ctx } from "./act.ts";
+import { act, log, type Budget, type Ctx } from "./act.ts";
 import type { KeeperConnection } from "./runtime.ts";
 import { fits, sendIxs } from "./send.ts";
 
@@ -53,6 +55,9 @@ import { fits, sendIxs } from "./send.ts";
  * is a convenience, not a trust point). The only thing kept between runs is which windows an `ask_orao` was already tried in, so
  * a failing ask is not repeated inside its window; losing it costs at most one more failed simulation.
  */
+
+/** The only place a real run happens: its one instance is the only writer of the run's files. */
+export const TOURNAMENT_UNIT = "tesoro-tournament-run.service";
 
 // ---- Open ---------------------------------------------------------------------------------------------------------
 
@@ -87,7 +92,8 @@ export type DrawStep =
   | { do: "ask_magicblock"; window: bigint; latestOrao: PublicKey | null }
   | { do: "commit_orao"; window: bigint; latestOrao: PublicKey | null }
   | { do: "ask_orao"; window: bigint; request: PublicKey }
-  | { do: "wait"; why: string };
+  /** `failing`: this window's ask failed, so the run fails until a later one works. */
+  | { do: "wait"; why: string; failing?: true };
 
 export interface DrawInputs {
   t: Pick<TournamentState, "n" | "stage" | "backup" | "drawFrom" | "req">;
@@ -120,9 +126,10 @@ export function drawStep(i: DrawInputs): DrawStep {
     if (w.provider === "orao") return { do: "commit_orao", window: w.index, latestOrao };
     const left = BigInt(t.drawFrom) + w.end - BigInt(now);
     if (left >= MAGICBLOCK_ASK_MARGIN_SECS) return { do: "ask_magicblock", window: w.index, latestOrao };
-    return { do: "wait", why: `window ${w.index} has ${left} s left, under the ${MAGICBLOCK_ASK_MARGIN_SECS} s a MagicBlock ask needs` };
+    return { do: "wait", why: `window ${w.index} has ${left} s left, under the ${MAGICBLOCK_ASK_MARGIN_SECS} s a MagicBlock ask needs`, failing: true };
   }
   if (t.req.asked === "orao" && t.req.pending && !i.oraoRequest && !i.triedAsk(w.index)) return { do: "ask_orao", window: w.index, request: t.req.oraoRequest };
+  if (t.req.asked === "orao" && t.req.pending && !i.oraoRequest) return { do: "wait", why: `window ${w.index}'s ORAO request was never created; waiting for the next window`, failing: true };
   return { do: "wait", why: `window ${w.index} asked ${t.req.asked === "orao" ? "ORAO" : "MagicBlock"}; waiting for the answer` };
 }
 
@@ -160,15 +167,22 @@ export function fileAskMemo(path: string): AskMemo {
 
 // ---- Planning a Tournament ------------------------------------------------------------------------------------------
 
+/** A small prize due, with the sealed record its point falls on. */
+export interface SmallPrize {
+  prize: number;
+  record: TxpRecordState;
+}
+
 export type Step =
-  | { do: "wait"; why: string }
+  | { do: "wait"; why: string; failing?: true }
   | { do: "done" }
   | { do: "seal"; records: TxpRecordState[] }
   | { do: "finish_seal" }
   | { do: "request_draw" }
   | DrawStep
   | { do: "resolve_big"; prizes: { prize: number; record: PublicKey | null }[] }
-  | { do: "pay_small"; prizes: { prize: number; record: TxpRecordState }[] }
+  /** `uncovered`: how many more unpaid small prizes fall on a TXP record the list came back without. */
+  | { do: "pay_small"; prizes: SmallPrize[]; uncovered: number }
   | { do: "roll_over" }
   | { do: "close_tournament" }
   | { do: "close_records"; records: TxpRecordState[] }
@@ -222,10 +236,12 @@ export async function planTournament(v: TournamentView): Promise<Step> {
       if (t.bigResolved <= t.plan.bigCount) return { do: "resolve_big", prizes: bigsToResolve(t, drawn) };
       if (now >= claimUntil(t)) return { do: "roll_over" };
       const byAddress = new Map(records.map((r) => [r.address.toBase58(), r]));
-      const prizes = drawn
-        .filter((d) => d.kind === "small" && !smallIsDone(t, d.arg) && d.record)
-        .map((d) => ({ prize: d.arg, record: byAddress.get(d.record!.address)! }));
-      return prizes.length ? { do: "pay_small", prizes } : { do: "wait", why: `big prizes are claimed until ${iso(claimUntil(t))}` };
+      const unpaid = drawn.filter((d) => d.kind === "small" && !smallIsDone(t, d.arg));
+      const prizes = unpaid.filter((d) => d.record).map((d) => ({ prize: d.arg, record: byAddress.get(d.record!.address)! }));
+      const uncovered = unpaid.length - prizes.length;
+      if (prizes.length) return { do: "pay_small", prizes, uncovered };
+      if (uncovered) return { do: "wait", why: `${uncovered} small prize(s) unpaid: the ${records.length} TXP record(s) read do not include their winners'`, failing: true };
+      return { do: "wait", why: `big prizes are claimed until ${iso(claimUntil(t))}` };
     }
     case "rolledOver":
       return { do: "close_tournament" };
@@ -254,8 +270,8 @@ export interface TournamentDeps {
   send(ixs: TransactionInstruction[], units: number): Promise<string>;
   memo: AskMemo;
   limits: DrawLimits;
-  /** One alert per key (the founders' mail); never throws. */
-  alert(key: string, title: string, detail: string): Promise<void>;
+  /** One alert per key and day (the founders' mail): true once it is saved to be posted, false when no mail is set up. Throws when it could not be saved. */
+  alert(key: string, title: string, detail: string): Promise<boolean>;
   /** Whether `lamports` more would go over the keeper's hourly cap. */
   overBudget(lamports: bigint): boolean;
   /** The Tournament history (migration 0031); absent without a database, and then no record is ever closed. */
@@ -387,25 +403,47 @@ type RunCtx = Pick<Ctx, "settings" | "budget" | "conn" | "payer" | "now">;
 /** Most steps one Tournament takes in one run (each step re-reads the chain). */
 const MAX_STEPS = 40;
 
-/** Runs the Tournament run once: opens what is due, then takes every Tournament as far as it goes now. Returns transactions sent. */
+/**
+ * Runs the Tournament run once: opens what is due, then takes every Tournament as far as it goes now. Returns transactions
+ * sent; throws at the end when a Tournament stopped short, unless only a winner can move it on (`StepResult.told`).
+ */
 export async function tournamentRun(ctx: RunCtx, d: TournamentDeps): Promise<number> {
   const core = await d.read();
   if (!core.config) {
     log("tournament", "-", "tesoro_core has no Config on this cluster: nothing to do");
     return 0;
   }
-  let sent = await openDue(ctx, d, core);
+  const failed = new Set<bigint>();
+  let sent = await openDue(ctx, d, core, failed);
   const latest = (await d.read()).config?.latestTournament ?? 0n;
   const all = Array.from({ length: Number(latest) }, (_, i) => BigInt(i + 1));
   const states = await d.tournaments(all);
+  const history = ctx.settings.dryRun ? undefined : d.history;
+  const fail = (n: bigint, what: string, e: unknown) => {
+    failed.add(n);
+    log("tournament", `n=${n}`, `FAIL ${what}: ${firstLine(e)}`);
+  };
+  // Each Tournament goes as far as it can on its own: the chain alone decides its steps, so neither a history that does not
+  // answer nor another Tournament's failure holds up a draw or a prize.
   for (const t of states) {
     if (!t) continue;
-    const history = ctx.settings.dryRun ? undefined : d.history;
-    if (history && (await history.done(t.n))) continue;
+    try {
+      if (history && (await history.done(t.n))) continue;
+    } catch (e) {
+      fail(t.n, "reading the history", e);
+    }
     if (history) await keepRecords(d, history, t);
-    sent += await advance(ctx, d, core.config, t);
+    try {
+      const r = await advance(ctx, d, core.config, t);
+      sent += r.sent;
+      if (!r.ok) failed.add(t.n);
+    } catch (e) {
+      fail(t.n, "this run", e);
+    }
     if (history) await indexHistory(d, history, t.n);
   }
+  // The run still fails, after everything it could do, so its heartbeat reports it.
+  if (failed.size) throw new Error(`${sent} transaction(s) sent, but Tournament(s) ${[...failed].join(", ")} failed: see the log`);
   return sent;
 }
 
@@ -446,21 +484,32 @@ async function indexHistory(d: TournamentDeps, history: TournamentHistory, n: bi
 
 const firstLine = (e: unknown) => String((e as Error)?.message ?? e).split("\n")[0].slice(0, 300);
 
-/** Opens every Tournament that is due (at most `MAX_OPENS_PER_TX` per transaction). */
-export async function openDue(ctx: RunCtx, d: Pick<TournamentDeps, "send">, core: Awaited<ReturnType<typeof readCore>>): Promise<number> {
+/** Opens every Tournament that is due (at most `MAX_OPENS_PER_TX` per transaction); those that did not open go into `failed`. */
+async function openDue(ctx: RunCtx, d: Pick<TournamentDeps, "send">, core: Awaited<ReturnType<typeof readCore>>, failed: Set<bigint>): Promise<number> {
   const due = missedTournaments(core, ctx.now);
   let sent = 0;
   for (let i = 0; i < due.length; i += MAX_OPENS_PER_TX) {
     const chunk = due.slice(i, i + MAX_OPENS_PER_TX);
     const r = await act(ctx, "tournament", `n=${chunk.join(",")}`, `open_tournament x${chunk.length}`, () => d.send(chunk.map((n) => openTournamentIx(n, ctx.payer.publicKey, core.config!)), 100_000 + 100_000 * chunk.length));
-    if (!r.ok) break;
+    if (!r.ok) {
+      for (const n of due.slice(i)) failed.add(n);
+      break;
+    }
     sent += +(r.detail !== "dry-run");
   }
   return sent;
 }
 
-/** Takes one Tournament step by step until it waits, is done, or a step fails. */
-async function advance(ctx: RunCtx, d: TournamentDeps, config: CoreConfig, first: TournamentState): Promise<number> {
+interface StepResult {
+  /** False stops this Tournament for this run. */
+  ok: boolean;
+  sent: number;
+  /** Only a winner can move it on and the founders are alerted, so the stop does not fail the run. */
+  told?: boolean;
+}
+
+/** Takes one Tournament step by step until it waits, is done, or a step fails (`ok` false). */
+async function advance(ctx: RunCtx, d: TournamentDeps, config: CoreConfig, first: TournamentState): Promise<{ ok: boolean; sent: number }> {
   let t: TournamentState | null = first;
   let sent = 0;
   for (let i = 0; i < MAX_STEPS && t; i++) {
@@ -477,21 +526,22 @@ async function advance(ctx: RunCtx, d: TournamentDeps, config: CoreConfig, first
       triedAsk: (w) => d.memo.tried(n, w),
       recordsKept: async () => !!d.history && (await d.history.kept(n)) !== null,
     });
-    if (step.do === "done") return sent;
+    if (step.do === "done") return { ok: true, sent };
     if (step.do === "wait") {
       log("tournament", `n=${n}`, `wait: ${step.why}`);
-      return sent;
+      return { ok: !("failing" in step), sent };
     }
     const r = await runStep(ctx, d, config, cur, step);
     sent += r.sent;
-    if (!r.ok || ctx.settings.dryRun) return sent;
+    if (!r.ok) return { ok: r.told === true, sent };
+    if (ctx.settings.dryRun) break;
     [t] = await d.tournaments([n]);
   }
-  return sent;
+  return { ok: true, sent };
 }
 
-/** Sends one step's transactions. `ok` false stops this Tournament for this run. */
-async function runStep(ctx: RunCtx, d: TournamentDeps, config: CoreConfig, t: TournamentState, step: Exclude<Step, { do: "wait" } | { do: "done" }>): Promise<{ ok: boolean; sent: number }> {
+/** Sends one step's transactions. */
+async function runStep(ctx: RunCtx, d: TournamentDeps, config: CoreConfig, t: TournamentState, step: Exclude<Step, { do: "wait" } | { do: "done" }>): Promise<StepResult> {
   const n = t.n;
   const subject = `n=${n}`;
   const payer = ctx.payer.publicKey;
@@ -509,7 +559,7 @@ async function runStep(ctx: RunCtx, d: TournamentDeps, config: CoreConfig, t: To
     return { ok: true, sent };
   };
   // A draw ask that fails or is skipped alerts once per window; the draw waits for the next window meanwhile.
-  const askFailed = async (window: bigint, r: { ok: boolean; sent: number }, what: string) => {
+  const askFailed = async (window: bigint, r: StepResult, what: string) => {
     if (!r.ok && !ctx.settings.dryRun) await d.alert(`draw-ask:${n}:${window}`, `Tournament ${n}: a draw ask failed`, `Window ${window}: ${what}. The keeper tries again in the next window.`);
     return r;
   };
@@ -559,15 +609,18 @@ async function runStep(ctx: RunCtx, d: TournamentDeps, config: CoreConfig, t: To
         step.prizes.map((p) => [resolveBigIx(n, p.prize, p.record)]),
         (c) => `resolve_big x${c}`,
       );
-    case "pay_small": {
-      const wallets = await walletsOf(d, step.prizes.map((p) => p.record.account));
-      const groups = step.prizes.map((p) =>
-        paySmallIxs({ n, prize: p.prize, record: p.record.address, account: p.record.account, wallet: wallets.get(p.record.account.toBase58()) ?? PublicKey.default, excluded: p.record.excluded, usdoMint: config.usdoMint, payer }),
-      );
-      return many("pay_small", groups, (c) => `pay_small x${c} (${step.prizes.length} due)`);
-    }
-    case "roll_over":
+    case "pay_small":
+      return paySmall(ctx, d, config, t, step.prizes, step.uncovered);
+    case "roll_over": {
+      const unpaid = Array.from({ length: t.plan.smallCount }, (_, prize) => prize).filter((prize) => !smallIsDone(t, prize));
+      if (unpaid.length) {
+        const detail = `${prizesText(unpaid, t.plan.smallPrize)} were still unpaid when the claim window ended, and go to the Rollover.`;
+        log("tournament", subject, `UNPAID ${detail}`);
+        // Before the rollover: afterwards no run looks at these prizes again, so an alert not saved by then would be lost.
+        if (!ctx.settings.dryRun) await d.alert(`unpaid-rolled-over:${n}`, `Tournament ${n}: unpaid small prizes go to the Rollover`, detail);
+      }
       return one("roll_over", [rollOverIx(n)], 60_000);
+    }
     case "close_tournament":
       return one("close_tournament", [closeTournamentIx(n, t.payer)], 60_000);
     case "close_records":
@@ -577,7 +630,91 @@ async function runStep(ctx: RunCtx, d: TournamentDeps, config: CoreConfig, t: To
   }
 }
 
-function skipBudget(subject: string, what: string) {
+const ACCOUNT_GIVEN_AWAY = "the winner's USDO account belongs to another wallet";
+/** Refusals only the winner can correct, by `refusalOf`'s name. Every other refusal is the keeper's or a program's fault. */
+const WINNER_CAN_FIX: ReadonlySet<string> = new Set([ACCOUNT_GIVEN_AWAY]);
+
+/**
+ * Pays the small prizes due, several to a transaction. When a program refuses a transaction its prizes go out one by one: core
+ * pays only into a USDO account its wallet still owns, and a winner can give theirs away, which must hold up nobody else's.
+ * Anything else that fails (the RPC, a lost blockhash, the spend cap) says nothing about a prize and ends this run's payments.
+ * The next run tries every unpaid prize again. Each refused prize is logged with its amount and reason, and alerted once a day.
+ * Every prize left unpaid fails the run, with one exception: a refusal only the winner can correct (`WINNER_CAN_FIX`), once
+ * alerted. One winner must not hold the monitor on "failed", hiding other failures, for a claim window.
+ */
+async function paySmall(ctx: RunCtx, d: TournamentDeps, config: CoreConfig, t: TournamentState, prizes: SmallPrize[], uncovered: number): Promise<StepResult> {
+  const n = t.n;
+  const subject = `n=${n}`;
+  const payer = ctx.payer.publicKey;
+  const wallets = await walletsOf(d, prizes.map((p) => p.record.account));
+  const walletOf = (p: SmallPrize) => wallets.get(p.record.account.toBase58()) ?? PublicKey.default;
+  const groups = prizes.map((p) => paySmallIxs({ n, prize: p.prize, record: p.record.address, account: p.record.account, wallet: walletOf(p), excluded: p.record.excluded, usdoMint: config.usdoMint, payer }));
+  let sent = 0;
+  let paid = 0;
+  /** Why the payments stopped before the last prize; null while they go on. */
+  let stopped: string | null = null;
+  const refused: { prize: SmallPrize; why: string }[] = [];
+  /** Sends one transaction; returns the reason when a program refused it. */
+  const pay = async (ixs: TransactionInstruction[], count: number): Promise<string | null> => {
+    let why: string | null = null;
+    const r = await act(ctx, "tournament", subject, `pay_small x${count} (${prizes.length} due)`, () =>
+      d.send(ixs, unitsFor("pay_small", count)).catch((e) => {
+        why = refusalOf(e);
+        throw e;
+      }),
+    );
+    sent += +(r.ok && r.detail !== "dry-run");
+    if (r.ok) paid += count;
+    else if (why === null) stopped = r.detail;
+    return why;
+  };
+  let next = 0;
+  for (const tx of pack(payer, "pay_small", groups)) {
+    const from = next;
+    next += tx.count;
+    const why = await pay(tx.ixs, tx.count);
+    if (why !== null && tx.count === 1) refused.push({ prize: prizes[from], why });
+    else if (why !== null)
+      for (let i = from; i < next && stopped === null; i++) {
+        const alone = await pay(groups[i], 1);
+        if (alone !== null) refused.push({ prize: prizes[i], why: alone });
+      }
+    if (stopped !== null) break;
+  }
+  const each = t.plan.smallPrize;
+  for (const r of refused) log("tournament", subject, `UNPAID small prize ${r.prize.prize}: ${usdoText(each)} USDO to ${walletOf(r.prize).toBase58()}, refused: ${r.why}`);
+  const waiting = prizes.length - paid - refused.length;
+  if (waiting) log("tournament", subject, `UNPAID ${waiting} small prize(s), ${usdoText(each * BigInt(waiting))} USDO, wait for the next run: ${stopped}`);
+  if (uncovered) log("tournament", subject, `UNPAID ${uncovered} small prize(s): the TXP records read do not include their winners'`);
+  let told = stopped === null && !uncovered && refused.every((r) => WINNER_CAN_FIX.has(r.why));
+  if (refused.length) {
+    const reasons = [...new Set(refused.map((r) => r.why))].join("; ");
+    const alerted = await d.alert(`unpaid-small:${n}`, `Tournament ${n}: ${refused.length} small prize(s) refused`, `${prizesText(refused.map((r) => r.prize.prize), each)} cannot be paid: ${reasons}. The keeper tries again every run until ${iso(claimUntil(t))}; then they go to the Rollover. The wallets are in the keeper log.`);
+    told &&= alerted;
+  }
+  return { ok: paid === prizes.length, sent, told };
+}
+
+/**
+ * Why a program refused the transaction; null when nothing refused it, so a later try may go through unchanged. The System
+ * program refuses only when the keeper's wallet is short of SOL, which is no prize's doing either.
+ */
+export function refusalOf(e: unknown): string | null {
+  const logs = (e as { logs?: unknown } | null)?.logs;
+  const text = [String((e as Error)?.message ?? e), ...(Array.isArray(logs) ? logs : [])].join("\n");
+  if (!/InstructionError|Error processing Instruction|Program \w+ failed: /.test(text)) return null;
+  const [, program, why] = /Program (\w+) failed: ([^\n"]+)/.exec(text) ?? [];
+  if (program === SystemProgram.programId.toBase58()) return null;
+  if (program === ASSOCIATED_TOKEN_PROGRAM_ID.toBase58() && /: 0x0$/.test(why)) return ACCOUNT_GIVEN_AWAY;
+  return programErrorName(e) ?? (program ? `${program}: ${why}` : firstLine(e));
+}
+
+const usdoText = (base: bigint) => (Number(base) / 1e6).toString();
+/** "3 small prizes of 25 USDO (75 USDO; numbers 0, 4, 9)"; the first 20 numbers. */
+const prizesText = (numbers: number[], each: bigint) =>
+  `${numbers.length} small prize(s) of ${usdoText(each)} USDO (${usdoText(each * BigInt(numbers.length))} USDO; numbers ${numbers.slice(0, 20).join(", ")}${numbers.length > 20 ? ", ..." : ""})`;
+
+function skipBudget(subject: string, what: string): StepResult {
   log("tournament", subject, `SKIP ${what}: its most-it-can-cost would go over the hourly spend cap`);
   return { ok: false, sent: 0 };
 }
