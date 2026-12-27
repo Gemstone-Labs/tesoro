@@ -8,10 +8,10 @@ import { GAME_IDS } from "../../app/src/lib/chain/games.ts";
 import { GAME_LISTING_SLICE, PROGRAM_DATA_SLICE } from "../../app/src/lib/chain/game-listing.ts";
 import { gameRecordOf, programDataOf } from "./kit.ts";
 import { loadIdl } from "./runtime.ts";
-import { Raced } from "./act.ts";
+import { Budget, Raced } from "./act.ts";
 import { carFieldAt, carLen, decodeCar } from "../../app/src/lib/chain/many-seat.ts";
-import { carProgressKey, checkListings, dbMatches, markGone, readHeadsByAddress, untabledOrRaced, waitingOf } from "./safety-sweep-chain.ts";
-import { FULL_SCAN_SECS, SLICE_LEN, headOf, memorySweepStore, safetySweep, sweepOutcome, type SweepDeps } from "./safety-sweep.ts";
+import { carProgressKey, checkListings, closeFinished, dbMatches, markGone, readHeadsByAddress, untabledOrRaced, waitingOf } from "./safety-sweep-chain.ts";
+import { Deferred, FULL_SCAN_SECS, SLICE_LEN, headOf, memorySweepStore, safetySweep, sweepOutcome, type SweepDeps } from "./safety-sweep.ts";
 
 const coder = new anchor.BorshAccountsCoder(loadIdl("tesoro_core"));
 const { BN } = anchor;
@@ -123,6 +123,25 @@ describe("the sweep's refund_untabled", () => {
     const chain = { refundUntabled: async () => Promise.reject(new Error("NotUntabled")) };
     await assert.rejects(untabledOrRaced(chain, signer, key(1), async () => false), Raced);
     await assert.rejects(untabledOrRaced(chain, signer, key(1), async () => true), /NotUntabled/);
+  });
+});
+
+describe("closing a settled Match", () => {
+  it("waits for the hourly cap without counting as a failed try", async () => {
+    const closed = Buffer.from(
+      await coder.encode("MatchState", { ...coder.decode("MatchState", fixture), inner: { ...coder.decode("MatchState", fixture).inner, stage: { Closed: {} } } }),
+    );
+    let sent = 0;
+    const ctx = (spent: number) => ({
+      settings: { dryRun: false },
+      payer: Keypair.generate(),
+      budget: new Budget(100_000, { log: { append() {}, since: (at: number) => ({ lines: [{ at, sig: "refunds", lamports: spent }], damaged: 0 }) } }),
+      conn: { getAccountInfo: async () => ({ data: closed }), getLatestBlockhash: async () => (sent++, Promise.reject(new Error("offline"))) },
+    }) as never;
+    await assert.rejects(closeFinished(ctx(100_000), key(1), String), Deferred);
+    assert.equal(sent, 0);
+    await assert.rejects(closeFinished(ctx(0), key(1), String), (e: Error) => !(e instanceof Deferred));
+    assert.ok(sent > 0, "under the cap it is sent");
   });
 });
 

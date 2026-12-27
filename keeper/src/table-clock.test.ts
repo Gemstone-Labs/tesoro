@@ -189,6 +189,17 @@ describe("a run of the table clock job", () => {
     assert.deepEqual([r.unread, r.state.owed, clockHealthy(r)], [["block-burst g2/t100-199"], owed, false]);
   });
 
+  it("keeps a table's place, and fails the run, while the rollup gives no account for one that had work due", async () => {
+    const g = fakeGame("block-burst", [close(), close()]);
+    const read = g.read;
+    g.read = async (generation, indexes, now) => (await read(generation, indexes, now)).map((r, i) => (indexes[i] === 1 ? null : r));
+    const owed = { "block-burst g2/t1:4:close:run 5": { runs: 0, tried: T0 - 60 } };
+    const r = await run([g], { ...emptyClockState(), owed });
+    assert.deepEqual([r.done, r.unread, r.state.owed, clockHealthy(r)], [["block-burst g2/t0 close"], ["block-burst g2/t1"], owed, false]);
+    // An address that never had a table is no failure.
+    assert.equal(clockHealthy(await run([g])), true);
+  });
+
   it("keeps a Game that cannot be read, or a table that does not decode, from holding up the rest, and fails the run", async () => {
     const down = fakeGame("trading-duel", [close()]);
     down.read = async () => {

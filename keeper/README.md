@@ -25,7 +25,7 @@ pnpm --filter @tesoro/keeper test
 pnpm --filter @tesoro/keeper exec tsx src/tournament-run-cli.ts --dry-run
 ```
 
-Common flags / env: `--max-sol-per-hour <n>` (`KEEPER_MAX_SOL_PER_HOUR`, 0.5), `--rpc <url>` (`KEEPER_RPC`, default `https://rpc.magicblock.app/devnet`), `KEEPER_KEYPAIR` (`~/.config/tesoro/keeper.json`, created on first run, never in the repo), `KEEPER_STATE_DIR` (`~/.cache/tesoro-keeper`: the history cursor lives there), `KEEPER_LOOKUP_TABLES`. The keeper refuses to start unless `KEEPER_RPC` and `KEEPER_GPA_RPC` are Solana devnet. The compromised key `AXwY...` is refused as payer. The keeper never funds itself; fees and rent it spends are tracked in a rolling hour and actions stop at the cap.
+Common flags / env: `--max-sol-per-hour <n>` (`KEEPER_MAX_SOL_PER_HOUR`, 0.5), `--rpc <url>` (`KEEPER_RPC`, default `https://rpc.magicblock.app/devnet`), `KEEPER_KEYPAIR` (`~/.config/tesoro/keeper.json`, created on first run, never in the repo), `KEEPER_STATE_DIR` (`~/.cache/tesoro-keeper`: the history cursor lives there), `KEEPER_LOOKUP_TABLES`. The keeper refuses to start unless `KEEPER_RPC` and `KEEPER_GPA_RPC` are Solana devnet. The compromised key `AXwY...` is refused as payer. The keeper never funds itself. The timer jobs that send on the base layer (Tournament run, safety sweep, janitor) share one hourly cap: every transaction is written to `<KEEPER_STATE_DIR>/spend-<day>.jsonl` before it goes out, and again with what it took from the payer, read from the transaction itself. Refunds, cash-outs, draws and settlement are owed to Players and are never stopped; above the cap they alert. Opening Tournaments, clean-ups and small prizes (up to 80% of the cap) wait for the next hours; small prizes stop waiting three hours before the cap could no longer pay them all in their claim window. Limits: two jobs that check at the same moment can go over by one transaction each; the first hour after a deployment, or with the files gone, starts from zero; damaged lines alert and are not counted; one state folder serves one wallet. `src/admin-cli.ts` is run by hand and not capped.
 
 ## RPC credits
 
@@ -45,11 +45,14 @@ Alert emails go to both founders through the app (`POST <NOTIFY_URL>alert` with 
 | The database missed a Match | safety sweep | a Match that needed the sweep was found only by the hourly chain scan |
 | A janitor part failed | janitor | one of its parts threw |
 | Small prizes refused | Tournament run | a program refused them; once a day per Tournament while they stay unpaid, and once more if they go to the Rollover |
-| A draw ask failed | Tournament run | `ask_magicblock`, `commit_orao` or `ask_orao` failed (for example a cost over `KEEPER_DRAW_*_MAX_LAMPORTS`), ORAO's network state is unreadable, or an ask was not sent because it could go over the hourly cap; once per Tournament and window |
+| Small prizes spread over hours | Tournament run | the hourly cap holds them back; says how many are still due, once a day per Tournament |
+| Spent more than the hourly cap | Tournament run, safety sweep, janitor | refunds, cash-outs, draws or settlement went over it; once a day per job |
+| The spend log cannot be written, or has damaged lines | the same jobs | openings, clean-ups and small prizes stop until it can be written; damaged lines are not counted; once a day per job |
+| A draw ask failed | Tournament run | `ask_magicblock`, `commit_orao` or `ask_orao` failed (for example a cost over `KEEPER_DRAW_*_MAX_LAMPORTS`), or ORAO's network state is unreadable; once per Tournament and window |
 
 ## Dead-keeper monitor
 
-`src/heartbeat.ts`: after each run the keeper GETs a heartbeat URL (a failed ping never stops a run; `<url>/fail` for a failed run). An external monitor (healthchecks.io) mails both founders when pings stop.
+`src/heartbeat.ts`: after each run the keeper GETs a heartbeat URL (a failed ping never stops a run; `<url>/fail` for a failed run). Only the answer `OK` counts as delivered. A URL that is not a web address, status 400 or 404, or the `OK (not found)` healthchecks.io sends with status 200 for an address it does not know, is a wrong address: the run's unit ends as failed until somebody corrects it. Anything else, `OK (rate limited)` and other pages with status 200 included, is an outage: it is logged, and the job keeps its own result. The address is never logged. An external monitor (healthchecks.io) mails both founders when pings stop.
 
 | Env var | Pinged by | Monitor period / grace |
 |---|---|---|
@@ -58,7 +61,7 @@ Alert emails go to both founders through the app (`POST <NOTIFY_URL>alert` with 
 | `JANITOR_HEARTBEAT_URL` | the daily janitor | 1 day / 6 h |
 | `POOL_HEARTBEAT_URL` | the Table pool repair | 15 min / 45 min |
 | `REVEAL_HEARTBEAT_URL` | the Hold'em reveal job (`fail` when a reveal, a timeout claim or a commit stayed due for three runs, a table's bytes did not decode, or the tables could not be read) | 1 min / 5 min |
-| `CLOCK_HEARTBEAT_URL` | the table clock (`fail` when a step stayed open for three runs, or a Game or a table could not be read) | 1 min / 5 min |
+| `CLOCK_HEARTBEAT_URL` | the table clock (`fail` when a step stayed open for three runs, a Game or a table could not be read, or the rollup gave no table where a step was still open) | 1 min / 5 min |
 
 ## Safety sweep
 
@@ -84,7 +87,7 @@ The sponsor server assigns each joining Player's Match to a table in the join's 
 | Running, seal grace over | `seal` in batches of up to 18 records, then `finish_seal` |
 | Sealed, review over, previous Tournament drawing or later | `request_draw`, alone in its transaction |
 | Drawing | the draw step (below) |
-| Drawn | `resolve_big` in order; then `pay_small` for every small prize not paid (creating the winner's USDO account: ~0.00204 SOL rent for each new winner, so a big Tournament's payouts spread over several hours of the keeper's cap); a prize a program refuses (a winner who gave their USDO account away) is tried on its own every run, logged as `UNPAID` with its amount and reason and alerted once a day; an RPC failure ends the run's payments and fails the run; after the claim window, `roll_over` |
+| Drawn | `resolve_big` in order; then `pay_small` for every small prize not paid (creating the winner's USDO account: ~0.00204 SOL rent for each new winner, 0.00075 as read on devnet in December 2026, so a big Tournament's payouts spread over several hours of the keeper's cap: at 0.5 SOL about 195 new winners an hour; near the end of the claim window they are paid whatever was spent); a prize a program refuses (a winner who gave their USDO account away) is tried on its own every run, logged as `UNPAID` with its amount and reason and alerted once a day; an RPC failure ends the run's payments and fails the run; after the claim window, `roll_over` |
 | Rolled over | `close_tournament` |
 | Closed | `close_record` for every TXP record, then `close_shard`; rent goes back to whoever paid it |
 

@@ -62,7 +62,6 @@ async function main() {
   const payer = await loadPayer(conn, s, (m) => log("wallet", "-", m), new Connection(s.gpaRpc, { fetch: solanaFetch }));
   const ctx: Ctx = { ...buildRuntime(s, conn, payer), budget: new Budget(s.hourlyCapLamports) };
   ctx.now = await clusterNow(conn);
-  ctx.budget.observe(await conn.getBalance(payer.publicKey));
   const actions = await meter.inJob(`admin-${parsed.command}`, () =>
     runAdmin(parsed.command, { dryRun: s.dryRun, passes: Number(a.value("passes") ?? 30), pause: () => sleep(2000) }, adminSteps(ctx, a)),
   );

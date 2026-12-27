@@ -10,7 +10,7 @@ import { decodeMatch, type CoreMatch } from "../../app/src/lib/chain/core/state.
 import { GAME_LISTING_SLICE, PROGRAM_DATA_SLICE, listingFrom } from "../../app/src/lib/chain/game-listing.ts";
 import { GAME_IDS } from "../../app/src/lib/chain/games.ts";
 import { untabledRefundDue } from "../../app/src/lib/chain/match-status.ts";
-import { Raced, act, finalizeOrRaced, log, type Ctx } from "./act.ts";
+import { CLEAN_UP, Raced, act, finalizeOrRaced, log, type Ctx } from "./act.ts";
 import { makeScanRpc, scanProgramAccounts, type ScanRpc } from "./credits.ts";
 import { CORE_ID, gameRecordOf, programDataOf } from "./kit.ts";
 import { discriminatorOf } from "./lists.ts";
@@ -58,15 +58,19 @@ const fetchMatch = async (ctx: Ctx, address: PublicKey): Promise<CoreMatch | nul
   return info ? decodeMatch(info.data) : null;
 };
 
-/** `close_match` of a Closed Match, sent with the keeper's key. A Match that is not Closed is no step for the sweep to take. */
-async function closeFinished(ctx: Ctx, address: PublicKey, subject: (address: PublicKey) => string): Promise<void> {
+/**
+ * `close_match` of a Closed Match, sent with the keeper's key. A Match that is not Closed is no step for the sweep to take. Its
+ * Players are paid by then, so it may wait for the hourly cap: no failed try, the next sweep sends it.
+ */
+export async function closeFinished(ctx: Ctx, address: PublicKey, subject: (address: PublicKey) => string): Promise<void> {
   const m = await fetchMatch(ctx, address);
   if (!m) return;
   if (m.stage !== "closed") throw new Error(`stalled: the Match is still ${m.stage}`);
   const r = await act(ctx, "sweep", subject(address), "close_match (the Match is settled or refunded)", () =>
     sendIxs(ctx.conn, ctx.payer, [closeMatchIx({ caller: ctx.payer.publicKey, matchState: address, matchPayer: m.payer })], { units: 100_000 }),
+    CLEAN_UP,
   );
-  if (r.detail === "budget") throw new Deferred("hourly spend cap reached");
+  if (r.detail === "budget") throw new Deferred("the hourly spend cap");
   if (!r.ok && r.detail !== "raced") throw new Error(r.detail);
 }
 
@@ -218,14 +222,6 @@ export function realSweepDeps(ctx: Ctx, env: NodeJS.ProcessEnv = process.env): S
   // Assignments read by `committed` this run, so `waiting` does not read them again.
   const assignments = new Map<string, Assignment | null>();
 
-  // The spend cap needs the balance before the first send, not on a run that sends nothing.
-  let observed = false;
-  const observeBalance = async () => {
-    if (observed) return;
-    observed = true;
-    ctx.budget.observe(await ctx.conn.getBalance(ctx.payer.publicKey));
-  };
-
   // The Games' records and deploy slots, read by address: two calls a run, no program scan.
   const buildDeps: BuildDeps = {
     list: async () => {
@@ -241,7 +237,6 @@ export function realSweepDeps(ctx: Ctx, env: NodeJS.ProcessEnv = process.env): S
   return {
     listings: now => checkListings(ctx.conn, now, env.SWEEP_UNLISTED_GAMES),
     builds: async () => {
-      await observeBalance();
       const reports = await recordBuilds(ctx, buildDeps, "sweep");
       return { builds: new Map(reports.map((r) => [r.build.game.toBase58(), r.build])), alerts: reports.map(buildAlert).filter((a) => a !== null) };
     },
@@ -286,28 +281,23 @@ export function realSweepDeps(ctx: Ctx, env: NodeJS.ProcessEnv = process.env): S
       return m ? m.stage : null;
     },
     finalize: async (head) => {
-      await observeBalance();
       const game = gameOf(ctx, head.game);
       if (!game) throw new Error(`unknown game ${head.game.toBase58()}`);
       const a = await game.chain.readAssignment(head.address);
       if (!a) throw new Error("no Assignment");
       const r = await act(ctx, "sweep", subject(head.address), "finalize (the committed table holds the result)", () => finalizeOrRaced(game.chain, ctx.hsigner, a));
-      if (r.detail === "budget") throw new Deferred("hourly spend cap reached");
       if (!r.ok && r.detail !== "raced") throw new Error(r.detail);
     },
     finish: async (address) => {
-      await observeBalance();
       const info = await ctx.conn.getAccountInfo(address);
       if (info && carHeadAt(address, info.data)) return finishCarOf(ctx, address, rpc);
       await closeFinished(ctx, address, subject);
     },
     ride: async (head) => {
-      await observeBalance();
       if (!head.game.equals(RAILCAR_PROGRAM_ID)) throw new Error(`no ride adapter for game ${head.game.toBase58()}`);
       await railcarRideStep(ctx, head.address, rpc);
     },
     tables: async () => {
-      await observeBalance();
       await reconcileRailcarTables(ctx, rpc);
     },
     waiting: async (head) => {
@@ -329,29 +319,24 @@ export function realSweepDeps(ctx: Ctx, env: NodeJS.ProcessEnv = process.env): S
       if (lost !== "unsent") return lost === "sent";
       // The table already plays its next Match: in Block Burst's hidden seconds nothing of ours may touch it.
       if (head.game.equals(BLOCK_PUZZLE_PROGRAM_ID) && live.phase === BURST_PHASE.getReady) return true;
-      await observeBalance();
       const r = await act(ctx, "sweep", subject(head.address), "commit_table (the result is on the rollup and not on base)", () => game.chain.commitTable(ctx.hsigner, a));
       if (!r.ok) throw new Error(r.detail);
       return true;
     },
     refundUntabled: async (head) => {
-      await observeBalance();
       const game = gameOf(ctx, head.game);
       if (!game) throw new Error(`unknown game ${head.game.toBase58()}`);
       const stillActive = async () => (await fetchMatch(ctx, head.address))?.stage === "active";
       const r = await act(ctx, "sweep", subject(head.address), "refund_untabled (joined, no table within the Game's table wait)", () => untabledOrRaced(game.chain, ctx.hsigner, head.address, stillActive));
-      if (r.detail === "budget") throw new Deferred("hourly spend cap reached");
       if (!r.ok && r.detail !== "raced") throw new Error(r.detail);
     },
     refund: async (head) => {
-      await observeBalance();
       const r = await act(ctx, "sweep", subject(head.address), head.car ? "refund_many_seat_match (past its refund time, or its Game was upgraded)" : "refund_match (past its deadline, its Game upgraded, or its opener away)", async () => {
         if (head.car) return sendIxs(ctx.conn, ctx.payer, [refundCarIx(ctx.payer.publicKey, { address: head.address, game: head.game })], { units: 300_000 });
         const ix = await refundMatchIx(ctx.conn, { caller: ctx.payer.publicKey, payer: ctx.payer.publicKey, matchState: head.address });
         if (!ix) throw new Raced("the Match was already closed by another caller");
         return sendIxs(ctx.conn, ctx.payer, [ix], { units: 300_000 });
       });
-      if (r.detail === "budget") throw new Deferred("hourly spend cap reached");
       if (!r.ok && r.detail !== "raced") throw new Error(r.detail);
     },
   };

@@ -41,6 +41,6 @@ export async function revealMain(): Promise<number> {
     if (kept && !s.dryRun) store.save(kept);
     console.error(e);
   }
-  if (!s.dryRun) await heartbeat.ping(code === 0 ? "ok" : "fail");
+  if (!s.dryRun && !(await heartbeat.ping(code === 0 ? "ok" : "fail"))) code = 1;
   return code;
 }

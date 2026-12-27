@@ -21,9 +21,9 @@ import { bigFlag, decodeTxpRecord, readShards, readTournaments, smallIsDone, typ
 import { oraoRandomness, recomputeDraw } from "../../app/src/lib/tournament/draw-check.ts";
 import { indexTournament, keepSealedRecords, keptRecords, tournamentEvents, tournamentScan } from "../../app/src/server/tournament/history.ts";
 import type { Rpc } from "../../app/src/server/history/rpc.ts";
-import { Budget } from "./act.ts";
+import { Budget, type SpendLine } from "./act.ts";
 import { CoreSvm, SHORT, USDO, coreBuilt, realOrao, type Player } from "./core-svm.ts";
-import { fileAskMemo, memoryAskMemo, tournamentRun, type AskMemo, type DrawLimits, type TournamentDeps, type TournamentHistory } from "./tournament-run.ts";
+import { PAYOUT_SHARE, PRIZE_LAMPORTS, fileAskMemo, memoryAskMemo, tournamentRun, type AskMemo, type DrawLimits, type TournamentDeps, type TournamentHistory } from "./tournament-run.ts";
 
 /**
  * The Tournament run against the real tesoro_core in LiteSVM (spec Testing Decisions, "Keeper `node --test`"): every step
@@ -43,7 +43,7 @@ const SOL = 1_000_000_000n;
 const LIMITS: DrawLimits = { magicblockMaxLamports: 1_000_000n, oraoMaxLamports: 10_000_000n };
 
 interface Harness {
-  run(o?: { crashAfter?: number; memo?: AskMemo; limits?: DrawLimits; overBudget?: boolean; missRecord?: boolean; missRecordsOf?: PublicKey; changeAccount?: boolean; offline?: boolean; short?: boolean; noMail?: boolean; alertsUnsaved?: boolean }): Promise<{ sent: number; crashed: boolean; attempts: number; error: string | null }>;
+  run(o?: { crashAfter?: number; memo?: AskMemo; limits?: DrawLimits; budget?: Budget; missRecord?: boolean; missRecordsOf?: PublicKey; changeAccount?: boolean; offline?: boolean; short?: boolean; noMail?: boolean; alertsUnsaved?: boolean }): Promise<{ sent: number; crashed: boolean; attempts: number; error: string | null }>;
   alerts: string[];
   keeper: Keypair;
 }
@@ -68,6 +68,7 @@ function harness(w: CoreSvm, rpc?: Rpc): Harness {
     async run(o = {}) {
       let landed = 0;
       let attempts = 0;
+      const budget = o.budget ?? new Budget(1e15);
       const deps: TournamentDeps = {
         read: () => readCore(w.reader()),
         tournaments: (ns) => readTournaments(w.reader(), ns),
@@ -81,6 +82,7 @@ function harness(w: CoreSvm, rpc?: Rpc): Harness {
         async send(ixs, units) {
           attempts += 1;
           if (o.offline) throw new Error("fetch failed");
+          await budget.sending(`sig-${attempts}`);
           w.send(ixs, keeper, o.short ? 1_000 : units);
           landed += 1;
           if (o.crashAfter !== undefined && landed >= o.crashAfter) throw new Error("keeper killed after the transaction landed");
@@ -95,10 +97,9 @@ function harness(w: CoreSvm, rpc?: Rpc): Harness {
           if (w.now - (told.get(key) ?? -86_400) >= 86_400) alerts.push(title), told.set(key, w.now);
           return true;
         },
-        overBudget: () => o.overBudget ?? false,
         history: rpc && svmHistory(w, rpc),
       };
-      const ctx = { settings: { dryRun: false, hourlyCapLamports: 1e15 }, budget: new Budget(1e15), conn: { getBalance: async () => Number(w.lamports(keeper.publicKey)) }, payer: keeper, now: w.now } as never;
+      const ctx = { settings: { dryRun: false, hourlyCapLamports: 1e15 }, budget, payer: keeper, now: w.now } as never;
       let error: string | null = null;
       await tournamentRun(ctx, deps).catch((e: Error) => {
         if (!/failed: see the log$/.test(e.message)) throw e;
@@ -209,8 +210,8 @@ describe("the Tournament run in LiteSVM", { skip: coreBuilt() ? false : "needs t
   });
 
   /** Tournament 1 drawn over five equal winners, its small prizes due; `gone` won prize 0 and `other` owns their USDO account now. */
-  async function smallPrizesDue() {
-    const w = CoreSvm.create();
+  async function smallPrizesDue(claimSecs = SHORT.claimSecs) {
+    const w = CoreSvm.create({ settings: { ...SHORT, claimSecs } });
     const k = harness(w);
     const players = Array.from({ length: 5 }, () => w.player());
     await k.run();
@@ -326,6 +327,39 @@ describe("the Tournament run in LiteSVM", { skip: coreBuilt() ? false : "needs t
     assert.deepEqual([await paid(), k.alerts], [0, []]);
     await k.run();
     assert.deepEqual([await paid(), k.alerts], [total, []]);
+  });
+
+  it("spreads the small prizes over the hours the cap allows: alerted, no failure, none lost", async () => {
+    const { k, total, paid } = await smallPrizesDue(86_400);
+    await k.run({ crashAfter: 1 });
+    // The cap allows one lamport less than all of them may cost, so the last transaction waits.
+    let lines: SpendLine[] = [];
+    const log = { append: (l: SpendLine) => void lines.push(l), since: (at: number) => ({ lines: lines.filter((l) => l.at >= at), damaged: 0 }) };
+    const budget = () => new Budget((total * PRIZE_LAMPORTS - 1) / PAYOUT_SHARE, { log });
+    const held = await k.run({ budget: budget() });
+    const first = await paid();
+    assert.ok(first > 0 && first < total, `${first} of ${total} paid under the cap`);
+    assert.equal(held.error, null);
+    assert.deepEqual(k.alerts, ["Tournament 1: the small prizes are paid over the next hours"]);
+    assert.deepEqual([(await k.run({ budget: budget() })).error, await paid()], [null, first], "a minute later");
+    lines = lines.map((l) => ({ ...l, at: l.at - 3_600_001 }));
+    assert.deepEqual([(await k.run({ budget: budget() })).error, await paid()], [null, total]);
+  });
+
+  it("holds small prizes back only while the cap can still pay them before their claim window ends", async () => {
+    const { w, k, total, paid, expire } = await smallPrizesDue(86_400);
+    await k.run({ crashAfter: 1 });
+    const cap = 10 * PRIZE_LAMPORTS;
+    const spent = () => new Budget(cap, { log: { append() {}, since: (at: number) => ({ lines: [{ at, sig: "refunds", lamports: cap }], damaged: 0 }) } });
+    const until = (await tournament(w, 1n)).drawnAt + 86_400;
+    assert.deepEqual([(await k.run({ budget: spent() })).error, await paid()], [null, 0], "a day is left: they wait");
+    w.setTime(until - 600);
+    // The day's Tournaments nobody opened wait for the cap and fail the run, but not Tournament 1.
+    assert.doesNotMatch((await k.run({ budget: spent() })).error ?? "", /Tournament\(s\) 1\b/);
+    assert.equal(await paid(), total, "ten minutes are left");
+    await expire();
+    await k.run();
+    assert.ok(!k.alerts.includes("Tournament 1: unpaid small prizes go to the Rollover"));
   });
 
   it("pays a refused small prize once its winner's USDO account is theirs again", async () => {
@@ -710,15 +744,15 @@ async function drawingWithBackup() {
 }
 
 describe("the draw step with the ORAO backup", { skip: coreBuilt() ? false : "needs target/deploy/tesoro_core.so (or TESORO_CORE_SO)" }, () => {
-  it("a draw ask the spend cap holds back raises an alert, and the next run asks", async () => {
+  it("a draw ask that is not sent raises an alert, and the next run asks, whatever the keeper spent", async () => {
     const { w, k, drawFrom } = await drawingWithBackup();
     w.setTime(drawFrom + 150 + 5);
-    const held = await k.run({ overBudget: true });
-    assert.equal(held.sent, 0);
-    assert.match(held.error ?? "", /Tournament\(s\) 1 failed/, "alerted, and still failed");
+    assert.equal((await k.run({ offline: true })).sent, 0);
+    assert.match((await k.run({ offline: true })).error ?? "", /Tournament\(s\) 1 failed/, "alerted, and still failed");
     assert.deepEqual(k.alerts, ["Tournament 1: a draw ask failed"]);
     assert.equal((await tournament(w, 1n)).req.window, 0n);
-    await k.run();
+    // The players are owed the draw: it goes out with nothing left under the hourly cap.
+    assert.equal((await k.run({ budget: new Budget(0) })).error, null);
     assert.deepEqual([(await tournament(w, 1n)).req.window, k.alerts.length], [1n, 1]);
   });
 

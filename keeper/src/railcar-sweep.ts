@@ -64,7 +64,6 @@ async function sendRollup(conn: Connection, ctx: Ctx, ixs: TransactionInstructio
 
 async function step(ctx: Ctx, address: PublicKey, what: string, send: () => Promise<string>): Promise<void> {
   const r = await act(ctx, "sweep", subject(address), what, send);
-  if (r.detail === "budget") throw new Deferred("hourly spend cap reached");
   if (!r.ok) throw new Error(r.detail);
 }
 

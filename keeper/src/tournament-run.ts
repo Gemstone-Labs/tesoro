@@ -3,7 +3,7 @@ import { dirname } from "node:path";
 import { PublicKey, SystemProgram, type AccountInfo, type Connection, type TransactionInstruction } from "@solana/web3.js";
 import { openTournamentIx, MAX_OPENS_PER_TX } from "../../app/src/lib/chain/core/ix.ts";
 import { ASSOCIATED_TOKEN_PROGRAM_ID } from "../../app/src/lib/chain/core/token.ts";
-import { ORAO_NETWORK_STATE, ORAO_UNANSWERED_LAMPORTS, oraoAnswer, oraoTreasury } from "../../app/src/lib/chain/core/orao.ts";
+import { ORAO_NETWORK_STATE, oraoAnswer, oraoTreasury } from "../../app/src/lib/chain/core/orao.ts";
 import { CORE_ID, shardOf } from "../../app/src/lib/chain/core/pdas.ts";
 import { readCore, type CoreConfig } from "../../app/src/lib/chain/core/state.ts";
 import { tournamentsToOpen } from "../../app/src/lib/chain/core/tournament.ts";
@@ -44,7 +44,7 @@ import {
 import { programErrorName } from "../../app/src/lib/chain/program-errors.ts";
 import { verifyRecords, recomputeDraw, type DrawnPrize } from "../../app/src/lib/tournament/draw-check.ts";
 import { drawWindow, type DrawWindow } from "../../app/src/lib/tournament/rules.ts";
-import { act, log, type Budget, type Ctx } from "./act.ts";
+import { CLEAN_UP, act, log, type Ctx, type Waits } from "./act.ts";
 import type { KeeperConnection } from "./runtime.ts";
 import { fits, sendIxs } from "./send.ts";
 
@@ -272,8 +272,6 @@ export interface TournamentDeps {
   limits: DrawLimits;
   /** One alert per key and day (the founders' mail): true once it is saved to be posted, false when no mail is set up. Throws when it could not be saved. */
   alert(key: string, title: string, detail: string): Promise<boolean>;
-  /** Whether `lamports` more would go over the keeper's hourly cap. */
-  overBudget(lamports: bigint): boolean;
   /** The Tournament history (migration 0031); absent without a database, and then no record is ever closed. */
   history?: TournamentHistory;
 }
@@ -301,7 +299,6 @@ export const realTournamentDeps = (ctx: Ctx, extra: Pick<TournamentDeps, "memo" 
     infos: (keys) => conn.getMultipleAccountsInfo(keys, "confirmed"),
     // The keeper's connection shares list reads for 5 s; a step changes what the next one lists.
     send: (ixs, units) => sendIxs(ctx.conn, ctx.payer, ixs, { units }).finally(() => (ctx.conn as KeeperConnection).forgetLists?.()),
-    overBudget: (lamports) => ctx.budget.spentLastHour() + Number(lamports) > ctx.settings.hourlyCapLamports,
     ...extra,
   };
 };
@@ -405,7 +402,7 @@ const MAX_STEPS = 40;
 
 /**
  * Runs the Tournament run once: opens what is due, then takes every Tournament as far as it goes now. Returns transactions
- * sent; throws at the end when a Tournament stopped short, unless only a winner can move it on (`StepResult.told`).
+ * sent; throws at the end when a Tournament stopped short, unless it waits for the spend cap or only a winner can move it on (`StepResult.planned`).
  */
 export async function tournamentRun(ctx: RunCtx, d: TournamentDeps): Promise<number> {
   const core = await d.read();
@@ -484,13 +481,34 @@ async function indexHistory(d: TournamentDeps, history: TournamentHistory, n: bi
 
 const firstLine = (e: unknown) => String((e as Error)?.message ?? e).split("\n")[0].slice(0, 300);
 
+/** The most opening one Tournament takes from the keeper: the rent of its accounts and Pool (about 0.0035 SOL), and the fee. */
+export const OPEN_LAMPORTS = 5_000_000;
+/** The most paying one small prize takes: the rent of the winner's USDO account, and the fee. */
+export const PRIZE_LAMPORTS = 2_039_280 + 10_000;
+/** Small prizes leave the rest of the cap to the next Tournament's opening. */
+export const PAYOUT_SHARE = 0.8;
+/** Hours kept free at the end of a claim window for what the count below cannot know: refunds using up the cap, a keeper that is down. */
+const SPARE_HOURS = 3;
+
+/**
+ * Whether `prizes` small prizes may still wait for the hourly cap with `secsLeft` until they go to the Rollover. The cap needs
+ * a number of hours to pay them all, each to a new winner; from the moment only those and `SPARE_HOURS` are left, waiting could cost a
+ * winner their prize, so they are paid whatever was spent.
+ */
+export function mayWaitForCap(prizes: number, secsLeft: number, capLamports: number): boolean {
+  const perHour = Math.max(1, Math.floor((capLamports * PAYOUT_SHARE) / PRIZE_LAMPORTS));
+  return secsLeft > (Math.ceil(prizes / perHour) + SPARE_HOURS) * 3_600;
+}
+
 /** Opens every Tournament that is due (at most `MAX_OPENS_PER_TX` per transaction); those that did not open go into `failed`. */
 async function openDue(ctx: RunCtx, d: Pick<TournamentDeps, "send">, core: Awaited<ReturnType<typeof readCore>>, failed: Set<bigint>): Promise<number> {
   const due = missedTournaments(core, ctx.now);
   let sent = 0;
   for (let i = 0; i < due.length; i += MAX_OPENS_PER_TX) {
     const chunk = due.slice(i, i + MAX_OPENS_PER_TX);
-    const r = await act(ctx, "tournament", `n=${chunk.join(",")}`, `open_tournament x${chunk.length}`, () => d.send(chunk.map((n) => openTournamentIx(n, ctx.payer.publicKey, core.config!)), 100_000 + 100_000 * chunk.length));
+    const r = await act(ctx, "tournament", `n=${chunk.join(",")}`, `open_tournament x${chunk.length}`, () => d.send(chunk.map((n) => openTournamentIx(n, ctx.payer.publicKey, core.config!)), 100_000 + 100_000 * chunk.length), {
+      atMost: OPEN_LAMPORTS * chunk.length,
+    });
     if (!r.ok) {
       for (const n of due.slice(i)) failed.add(n);
       break;
@@ -504,8 +522,8 @@ interface StepResult {
   /** False stops this Tournament for this run. */
   ok: boolean;
   sent: number;
-  /** Only a winner can move it on and the founders are alerted, so the stop does not fail the run. */
-  told?: boolean;
+  /** The stop does not fail the run: it waits for the hourly cap, or only a winner can move it on and the founders are alerted. */
+  planned?: boolean;
 }
 
 /** Takes one Tournament step by step until it waits, is done, or a step fails (`ok` false). */
@@ -533,7 +551,7 @@ async function advance(ctx: RunCtx, d: TournamentDeps, config: CoreConfig, first
     }
     const r = await runStep(ctx, d, config, cur, step);
     sent += r.sent;
-    if (!r.ok) return { ok: r.told === true, sent };
+    if (!r.ok) return { ok: r.planned === true, sent };
     if (ctx.settings.dryRun) break;
     [t] = await d.tournaments([n]);
   }
@@ -545,20 +563,20 @@ async function runStep(ctx: RunCtx, d: TournamentDeps, config: CoreConfig, t: To
   const n = t.n;
   const subject = `n=${n}`;
   const payer = ctx.payer.publicKey;
-  const one = async (what: string, ixs: TransactionInstruction[], units: number) => {
-    const r = await act(ctx, "tournament", subject, what, () => d.send(ixs, units));
-    return { ok: r.ok, sent: +(r.ok && r.detail !== "dry-run") };
+  const one = async (what: string, ixs: TransactionInstruction[], units: number, waits?: Waits): Promise<StepResult> => {
+    const r = await act(ctx, "tournament", subject, what, () => d.send(ixs, units), waits);
+    return { ok: r.ok, sent: +(r.ok && r.detail !== "dry-run"), planned: r.detail === "budget" };
   };
-  const many = async (kind: string, groups: TransactionInstruction[][], what: (count: number) => string, maxPerTx?: number) => {
+  const many = async (kind: string, groups: TransactionInstruction[][], what: (count: number) => string, waits?: Waits): Promise<StepResult> => {
     let sent = 0;
-    for (const tx of pack(payer, kind, groups, maxPerTx)) {
-      const r = await one(what(tx.count), tx.ixs, unitsFor(kind, tx.count));
+    for (const tx of pack(payer, kind, groups)) {
+      const r = await one(what(tx.count), tx.ixs, unitsFor(kind, tx.count), waits);
       sent += r.sent;
-      if (!r.ok) return { ok: false, sent };
+      if (!r.ok) return { ...r, sent };
     }
     return { ok: true, sent };
   };
-  // A draw ask that fails or is skipped alerts once per window; the draw waits for the next window meanwhile.
+  // A draw ask that fails alerts once per window; the draw waits for the next window meanwhile.
   const askFailed = async (window: bigint, r: StepResult, what: string) => {
     if (!r.ok && !ctx.settings.dryRun) await d.alert(`draw-ask:${n}:${window}`, `Tournament ${n}: a draw ask failed`, `Window ${window}: ${what}. The keeper tries again in the next window.`);
     return r;
@@ -580,14 +598,12 @@ async function runStep(ctx: RunCtx, d: TournamentDeps, config: CoreConfig, t: To
       // Alone: an ask in the same transaction would roll the freeze back if the provider refused it.
       return one("request_draw", [requestDrawIx(n)], 80_000);
     case "ask_magicblock": {
-      if (d.overBudget(d.limits.magicblockMaxLamports)) return askFailed(step.window, skipBudget(subject, "ask_magicblock"), "ask_magicblock was not sent: it could go over the hourly spend cap");
       const r = await one(`ask_magicblock window ${step.window}`, [askMagicblockIx(n, payer, d.limits.magicblockMaxLamports, step.latestOrao)], 120_000);
       return askFailed(step.window, r, `ask_magicblock failed (see the keeper log; a fee over ${d.limits.magicblockMaxLamports} lamports fails as FeeTooHigh)`);
     }
     case "commit_orao":
       return askFailed(step.window, await one(`commit_orao window ${step.window}`, [commitOraoIx(n, step.latestOrao)], 40_000), "commit_orao failed (see the keeper log)");
     case "ask_orao": {
-      if (d.overBudget(ORAO_UNANSWERED_LAMPORTS)) return askFailed(step.window, skipBudget(subject, "ask_orao"), "ask_orao was not sent: it could go over the hourly spend cap");
       const [state] = await d.infos([ORAO_NETWORK_STATE]);
       const treasury = oraoTreasury(state);
       // Once per window, whatever happens: a failed ask waits for the next window's request.
@@ -622,11 +638,11 @@ async function runStep(ctx: RunCtx, d: TournamentDeps, config: CoreConfig, t: To
       return one("roll_over", [rollOverIx(n)], 60_000);
     }
     case "close_tournament":
-      return one("close_tournament", [closeTournamentIx(n, t.payer)], 60_000);
+      return one("close_tournament", [closeTournamentIx(n, t.payer)], 60_000, CLEAN_UP);
     case "close_records":
-      return many("close_record", step.records.map((r) => [closeRecordIx(n, r.address, r.payer)]), (c) => `close_record x${c}`);
+      return many("close_record", step.records.map((r) => [closeRecordIx(n, r.address, r.payer)]), (c) => `close_record x${c}`, CLEAN_UP);
     case "close_shards":
-      return many("close_shard", step.shards.map((s) => [closeShardIx(n, s.index, s.payer)]), (c) => `close_shard x${c}`);
+      return many("close_shard", step.shards.map((s) => [closeShardIx(n, s.index, s.payer)]), (c) => `close_shard x${c}`, CLEAN_UP);
   }
 }
 
@@ -639,7 +655,9 @@ const WINNER_CAN_FIX: ReadonlySet<string> = new Set([ACCOUNT_GIVEN_AWAY]);
  * pays only into a USDO account its wallet still owns, and a winner can give theirs away, which must hold up nobody else's.
  * Anything else that fails (the RPC, a lost blockhash, the spend cap) says nothing about a prize and ends this run's payments.
  * The next run tries every unpaid prize again. Each refused prize is logged with its amount and reason, and alerted once a day.
- * Every prize left unpaid fails the run, with one exception: a refusal only the winner can correct (`WINNER_CAN_FIX`), once
+ * Prizes the hourly cap holds back are alerted and go out in the next hours, at the latest near the end of the claim window
+ * (`mayWaitForCap`). Every other prize left unpaid fails the run, with
+ * one exception: a refusal only the winner can correct (`WINNER_CAN_FIX`), once
  * alerted. One winner must not hold the monitor on "failed", hiding other failures, for a claim window.
  */
 async function paySmall(ctx: RunCtx, d: TournamentDeps, config: CoreConfig, t: TournamentState, prizes: SmallPrize[], uncovered: number): Promise<StepResult> {
@@ -649,6 +667,7 @@ async function paySmall(ctx: RunCtx, d: TournamentDeps, config: CoreConfig, t: T
   const wallets = await walletsOf(d, prizes.map((p) => p.record.account));
   const walletOf = (p: SmallPrize) => wallets.get(p.record.account.toBase58()) ?? PublicKey.default;
   const groups = prizes.map((p) => paySmallIxs({ n, prize: p.prize, record: p.record.address, account: p.record.account, wallet: walletOf(p), excluded: p.record.excluded, usdoMint: config.usdoMint, payer }));
+  const canWait = mayWaitForCap(prizes.length, claimUntil(t) - ctx.now, ctx.budget.capLamports);
   let sent = 0;
   let paid = 0;
   /** Why the payments stopped before the last prize; null while they go on. */
@@ -662,6 +681,7 @@ async function paySmall(ctx: RunCtx, d: TournamentDeps, config: CoreConfig, t: T
         why = refusalOf(e);
         throw e;
       }),
+      canWait ? { atMost: PRIZE_LAMPORTS * count, upTo: PAYOUT_SHARE } : { atMost: PRIZE_LAMPORTS * count, owed: true },
     );
     sent += +(r.ok && r.detail !== "dry-run");
     if (r.ok) paid += count;
@@ -686,13 +706,20 @@ async function paySmall(ctx: RunCtx, d: TournamentDeps, config: CoreConfig, t: T
   const waiting = prizes.length - paid - refused.length;
   if (waiting) log("tournament", subject, `UNPAID ${waiting} small prize(s), ${usdoText(each * BigInt(waiting))} USDO, wait for the next run: ${stopped}`);
   if (uncovered) log("tournament", subject, `UNPAID ${uncovered} small prize(s): the TXP records read do not include their winners'`);
-  let told = stopped === null && !uncovered && refused.every((r) => WINNER_CAN_FIX.has(r.why));
+  if (stopped === "budget") {
+    await d.alert(
+      `payouts-capped:${n}`,
+      `Tournament ${n}: the small prizes are paid over the next hours`,
+      `${waiting} small prize(s), ${usdoText(each * BigInt(waiting))} USDO, are still due. A new winner costs the keeper about 0.002 SOL of rent, so the hourly spend cap (${ctx.budget.capLamports / 1e9} SOL) spreads them. The keeper pays the rest every hour, and what is left near the end of the claim window (${iso(claimUntil(t))}) whatever was spent; a higher KEEPER_MAX_SOL_PER_HOUR pays them sooner.`,
+    );
+  }
+  let planned = !uncovered && (stopped === null || stopped === "budget") && refused.every((r) => WINNER_CAN_FIX.has(r.why));
   if (refused.length) {
     const reasons = [...new Set(refused.map((r) => r.why))].join("; ");
     const alerted = await d.alert(`unpaid-small:${n}`, `Tournament ${n}: ${refused.length} small prize(s) refused`, `${prizesText(refused.map((r) => r.prize.prize), each)} cannot be paid: ${reasons}. The keeper tries again every run until ${iso(claimUntil(t))}; then they go to the Rollover. The wallets are in the keeper log.`);
-    told &&= alerted;
+    planned &&= alerted;
   }
-  return { ok: paid === prizes.length, sent, told };
+  return { ok: paid === prizes.length, sent, planned };
 }
 
 /**
@@ -713,8 +740,3 @@ const usdoText = (base: bigint) => (Number(base) / 1e6).toString();
 /** "3 small prizes of 25 USDO (75 USDO; numbers 0, 4, 9)"; the first 20 numbers. */
 const prizesText = (numbers: number[], each: bigint) =>
   `${numbers.length} small prize(s) of ${usdoText(each)} USDO (${usdoText(each * BigInt(numbers.length))} USDO; numbers ${numbers.slice(0, 20).join(", ")}${numbers.length > 20 ? ", ..." : ""})`;
-
-function skipBudget(subject: string, what: string): StepResult {
-  log("tournament", subject, `SKIP ${what}: its most-it-can-cost would go over the hourly spend cap`);
-  return { ok: false, sent: 0 };
-}

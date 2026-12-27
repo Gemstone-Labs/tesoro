@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it, test } from "node:test";
-import { Raced, act, finalizeOrRaced, runJob, runJobs, stillRunning } from "./act.ts";
+import { Budget, Raced, act, finalizeOrRaced, runJob, runJobs, stillRunning } from "./act.ts";
 import { jobs } from "./job-stats.ts";
 
 describe("runJob (OC-05)", () => {
@@ -57,7 +57,7 @@ test("an action that finds its step already done by someone else is a wait, not 
   const orig = console.log;
   console.log = (m: string) => void lines.push(m);
   try {
-    const rt = { settings: { dryRun: false }, budget: { exhausted: () => false }, conn: {}, payer: {} } as never;
+    const rt = { settings: { dryRun: false }, budget: new Budget(1e15) } as never;
     const r = await act(rt, "match", "match=x", "close (over)", async () => { throw new Raced("closed by another caller"); });
     assert.equal(r.ok, false);
     assert.ok(lines.some((l) => l.includes("wait: close (over) not needed")));
@@ -74,7 +74,7 @@ async function runFinalize(chain: { finalize: () => Promise<string>; finalizeIx:
   const orig = console.log;
   console.log = (m: string) => void lines.push(m);
   try {
-    const rt = { settings: { dryRun: false }, budget: { exhausted: () => false }, conn: {}, payer: {} } as never;
+    const rt = { settings: { dryRun: false }, budget: new Budget(1e15) } as never;
     const r = await act(rt, "match", "match=CJZQ-18", "finalize (the committed table holds the result)", () => finalizeOrRaced(chain as never, { publicKey: {} } as never, {} as never));
     return { r, lines };
   } finally {

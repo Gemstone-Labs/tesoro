@@ -178,14 +178,17 @@ export async function clockRun(games: ClockGame[], prev: ClockState, o: ClockOpt
           } catch (e) {
             const keys = indexes.map((i) => `${at(i)}:`);
             unseen(`${at(indexes[0])}-${indexes[indexes.length - 1]}`, e, (key) => keys.some((k) => key.startsWith(k)));
-            return indexes.map((): ClockRead => null);
+            return indexes.map(() => undefined);
           }
         }),
       )
     ).flat();
     const work: { index: number; name: string; key: string; due: Due }[] = [];
     reads.forEach((r, index) => {
-      if (r instanceof Error) {
+      if (r === undefined) return;
+      const waited = (key: string) => key.startsWith(`${at(index)}:`);
+      if (r === null && Object.keys(prev.owed).some(waited)) unseen(at(index), "an earlier run left a step open here, and the rollup now gives no table", waited);
+      else if (r instanceof Error) {
         report.unread.push(at(index));
         say(at(index), `ERROR the table's bytes do not decode with this build: ${firstLine(r)}`);
       } else if (r?.due) work.push({ index, name: `${at(index)} ${r.due.step}`, key: `${at(index)}:${r.epoch}:${r.due.step}:${r.due.clock}`, due: r.due });

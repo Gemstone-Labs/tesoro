@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { Connection } from "@solana/web3.js";
-import { Budget, log, type Ctx } from "./act.ts";
+import { log, type Ctx } from "./act.ts";
+import { jobAlerts } from "./alert-box.ts";
 import { AlertManager, alertConfig, postAlert } from "./alerts.ts";
 import { balanceOf, watches } from "./alerts-job.ts";
 import { balanceCheck, extraWatches, fileBalanceStore } from "./balance-check.ts";
@@ -12,6 +13,7 @@ import { loadPayer, settings } from "./env.ts";
 import { webhookCatchUpJob } from "./webhook-history.ts";
 import { stateDir } from "./history.ts";
 import { buildRuntime, newConnection, solanaFetch } from "./runtime.ts";
+import { jobBudget } from "./spend.ts";
 import { fileSweepStore, sweepOutcome } from "./safety-sweep.ts";
 import { runSweep } from "./safety-sweep-run.ts";
 import { realSweepDeps } from "./safety-sweep-chain.ts";
@@ -39,7 +41,9 @@ async function run(heartbeat: Heartbeat) {
   const s = settings();
   const conn = newConnection(s.rpc, s.gpaRpc);
   const payer = await loadPayer(conn, s, (m) => log("wallet", "-", m), new Connection(s.gpaRpc, { fetch: solanaFetch }));
-  const ctx: Ctx = { ...buildRuntime(s, conn, payer), budget: new Budget(s.hourlyCapLamports) };
+  // Alerts about what the sweep spends; its Matches' alerts have their own box (safety-sweep.ts).
+  const { alert, flush } = jobAlerts("sweep-spend", s.dryRun);
+  const ctx: Ctx = { ...buildRuntime(s, conn, payer), budget: jobBudget(s, conn, payer.publicKey, alert) };
   // The machine clock, not the chain's: a sweep decides on minutes, and this saves two RPC calls (getSlot, getBlockTime) a run.
   ctx.now = Math.floor(Date.now() / 1000);
   const store = fileSweepStore(join(stateDir(), "safety-sweep.json"));
@@ -50,8 +54,8 @@ async function run(heartbeat: Heartbeat) {
   log("sweep", "-", `${report.mode} run, read ${JSON.stringify(report.scanned)}: ${report.candidates.length} candidate(s), ${report.alerts.length} stuck`);
   for (const line of meter.report()) log("credits", "-", line.replace(/^credits /, ""));
   const outcome = sweepOutcome(report);
-  if (!s.dryRun) await heartbeat.ping(outcome.heartbeat);
-  process.exit(outcome.exitCode);
+  const told = s.dryRun || (await heartbeat.ping((await flush()) ? "fail" : outcome.heartbeat));
+  process.exit(told ? outcome.exitCode : outcome.exitCode || 1);
 }
 
 /** Hourly: keeper, oracle and relayer balances plus any ALERT_EXTRA_SOL accounts. A failure here never fails the sweep. */

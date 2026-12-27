@@ -37,7 +37,7 @@ async function main(): Promise<number> {
   } catch (e) {
     console.error(e);
   }
-  if (!s.dryRun) await heartbeatFrom(HEARTBEAT_ENV.clock).ping(code === 0 ? "ok" : "fail");
+  if (!s.dryRun && !(await heartbeatFrom(HEARTBEAT_ENV.clock).ping(code === 0 ? "ok" : "fail"))) code = 1;
   return code;
 }
 

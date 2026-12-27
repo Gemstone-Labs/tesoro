@@ -1,6 +1,6 @@
 import { PublicKey } from "@solana/web3.js";
 import { receiptPda as settledPda } from "../../app/src/lib/chain/core/pdas.ts";
-import { act, type Ctx } from "./act.ts";
+import { CLEAN_UP, act, type Ctx } from "./act.ts";
 import { buildAlert, recordBuilds } from "./build.ts";
 import { shortKey } from "./env.ts";
 import { closeOldPairs, closeOldReceipts, groupsOf } from "./reclaim.ts";
@@ -73,7 +73,7 @@ const assignments: Part = async (ctx, d) => {
         if (!assignmentClosable(!!live[i], !!receipts[i])) continue;
         closable++;
         if (closable > PER_RUN) return { actions };
-        actions += +(await act(ctx, "janitor", `${src.label} ${shortKey(batch[i])}`, "close_assignment (its Match is settled or gone)", () => src.close(batch[i]))).ok;
+        actions += +(await act(ctx, "janitor", `${src.label} ${shortKey(batch[i])}`, "close_assignment (its Match is settled or gone)", () => src.close(batch[i]), CLEAN_UP)).ok;
       }
     }
   }

@@ -1,6 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import { log } from "./act.ts";
+import { postAlert } from "./alerts.ts";
+import { stateDir } from "./history.ts";
 import { ALERT_BUDGET_MS, deliver } from "./safety-sweep.ts";
 
 export interface BoxedAlert {
@@ -90,7 +92,7 @@ export function fileAlertBox(path: string): AlertBox {
  * Ends a job's run, failed (`error`) or not: posts what waits, then tells the monitor. Returns what the run failed on; an alert
  * that was not saved or not taken fails it too.
  */
-export async function endRun(error: unknown, send: () => Promise<number>, heartbeat: { ping(outcome: "ok" | "fail"): Promise<unknown> }): Promise<unknown> {
+export async function endRun(error: unknown, send: () => Promise<number>, heartbeat: { ping(outcome: "ok" | "fail"): Promise<boolean> }): Promise<unknown> {
   try {
     const left = await send();
     if (left) error ??= new Error(`${left} alert(s) did not reach the app; posted again on the next run`);
@@ -98,6 +100,34 @@ export async function endRun(error: unknown, send: () => Promise<number>, heartb
     log("alerts", "-", `ERROR ${String((e as Error)?.message ?? e)}`);
     error ??= e;
   }
-  await heartbeat.ping(error ? "fail" : "ok");
+  if (!(await heartbeat.ping(error ? "fail" : "ok"))) error ??= new Error("the heartbeat address is not a monitor's");
   return error;
+}
+
+/** A timer job's alerts: `alert` puts one in the job's box, `flush` posts what waits and returns how many did not arrive or could not be kept. */
+export function jobAlerts(job: string, dryRun: boolean, env: NodeJS.ProcessEnv = process.env) {
+  const box = fileAlertBox(join(stateDir(env), `${job}-alerts.json`));
+  const [base, secret] = [env.NOTIFY_URL, env.NOTIFY_SECRET];
+  const now = () => Math.floor(Date.now() / 1000);
+  let lost = 0;
+  return {
+    /** True when the alert is kept until the app took it; false when no mail is set up. */
+    async alert(key: string, title: string, detail: string): Promise<boolean> {
+      const mailed = Boolean(base && secret);
+      let isNew = true;
+      try {
+        if (!dryRun && mailed) isNew = box.put({ key, title, detail }, now());
+      } catch (e) {
+        lost++;
+        throw e;
+      } finally {
+        if (isNew) log(job, "-", `ALERT ${title}: ${detail}`);
+      }
+      return mailed;
+    },
+    async flush(): Promise<number> {
+      if (dryRun || !base || !secret) return lost;
+      return lost + (await box.send((a, timeoutMs) => postAlert(base, secret, { kind: "alert", ...a, source: job }, fetch, timeoutMs), now()));
+    },
+  };
 }

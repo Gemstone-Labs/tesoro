@@ -1,5 +1,5 @@
 import { PublicKey } from "@solana/web3.js";
-import { act, type Ctx } from "./act.ts";
+import { CLEAN_UP, act, type Ctx } from "./act.ts";
 import { closePairIx, closeReceiptIx } from "./core-ix.ts";
 import { keyOf, pairAddress, receiptAddress } from "./kit.ts";
 import type { Lister } from "./lists.ts";
@@ -67,6 +67,7 @@ export async function closeOldReceipts(ctx: Ctx, d: ReclaimDeps, who: string, li
   for (const group of groupsOf(due, PER_TX)) {
     const r = await act(ctx, who, `receipts=${group.length}`, `close_receipt x${group.length} (14 days old)`, async () =>
       d.send(group.map((g) => closeReceiptIx({ caller: ctx.payer.publicKey, receipt: g.address, payer: g.payer })), {}),
+      CLEAN_UP,
     );
     actions += +r.ok;
   }
@@ -85,6 +86,7 @@ export async function closeOldPairs(ctx: Ctx, d: ReclaimDeps, who: string, limit
   for (const group of groupsOf(due, PER_TX)) {
     const r = await act(ctx, who, `pairs=${group.length}`, `close_pair x${group.length} (24 h window over)`, async () =>
       d.send(group.map((g) => closePairIx({ caller: ctx.payer.publicKey, pair: g.address, payer: g.payer })), {}),
+      CLEAN_UP,
     );
     actions += +r.ok;
   }
