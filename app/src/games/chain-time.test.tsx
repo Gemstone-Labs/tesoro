@@ -306,6 +306,18 @@ describe("the other clocks a Player sees (ticket 64)", () => {
     expect(Math.abs(page.screenError())).toBeLessThan(1_500);
   });
 
+  it.each([true, false])("Hold'em's countdown is right from the next turn on after a sleep, though the clock can no longer be read (sleep untold: %s)", async (silent) => {
+    const page = await openPage(GAMES[0], { deviceAheadMs: 0, leftS: -90, checkedIn: true, live: hand });
+    await page.run(5_000);
+    page.clock("fails");
+    await page.sleep(40_000, 0, silent);
+    await page.run(22_000);
+    for (let i = 0; i < 4; i++) {
+      expect(Math.abs(page.screenError())).toBeLessThan(1_500);
+      await page.run(10_000);
+    }
+  });
+
   it("Vanguard's ring is right after a clock account that was 40 s old", async () => {
     const battle = () => ({ status: 2, phase: 2, turnNo: 3, moves: 4, turn: SEAT, stepsLeft: 0, turnSecs: 10, graceSecs: 1, openingGraceSecs: 10, startedAt: T - 60, deadline: T + 11, checkedIn: [true, true] });
     const page = await openPage(GAMES[1], { deviceAheadMs: 0, leftS: -90, checkedIn: true, clockAgeS: 40, live: battle });

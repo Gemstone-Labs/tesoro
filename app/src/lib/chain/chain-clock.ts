@@ -134,9 +134,10 @@ export class ChainClock {
   atLeast(secs: number): void {
     const least = secs * 1000 - deviceNow();
     if (least > this.proven) this.proven = least;
-    if (!this.offset || !(least > this.offset.most + SLACK_MS)) return;
-    this.offset = { least, likely: least + 500, most: Infinity };
-    this.due = true;
+    if (!this.offset || !(least > this.offset.least)) return;
+    const old = least > this.offset.most;
+    this.offset = { least, likely: old ? least + 500 : Math.max(this.offset.likely, least), most: old ? Infinity : this.offset.most };
+    if (old) this.due = true;
   }
 
   /** Whether `e` is the program refusing a step because the start window ending at `deadline` is over: the chain's own word for the time. */

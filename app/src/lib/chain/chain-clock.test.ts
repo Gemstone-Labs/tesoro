@@ -197,6 +197,22 @@ describe("ChainClock", () => {
     expect(clock.now()).toBe(NOW + 1_500);
   });
 
+  it("after a wake, takes each later stamp for the time while no read works", async () => {
+    const read = vi.fn<() => Promise<number>>().mockResolvedValueOnce(S).mockRejectedValue(new Error("503"));
+    const clock = new ChainClock(read, holdemIdl.address);
+    clock.sync();
+    await settle();
+    clock.wake();
+    clock.atLeast(S + 40);
+    expect(clock.now()).toBe(NOW + 40_000);
+    clock.atLeast(S + 65);
+    expect(clock.now()).toBe(NOW + 65_000);
+    clock.atLeast(S + 50);
+    expect(clock.now()).toBe(NOW + 65_000);
+    expect(clock.passed(S + 64)).toBe(true);
+    expect(clock.passed(S + 65)).toBe(false);
+  });
+
   it("holds another estimate to what its read allows, until the page may have slept", async () => {
     const clock = new ChainClock(async () => S, holdemIdl.address);
     expect(clock.hold(NOW - 40_000)).toBe(NOW - 40_000);
