@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { PublicKey } from "@solana/web3.js";
+import { onFakeTime } from "./fake-time.ts";
 import { BPF_LOADER_UPGRADEABLE, programDataOf } from "./kit.ts";
 import { LOADER_V4, readUntil, servedElf, within } from "./served-wait.ts";
 
@@ -10,10 +11,9 @@ const match = (v: string) => v === "fresh";
 
 describe("readUntil: a HARD deadline", () => {
   it("abandons a stalled read at the deadline", async () => {
-    const t = Date.now();
-    const r = await readUntil<string>({ read: () => never(), matches: match, deadline: Date.now() + 120, pollMs: 10 });
+    const { value: r, took } = await onFakeTime(() => readUntil<string>({ read: () => never(), matches: match, deadline: Date.now() + 120, pollMs: 10 }));
     assert.equal(r.ok, false);
-    assert.ok(Date.now() - t < 400, `returned after ${Date.now() - t} ms`);
+    assert.equal(took, 120);
     assert.match(r.error, /abandoned|deadline/);
   });
 
@@ -58,14 +58,21 @@ describe("readUntil: a HARD deadline", () => {
     assert.equal(r.ok, true);
   });
 
-  it("never starts a read after the deadline and cuts the last sleep to it", async () => {
-    const starts: number[] = [];
-    const deadline = Date.now() + 100;
-    const r = await readUntil<string>({ read: async () => (starts.push(Date.now()), "stale"), matches: match, deadline, pollMs: 300 });
-    assert.equal(r.ok, false);
-    assert.ok(starts.every((s) => s < deadline), "a read started after the deadline");
-    assert.ok(Date.now() - deadline < 100, "the last sleep overran the deadline");
-  });
+  for (const { pollMs, starts } of [
+    { pollMs: 300, starts: [0] }, // the first sleep is already longer than the time left
+    { pollMs: 60, starts: [0, 60] }, // the second one is
+  ]) {
+    it(`never starts a read after the deadline and cuts the last sleep to it (a read every ${pollMs} ms)`, async () => {
+      const read: number[] = [];
+      const { value: r, took } = await onFakeTime(() => {
+        const began = Date.now();
+        return readUntil<string>({ read: async () => (read.push(Date.now() - began), "stale"), matches: match, deadline: began + 100, pollMs });
+      });
+      assert.equal(r.ok, false);
+      assert.deepEqual(read, starts, "a read started at or after the deadline");
+      assert.equal(took, 100, "the last sleep was not cut to the deadline");
+    });
+  }
 
   it("makes no read at all when the deadline has already passed", async () => {
     let calls = 0;
@@ -94,9 +101,8 @@ describe("servedElf: both account reads share one deadline", () => {
     const conn = {
       getAccountInfo: async () => (++calls === 1 ? { owner: BPF_LOADER_UPGRADEABLE, data: pointer } : never<never>()),
     };
-    const t = Date.now();
-    await assert.rejects(servedElf(conn, program, 0x80, Date.now() + 100), /abandoned|deadline/);
-    assert.ok(Date.now() - t < 400);
+    const { took } = await onFakeTime(() => assert.rejects(servedElf(conn, program, 0x80, Date.now() + 100), /abandoned|deadline/));
+    assert.equal(took, 100);
     assert.equal(calls, 2);
   });
 
