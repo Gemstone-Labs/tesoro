@@ -100,3 +100,12 @@ jobs:
           "$RUNNER_TEMP/lefthook" version
       - name: Git hook checks test suite
         run: python3 scripts/test-githooks.py
+
+  scripts:
+    name: Script tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Program build and deploy check tests
+        run: for t in scripts/test-check-sbf-*.py scripts/test-predeploy-size-check.py; do python3 "$t" || exit 1; done
