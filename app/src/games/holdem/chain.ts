@@ -47,12 +47,13 @@ import { accountPda as coreAccountPda, configPda as coreConfigPda } from "../../
 import { MAGICBLOCK } from "../../lib/cluster-settings";
 import { baseRpc } from "../../lib/chain/rpc-config";
 import { BEGIN_UNITS, beginSettled, receiptMetas } from "../../lib/chain/table-clean";
+import { openConnection } from "../../lib/chain/connection";
 
 export const HOLDEM_PROGRAM_ID = new PublicKey("CjhY1WkwetHYx56uvqRGGA3XuyShXrALSZkB3GjVusbE");
 export const TESORO_CORE_PROGRAM_ID = TESORO_CORE;
 
 /** The browser base-layer connection, built only when a client is made without one (the keeper and server pass theirs; mainnet has no default RPC). */
-export const defaultBaseConnection = () => new Connection(baseRpc(process.env.NEXT_PUBLIC_SOLANA_RPC), "confirmed");
+export const defaultBaseConnection = () => openConnection(baseRpc(process.env.NEXT_PUBLIC_SOLANA_RPC));
 export const TEE_RPC = MAGICBLOCK.teeRpc;
 export const TEE_WS = MAGICBLOCK.teeWs;
 export const TEE_VALIDATOR = new PublicKey(MAGICBLOCK.teeValidator);
@@ -366,6 +367,8 @@ export interface HoldemChainOptions {
   teeWs?: string;
   /** Called once per confirmed step; useful for evidence logs. */
   onTx?: (step: string, layer: "base" | "tee", signature: string) => void;
+  /** A page's client looks up a move whose reply was lost (`TeeSender`); the keeper reads the table itself. */
+  lookUpLostMoves?: boolean;
 }
 
 export class HoldemChain {
@@ -374,7 +377,8 @@ export class HoldemChain {
   readonly tesoro: anchor.Program<any>;
   private readonly teeRpc: string;
   private readonly teeWs: string;
-  private readonly tee = new TeeSender(() => this.onTx);
+  private readonly tee = new TeeSender(() => this.onTx, () => this.lookUpLostMoves);
+  private readonly lookUpLostMoves: boolean;
   /** Step logger; a UI may replace it while it is mounted. */
   onTx?: HoldemChainOptions["onTx"];
 
@@ -383,6 +387,7 @@ export class HoldemChain {
     this.teeRpc = opts.teeRpc ?? TEE_RPC;
     this.teeWs = opts.teeWs ?? TEE_WS;
     this.onTx = opts.onTx;
+    this.lookUpLostMoves = opts.lookUpLostMoves ?? false;
     const provider = new anchor.AnchorProvider(
       this.base,
       // Read-only provider (anchor's Node `Wallet` is not in the browser build): transactions are

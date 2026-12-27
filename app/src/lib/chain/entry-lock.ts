@@ -1,4 +1,5 @@
 import type { GameId } from "@/lib/mock/types";
+import { keepSafe, readSafe } from "@/lib/storage";
 
 export type Locks = { request<T>(name: string, fn: () => Promise<T>): Promise<T> };
 
@@ -17,24 +18,25 @@ const RECENT_KEY = "tesoro:queue-entry";
 /** How long the last entry is checked first: longer than the list read can lag, shorter than a Match. */
 export const RECENT_ENTRY_MS = 10 * 60_000;
 
-/** Remembers the Match a Queue entry went into, for this browser's next entry under the same lock name. */
+const recentEntries = () => readSafe(RECENT_KEY, (text) => JSON.parse(text ?? "{}") as Record<string, { id: string; at: number }>);
+
+/** Remembers the Match an entry is about to be sent for, for this browser's next entry under the same lock name. Throws when it cannot: the entry must then not be sent. */
 export function rememberQueueEntry(name: string, id: string, now = Date.now()): void {
-  try {
-    const all = JSON.parse(localStorage.getItem(RECENT_KEY) ?? "{}") as Record<string, { id: string; at: number }>;
-    all[name] = { id, at: now };
-    localStorage.setItem(RECENT_KEY, JSON.stringify(all));
-  } catch {
-    // no storage (private window): the list read alone decides
-  }
+  keepSafe(RECENT_KEY, JSON.stringify({ ...recentEntries(), [name]: { id, at: now } }));
 }
 
-/** The Match the last Queue entry under `name` went into, while recent. */
+/** The Match the last Queue entry under `name` went into, while recent. Throws when the browser does not say. */
 export function recentQueueEntry(name: string, now = Date.now()): string | null {
+  const hit = recentEntries()[name];
+  return hit && typeof hit.id === "string" && now - hit.at < RECENT_ENTRY_MS ? hit.id : null;
+}
+
+/** Forgets what is remembered under `name`, once its entry has landed. */
+export function forgetQueueEntry(name: string): void {
   try {
-    const hit = (JSON.parse(localStorage.getItem(RECENT_KEY) ?? "{}") as Record<string, { id: string; at: number }>)[name];
-    return hit && typeof hit.id === "string" && now - hit.at < RECENT_ENTRY_MS ? hit.id : null;
+    rememberQueueEntry(name, "", 0);
   } catch {
-    return null;
+    // It landed: that must not read as a failure. Kept, it only leads back to that Match while it is open.
   }
 }
 

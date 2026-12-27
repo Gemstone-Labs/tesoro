@@ -7,8 +7,8 @@ export interface RedeemDeps {
   invites: InviteStore;
   /** True when the wallet already has its Tesoro Account (nothing to redeem for). */
   accountExists: (authority: string) => Promise<boolean>;
-  /** A `create_account` transaction with the Player as fee payer, signed by the Invite key and not by the Player; base64. */
-  buildCoSigned: (authority: string) => Promise<string>;
+  /** A `create_account` transaction with the Player as fee payer, signed by the Invite key and not by the Player (base64), and the last block height that can hold it. */
+  buildCoSigned: (authority: string) => Promise<{ tx: string; lastValid: number }>;
 }
 
 const nonces = new NonceStore();
@@ -21,7 +21,7 @@ const CODE = /^[0-9A-Z]{16}$/;
  * Redeems an Invite code for the signing wallet: checks the code, marks it used by that wallet, and only then co-signs. The same wallet may ask again (a new co-signed
  * transaction); another wallet is refused.
  */
-export async function handleRedeem(deps: RedeemDeps, body: unknown, authorization: string | null, env?: AuthEnv, now?: number): Promise<{ tx: string }> {
+export async function handleRedeem(deps: RedeemDeps, body: unknown, authorization: string | null, env?: AuthEnv, now?: number): Promise<{ tx: string; lastValid: number }> {
   const req = await verifySignedRequest("tesoro-invite", ["redeem"] as const, body, authorization, { nonces, env, now });
   const authority = req.address.toBase58();
   const code = typeof req.fields.code === "string" ? normalizeCode(req.fields.code) : "";
@@ -35,5 +35,5 @@ export async function handleRedeem(deps: RedeemDeps, body: unknown, authorizatio
   if (claim.state === "unknown") throw new DemoHttpError(404, "unknown-code", "That Invite code isn’t valid.");
   if (claim.state === "other") throw new DemoHttpError(403, "code-used", "That Invite code has already been used.");
 
-  return { tx: await deps.buildCoSigned(authority) };
+  return deps.buildCoSigned(authority);
 }

@@ -12,6 +12,7 @@ import type { PastPrize, PastTournament } from "@/lib/tournament/view";
 import { txLink } from "@/lib/tournament/links";
 import { prizeName, usd, when } from "@/lib/tournament/words";
 import "./tournament.css";
+import { fetchInTime } from "@/lib/time-limit";
 
 const POLL_MS = 5_000;
 
@@ -24,7 +25,7 @@ export function ClaimScreen({ idCheck = ID_CHECK }: { idCheck?: boolean } = {}) 
   const [status, setStatus] = useState<IdCheckStatus | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [paid, setPaid] = useState<Record<string, string>>({});
+  const [paid, setPaid] = useState<Record<string, string | null>>({});
 
   const readStatus = useCallback(async () => {
     if (!wallet || !idCheck) return;
@@ -53,7 +54,7 @@ export function ClaimScreen({ idCheck = ID_CHECK }: { idCheck?: boolean } = {}) 
     );
   }
 
-  const mine: { t: PastTournament; p: PastPrize }[] = data && me ? data.past.flatMap((t) => t.prizes.filter((p) => p.account === me && p.kind !== "small" && (p.state === "to-claim" || paid[`${t.n}:${p.arg}`])).map((p) => ({ t, p }))) : [];
+  const mine: { t: PastTournament; p: PastPrize }[] = data && me ? data.past.flatMap((t) => t.prizes.filter((p) => p.account === me && p.kind !== "small" && (p.state === "to-claim" || `${t.n}:${p.arg}` in paid)).map((p) => ({ t, p }))) : [];
 
   const startCheck = async () => {
     if (!auth.signer) return;
@@ -122,9 +123,9 @@ export function ClaimScreen({ idCheck = ID_CHECK }: { idCheck?: boolean } = {}) 
                 <p>
                   <b>{prizeName(p)}, Tournament {t.n}: {usd(p.amount)}</b>
                 </p>
-                {sig ? (
+                {sig !== undefined ? (
                   <p role="status">
-                    Claimed. <a href={txLink(sig)} target="_blank" rel="noreferrer">See the transaction</a>.
+                    Claimed.{sig && <> <a href={txLink(sig)} target="_blank" rel="noreferrer">See the transaction</a>.</>}
                   </p>
                 ) : (
                   <>
@@ -151,7 +152,7 @@ export function TestIdCheck({ session, back }: { session: string | null; back: s
     if (!session) return;
     setBusy(true);
     setError(null);
-    const res = await fetch("/api/kyc/test-complete", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ session, approve, person }) }).catch(() => null);
+    const res = await fetchInTime("/api/kyc/test-complete", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ session, approve, person }) }).catch(() => null);
     if (!res?.ok) {
       setError("That didn’t go through. Try again.");
       setBusy(false);

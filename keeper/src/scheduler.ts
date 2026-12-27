@@ -64,6 +64,8 @@ export interface TableRow {
   index: number;
   base: BaseState;
   view: TableView | null;
+  /** The rollup gave no answer for this table: `view` is null because nobody could look, not because nothing is there. */
+  unread?: boolean;
 }
 
 export type SetupStep =
@@ -457,17 +459,35 @@ async function pool<T, R>(items: T[], size: number, fn: (t: T) => Promise<R>): P
   return out;
 }
 
+/** Table reads in flight at a time. When a whole round of them fails, the rollup is not answering: the rest are not tried. */
+const READS_AT_ONCE = 8;
+
 async function readRows(ctx: Ctx, a: GameAdapter, generation: number, maxTables: number): Promise<TableRow[]> {
   const addresses = Array.from({ length: maxTables }, (_, i) => a.tableAddress(generation, i));
   const infos: ({ owner: PublicKey } | null)[] = [];
   for (let i = 0; i < addresses.length; i += 100) infos.push(...(await ctx.conn.getMultipleAccountsInfo(addresses.slice(i, i + 100))));
   const rows: TableRow[] = infos.map((info, index) => ({ index, base: baseStateOf(info?.owner ?? null, a.programId), view: null }));
+  let failed = 0;
+  const look = async (r: TableRow) => {
+    r.unread = true;
+    if (failed >= READS_AT_ONCE) return;
+    try {
+      r.view = await a.read(ctx, { generation, index: r.index });
+      r.unread = false;
+    } catch {
+      failed++;
+    }
+  };
   await pool(
     rows.filter((r) => r.base === "delegated"),
-    8,
-    async (r) => {
-      r.view = await a.read(ctx, { generation, index: r.index }).catch(() => null);
-    },
+    READS_AT_ONCE,
+    look,
+  );
+  // A read or two lost on the way is no outage: those tables are asked for once more.
+  await pool(
+    rows.filter((r) => r.unread),
+    READS_AT_ONCE,
+    look,
   );
   return rows;
 }
@@ -476,19 +496,29 @@ async function readRows(ctx: Ctx, a: GameAdapter, generation: number, maxTables:
  * Reads the Game's tables from the rollup and publishes the ones that can take a Match, sending nothing else. The sponsor server
  * keeps the pool between reads; this corrects whatever drifted (a Match that ended without proof it ran, a join that was never
  * sent). Returns how many tables it published, or null when the Game has no tables yet.
+ *
+ * A list with a table missing because nobody could look would take that table out of the pool. So when a read fails it throws and
+ * publishes nothing: the server goes on with the pool it has. With `tooOld` (the pool was not repaired for `KEPT_POOL_SECS`) it
+ * publishes the tables it could read, none if need be, and throws all the same.
  */
-export async function repairPool(ctx: Ctx, a: GameAdapter, matches: SchedMatch[], publish: NonNullable<Deps["publishPool"]>): Promise<number | null> {
-  const cfg = await Promise.resolve().then(() => a.config(ctx)).catch(() => null);
+export async function repairPool(ctx: Ctx, a: GameAdapter, matches: SchedMatch[], publish: NonNullable<Deps["publishPool"]>, tooOld = false): Promise<number | null> {
+  const cfg = await a.config(ctx);
   if (!cfg) return null;
   const readAt = Date.now();
   const rows = await readRows(ctx, a, cfg.generation, cfg.maxTables);
   const mine = matches.filter((m) => m.stage === "active" && m.inner.b && pk(m.inner.game).equals(a.programId));
   const assignments = await pool(mine, 8, (m) => a.assignmentOf(ctx, m.address).catch(() => undefined));
-  // An Assignment unreadable this time may hold a table: publish nothing rather than offer it.
-  if (assignments.some((x) => x === undefined)) return null;
+  // An Assignment unreadable this time may hold any of the tables: none is offered.
+  const unheld = assignments.filter((x) => x === undefined).length;
   const promised: Promised[] = assignments.flatMap((x) => (x ? [{ index: x.index, epoch: x.epoch, startDeadline: x.startDeadline }] : []));
-  const tables = poolOf(rows, promised, cfg.generation, ctx.now);
-  await publish(a, tables, readAt);
+  const tables = unheld ? [] : poolOf(rows, promised, cfg.generation, ctx.now);
+  const unread = rows.filter((r) => r.unread).length;
+  const whole = !unread && !unheld;
+  if (whole || tooOld) await publish(a, tables, readAt);
+  if (!whole) {
+    const what = [unread && `${unread} table(s)`, unheld && `${unheld} Assignment(s)`].filter(Boolean).join(" and ");
+    throw new Error(`${what} could not be read: ${tooOld ? `the pool was too old to keep, ${tables.length} table(s) published` : "the pool stays as it was"}`);
+  }
   return tables.length;
 }
 
@@ -590,7 +620,7 @@ export async function runGame(ctx: Ctx, a: GameAdapter, set: GameSettings, match
     }
   }
 
-  if (deps.publishPool && doUpkeep && !ctx.settings.dryRun) await deps.publishPool(a, poolOf(rows, promised, cfg.generation, ctx.now), readAt).catch((e) => log("tables", a.label, `pool publish failed: ${String(e?.message ?? e).slice(0, 160)}`));
+  if (deps.publishPool && doUpkeep && !ctx.settings.dryRun && !rows.some((r) => r.unread)) await deps.publishPool(a, poolOf(rows, promised, cfg.generation, ctx.now), readAt).catch((e) => log("tables", a.label, `pool publish failed: ${String(e?.message ?? e).slice(0, 160)}`));
 
   // 3b. fast refunds (ticket 35) -----------------------------------------------------------------------------
 

@@ -16,6 +16,7 @@ import { useNowSecs } from "@/lib/chain/useNowSecs";
 import { MatchStage, MatchStageLoading, stageLoading, StageAction } from "@/components/match/MatchStage";
 import { STATUS } from "./chain";
 import { HoldemTable } from "./HoldemTable";
+import { tableError } from "./lost-move";
 import { useHoldemMatch } from "./useHoldemMatch";
 
 
@@ -111,7 +112,7 @@ export function HoldemMatchView({ matchId }: { matchId: string }) {
       )}
 
       {showTable && t && seat !== null && (
-        <HoldemTable table={t} seat={seat} hole={view.hole} busy={view.busy} ended={tableOver || stage === "settled"} error={view.error} onAct={(a, label) => void act(a, label)} onClaim={() => void claimTimeout()} clockOffsetMs={view.clockOffsetMs} />
+        <HoldemTable table={t} seat={seat} hole={view.hole} busy={view.busy} ended={tableOver || stage === "settled"} error={tableError(view)} onAct={(a, label) => void act(a, label)} onClaim={() => void claimTimeout()} clockOffsetMs={view.clockOffsetMs} />
       )}
 
       {stage === "closing" && (

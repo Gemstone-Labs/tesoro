@@ -1,5 +1,6 @@
 import type { SettledMatch, SettledQuery } from "./settled";
 import { readScores, topScores } from "./settled";
+import { fetchInTime } from "@/lib/time-limit";
 
 export type { SettledMatch } from "./settled";
 
@@ -8,7 +9,7 @@ export type { SettledMatch } from "./settled";
  * from the Match history (ticket 20) through `/api/recent-wins`, because a settled Match's account is
  * closed. An unavailable history is an empty ticker.
  */
-export async function fetchSettled(q: SettledQuery, fetcher: typeof fetch = (...a) => fetch(...a)): Promise<SettledMatch[]> {
+export async function fetchSettled(q: SettledQuery, fetcher: typeof fetch = fetchInTime): Promise<SettledMatch[]> {
   const params = new URLSearchParams({ limit: String(q.limit) });
   if (q.game) params.set("game", q.game);
   if (q.since !== undefined) params.set("since", String(Math.floor(q.since)));

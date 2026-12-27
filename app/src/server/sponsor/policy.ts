@@ -40,7 +40,7 @@ export interface Limits {
    */
   admissionBuildsPerDay: number;
   /**
-   * Tables an Account may hold per day for joins it never sends (each for `BUILD_LEASE_MS`), across all Games. A sent join gives
+   * Tables an Account may hold per day for joins it never sends (each for `BUILD_LEASE_MS`, or `START_WINDOW_MS` for a join the Player pays for), across all Games. A sent join gives
    * its place back. Past this a join is still built, without its table: the page asks for that once the join confirmed.
    */
   unsentTablesPerDay: number;

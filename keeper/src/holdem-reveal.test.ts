@@ -4,8 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import anchor from "@coral-xyz/anchor";
-import { Connection, Keypair, PublicKey } from "@solana/web3.js";
+import { Connection, Keypair, PublicKey, SystemProgram, type Transaction } from "@solana/web3.js";
 import { PHASE, SLOT, STATUS, TABLE_PHASE, canFinalizeTable, decodeTable, type Assignment, type Table } from "../../app/src/games/holdem/chain.ts";
+import { TeeSender } from "../../app/src/lib/chain/tee-sender.ts";
 import { CLUSTERS } from "../../app/src/lib/cluster-settings.ts";
 import { settings } from "./env.ts";
 import { onFakeTime } from "./fake-time.ts";
@@ -451,6 +452,30 @@ describe("the Hold'em reveal job: slow and hanging calls (review finding 5)", ()
     assert.deepEqual([r.revealed.sort(), r.claimed], [["g2/t1", "g2/t3"], ["g2/t2"]]);
     assert.equal(r.failed.length, 1);
     assert.match(r.failed[0].error, /the reveal on g2\/t0 got no answer/);
+  });
+
+  it("a rollup that loses every reply costs the run no time: the send ends at once, and the table read again shows what landed", async () => {
+    const w = world(Array.from({ length: 12 }, (_, i) => closed(i)));
+    const none = Promise.reject(new TypeError("fetch failed"));
+    none.catch(() => {});
+    const conn = { getLatestBlockhash: async () => ({ blockhash: PublicKey.default.toBase58() }), sendRawTransaction: () => none, getSignatureStatuses: () => none } as unknown as Connection;
+    const key = Keypair.generate();
+    const signer = { publicKey: key.publicKey, signTransaction: async <T>(tx: T) => ((tx as Transaction).sign(key), tx) };
+    const deps: RevealDeps = {
+      ...w.deps,
+      // It lands every time; only the replies are lost.
+      reveal: async (ref) => {
+        await w.deps.reveal(ref);
+        await new TeeSender().send(conn, "reveal", [SystemProgram.transfer({ fromPubkey: key.publicKey, toPubkey: key.publicKey, lamports: ref.index + 1 })], signer);
+      },
+    };
+    // A tenth of the real limits, so that signing twelve transactions is small beside them.
+    const tenth = { opLimitMs: 500, workMs: 1_500, hardMs: 3_000 };
+    const began = Date.now();
+    const r = await revealRun(deps, fresh, opts(tenth));
+    const took = Date.now() - began;
+    assert.deepEqual([r.revealed.length, r.failed], [12, []]);
+    assert.ok(took < tenth.opLimitMs, `took ${took} ms: no send may use up its time limit`);
   });
 
   it("with every call hanging, the run still returns by its hard limit with everything open and nothing forgotten", async () => {

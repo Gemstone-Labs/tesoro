@@ -9,6 +9,7 @@ import { VANGUARD_PROGRAM_ID, addresses, type TableRef } from "./chain";
 import { decodeBattle, type Battle } from "./decode";
 import type { ShownPiece } from "./VanguardBoard";
 import { shownPieces } from "./view";
+import { openConnection } from "@/lib/chain/connection";
 
 /** Every piece on the board with the US Army at the bottom; face up only where the Battle published a rank. No side's "seen by the enemy" glow: a spectator has no side. */
 export const spectatorPieces = (b: Battle): ShownPiece[] => shownPieces(b, null, b.usSeat).map((p) => ({ ...p, exposed: undefined }));
@@ -31,4 +32,4 @@ export async function readPublicBattle(conn: Reader, ref: TableRef, match: Publi
   }
 }
 
-export const publicConnection = (): Connection => new Connection(TEE_RPC, "confirmed");
+export const publicConnection = (): Connection => openConnection(TEE_RPC);

@@ -7,9 +7,10 @@ import { baseRpc } from "@/lib/chain/rpc-config";
 import type { FriendsDeps, OpenChallenge } from "./routes";
 import { MemoryFriendsStore, type FriendsStore } from "./store";
 import { supabaseFriendsStore } from "./supabase-store";
+import { openConnection } from "@/lib/chain/connection";
 
 let conn: Connection | null = null;
-const connection = () => (conn ??= new Connection(baseRpc(process.env.TESORO_BASE_RPC), { commitment: "confirmed" }));
+const connection = () => (conn ??= openConnection(baseRpc(process.env.TESORO_BASE_RPC)));
 
 /** A Challenge (private) Match still waiting for its second Player before its deadline, from its account data. `entry` is whole Gemas. */
 function decodeOpen(data: Buffer | null | undefined, nowSecs: number): OpenChallenge | null {

@@ -1,5 +1,6 @@
 import { Connection, PublicKey, type AccountInfo, type Commitment, type ConnectionConfig, type GetProgramAccountsConfig } from "@solana/web3.js";
 import { GPA_ROUTE } from "./rpc-config";
+import { fetchInTime } from "../time-limit";
 
 type Row = { pubkey: PublicKey; account: AccountInfo<Buffer> };
 export type GpaFn = (programId: PublicKey, config?: GetProgramAccountsConfig | Commitment) => Promise<Row[]>;
@@ -34,7 +35,7 @@ export const routeGpa: GpaFn = (programId, config) => {
   const hit = recent.get(key);
   if (hit && Date.now() - hit.at < SHARE_MS) return hit.p;
   const p = (async () => {
-    const res = await fetch(`${GPA_ROUTE}?${key}`, { signal: AbortSignal.timeout(20_000) });
+    const res = await fetchInTime(`${GPA_ROUTE}?${key}`);
     if (!res.ok) {
       const body = (await res.json().catch(() => null)) as { error?: string } | null;
       throw new Error(body?.error ?? `List query failed (${res.status})`);

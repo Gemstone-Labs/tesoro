@@ -1,4 +1,4 @@
-import { TxExpiredError, TxFailedError, TxUnconfirmedError, type TxOutcome } from "../../games/block-puzzle/tx";
+import { SendUnclearError, TxExpiredError, TxFailedError } from "../../games/block-puzzle/tx";
 import { AgeRequiredError } from "@/lib/age";
 import type { GameId } from "@/lib/mock/types";
 import type { ChainMatch } from "./read";
@@ -6,7 +6,7 @@ import type { ChainMatch } from "./read";
 /**
  * Queue entry, independent of RPC so it can be tested with stubbed sends.
  *
- * A send that timed out may still land, so it is settled on chain before anything else happens.
+ * A send throws only once its outcome is known or nobody can say (`SendUnclearError`); the Match itself then has the last word.
  * Only a definite failure moves on to the next Match; anything unclassified stops, so a Player is
  * never left in one Match while the app opens a second.
  */
@@ -40,12 +40,14 @@ export interface QueueDeps {
   readMatch(id: string): Promise<ChainMatch | null>;
   join(id: string): Promise<unknown>;
   open(id: string): Promise<unknown>;
-  /** Settles a send that threw `TxUnconfirmedError`. */
-  settle(e: TxUnconfirmedError): Promise<TxOutcome>;
   /** Matches of this game the Player is seated in and still has to play, read fresh. */
   unfinished(): Promise<ChainMatch[]>;
   /** The Match this Account's last Queue entry of this Game went into, if recent: read fresh, since the list read lags (ticket 63). */
   recentEntry?(): string | null;
+  /** Resolves once this Player's last entry, sent by a page that never learnt what became of it, has landed or no longer can: with its Match when it landed. Throws while nobody can say. */
+  settleLast?(): Promise<string | null>;
+  /** Keeps the Match an entry is about to be sent for, so the next one reads it first (`recentEntry`). */
+  rememberEntry?(id: string): void;
   /** The key of the Match `open` is about to create (`<opener>-<n>` from the opener's counter). */
   newId(): string | Promise<string>;
   /** After a definite failure: false when the entry itself can no longer be used (a spent Offer). */
@@ -61,7 +63,7 @@ export interface Entered {
   via: "joined" | "opened" | "existing";
 }
 
-/** A send whose fate could not be settled. Nothing else is entered while it stands. */
+/** An entry whose fate nobody could tell. Nothing else is entered while it stands. */
 export class QueueUnconfirmedError extends Error {
   constructor(
     readonly matchId: string,
@@ -74,14 +76,25 @@ export class QueueUnconfirmedError extends Error {
 export type SendResult = "landed" | "failed" | "unknown";
 
 /** Classifies a send that threw. `seated` tells whether the fresh Match shows the send took effect. */
-export async function classifySend(d: Pick<QueueDeps, "readMatch" | "settle">, e: unknown, id: string, seated: (m: ChainMatch) => boolean): Promise<SendResult> {
+export async function classifySend(d: Pick<QueueDeps, "readMatch">, e: unknown, id: string, seated: (m: ChainMatch) => boolean): Promise<SendResult> {
   if (e instanceof TxFailedError || e instanceof TxExpiredError) return "failed";
-  if (!(e instanceof TxUnconfirmedError)) return "unknown";
-  const tx = await d.settle(e);
-  if (tx === "landed" || tx === "failed") return tx;
-  const m = await d.readMatch(id).catch(() => undefined);
-  if (m && seated(m)) return "landed";
-  return tx === "expired" && m !== undefined ? "failed" : "unknown";
+  if (!(e instanceof SendUnclearError)) return "unknown";
+  const m = await d.readMatch(id).catch(() => null);
+  return m && seated(m) ? "landed" : "unknown";
+}
+
+/** What an entry of unknown fate throws: anything thrown before a send stays itself. */
+export const unknownEntry = (id: string, e: unknown): unknown => (e instanceof SendUnclearError ? new QueueUnconfirmedError(id, e) : e);
+
+const SLOW_SEND_MS = 15_000;
+/** Runs one send and tells the Player when it takes long: its outcome is being waited for. */
+async function sent<T>(d: Pick<QueueDeps, "onStep">, send: Promise<T>): Promise<T> {
+  const slow = setTimeout(() => d.onStep?.("Confirming your entry on Solana…"), SLOW_SEND_MS);
+  try {
+    return await send;
+  } finally {
+    clearTimeout(slow);
+  }
 }
 
 const READS_PER_ROUND = 6;
@@ -114,11 +127,11 @@ async function nextCandidate(d: QueueDeps, tried: Set<string>): Promise<string |
   return null;
 }
 
-/** The Match this Player is already in for this Game, from the last entry or a fresh read; null when free to enter. */
+/** The Match this Player is already in for this Game, from the last entry or a fresh read; null when free to enter. Throws when that cannot be told. */
 export async function existingEntry(d: QueueDeps): Promise<Entered | null> {
-  const recent = d.recentEntry?.() ?? null;
-  const last = recent ? await d.readMatch(recent).catch(() => null) : null;
-  if (recent && last && last.seat !== null && last.running === null && (last.status === "open" || last.status === "active")) return { id: recent, via: "existing" };
+  const recent = (await d.settleLast?.()) ?? d.recentEntry?.() ?? null;
+  const last = recent ? await d.readMatch(recent) : null;
+  if (recent && last && last.game === d.game && last.seat !== null && last.running === null && (last.status === "open" || last.status === "active")) return { id: recent, via: "existing" };
   const before = (await d.unfinished())[0];
   return before ? { id: before.id, via: "existing" } : null;
 }
@@ -133,14 +146,14 @@ export async function tryJoin(d: QueueDeps): Promise<Entered | null> {
     if (id === null) return null;
     tried.add(id);
     step("Joining a Match…");
+    d.rememberEntry?.(id);
     try {
-      await d.join(id);
+      await sent(d, d.join(id));
       return { id, via: "joined" };
     } catch (e) {
-      if (e instanceof TxUnconfirmedError) step("Confirming your entry on Solana…");
       const r = await classifySend(d, e, id, (m) => m.seat !== null);
       if (r === "landed") return { id, via: "joined" };
-      if (r === "unknown") throw e instanceof TxUnconfirmedError ? new QueueUnconfirmedError(id, e) : e;
+      if (r === "unknown") throw unknownEntry(id, e);
       // A join that failed while this Player holds the seat (another of their entries got there first) is their Match (ticket 63).
       if ((await d.readMatch(id).catch(() => null))?.seat != null) return { id, via: "joined" };
       if (d.canRetry && !(await d.canRetry())) throw e;
@@ -154,13 +167,12 @@ export async function openQueueMatch(d: QueueDeps): Promise<Entered> {
   const step = d.onStep ?? (() => undefined);
   step("Opening a Match…");
   const id = await d.newId();
+  d.rememberEntry?.(id);
   try {
-    await d.open(id);
+    await sent(d, d.open(id));
   } catch (e) {
-    if (e instanceof TxUnconfirmedError) step("Confirming your entry on Solana…");
     const r = await classifySend(d, e, id, (m) => m.seat === 0);
-    if (r === "unknown" && e instanceof TxUnconfirmedError) throw new QueueUnconfirmedError(id, e);
-    if (r !== "landed") throw e;
+    if (r !== "landed") throw r === "unknown" ? unknownEntry(id, e) : e;
   }
   return { id, via: "opened" };
 }
@@ -244,7 +256,7 @@ export async function mergeQueue(d: MergeDeps, mine: ChainMatch): Promise<Merged
     await d.refund(mine.id);
   } catch (e) {
     const r = await classifySend(d, e, mine.id, (m) => m.status !== "open");
-    if (r === "unknown") throw e instanceof TxUnconfirmedError ? new QueueUnconfirmedError(mine.id, e) : e;
+    if (r === "unknown") throw unknownEntry(mine.id, e);
     const now = await d.readMatch(mine.id).catch(() => null);
     // Failed and still waiting (or paired meanwhile): stay. Only a refund that took effect moves on.
     if (r === "failed" && (now === null || now.status === "open" || now.opponent !== null)) return { moved: false };
@@ -253,7 +265,14 @@ export async function mergeQueue(d: MergeDeps, mine: ChainMatch): Promise<Merged
   // fails until they are back and is retried below, so the older opener is not kept waiting when other Gemas cover the entry.
   void d.finish?.(mine.id).catch(() => undefined);
   // The Match being refunded still counts as unfinished until it closes: it is not the Match this Player is in.
-  const next: QueueDeps = { ...d, unfinished: async () => (await d.unfinished()).filter((m) => m.id !== mine.id) };
+  const next: QueueDeps = {
+    ...d,
+    unfinished: async () => (await d.unfinished()).filter((m) => m.id !== mine.id),
+    settleLast: async () => {
+      const landed = await d.settleLast?.();
+      return landed && landed !== mine.id ? landed : null;
+    },
+  };
   const pause = d.pause ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   for (let waited = 0; ; waited += REFUND_POLL_MS) {
     try {

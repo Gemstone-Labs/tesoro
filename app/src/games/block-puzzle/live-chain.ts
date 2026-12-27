@@ -39,6 +39,7 @@ import type { BlockPuzzle } from "../../lib/chain/idl/block_puzzle.types";
 import * as engine from "./engine";
 import { watchAccount } from "./table-feed";
 import { BEGIN_UNITS, beginSettled, receiptMetas } from "../../lib/chain/table-clean";
+import { openConnection } from "../../lib/chain/connection";
 
 export { keypairSigner, type PlayerSigner };
 
@@ -46,7 +47,7 @@ export const BLOCK_BURST_PROGRAM_ID = new PublicKey("5WVV5k7ZrLP4LQ6mTpToLppF41c
 export const TESORO_CORE_PROGRAM_ID = TESORO_CORE;
 
 /** The browser base-layer connection, built only when a client is made without one (the keeper and server pass theirs). */
-export const defaultBaseConnection = () => new Connection(baseRpc(process.env.NEXT_PUBLIC_SOLANA_RPC), "confirmed");
+export const defaultBaseConnection = () => openConnection(baseRpc(process.env.NEXT_PUBLIC_SOLANA_RPC));
 export const TEE_RPC = MAGICBLOCK.teeRpc;
 export const TEE_WS = MAGICBLOCK.teeWs;
 export const TEE_VALIDATOR = new PublicKey(MAGICBLOCK.teeValidator);

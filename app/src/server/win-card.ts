@@ -10,6 +10,7 @@ import { winCardFromRow, type WinCardData } from "@/lib/win-card";
 import { supabaseRpc } from "@/server/history/db";
 import type { MatchKey } from "@/server/history/match-key";
 import { winCard as readWinCard, type WinCard } from "@/server/history/reads";
+import { openConnection } from "@/lib/chain/connection";
 
 /** What the card needs: the settled Match with a winner from the Match history, and the winner's Profile account. */
 export interface WinDeps {
@@ -31,7 +32,7 @@ export async function loadWin(id: MatchKey, deps: WinDeps = chainDeps()): Promis
 let conn: Connection | null = null;
 
 function chainDeps(): WinDeps {
-  conn ??= new Connection(baseRpc(process.env.TESORO_BASE_RPC), { commitment: "confirmed" });
+  conn ??= openConnection(baseRpc(process.env.TESORO_BASE_RPC));
   const core = new BlockPuzzleChain({ base: conn, coreIdl: coreIdl as Idl }).core;
   return {
     card: (id) => readWinCard(supabaseRpc, id),

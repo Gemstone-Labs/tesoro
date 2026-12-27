@@ -25,7 +25,7 @@ function setup(existing: string[] = []) {
     accountExists: async (a) => existing.includes(a),
     buildCoSigned: async (a) => {
       events.push(`sign:${a}`);
-      return `tx-for-${a}`;
+      return { tx: `tx-for-${a}`, lastValid: 100 };
     },
   };
   return { deps, invites, events };

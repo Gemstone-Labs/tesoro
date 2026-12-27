@@ -1,5 +1,6 @@
 import { CLUSTERS, activeCluster, type ClusterSettings } from "@/lib/cluster-settings";
 import { DemoHttpError } from "./request-auth";
+import { fetchInTime } from "@/lib/time-limit";
 
 /**
  * Check the active Solana cluster at startup and before spending from server keys. Cache a mismatch and retry an unreachable RPC.
@@ -21,7 +22,7 @@ async function rpc(doFetch: typeof fetch, url: string, method: string): Promise<
   return body.result;
 }
 
-export function createClusterGuard(doFetch: typeof fetch = (...a) => fetch(...a), cluster: ClusterSettings = activeCluster()) {
+export function createClusterGuard(doFetch: typeof fetch = fetchInTime, cluster: ClusterSettings = activeCluster()) {
   const checks = new Map<string, Promise<Check>>();
 
   function check(key: string, run: () => Promise<Check>): Promise<Check> {

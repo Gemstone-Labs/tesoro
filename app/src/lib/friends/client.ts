@@ -3,6 +3,7 @@ import type { ChainSigner } from "@/games/block-puzzle/chain";
 import { signAsWallet } from "@/lib/seat/wallet-only";
 import type { GameId } from "@/lib/mock/types";
 import { newNonce, signedMessage } from "@/lib/chain/signed-request";
+import { fetchInTime } from "@/lib/time-limit";
 
 /** What `/api/friends` answers for `op: "list"` (server/friends/routes.ts FriendsView). */
 export interface FriendsView {
@@ -37,7 +38,7 @@ const b64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
 
 async function post(url: string, body: unknown, getToken: GetToken): Promise<Record<string, unknown>> {
   const token = await getToken().catch(() => null);
-  const res = await fetch(url, {
+  const res = await fetchInTime(url, {
     method: "POST",
     credentials: "same-origin",
     headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) },

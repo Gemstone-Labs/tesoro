@@ -28,8 +28,10 @@ import {
 } from "./chain";
 import { commitPhase, setCommitPending, type CommitState } from "@/lib/chain/commit-pending";
 import { deviceNow } from "@/lib/chain/chain-clock";
+import { LostReplyError } from "@/lib/chain/tee-sender";
 import { useChainClock } from "@/lib/chain/useChainClock";
 import { plainError } from "@/lib/errors";
+import { moveCounted, turnKey, type LastMove } from "./lost-move";
 import { madeAfter, timeoutClaimDue } from "./timeout";
 import { closedStreetId, owesReveal, readOrder, revealPacer, sendReveal, sharedReveal } from "./reveal";
 import { absenceLine } from "@/lib/absence-copy";
@@ -61,6 +63,8 @@ export interface HoldemView {
   error: string | null;
   sigs: { label: string; sig: string; layer: "base" | "tee" }[];
   busy: string | null;
+  /** The Player's last move, on which turn (`turnKey`), while there is something to say about it. */
+  lastMove: { turn: string; is: LastMove } | null;
   /** The tesoro_core refund deadline passed on an unfinished Match. */
   refundable: boolean;
   /** The result is in and waiting to be committed to the chain (the Match is over, the rollup has not handed it back). */
@@ -111,6 +115,7 @@ export function useHoldemMatch(id: string | null, signer: ChainSigner | null, on
     error: null,
     sigs: [],
     busy: null,
+    lastMove: null,
     refundable: false,
     commit: null,
     clockOffsetMs: 0,
@@ -160,6 +165,15 @@ export function useHoldemMatch(id: string | null, signer: ChainSigner | null, on
   // Table reads reach the screen through the pacer: what a reveal brought waits for the pause before the cards turn.
   const pacer = useMemo(() => revealPacer<Table>((t) => setView((v) => ({ ...v, table: t })), tableKey), []);
   useEffect(() => pacer.stop, [pacer]);
+  const onScreen = useRef<Table | null>(null);
+  useEffect(() => {
+    onScreen.current = view.table;
+  }, [view.table]);
+  const left = useRef(false);
+  useEffect(() => {
+    left.current = false;
+    return () => void (left.current = true);
+  }, []);
   // The driver, the reader and a decision read the table on their own: an older answer that arrives late is dropped.
   const order = useMemo(() => readOrder(), []);
   const applyTable = useCallback(
@@ -426,7 +440,8 @@ export function useHoldemMatch(id: string | null, signer: ChainSigner | null, on
       await step();
       setView((v) => (v.error ? { ...v, error: null } : v));
     } catch (e) {
-      patch({ error: errText(e) });
+      // The driver looks at the table before every step, so one whose reply was lost needs nothing from the Player.
+      if (!(e instanceof LostReplyError)) patch({ error: errText(e) });
     } finally {
       working.current = false;
     }
@@ -495,7 +510,7 @@ export function useHoldemMatch(id: string | null, signer: ChainSigner | null, on
 
   const run = useCallback(
     async (label: string, fn: () => Promise<string | void>) => {
-      patch({ busy: label, error: null });
+      patch({ busy: label, error: null, lastMove: null });
       try {
         const sig = await fn();
         // Rollup steps were logged by the client; this catches base-layer ones (refund).
@@ -503,12 +518,11 @@ export function useHoldemMatch(id: string | null, signer: ChainSigner | null, on
         const a = assignRef.current;
         if (p && id !== null && a) {
           const t = await readShown(a);
-          // This Player's decision closed the street: its page starts the reveal at once. The decision is done when the
-          // table shows it; the reveal's confirmation is not waited for, so the controls are free for the next turn.
           if (t) reveal(a, t);
         }
       } catch (e) {
-        patch({ error: errText(e) });
+        // Only a timeout claim gets here: it names its deadline and the page claims by itself too, so a lost one needs no word.
+        if (!(e instanceof LostReplyError)) patch({ error: errText(e) });
       } finally {
         patch({ busy: null });
       }
@@ -516,7 +530,47 @@ export function useHoldemMatch(id: string | null, signer: ChainSigner | null, on
     [p, id, patch, addSig, readShown, reveal],
   );
 
-  const act = useCallback((action: Action, label: string) => run(label, () => getHoldem().act(p!, assignRef.current!, action)), [p, run]);
+  /**
+   * After every move: reads the table until it answers, and returns, which frees the buttons, only once that table is on screen. `act`
+   * is pressed only on a table the Player has seen.
+   */
+  const lookAfterMove = useCallback(
+    async (a: Assignment, before: Table | null, is: LastMove) => {
+      const seat = seatRef.current;
+      while (!left.current && stage.current !== "settled") {
+        const t = await readShown(a).catch(() => null);
+        // A confirmed move ended its turn: a table that still shows the turn was read too early.
+        if (t && !(is === "confirmed" && before && turnKey(t) === turnKey(before))) {
+          // This Player's decision closed the street: its page starts the reveal at once and does not wait for its confirmation.
+          reveal(a, t);
+          while (pacer.holding()) await sleep(50);
+          patch({ lastMove: is === "unsure" && seat !== null && tableOf(a, t) && !moveCounted(before, t, seat) ? { turn: turnKey(t), is } : null });
+          return;
+        }
+        if (before) patch({ lastMove: { turn: turnKey(before), is } });
+        await sleep(1_000);
+      }
+    },
+    [readShown, reveal, pacer, patch],
+  );
+
+  const act = useCallback(
+    async (action: Action, label: string) => {
+      const a = assignRef.current!;
+      const before = onScreen.current;
+      patch({ busy: label, error: null, lastMove: null });
+      let is: LastMove = "confirmed";
+      try {
+        await getHoldem().act(p!, a, action);
+      } catch (e) {
+        is = e instanceof LostReplyError ? "unsure" : "refused";
+        if (is === "refused") patch({ error: errText(e) });
+      }
+      await lookAfterMove(a, before, is);
+      patch({ busy: null });
+    },
+    [p, patch, lookAfterMove],
+  );
   const claimTimeout = useCallback(
     () =>
       run("claim_timeout", async () => {

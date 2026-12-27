@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import type { TournamentView } from "./view";
+import { fetchInTime } from "@/lib/time-limit";
 
 const POLL_MS = 30_000;
 const SHARE_MS = 10_000;
@@ -12,7 +13,7 @@ let shared: { at: number; view: Promise<TournamentView> } | null = null;
 /** The shared read of `/api/tournament`. */
 export function readView(force = false): Promise<TournamentView> {
   if (!force && shared && Date.now() - shared.at < SHARE_MS) return shared.view;
-  const view = fetch("/api/tournament", { signal: AbortSignal.timeout(25_000) }).then(async (res) => {
+  const view = fetchInTime("/api/tournament", {}, 25_000).then(async (res) => {
     if (!res.ok) throw new Error(String(res.status));
     return (await res.json()) as TournamentView;
   });

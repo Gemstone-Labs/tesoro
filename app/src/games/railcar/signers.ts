@@ -54,5 +54,5 @@ export function brakeRoute<W extends { publicKey: PublicKey }, K extends { publi
  */
 export function finishSender(seat: SeatKey | null, getToken: GetToken): ((ixs: TransactionInstruction[]) => Promise<string>) | null {
   if (!seat) return null;
-  return (ixs) => sponsoredSend(seat, getToken, ixs);
+  return (ixs) => sponsoredSend(seat, getToken, ixs, { leaveUnclear: true });
 }

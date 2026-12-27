@@ -297,3 +297,96 @@ describe("a session store installed by a process that is not a page (the keeper'
     expect(first.token, "the stored token is still used").toBe("tok1");
   });
 });
+
+describe("a sign-in the rollup is slow to answer", () => {
+  const seconds = (s: number) => new Promise((r) => setTimeout(r, s * 1000));
+  /** The rollup's sign-in: `login` answers each sign-in in turn; a request nobody answers ends when its time limit does. */
+  function rollup(...login: (() => Promise<Response>)[]) {
+    let challenges = 0;
+    const logins: string[] = [];
+    vi.stubGlobal("fetch", (url: string, init: RequestInit = {}) => {
+      if (url.includes("/auth/challenge")) return Promise.resolve(Response.json({ challenge: `c${++challenges}` }));
+      logins.push(String(init.body));
+      const gaveUp = new Promise<never>((_, no) => init.signal?.addEventListener("abort", () => no(init.signal!.reason)));
+      return Promise.race([login[logins.length - 1](), gaveUp]);
+    });
+    return logins;
+  }
+  const never = () => new Promise<never>(() => {});
+  const yes = async () => Response.json({ token: "tok", expiresAt: Date.now() + 24 * 3600_000 });
+  const signer = () => vi.fn(sign);
+  /** The Player's page opens the rollup; `ms` later. */
+  const after = async (ms: number, s: ReturnType<typeof signer>) => {
+    const p = teeToken(RPC, pk, s, { store: memStore() }).then((t) => t.token, (e: Error) => e.name);
+    await vi.advanceTimersByTimeAsync(ms);
+    return p;
+  };
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("30 s to the first answer: the Player signs once and gets in", async () => {
+    const logins = rollup(() => seconds(30).then(yes), yes);
+    const s = signer();
+    expect(await after(31_000, s)).toBe("tok");
+    expect(s).toHaveBeenCalledTimes(1);
+    expect(logins).toHaveLength(1);
+  });
+
+  it("no answer at all: the signature the Player gave is sent again, not asked for again", async () => {
+    const logins = rollup(never, yes);
+    const s = signer();
+    expect(await after(50_000, s)).toBe("tok");
+    expect(s).toHaveBeenCalledTimes(1);
+    expect(logins).toHaveLength(2);
+    expect(logins[1]).toBe(logins[0]);
+  });
+
+  it("three times no answer, and the page asks again after the pause: still the same signature", async () => {
+    const logins = rollup(never, never, never, yes);
+    const s = signer();
+    expect(await after(140_000, s)).toBe("TeeUnreachableError");
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(await after(0, s)).toBe("tok");
+    expect(s).toHaveBeenCalledTimes(1);
+    expect(new Set(logins).size).toBe(1);
+  });
+
+  it("the rollup refuses the signature it is sent again: only then the Player signs a new one", async () => {
+    const logins = rollup(never, async () => new Response("challenge expired", { status: 401 }), yes);
+    const s = signer();
+    expect(await after(60_000, s)).toBe("tok");
+    expect(s).toHaveBeenCalledTimes(2);
+    expect(logins[2]).toContain("c2");
+  });
+
+  it.each([
+    ["a gateway that gave up waiting (504)", async () => new Response("", { status: 504 })],
+    ["an answer whose body was lost", async () => new Response(new ReadableStream({ start: (c) => c.error(new TypeError("terminated")) }))],
+  ])("%s is no answer either: the same signature is sent again", async (_, lost) => {
+    const logins = rollup(lost, yes);
+    const s = signer();
+    expect(await after(5_000, s)).toBe("tok");
+    expect(s).toHaveBeenCalledTimes(1);
+    expect(logins[1]).toBe(logins[0]);
+  });
+
+  it("a rate limit is no answer either, and a signature is not sent again for ever: after 5 minutes a new one is signed", async () => {
+    const logins = rollup(async () => new Response("", { status: 429 }), async () => new Response("", { status: 429 }), yes);
+    const s = signer();
+    expect(await after(3_000, s)).toBe("TeeUnreachableError");
+    expect(await after(0, s)).toBe("TeeUnreachableError");
+    expect(logins[1]).toBe(logins[0]);
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(await after(0, s)).toBe("tok");
+    expect(s).toHaveBeenCalledTimes(2);
+  });
+
+  it("signing out forgets a signature that was still waiting", async () => {
+    rollup(never, never, never, yes);
+    const s = signer();
+    await after(140_000, s);
+    clearTeeTokens(null);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(await after(0, s)).toBe("tok");
+    expect(s).toHaveBeenCalledTimes(2);
+  });
+});
