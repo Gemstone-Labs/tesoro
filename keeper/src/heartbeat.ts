@@ -18,21 +18,26 @@ const PING_TIMEOUT_MS = 10_000;
 export type Ping = "delivered" | "wrong address" | "no answer";
 
 /**
- * Delivered is only the monitor's "OK": healthchecks.io answers an address it does not know with status 200 and
- * "OK (not found)". Any other answer with status 200 comes from a wrong address too. What was not delivered is logged, never
- * with the address, which is all it takes to ping as this keeper.
+ * Delivered is only the monitor's "OK". A wrong address is what somebody has to correct: not a web address, status 400 or 404, or
+ * the "OK (not found)" healthchecks.io sends with status 200 for one it does not know. Everything else is an outage, status 200
+ * included: "OK (rate limited)", or the page of a proxy on the way. What was not delivered is logged, never with the address,
+ * which is all it takes to ping as this keeper.
  */
 export async function pingHeartbeat(url: string, outcome: "ok" | "fail", fetchFn: typeof fetch = fetch, timeoutMs = PING_TIMEOUT_MS, log: (m: string) => void = console.log): Promise<Ping> {
   const target = outcome === "ok" ? url : `${url.replace(/\/+$/, "")}/fail`;
-  try {
-    const res = await fetchFn(target, { signal: AbortSignal.timeout(timeoutMs) });
-    if (!res.ok) {
-      log(`heartbeat not delivered: the monitor answered with status ${res.status}`);
-      return "no answer";
-    }
-    if ((await res.text()).trim() === "OK") return "delivered";
+  const wrong = (): Ping => {
     log("heartbeat not delivered: the URL is not this monitor's address; correct it");
     return "wrong address";
+  };
+  if (!URL.canParse(target) || !/^https?:$/.test(new URL(target).protocol)) return wrong();
+  try {
+    const res = await fetchFn(target, { signal: AbortSignal.timeout(timeoutMs) });
+    if (res.status === 400 || res.status === 404) return wrong();
+    const answer = res.ok ? (await res.text()).trim() : "";
+    if (answer === "OK") return "delivered";
+    if (answer === "OK (not found)") return wrong();
+    log(`heartbeat not delivered: the monitor answered with status ${res.status}${res.ok ? " and not its OK" : ""}`);
+    return "no answer";
   } catch {
     log("heartbeat not delivered: no answer from the monitor");
     return "no answer";

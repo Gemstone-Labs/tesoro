@@ -29,12 +29,23 @@ describe("pingHeartbeat", () => {
     assert.equal(lines.length, 0);
     // What healthchecks.io says, with status 200, to an address it does not know.
     assert.equal(await ping(answers("OK (not found)")), "wrong address");
-    assert.equal(await ping(answers(`<p>welcome to ${url}</p>`)), "wrong address", "some other site");
-    assert.equal(await ping(answers("OK", 500)), "no answer");
+    for (const status of [400, 404]) assert.equal(await ping(answers("", status)), "wrong address", `${status}`);
+    assert.ok(lines.length === 3 && lines.every((l) => /not this monitor's address/.test(l)), lines.join("\n"));
+    // The monitor is there and busy, or something between it and the keeper answers.
+    assert.equal(await ping(answers("OK (rate limited)")), "no answer");
+    assert.equal(await ping(answers(`<p>sign in to see ${url}</p>`)), "no answer", "a login page on the way");
+    for (const status of [403, 429, 500]) assert.equal(await ping(answers("OK", status)), "no answer", `${status}`);
     assert.equal(await ping((async () => Promise.reject(new Error(`connect failed: ${url}`))) as unknown as typeof fetch), "no answer");
-    assert.equal(lines.length, 4);
-    assert.match(lines[0], /not this monitor's address/);
+    assert.equal(lines.length, 9);
     assert.ok(lines.every((l) => /heartbeat not delivered/.test(l) && !l.includes("secret-id")), lines.join("\n"));
+  });
+
+  it("takes what is not a web address for a wrong address, and sends nothing", async () => {
+    const r = recorder();
+    const lines: string[] = [];
+    for (const url of ["hc.example/ping/secret-id", "hc.example:443/ping/secret-id", "https://"]) assert.equal(await pingHeartbeat(url, "ok", r.fetchFn, 1_000, (m) => lines.push(m)), "wrong address", url);
+    assert.deepEqual(r.calls, []);
+    assert.ok(lines.length === 3 && lines.every((l) => !l.includes("secret-id")));
   });
 
   it("never throws on a dead network", async () => {

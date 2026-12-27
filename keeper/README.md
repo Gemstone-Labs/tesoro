@@ -52,7 +52,7 @@ Alert emails go to both founders through the app (`POST <NOTIFY_URL>alert` with 
 
 ## Dead-keeper monitor
 
-`src/heartbeat.ts`: after each run the keeper GETs a heartbeat URL (a failed ping never stops a run; `<url>/fail` for a failed run). Only the answer `OK` counts as delivered: healthchecks.io answers an unknown address with status 200 and `OK (not found)`. That, or any other answer with status 200, is a wrong address: the run's unit ends as failed until somebody corrects it. No answer or another status is an outage of the monitor: it is logged, and the job keeps its own result. The address is never logged. An external monitor (healthchecks.io) mails both founders when pings stop.
+`src/heartbeat.ts`: after each run the keeper GETs a heartbeat URL (a failed ping never stops a run; `<url>/fail` for a failed run). Only the answer `OK` counts as delivered. A URL that is not a web address, status 400 or 404, or the `OK (not found)` healthchecks.io sends with status 200 for an address it does not know, is a wrong address: the run's unit ends as failed until somebody corrects it. Anything else, `OK (rate limited)` and other pages with status 200 included, is an outage: it is logged, and the job keeps its own result. The address is never logged. An external monitor (healthchecks.io) mails both founders when pings stop.
 
 | Env var | Pinged by | Monitor period / grace |
 |---|---|---|
