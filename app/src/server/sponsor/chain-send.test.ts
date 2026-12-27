@@ -74,3 +74,14 @@ it("a success is returned as soon as it is confirmed, as before", async () => {
   await expect(sendConfirmed({ sendRawTransaction: async () => "sig", getSignatureStatuses } as never, new Uint8Array(), { failFast: true })).resolves.toBe("sig");
   expect(getSignatureStatuses).toHaveBeenCalledTimes(1);
 });
+
+it("a status read that failed says nothing about the transaction: it goes on waiting", async () => {
+  vi.useFakeTimers();
+  try {
+    const getSignatureStatuses = vi.fn().mockRejectedValueOnce(new TypeError("fetch failed")).mockResolvedValue({ value: [{ err: null, confirmationStatus: "confirmed" }] });
+    const pending = sendConfirmed({ sendRawTransaction: async () => "sig", getSignatureStatuses } as never, new Uint8Array());
+    const settled = expect(pending).resolves.toBe("sig");
+    await vi.runAllTimersAsync();
+    await settled;
+  } finally { vi.useRealTimers(); }
+});

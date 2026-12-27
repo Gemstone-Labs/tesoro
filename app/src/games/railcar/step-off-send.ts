@@ -42,9 +42,12 @@ export async function sendStepOff(d: {
   sponsored(signer: ChainSigner, ixs: TransactionInstruction[]): Promise<string>;
   selfPaid(signer: ChainSigner, ixs: TransactionInstruction[]): Promise<string>;
 }): Promise<string> {
+  const copies: SentCopy[] = [];
   const note = (e: unknown) => {
     const key = keyOf(d.car, d.wallet.publicKey);
-    if (e instanceof SponsorSentError) unclear.set(key, [...(unclear.get(key) ?? []), { copy: e.sent, at: Date.now() }]);
+    if (!(e instanceof SponsorSentError)) return;
+    copies.push(e.sent);
+    unclear.set(key, [...(unclear.get(key) ?? []), { copy: e.sent, at: Date.now() }]);
   };
   if (d.seat && d.seatSigner.equals(d.seat.publicKey)) {
     try {
@@ -57,6 +60,11 @@ export async function sendStepOff(d: {
   const ix = await d.build(d.wallet.publicKey);
   return d.sponsored(d.wallet, [ix]).catch((e: unknown) => {
     note(e);
-    return d.selfPaid(d.wallet, [ix]);
+    return d.selfPaid(d.wallet, [ix]).catch(async (refused: unknown) => {
+      // The chain takes one step-off of a seat: refused because one of the copies before it landed, the Player is off.
+      const landed = (await Promise.all(copies.map((c) => sentOutcome(c, ASK_MS)))).find((o) => o.outcome === "landed");
+      if (!landed?.signature) throw refused;
+      return landed.signature;
+    });
   });
 }

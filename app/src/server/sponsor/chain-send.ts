@@ -23,7 +23,8 @@ export async function sendConfirmed(conn: Sender, raw: Uint8Array, o: { failFast
     throw e;
   }
   for (let i = 0; i < 60; i++) {
-    const st = (await conn.getSignatureStatuses([sig])).value[0];
+    // A look that failed says nothing about the transaction: keep waiting.
+    const st = (await conn.getSignatureStatuses([sig]).catch(() => null))?.value[0];
     if (st?.err && st.confirmationStatus === "finalized") throw new ChainTransactionFailed(JSON.stringify(st.err), false);
     if (st?.err && o.failFast && st.confirmationStatus === "confirmed" && isProgramError(st.err)) throw new ChainTransactionFailed(JSON.stringify(st.err), false, false);
     if (!st?.err && (st?.confirmationStatus === "confirmed" || st?.confirmationStatus === "finalized")) return sig;
