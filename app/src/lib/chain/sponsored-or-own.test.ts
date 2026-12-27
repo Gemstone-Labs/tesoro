@@ -14,6 +14,9 @@ vi.mock("./sponsor-client", async (orig) => ({
 
 import { sendSponsoredOrOwn } from "./sponsored-or-own";
 import { SponsorError } from "./sponsor-client";
+import { isUnsettled } from "./last-sent";
+import { TxExpiredError } from "@/games/block-puzzle/tx";
+import { RETRY } from "../errors";
 
 const signer = { publicKey: Keypair.generate().publicKey, signSerialized: async (b: Uint8Array) => b } as never;
 const seen: { payer: PublicKey; sponsored: boolean }[] = [];
@@ -48,6 +51,43 @@ describe("sendSponsoredOrOwn", () => {
     m.paused = true;
     m.sponsoredSend.mockRejectedValueOnce(new Error("We could not confirm it yet."));
     await expect(sendSponsoredOrOwn(signer, async () => null, build, { exit: true })).rejects.toThrow("could not confirm");
+    expect(m.sendBase).not.toHaveBeenCalled();
+  });
+
+  it("an exit whose build ran out while the Player approved it is asked for once more; an entry is not", async () => {
+    const expired = new SponsorError("That transaction expired. Try again.", "expired", 400, true);
+    m.sponsoredSend.mockRejectedValueOnce(expired);
+    expect(await sendSponsoredOrOwn(signer, async () => null, build, { exit: true })).toBe("sponsored");
+    expect(m.sponsoredSend).toHaveBeenCalledTimes(2);
+    expect(m.ensureSol).not.toHaveBeenCalled();
+    m.sponsoredSend.mockClear().mockRejectedValue(expired);
+    expect(await sendSponsoredOrOwn(signer, async () => null, build, { exit: true })).toBe("own");
+    expect(m.sponsoredSend).toHaveBeenCalledTimes(2);
+    m.sponsoredSend.mockClear();
+    expect(await sendSponsoredOrOwn(signer, async () => null, build)).toBe("own");
+    expect(m.sponsoredSend).toHaveBeenCalledTimes(1);
+  });
+
+  it("a cash-out whose build ran out leaves nothing to wait for when asking again fails", async () => {
+    const sent = { tx: "t", meta: "m", mac: "c" };
+    const send = m.sponsoredSend as unknown as { mockImplementationOnce(f: (...a: [unknown, unknown, unknown, { beforeSend(tx: unknown): Promise<void> }]) => Promise<string>): typeof send };
+    send
+      .mockImplementationOnce(async (_s, _t, _i, o) => (await o.beforeSend(sent), Promise.reject(new SponsorError("expired", "expired", 400, true))))
+      .mockImplementationOnce(async () => Promise.reject(new TypeError("Failed to fetch")));
+    await expect(sendSponsoredOrOwn(signer, async () => null, build, { exit: true, paid: { move: "cash-out", amount: 1n } })).rejects.toThrow("Failed to fetch");
+    expect(isUnsettled("cash-out", (signer as { publicKey: PublicKey }).publicKey.toBase58())).toBe(false);
+  });
+
+  it("an exit nobody can pay for says why the relayer did not, or to try again, never what the top-up says", async () => {
+    const topUp = new Error("On mainnet you pay your own gas and the cross-chain fee.");
+    const said = async (refusal: unknown, opts = {}) => {
+      m.sponsoredSend.mockRejectedValue(refusal);
+      m.ensureSol.mockRejectedValueOnce(topUp);
+      return sendSponsoredOrOwn(signer, async () => null, build, { exit: true, ...opts }).then(() => "sent", (e: Error) => e.message);
+    };
+    expect(await said(new SponsorError("Pay from your own SOL.", "sponsor-empty", 503))).toBe("Pay from your own SOL.");
+    expect(await said(new TxExpiredError())).toBe(RETRY);
+    expect(await said(null, { walletPays: true })).toBe(RETRY);
     expect(m.sendBase).not.toHaveBeenCalled();
   });
 

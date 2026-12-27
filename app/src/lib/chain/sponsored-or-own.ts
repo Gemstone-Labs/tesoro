@@ -3,6 +3,7 @@ import { PublicKey, type TransactionInstruction } from "@solana/web3.js";
 import type { ChainSigner } from "@/games/block-puzzle/chain";
 import { TxExpiredError } from "@/games/block-puzzle/tx";
 import { stopForAge } from "./age-client";
+import { RETRY } from "../errors";
 import { getChain } from "./client";
 import { EXIT_SOL_LAMPORTS, MIN_SOL_LAMPORTS } from "./config";
 import { ensureSol, type GetToken } from "./demo-client";
@@ -31,6 +32,32 @@ export interface SponsoredOrOwnOptions {
 export const exitRelayer = (): Promise<PublicKey | null> => sponsorStatus().then((s) => new PublicKey(s.relayer)).catch(() => null);
 
 /**
+ * Asks the relayer to pay for an exit, and once more when its build ran out while the Player approved it (a build lasts 75 s, and
+ * the server says it was not sent). `unsent` hears of the first one.
+ */
+export async function sponsoredExit(send: () => Promise<string>, unsent?: () => void): Promise<string> {
+  try {
+    return await send();
+  } catch (e) {
+    if (!(e instanceof SponsorError && e.code === "expired")) throw e;
+    unsent?.();
+    return send();
+  }
+}
+
+/**
+ * The SOL a wallet needs to pay for its own way out. Without it the Player reads why the relayer did not pay (`refused`), or to try
+ * again: what the top-up says is about the test network.
+ */
+export async function ensureExitSol(signer: ChainSigner, getToken: GetToken, refused?: unknown, onFund?: () => void): Promise<void> {
+  try {
+    await ensureSol(signer, getToken, EXIT_SOL_LAMPORTS, onFund);
+  } catch (cause) {
+    throw refused instanceof SponsorError ? refused : new Error(RETRY, { cause });
+  }
+}
+
+/**
  * Sends one sign-up step (ticket 18c). The relayer pays first, with the step built for it (`payer` is the relayer and
  * `sponsored` says the sponsor account repays it); when it cannot or will not (paused and not an `exit`, over a limit, a wallet that cannot
  * take part), the wallet pays its own rent and fee, topping up on the test cluster. Each step travels alone: the relayer
@@ -40,20 +67,24 @@ export const exitRelayer = (): Promise<PublicKey | null> => sponsorStatus().then
  */
 export async function sendSponsoredOrOwn(signer: ChainSigner, getToken: GetToken, build: (payer: PublicKey, sponsored: boolean) => Promise<TransactionInstruction[]>, opts: SponsoredOrOwnOptions = {}): Promise<string> {
   const send = async (last?: Sending) => {
+    let refused: unknown;
     if (signer.signSerialized && !opts.walletPays && !last?.walletPays) {
       try {
         const { relayer, paused } = await sponsorStatus();
-        if (!paused || opts.exit) return await sponsoredSend(signer, getToken, await build(new PublicKey(relayer), true), { beforeSend: last?.before });
+        const free = async () => sponsoredSend(signer, getToken, await build(new PublicKey(relayer), true), { beforeSend: last?.before });
+        if (opts.exit) return await sponsoredExit(free, last?.unsent);
+        if (!paused) return await free();
       } catch (e) {
         const over = e instanceof SponsorError || (e instanceof TxExpiredError && opts.paid?.move !== "purchase");
         if (over) last?.unsent();
         stopForAge(e);
         stopForPurchases(e);
         if (!over) throw e;
+        refused = e;
       }
     }
     await opts.beforeOwn?.();
-    await ensureSol(signer, getToken, opts.exit ? EXIT_SOL_LAMPORTS : MIN_SOL_LAMPORTS, opts.onFund);
+    await (opts.exit ? ensureExitSol(signer, getToken, refused, opts.onFund) : ensureSol(signer, getToken, MIN_SOL_LAMPORTS, opts.onFund));
     return getChain().sendBase(signer, await build(signer.publicKey, false), async (sig, lastValid) => {
       await opts.beforeOwnSend?.();
       await last?.before({ sig, lastValid });

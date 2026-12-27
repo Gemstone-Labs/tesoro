@@ -585,6 +585,15 @@ describe("pause and limits", () => {
     await s.sponsor.submit(signed(cash, s.player), cash.meta, cash.mac);
     expect(s.sent).toHaveLength(1);
   });
+  it("a pause that cannot be read at the send refuses what is not an exit, and says that nothing was sent", async () => {
+    const s = await setup();
+    const [buy, cash] = [await build(s, buyIxs(s.r, s.p)), await build(s, cashOutIx(s.r, s.p))];
+    s.deps.paused = async () => Promise.reject(new Error("fetch failed"));
+    await refusedWith(s.sponsor.submit(signed(buy, s.player), buy.meta, buy.mac), "sponsor-paused");
+    expect(s.sent).toHaveLength(0);
+    await s.sponsor.submit(signed(cash, s.player), cash.meta, cash.mac);
+    expect(s.sent).toHaveLength(1);
+  });
   it("sent before the pause: its request arriving twice is not told that nothing was sent", async () => {
     const s = await setup();
     const built = await build(s, buyIxs(s.r, s.p));

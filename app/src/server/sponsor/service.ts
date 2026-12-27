@@ -1200,8 +1200,9 @@ export class Sponsor {
     // A request that arrives twice may find its purchase already sent: refusing it would tell the page that nothing was bought. Asked
     // only while closed: a store that fails here leaves it unknown whether the purchase went out.
     if (meta.buys && this.d.purchasesClosed?.() && !(await sentAlready(this.d.store, bs58.encode(tx.signatures[0]), now))) this.refuseWhilePurchasesClosed();
-    // Built before the pause: like an entry or a purchase, it is not sent during it. Only an exit has no `quota`.
-    const stopped = !!meta.quota && (await this.d.paused()) && !(await sentAlready(this.d.store, bs58.encode(tx.signatures[0]), now));
+    // Built before the pause: like an entry or a purchase, it is not sent during it. Only an exit has no `quota`. A pause that cannot
+    // be read counts as one: a clean refusal lets the page go on at once.
+    const stopped = !!meta.quota && (await this.d.paused().catch(() => true)) && !(await sentAlready(this.d.store, bs58.encode(tx.signatures[0]), now));
     let sending = false;
     try {
       if (stopped) throw new DemoHttpError(503, "sponsor-paused", PAUSED);
