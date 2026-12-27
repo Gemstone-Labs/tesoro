@@ -25,3 +25,12 @@ it("the running server asks the stored 18+ record about each wallet, and fails w
   vi.stubEnv("NODE_ENV", "production");
   await expect((async () => ageConfirmed(ana))()).rejects.toThrow("Age storage is not configured");
 });
+
+it("the running server refuses purchases by TESORO_PURCHASES_CLOSED, read at every request", async () => {
+  const { sponsor } = await import("./env");
+  const { purchasesClosed } = (sponsor() as unknown as { d: SponsorDeps }).d;
+  vi.stubEnv("TESORO_PURCHASES_CLOSED", "");
+  expect(purchasesClosed?.()).toBe(false);
+  vi.stubEnv("TESORO_PURCHASES_CLOSED", "1");
+  expect(purchasesClosed?.()).toBe(true);
+});

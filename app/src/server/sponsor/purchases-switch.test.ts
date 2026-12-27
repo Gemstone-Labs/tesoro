@@ -5,9 +5,22 @@ import { purchasesClosed } from "./purchases-switch";
 describe("the purchases switch", () => {
   afterEach(() => vi.unstubAllEnvs());
 
-  it("is closed only by TESORO_PURCHASES_CLOSED=1", () => {
-    const at = (value?: string) => purchasesClosed({ TESORO_PURCHASES_CLOSED: value } as unknown as NodeJS.ProcessEnv);
-    expect([at(), at(""), at("0"), at("1")]).toEqual([false, false, false, true]);
+  const at = (value?: string) => purchasesClosed({ TESORO_PURCHASES_CLOSED: value } as unknown as NodeJS.ProcessEnv);
+
+  it("closes on 1, true, on and yes, and stays open when unset or on 0, false, off and no, whatever the capitals and spaces", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    for (const value of ["1", " 1", "1\n", "true", "TRUE", "on", "Yes "]) expect(at(value), JSON.stringify(value)).toBe(true);
+    for (const value of [undefined, "", "  ", "0", "false", "False", "off", " no"]) expect(at(value), JSON.stringify(value)).toBe(false);
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it("closes on anything else too, since whoever set it meant to stop sales, and says so once, without the value", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    expect([at("closed"), at("ture"), at("2")]).toEqual([true, true, true]);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0][0]).toContain("TESORO_PURCHASES_CLOSED");
+    warn.mockRestore();
   });
 
   it("the route answers from the switch alone, with no relayer key configured, and is never cached", async () => {
