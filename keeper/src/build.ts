@@ -115,6 +115,7 @@ export async function recordBuilds(ctx: Ctx, d: BuildDeps, job: string): Promise
     const subject = `game=${shortKey(before.game)}`;
     const record = gameRecordOf(before.game);
     const ix = refreshListingIx({ gameRecord: record, game: before.game });
+    // Never held back by the hourly cap: until it lands nobody can open, join or settle a Match of this Game.
     const sent = await act(ctx, job, subject, "refresh_listing (the program's deploy slot moved)", () => d.send([ix], { units: 1_400_000 }));
     if (!sent.ok) {
       out.push({ outcome: "behind", build: before, wasListed, why: sent.detail });

@@ -16,7 +16,7 @@ function wallet(cap: number, path = dir()) {
   const costs = new Map<string, number>();
   const alerts: string[] = [];
   const job = () => {
-    const budget = new Budget(cap, { log: fileSpendLog(path), costOf: async (sig) => costs.get(sig) ?? null, alert: async (key) => alerts.push(key) });
+    const budget = new Budget(cap, { log: fileSpendLog(path), costOf: async (sig) => costs.get(sig) ?? "never seen", alert: async (key) => alerts.push(key) });
     const send = (sig: string, cost: number | null, waits?: Waits, fails = false) =>
       act({ settings: { dryRun: false } as never, budget }, "test", "-", sig, async () => {
         await budget.sending(sig);
@@ -121,7 +121,19 @@ describe("what a transaction cost", () => {
     assert.equal(await cost([payer.publicKey, other], [100, 5], [80, 25]), 20);
     assert.equal(await cost([payer.publicKey, other], [100, 5], [130, 0]), 0);
     assert.equal(await cost([other], [100], [80]), 0);
-    assert.equal(await costOf({ getTransaction: async () => null } as never, payer.publicKey)("sig"), null);
+  });
+
+  it("is nothing only for one the chain never saw, not for one it cannot give yet", async () => {
+    const asked = (status: unknown) => costOf({ getTransaction: async () => null, getSignatureStatuses: async () => ({ value: [status] }) } as never, payer.publicKey)("sig");
+    assert.equal(await asked(null), "never seen");
+    assert.equal(await asked({ slot: 5, err: null }), null);
+    const w = dir();
+    const log = fileSpendLog(w);
+    // Signed long ago by this machine's clock, which may have jumped.
+    log.append({ at: Date.now() - 200_000, sig: "landed", atMost: 50 });
+    const budget = new Budget(100, { log, costOf: async () => asked({ slot: 5, err: null }) });
+    await budget.settle();
+    assert.equal(budget.spentLastHour(), 50);
   });
 
   it("is written down under the transaction's signature before it goes out", async () => {
@@ -130,6 +142,7 @@ describe("what a transaction cost", () => {
     const conn = {
       sendRawTransaction: async () => (seen.push(fileSpendLog(path).since(0, Date.now()).lines), "sig"),
       getTransaction: async () => null,
+      getSignatureStatuses: async () => ({ value: [null] }),
     } as unknown as Connection;
     const budget = jobBudget({ hourlyCapLamports: 100 }, conn, payer.publicKey, async () => true, path);
     const tx = new Transaction({ feePayer: payer.publicKey, recentBlockhash: Keypair.generate().publicKey.toBase58() }).add(SystemProgram.transfer({ fromPubkey: payer.publicKey, toPubkey: other, lamports: 1 }));

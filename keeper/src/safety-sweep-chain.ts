@@ -10,7 +10,7 @@ import { decodeMatch, type CoreMatch } from "../../app/src/lib/chain/core/state.
 import { GAME_LISTING_SLICE, PROGRAM_DATA_SLICE, listingFrom } from "../../app/src/lib/chain/game-listing.ts";
 import { GAME_IDS } from "../../app/src/lib/chain/games.ts";
 import { untabledRefundDue } from "../../app/src/lib/chain/match-status.ts";
-import { Raced, act, finalizeOrRaced, log, type Ctx } from "./act.ts";
+import { CLEAN_UP, Raced, act, finalizeOrRaced, log, type Ctx } from "./act.ts";
 import { makeScanRpc, scanProgramAccounts, type ScanRpc } from "./credits.ts";
 import { CORE_ID, gameRecordOf, programDataOf } from "./kit.ts";
 import { discriminatorOf } from "./lists.ts";
@@ -18,7 +18,7 @@ import { closeMatchIx, refundMatchIx } from "./core-ix.ts";
 import { solanaFetch } from "./runtime.ts";
 import type { Rpc } from "../../app/src/server/history/rpc.ts";
 import { historyRpc } from "./history.ts";
-import { SLICE_LEN, anyHeadOf, carHeadAt, headOf, type Head, type ListingFinding, type SweepDeps } from "./safety-sweep.ts";
+import { Deferred, SLICE_LEN, anyHeadOf, carHeadAt, headOf, type Head, type ListingFinding, type SweepDeps } from "./safety-sweep.ts";
 import { RAILCAR_PROGRAM_ID, configPda as railcarConfigPda, decodeConfig as decodeRailcarConfig } from "../../app/src/games/railcar/chain.ts";
 import { decodeCar, refundCarIx } from "../../app/src/lib/chain/many-seat.ts";
 import { awayOpeners, stepOffAway } from "./away.ts";
@@ -58,14 +58,19 @@ const fetchMatch = async (ctx: Ctx, address: PublicKey): Promise<CoreMatch | nul
   return info ? decodeMatch(info.data) : null;
 };
 
-/** `close_match` of a Closed Match, sent with the keeper's key. A Match that is not Closed is no step for the sweep to take. */
-async function closeFinished(ctx: Ctx, address: PublicKey, subject: (address: PublicKey) => string): Promise<void> {
+/**
+ * `close_match` of a Closed Match, sent with the keeper's key. A Match that is not Closed is no step for the sweep to take. Its
+ * Players are paid by then, so it may wait for the hourly cap: no failed try, the next sweep sends it.
+ */
+export async function closeFinished(ctx: Ctx, address: PublicKey, subject: (address: PublicKey) => string): Promise<void> {
   const m = await fetchMatch(ctx, address);
   if (!m) return;
   if (m.stage !== "closed") throw new Error(`stalled: the Match is still ${m.stage}`);
   const r = await act(ctx, "sweep", subject(address), "close_match (the Match is settled or refunded)", () =>
     sendIxs(ctx.conn, ctx.payer, [closeMatchIx({ caller: ctx.payer.publicKey, matchState: address, matchPayer: m.payer })], { units: 100_000 }),
+    CLEAN_UP,
   );
+  if (r.detail === "budget") throw new Deferred("the hourly spend cap");
   if (!r.ok && r.detail !== "raced") throw new Error(r.detail);
 }
 

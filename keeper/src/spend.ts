@@ -2,7 +2,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import anchor from "@coral-xyz/anchor";
 import type { Connection, PublicKey } from "@solana/web3.js";
-import { Budget, type BudgetAlert, type SpendLine, type SpendLog } from "./act.ts";
+import { Budget, type BudgetAlert, type CostOf, type SpendLine, type SpendLog } from "./act.ts";
 import type { Settings } from "./env.ts";
 import { stateDir } from "./history.ts";
 
@@ -44,10 +44,10 @@ function parse(text: string): SpendLine | null {
   }
 }
 
-/** What a transaction took from `payer`, from its own record: fees and rent, a failed one's fee too. Null while the RPC does not know it. */
-export const costOf = (conn: Pick<Connection, "getTransaction">, payer: PublicKey) => async (sig: string): Promise<number | null> => {
+/** What a transaction took from `payer`, from its own record: fees and rent, a failed one's fee too. */
+export const costOf = (conn: Pick<Connection, "getTransaction" | "getSignatureStatuses">, payer: PublicKey): CostOf => async (sig) => {
   const tx = await conn.getTransaction(sig, { commitment: "confirmed", maxSupportedTransactionVersion: 0 });
-  if (!tx?.meta) return null;
+  if (!tx?.meta) return (await conn.getSignatureStatuses([sig], { searchTransactionHistory: true })).value[0] ? null : "never seen";
   const i = tx.transaction.message.staticAccountKeys.findIndex((k) => k.equals(payer));
   return i < 0 ? 0 : Math.max(0, tx.meta.preBalances[i] - tx.meta.postBalances[i]);
 };

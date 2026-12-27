@@ -44,7 +44,7 @@ export async function runJobs<C>(jobs: [string, (c: C) => Promise<number>][], ct
 }
 
 const HOUR_MS = 3_600_000;
-/** A transaction the chain does not know this long after it was signed never lands: its blockhash is too old. */
+/** A transaction the chain never saw this long after it was signed never lands: its blockhash is too old. */
 const NEVER_LANDS_MS = 180_000;
 
 /** Reading costs holds up the next action no longer than this; what is left is read after it. */
@@ -65,11 +65,13 @@ export interface SpendLog {
   /** The readable lines from `at` to `now`, and how many are damaged. */
   since(at: number, now: number): { lines: SpendLine[]; damaged: number };
 }
+/** What a transaction cost; null while the RPC cannot say, "never seen" when the chain has no trace of it. */
+export type CostOf = (sig: string) => Promise<number | null | "never seen">;
 export type BudgetAlert = (key: string, title: string, detail: string) => Promise<unknown>;
 
 /**
  * An action that may wait for the hourly cap: opening Tournaments, cleaning up, and small prizes, which are owed but spread
- * over the next hours. `act` sends an action without it whatever was spent: refunds, cash-outs, draws, settlement and
+ * over the next hours while their claim window leaves time for it. `act` sends an action without it whatever was spent: refunds, cash-outs, draws, settlement and
  * everything else a Match or a Tournament needs to finish is owed to Players. It counts, and alerts above the cap.
  */
 export interface Waits {
@@ -87,7 +89,7 @@ export class Budget {
   private waits?: Waits;
   constructor(
     readonly capLamports: number,
-    private readonly o: { log?: SpendLog; costOf?: (sig: string) => Promise<number | null>; alert?: BudgetAlert } = {},
+    private readonly o: { log?: SpendLog; costOf?: CostOf; alert?: BudgetAlert } = {},
   ) {}
 
   /** Each transaction of the last hour once: its cost, or the most it may cost while that is unknown. */
@@ -134,7 +136,9 @@ export class Budget {
       const now = Date.now();
       for (const l of this.spends(now).values()) {
         if (l.lamports !== undefined) continue;
-        const cost = (await Promise.race([costOf(l.sig), late])) ?? (now - l.at > NEVER_LANDS_MS ? 0 : null);
+        const read = await Promise.race([costOf(l.sig), late]);
+        // The clock alone frees nothing: it may have jumped. Only one the chain has no trace of cost nothing.
+        const cost = read === "never seen" ? (now - l.at > NEVER_LANDS_MS ? 0 : null) : read;
         if (cost !== null) file.append({ at: l.at, sig: l.sig, lamports: cost });
       }
     } catch (e) {
