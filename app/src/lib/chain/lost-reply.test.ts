@@ -14,6 +14,11 @@ const w = vi.hoisted(() => ({
   next: 0n,
   opens: [] as { n: bigint; entry: number }[],
   readable: true,
+  /** Runs once, just after a Match was read. */
+  afterRead: null as null | (() => void),
+  /** Open Matches of other Players the Queue lists. */
+  listed: [] as string[],
+  joins: [] as string[],
   sendBase: null as unknown as (...a: unknown[]) => Promise<string>,
 }));
 const me = Keypair.generate();
@@ -25,7 +30,8 @@ vi.mock("./client", () => ({
 }));
 vi.mock("./core/pdas", async (orig) => ({ ...(await orig<typeof import("./core/pdas")>()), accountPda: () => new PublicKey(ACCOUNT) }));
 vi.mock("./core/state", async (orig) => ({ ...(await orig<typeof import("./core/state")>()), decodeAccount: () => ({ nextMatch: w.next }), decodeMatch: () => ({ game: PublicKey.default }) }));
-vi.mock("./core/ix", async (orig) => ({ ...(await orig<typeof import("./core/ix")>()), openMatchIx: (o: { n: bigint; entry: bigint }) => (w.opens.push({ n: o.n, entry: Number(o.entry / 1_000_000n) }), { programId: PublicKey.default, keys: [], data: Buffer.alloc(0) }), joinMatchIx: () => ({ programId: PublicKey.default, keys: [], data: Buffer.alloc(0) }) }));
+vi.mock("./core/ix", async (orig) => ({ ...(await orig<typeof import("./core/ix")>()), openMatchIx: (o: { n: bigint; entry: bigint }) => (w.opens.push({ n: o.n, entry: Number(o.entry / 1_000_000n) }), { programId: PublicKey.default, keys: [], data: Buffer.alloc(0) }), joinMatchIx: (o: { opener: PublicKey; n: bigint }) => (w.joins.push(`${o.opener.toBase58()}-${o.n}`), { programId: PublicKey.default, keys: [], data: Buffer.alloc(0) }) }));
+vi.mock("./presence", async (orig) => ({ ...(await orig<typeof import("./presence")>()), freshLeases: async () => null, filterByLease: (ids: string[]) => ids }));
 vi.mock("./game-listing", () => ({ assertGameListed: async () => undefined }));
 vi.mock("./demo-client", () => ({ ensureSol: async () => undefined }));
 vi.mock("./age-client", async (orig) => ({ ...(await orig<typeof import("./age-client")>()), requireStoredAge: async () => undefined }));
@@ -37,8 +43,15 @@ vi.mock("./read", async (orig) => ({
   fetchMatch: async (id: string): Promise<Partial<ChainMatch> | null> => {
     if (!w.readable) throw new TypeError("Failed to fetch");
     const m = w.matches.get(id);
-    return m ? ({ id, challenge: m.challenge ?? true, seat: m.seat, entry: m.entry, game: m.game, status: m.status, invited: m.invited ?? null, running: null, opponent: null } as never) : null;
+    const after = w.afterRead;
+    w.afterRead = null;
+    after?.();
+    return m ? ({ id, challenge: m.challenge ?? true, seat: m.seat, entry: m.entry, game: m.game, status: m.status, invited: m.invited ?? null, running: null, opponent: null, backerSeat: null, sides: [null, null], asset: 0, deadline: 9e9 } as never) : null;
   },
+  // The list reads lag: a Match that landed a moment ago is not in them.
+  listLiveMatchIds: async () => [],
+  listQueueMatchIds: async () => w.listed,
+  queueSeats: async () => ({}),
 }));
 
 const relayer = Keypair.generate().publicKey;
@@ -92,6 +105,9 @@ beforeEach(async () => {
   w.matches.clear();
   w.next = 7n;
   w.opens.length = 0;
+  w.joins.length = 0;
+  w.listed = [];
+  w.afterRead = null;
   w.readable = true;
   w.sendBase = async () => "own-sig";
   (await import("./entry")).resetRelayerCacheForTest();
@@ -167,6 +183,99 @@ describe("opening a Challenge", () => {
   });
 });
 
+/** A page that sent an entry and was then reloaded: its request is still on the way, and nobody hears the answer. */
+async function reloaded(enter: () => Promise<unknown>) {
+  routes(() => new Promise(() => undefined));
+  void enter().catch(() => undefined);
+  await vi.advanceTimersByTimeAsync(5_000);
+}
+
+describe("an entry still on its way when the page is reloaded", () => {
+  const THEIRS = `${Keypair.generate().publicKey.toBase58()}-3`;
+  const queue = async () => (await flow()).enterQueue(wallet(), 5, noToken, "block-puzzle");
+  const quick = async () => (await flow()).enterQuickPlay(wallet(), 5, noToken, ["block-puzzle"]);
+  const theirMatch = () => {
+    w.matches.set(THEIRS, { entry: 5, game: "block-puzzle", seat: null as never, status: "open", challenge: false });
+    w.listed = [THEIRS];
+  };
+  const took = () => [...w.matches.values()].filter((m) => m.seat !== null).length + w.joins.length;
+
+  it.each([["Play now", queue], ["Quick play", quick]])("%s waits for it, and joins nobody else's Match when it lands", async (_what, enter) => {
+    await reloaded(enter);
+    expect(w.opens).toHaveLength(1);
+    theirMatch();
+    let asked = 0;
+    routes(() => ({ signature: "second" }), () => (++asked === 3 ? (land(), { outcome: "landed", signature: "sig" }) : { outcome: "unknown" }));
+    expect((await ends(enter())).value).toMatchObject({ id: keyOf(7n), via: "existing" });
+    expect(took()).toBe(1);
+  });
+
+  it("Play now enters the next one once the first can no longer land", async () => {
+    await reloaded(queue);
+    theirMatch();
+    routes(() => ({ signature: "second" }), () => ({ outcome: "expired" }));
+    expect((await ends(queue())).value).toMatchObject({ id: THEIRS, via: "joined" });
+  });
+
+  it("Play now enters nothing while nobody can say what became of it", async () => {
+    await reloaded(queue);
+    theirMatch();
+    const calls = routes(() => ({ signature: "second" }));
+    expect((await ends(queue())).error?.message).toMatch(/still going through/);
+    expect(calls).not.toContain("/api/sponsor/submit");
+  });
+
+  it("nobody can say even long after: its Match does, and while that cannot be read nothing else is entered", async () => {
+    await reloaded(queue);
+    await vi.advanceTimersByTimeAsync(30 * 60_000);
+    land();
+    theirMatch();
+    w.readable = false;
+    const calls = routes(() => ({ signature: "second" }));
+    for (let press = 0; press < 2; press++) expect((await ends(queue())).error).toBeDefined();
+    w.readable = true;
+    expect((await ends(queue())).value).toMatchObject({ id: keyOf(7n), via: "existing" });
+    expect(calls).not.toContain("/api/sponsor/submit");
+    expect(took()).toBe(1);
+  });
+
+  it("the Match it went into cannot be read: nothing else is entered", async () => {
+    routes(() => (land(), { signature: "sig" }));
+    await ends(queue());
+    theirMatch();
+    w.readable = false;
+    const calls = routes(() => ({ signature: "second" }));
+    expect((await ends(queue())).error).toBeDefined();
+    expect(calls).not.toContain("/api/sponsor/submit");
+  });
+
+  it("a Challenge that lands just after the second press looked for it is still the only one", async () => {
+    await reloaded(challenge);
+    w.afterRead = land;
+    routes(() => (land(), { signature: "second" }), () => (w.matches.size ? { outcome: "landed", signature: "sig" } : { outcome: "unknown" }));
+    expect((await ends(challenge())).value).toBe(keyOf(7n));
+    expect(w.matches.size).toBe(1);
+  });
+
+  it.each([["cannot be written", "setItem"], ["cannot be read", "getItem"]])("the browser's storage %s: nothing is sent", async (_what, method) => {
+    theirMatch();
+    for (const enter of [queue, quick, challenge, async () => (await import("./entry")).sendEntryTx(wallet(), noToken, async () => [])] as (() => Promise<unknown>)[]) {
+      const calls = routes(() => ({ signature: "sig" }));
+      vi.stubGlobal("localStorage", { ...localStorage, [method]: () => { throw new DOMException("The quota has been exceeded.", "QuotaExceededError"); } });
+      expect(plainError((await ends(enter())).error)).toMatch(/could not save this entry, so it was not sent/);
+      expect(calls).not.toContain("/api/sponsor/submit");
+    }
+  });
+
+  it("accepting a Challenge waits for it too", async () => {
+    await reloaded(queue);
+    theirMatch();
+    const calls = routes(() => ({ signature: "second" }));
+    expect((await ends((await flow()).joinChallenge(wallet(), THEIRS, noToken))).error?.message).toMatch(/still going through/);
+    expect(calls).not.toContain("/api/sponsor/submit");
+  });
+});
+
 describe("a Challenge that was never sent", () => {
   const other = Keypair.generate().publicKey.toBase58();
   it.each([
@@ -217,5 +326,36 @@ describe("any sponsored entry", () => {
     w.sendBase = own;
     expect(plainError((await ends(enter())).error)).toBe(UNCONFIRMED);
     expect(own).not.toHaveBeenCalled();
+  });
+});
+
+describe("the table of a join the Player paid for", () => {
+  const assigned = { tx: Buffer.from("tx").toString("base64"), meta: "{}", mac: "mac" };
+  const CONFIRM = "/api/sponsor/assign/confirm";
+  /** The confirm route answers from this list in order, then that it is done. */
+  function confirms(...answers: Reply[]) {
+    let asked = 0;
+    vi.stubGlobal("fetch", async (url: string) => {
+      if (url === CONFIRM) return Response.json(await (answers[asked++] ?? (() => ({ confirmed: true })))());
+      return Response.json(assigned);
+    });
+    return () => asked;
+  }
+  const join = async (send: () => Promise<string>) => (await import("./sponsor-client")).assignedSend(wallet(), noToken, [], send);
+
+  it("is asked for again after a lost reply, until the server has recorded it", async () => {
+    const asked = confirms(lost, () => ({ confirmed: false }));
+    expect((await ends(join(async () => "sig"))).value).toBe("sig");
+    expect(asked()).toBe(3);
+  });
+  it("is recorded too when nobody could say whether the join landed", async () => {
+    const asked = confirms();
+    expect((await ends(join(async () => Promise.reject(new TxUnconfirmedError("sig"))))).error).toBeInstanceOf(TxUnconfirmedError);
+    expect(asked()).toBe(1);
+  });
+  it("is not asked for when the join failed", async () => {
+    const asked = confirms();
+    await ends(join(async () => Promise.reject(new TxFailedError("sig", {}))));
+    expect(asked()).toBe(0);
   });
 });

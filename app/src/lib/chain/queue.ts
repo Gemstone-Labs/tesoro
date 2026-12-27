@@ -44,7 +44,9 @@ export interface QueueDeps {
   unfinished(): Promise<ChainMatch[]>;
   /** The Match this Account's last Queue entry of this Game went into, if recent: read fresh, since the list read lags (ticket 63). */
   recentEntry?(): string | null;
-  /** Keeps the Match an unclear send was for, so the next entry reads it first (`recentEntry`). */
+  /** Resolves once this Player's last entry, sent by a page that never learnt what became of it, has landed or no longer can: with its Match when it landed. Throws while nobody can say. */
+  settleLast?(): Promise<string | null>;
+  /** Keeps the Match an entry is about to be sent for, so the next one reads it first (`recentEntry`). */
   rememberEntry?(id: string): void;
   /** The key of the Match `open` is about to create (`<opener>-<n>` from the opener's counter). */
   newId(): string | Promise<string>;
@@ -125,10 +127,10 @@ async function nextCandidate(d: QueueDeps, tried: Set<string>): Promise<string |
   return null;
 }
 
-/** The Match this Player is already in for this Game, from the last entry or a fresh read; null when free to enter. */
+/** The Match this Player is already in for this Game, from the last entry or a fresh read; null when free to enter. Throws when that cannot be told. */
 export async function existingEntry(d: QueueDeps): Promise<Entered | null> {
-  const recent = d.recentEntry?.() ?? null;
-  const last = recent ? await d.readMatch(recent).catch(() => null) : null;
+  const recent = (await d.settleLast?.()) ?? d.recentEntry?.() ?? null;
+  const last = recent ? await d.readMatch(recent) : null;
   if (recent && last && last.game === d.game && last.seat !== null && last.running === null && (last.status === "open" || last.status === "active")) return { id: recent, via: "existing" };
   const before = (await d.unfinished())[0];
   return before ? { id: before.id, via: "existing" } : null;
@@ -144,16 +146,14 @@ export async function tryJoin(d: QueueDeps): Promise<Entered | null> {
     if (id === null) return null;
     tried.add(id);
     step("Joining a Match…");
+    d.rememberEntry?.(id);
     try {
       await sent(d, d.join(id));
       return { id, via: "joined" };
     } catch (e) {
       const r = await classifySend(d, e, id, (m) => m.seat !== null);
       if (r === "landed") return { id, via: "joined" };
-      if (r === "unknown") {
-        if (e instanceof SendUnclearError) d.rememberEntry?.(id);
-        throw unknownEntry(id, e);
-      }
+      if (r === "unknown") throw unknownEntry(id, e);
       // A join that failed while this Player holds the seat (another of their entries got there first) is their Match (ticket 63).
       if ((await d.readMatch(id).catch(() => null))?.seat != null) return { id, via: "joined" };
       if (d.canRetry && !(await d.canRetry())) throw e;
@@ -167,14 +167,12 @@ export async function openQueueMatch(d: QueueDeps): Promise<Entered> {
   const step = d.onStep ?? (() => undefined);
   step("Opening a Match…");
   const id = await d.newId();
+  d.rememberEntry?.(id);
   try {
     await sent(d, d.open(id));
   } catch (e) {
     const r = await classifySend(d, e, id, (m) => m.seat === 0);
-    if (r !== "landed") {
-      if (e instanceof SendUnclearError) d.rememberEntry?.(id);
-      throw r === "unknown" ? unknownEntry(id, e) : e;
-    }
+    if (r !== "landed") throw r === "unknown" ? unknownEntry(id, e) : e;
   }
   return { id, via: "opened" };
 }
@@ -267,7 +265,14 @@ export async function mergeQueue(d: MergeDeps, mine: ChainMatch): Promise<Merged
   // fails until they are back and is retried below, so the older opener is not kept waiting when other Gemas cover the entry.
   void d.finish?.(mine.id).catch(() => undefined);
   // The Match being refunded still counts as unfinished until it closes: it is not the Match this Player is in.
-  const next: QueueDeps = { ...d, unfinished: async () => (await d.unfinished()).filter((m) => m.id !== mine.id) };
+  const next: QueueDeps = {
+    ...d,
+    unfinished: async () => (await d.unfinished()).filter((m) => m.id !== mine.id),
+    settleLast: async () => {
+      const landed = await d.settleLast?.();
+      return landed && landed !== mine.id ? landed : null;
+    },
+  };
   const pause = d.pause ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   for (let waited = 0; ; waited += REFUND_POLL_MS) {
     try {

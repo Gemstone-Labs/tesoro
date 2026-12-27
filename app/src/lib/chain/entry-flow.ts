@@ -70,25 +70,24 @@ async function nextMatchOf(wallet: PublicKey): Promise<bigint> {
 const matchAsset = (game: GameId): number => (game === "holdem" ? 1 : 0);
 
 /**
- * Opens a Match: public (the Queue) or private (a Challenge: the winner takes both entries, no TXP). `n` comes from the
- * Account, so the key is known before the transaction lands. `opponent`: the one Account that may join a Challenge.
+ * Opens a Match: public (the Queue) or private (a Challenge: the winner takes both entries, no TXP). `key`: the Match to open, from
+ * the Account's counter; the chain refuses it once another Match took that number. `opponent`: the one Account that may join a Challenge.
  */
-export async function openEntry(a: EntryArgs & { private: boolean; opponent?: PublicKey; /** Told the Match's key before anything is sent. */ onKey?(key: string): void }): Promise<OpenedEntry> {
+export async function openEntry(a: EntryArgs & { private: boolean; opponent?: PublicKey; key?: string }): Promise<OpenedEntry> {
   walletOnly(a.signer);
   const game = GAME_IDS[a.game];
   await assertGameListed(getChain().base, game, undefined, a.private);
   const me = accountPda(a.signer.publicKey);
-  const n = await nextMatchOf(a.signer.publicKey);
+  const n = a.key ? matchRefOf(a.key).n : await nextMatchOf(a.signer.publicKey);
   const key = matchKeyOf({ opener: me.toBase58(), n });
   // the key exists before the Match does, and is kept under the Match's key: a reload finds it again
   const seat = await seatFor(a.signer, key);
   const both = cosigned(a.signer, seat);
-  a.onKey?.(key);
   const { sig } = await sendEntryTx(
     both,
     a.getToken,
     async (payer) => [openMatchIx({ payer, wallet: a.signer.publicKey, seat: seat.publicKey, game, entry: entryUnits(a.entry), private: a.private, n, asset: matchAsset(a.game), opponent: a.opponent })],
-    { selfPay: both },
+    { selfPay: both, match: key },
   );
   return { key, sig };
 }
@@ -110,7 +109,7 @@ export async function joinEntry(a: EntryArgs & { key: string; private: boolean }
     both,
     a.getToken,
     async (payer) => [joinMatchIx({ payer, wallet: a.signer.publicKey, seat: seat.publicKey, game: m.game, entry: entryUnits(a.entry), private: a.private, opener: ref.opener, n: ref.n })],
-    { assign: true, selfPay: both },
+    { assign: true, selfPay: both, match: a.key },
   );
   if (r.table) void requestTable(seat, a.getToken, matchPda(ref.opener, ref.n)).catch(() => undefined);
   return r.sig;

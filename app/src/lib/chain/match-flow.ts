@@ -20,10 +20,11 @@ import { entryError } from "./entry-errors";
 import { matchKeyOf } from "./match-id";
 import { forgetQueueEntry, queueLockName, recentQueueEntry, rememberQueueEntry, withEntryLock } from "./entry-lock";
 import { enterOnce, type QuickPlayEntered, type QuickPlayGame } from "./quick-play";
-import { canJoinSeat, classifySend, mergeQueue, queueEntry, unknownEntry, type Entered, type MergeDeps, type Merged, type QueueDeps } from "./queue";
+import { canJoinSeat, classifySend, QueueUnconfirmedError, mergeQueue, queueEntry, unknownEntry, type Entered, type MergeDeps, type Merged, type QueueDeps } from "./queue";
 import { CHALLENGE_TEXT, challengeOffer, type ChallengeProblem } from "./challenge-offer";
 import { fetchAccountState, fetchMatch, listLiveMatchIds, listQueueMatchIds, queueSeats, type AccountSnapshot, type ChainMatch } from "./read";
 import { filterByLease, freshLeases } from "./presence";
+import { isUnsettled, settleLast } from "./last-sent";
 import { requireStoredAge } from "./age-client";
 import { AGE_UNREAD_TEXT } from "@/lib/age";
 import { BRAND } from "../brand";
@@ -108,8 +109,29 @@ export async function unfinishedMatches(me: PublicKey, game: GameId): Promise<Ch
   return out;
 }
 
+/** A Match that landed shows on every RPC node well within this time. */
+const SHOWS_TRIES = 10;
+const SHOWS_GAP_MS = 500;
+
+/**
+ * Waits for what became of this wallet's last entry when the page that sent it never learnt it (a reload, a lost reply). Until it has landed or
+ * no longer can, another entry could be a second one. One that landed is waited for until its Match can be read. Resolves with that Match, or null when there is none to go back to.
+ */
+async function settleLastEntry(wallet: PublicKey, me: PublicKey, onStep?: (s: string) => void): Promise<string | null> {
+  if (!isUnsettled("entry", wallet.toBase58())) return null;
+  onStep?.("Checking your last entry…");
+  const isIn = async (id: string) => (await fetchMatch(id, me))?.seat != null;
+  const { result, match } = await settleLast("entry", wallet.toBase58(), undefined, isIn);
+  if (result !== "landed" || !match) return null;
+  for (let i = 0; i < SHOWS_TRIES; i++) {
+    if (await isIn(match).catch(() => false)) return match;
+    await new Promise((r) => setTimeout(r, SHOWS_GAP_MS));
+  }
+  throw new QueueUnconfirmedError(match, undefined);
+}
+
 /** The parts of a Queue entry that do not depend on how the entry is funded. */
-export function queueDeps(signer: ChainSigner, me: PublicKey, game: GameId, entry: number): Omit<QueueDeps, "join" | "open"> {
+export function queueDeps(signer: ChainSigner, me: PublicKey, game: GameId, entry: number, onStep?: (s: string) => void): Omit<QueueDeps, "join" | "open"> {
   const entrant = { player: me.toBase58(), funder: me.toBase58() };
   // A Match whose opener left its page gets no table: it would only hold the entry until the refund (Challenges are not in these lists).
   const present = async (ids: string[]) => filterByLease(ids, await freshLeases(ids));
@@ -124,6 +146,7 @@ export function queueDeps(signer: ChainSigner, me: PublicKey, game: GameId, entr
     },
     readMatch: (id) => fetchMatch(id, me),
     unfinished: () => unfinishedMatches(me, game),
+    settleLast: () => settleLastEntry(signer.publicKey, me, onStep),
     newId: () => nextMatchKey(signer.publicKey),
   };
 }
@@ -132,9 +155,9 @@ export function queueDeps(signer: ChainSigner, me: PublicKey, game: GameId, entr
 function plainQueueDeps(signer: ChainSigner, me: PublicKey, getToken: GetToken, game: GameId, entry: number, onStep?: (s: string) => void): QueueDeps & Pick<MergeDeps, "refund" | "finish"> {
   const common = { signer, getToken, game, entry, onStep };
   return {
-    ...queueDeps(signer, me, game, entry),
+    ...queueDeps(signer, me, game, entry, onStep),
     join: (key) => joinEntry({ ...common, key, private: false }),
-    open: () => openEntry({ ...common, private: false }),
+    open: (key) => openEntry({ ...common, key, private: false }),
     refund: (id) => refundMatch(signer, id, getToken),
     // a refund closes the Match in one instruction: nothing is left to finish
     finish: async () => undefined,
@@ -165,15 +188,13 @@ export async function enterQueue(signer: ChainSigner, entry: number, getToken: G
   // One Queue entry per Account and Game at a time, across tabs and page instances; the next one finds the Match it entered (ticket 63).
   const lock = queueLockName(snap.accountKey.toBase58(), game);
   return withEntryLock(lock, async () => {
-    const r = await queueEntry({
-      ...queueDeps(signer, snap.accountKey, game, entry),
+    return queueEntry({
+      ...queueDeps(signer, snap.accountKey, game, entry, onStep),
       join: (key) => joinEntry({ ...common, key, private: false }),
-      open: () => openEntry({ ...common, private: false }),
+      open: (key) => openEntry({ ...common, key, private: false }),
       ...entryMemory(lock),
       onStep,
     });
-    rememberQueueEntry(lock, r.id);
-    return r;
   });
 }
 
@@ -210,9 +231,7 @@ export async function mergeIntoOlderMatch(signer: ChainSigner, getToken: GetToke
   const snap = await fetchAccountState(signer.publicKey, { fresh: true });
   const lock = queueLockName(snap.accountKey.toBase58(), mine.game);
   return withEntryLock(lock, async () => {
-    const r = await mergeQueue({ ...plainQueueDeps(signer, snap.accountKey, getToken, mine.game, mine.entry, on.onStep), rememberEntry: entryMemory(lock).rememberEntry, mayEnter: () => mayLeave(signer, getToken, mine.id), onMove: on.onMove }, mine);
-    if (r.moved) rememberQueueEntry(lock, r.entered.id);
-    return r;
+    return mergeQueue({ ...plainQueueDeps(signer, snap.accountKey, getToken, mine.game, mine.entry, on.onStep), rememberEntry: entryMemory(lock).rememberEntry, mayEnter: () => mayLeave(signer, getToken, mine.id), onMove: on.onMove }, mine);
   });
 }
 
@@ -221,8 +240,9 @@ export async function mergeIntoOlderMatch(signer: ChainSigner, getToken: GetToke
  * `opponent` (an Account key or a wallet address): the Player it was made for; only their Account can join it. Without one,
  * whoever opens the link first can.
  *
- * Pressed again after one whose outcome this page never saw (a lost reply, a reload), it goes on to that Challenge when it is on chain, so
- * one Challenge takes one entry. When it is not, both would be the Account's same next Match, and the chain takes one of them.
+ * Pressed again after one whose outcome this page never saw (a lost reply, a reload), it waits for that and goes on to that Challenge when it
+ * is on chain, so one Challenge takes one entry. The number to open is read before that Challenge is looked for: if it lands after all, the
+ * chain refuses this one.
  */
 export async function createChallenge(signer: ChainSigner, entry: number, getToken: GetToken, game: GameId = "block-puzzle", onStep?: (s: string) => void, opponent?: string | null): Promise<string> {
   const invited = opponent ? parseAccountKey(opponent)?.key : undefined;
@@ -234,17 +254,17 @@ export async function createChallenge(signer: ChainSigner, entry: number, getTok
   return withEntryLock(name, async () => {
     const readMatch = (id: string) => fetchMatch(id, snap.accountKey);
     const waits = (m: ChainMatch | null) => m !== null && m.challenge && m.seat === 0 && m.status === "open" && m.game === game && m.entry === entry && m.invited === (invited?.toBase58() ?? null);
-    const last = recentQueueEntry(name);
-    let key = last && waits(await readMatch(last)) ? last : null;
-    if (!key) {
-      let sending = "";
-      const keep = (id: string) => rememberQueueEntry(name, (sending = id));
+    const landed = await settleLastEntry(signer.publicKey, snap.accountKey, onStep);
+    const next = await nextMatchKey(signer.publicKey);
+    const last = landed ?? recentQueueEntry(name);
+    const key = last && waits(await readMatch(last)) ? last : next;
+    if (key !== last) {
+      rememberQueueEntry(name, key);
       try {
-        key = (await openEntry({ signer, getToken, game, entry, onStep, private: true, opponent: invited, onKey: keep })).key;
+        await openEntry({ signer, getToken, game, entry, onStep, private: true, opponent: invited, key });
       } catch (e) {
         // Whatever the error says, the Match being there means the entry is in it.
-        if (!sending || !waits(await readMatch(sending).catch(() => null))) throw unknownEntry(sending, e);
-        key = sending;
+        if (!waits(await readMatch(key).catch(() => null))) throw unknownEntry(key, e);
       }
     }
     forgetQueueEntry(name);
@@ -261,6 +281,7 @@ export class ChallengeError extends Error {
 /** Joins a Challenge once its Player accepted it on the link's page. Already-joined participants just continue to the Match. */
 export async function joinChallenge(signer: ChainSigner, key: string, getToken: GetToken): Promise<void> {
   const snap = await ensureReady(signer, getToken);
+  await settleLastEntry(signer.publicKey, snap.accountKey);
   const m = await fetchMatch(key, snap.accountKey);
   const offer = challengeOffer(m);
   if (offer.kind === "gone") throw new ChallengeError(offer.problem);

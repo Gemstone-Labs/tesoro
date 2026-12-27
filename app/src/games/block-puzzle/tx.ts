@@ -40,6 +40,9 @@ export type TxOutcome = "landed" | "failed" | "expired" | "unknown";
 export type StatusReader = Pick<Connection, "getSignatureStatuses" | "getEpochInfo">;
 export type Sender = StatusReader & Pick<Connection, "sendRawTransaction" | "getTransaction">;
 
+/** The signature a signed transaction is known by. */
+export const signatureOf = (raw: Uint8Array): string => bs58.encode(VersionedTransaction.deserialize(raw).signatures[0]);
+
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 type Status = Awaited<ReturnType<Connection["getSignatureStatuses"]>>["value"][number];
@@ -74,7 +77,7 @@ const RESEND_EVERY = 10;
  * itself is none of these: the reply can be lost after the transaction went through, so the chain is asked all the same.
  */
 export async function sendSettled(conn: Sender, raw: Uint8Array, lastValidBlockHeight?: number): Promise<string> {
-  const sig = bs58.encode(VersionedTransaction.deserialize(raw).signatures[0]);
+  const sig = signatureOf(raw);
   const send = () => conn.sendRawTransaction(raw, { skipPreflight: true }).then(() => undefined, (e: unknown) => e);
   const refused = await send();
   const until = Date.now() + SETTLE_LIMIT_MS;

@@ -667,7 +667,7 @@ export function useRailcar(): RailcarPage {
           }
           return ixs;
         };
-        await sendEntryTx(boardingSigner(wallet, seatKey), getToken, build, { selfPay: cosigned(wallet, seatKey) });
+        await sendEntryTx(boardingSigner(wallet, seatKey), getToken, build, { selfPay: cosigned(wallet, seatKey), match: key });
         const carNo = choice.carNo;
         remember(meKey, { carNo: carNo.toString(), table: Number(carNo % BigInt(s.config.tables)), match: match.toBase58(), matchKey: key });
         setSeat(seatKey);

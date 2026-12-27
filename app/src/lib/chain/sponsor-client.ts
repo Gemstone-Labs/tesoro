@@ -312,20 +312,25 @@ export async function assignedSend(signer: ChainSigner, getToken: GetToken, ixs:
     }
   }
   const { tx, meta, mac, lastValid } = built ?? (await post<Assigned>("/api/sponsor/assign", await signedIntent(signer, "assign", ixs), token));
-  const signature = await send(await signer.signSerialized(bytesOf(tx)), lastValid);
-  void confirmAssignment(meta, mac);
-  return signature;
+  const signed = await signer.signSerialized(bytesOf(tx));
+  try {
+    const signature = await send(signed, lastValid);
+    void confirmAssignment(meta, mac);
+    return signature;
+  } catch (e) {
+    // It may be on chain, with its table: the server looks for itself.
+    if (e instanceof SendUnclearError) void confirmAssignment(meta, mac);
+    throw e;
+  }
 }
 
 /** Tells the server the join went out so it can claim the table once the Assignment is on base; it asks a few times, and never fails the join. */
 async function confirmAssignment(meta: string, mac: string): Promise<void> {
   for (let i = 0; i < 8; i++) {
     await new Promise((r) => setTimeout(r, 3_000));
-    try {
-      if ((await post<{ confirmed: boolean }>("/api/sponsor/assign/confirm", { meta, mac }, null)).confirmed) return;
-    } catch {
-      return;
-    }
+    // A lost reply or a server that could not write it down: ask again.
+    const answer = await post<{ confirmed: boolean }>("/api/sponsor/assign/confirm", { meta, mac }, null).catch(() => null);
+    if (answer?.confirmed) return;
   }
 }
 
