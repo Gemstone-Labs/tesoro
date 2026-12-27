@@ -100,7 +100,7 @@ export async function endRun(error: unknown, send: () => Promise<number>, heartb
     log("alerts", "-", `ERROR ${String((e as Error)?.message ?? e)}`);
     error ??= e;
   }
-  if (!(await heartbeat.ping(error ? "fail" : "ok"))) error ??= new Error("the heartbeat did not reach its monitor");
+  if (!(await heartbeat.ping(error ? "fail" : "ok"))) error ??= new Error("the heartbeat address is not a monitor's");
   return error;
 }
 

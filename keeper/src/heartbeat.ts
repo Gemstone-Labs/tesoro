@@ -1,7 +1,7 @@
 /**
  * Dead-keeper monitor. After each run the keeper pings a URL (healthchecks.io style); an external monitor mails the
- * founders when the pings stop. `/fail` is appended for a run that failed. A ping never throws and never stops a run, but a
- * run whose ping did not arrive ends as failed: its monitor may be watching nothing.
+ * founders when the pings stop. `/fail` is appended for a run that failed. A ping never throws and never stops a run. A wrong
+ * address fails the run, because its monitor watches nothing until somebody corrects it; a monitor that is down does not.
  */
 /** One URL per job: a monitor shared by two jobs stays green when one of them dies. */
 export const HEARTBEAT_ENV = {
@@ -15,21 +15,28 @@ export const HEARTBEAT_ENV = {
 export const HEARTBEAT_EVERY_MS = 5 * 60_000;
 const PING_TIMEOUT_MS = 10_000;
 
+export type Ping = "delivered" | "wrong address" | "no answer";
+
 /**
- * True only for the monitor's exact "OK": healthchecks.io answers an address it does not know with status 200 and
- * "OK (not found)". Anything else is logged, never with the address, which is all it takes to ping as this keeper.
+ * Delivered is only the monitor's "OK": healthchecks.io answers an address it does not know with status 200 and
+ * "OK (not found)". Any other answer with status 200 comes from a wrong address too. What was not delivered is logged, never
+ * with the address, which is all it takes to ping as this keeper.
  */
-export async function pingHeartbeat(url: string, outcome: "ok" | "fail", fetchFn: typeof fetch = fetch, timeoutMs = PING_TIMEOUT_MS, log: (m: string) => void = console.log): Promise<boolean> {
+export async function pingHeartbeat(url: string, outcome: "ok" | "fail", fetchFn: typeof fetch = fetch, timeoutMs = PING_TIMEOUT_MS, log: (m: string) => void = console.log): Promise<Ping> {
   const target = outcome === "ok" ? url : `${url.replace(/\/+$/, "")}/fail`;
   try {
     const res = await fetchFn(target, { signal: AbortSignal.timeout(timeoutMs) });
-    const body = (await res.text()).trim();
-    if (res.ok && body === "OK") return true;
-    log(`heartbeat not delivered: ${res.ok && body === "OK (not found)" ? "the monitor does not know the address" : `status ${res.status}, not the monitor's OK`}`);
+    if (!res.ok) {
+      log(`heartbeat not delivered: the monitor answered with status ${res.status}`);
+      return "no answer";
+    }
+    if ((await res.text()).trim() === "OK") return "delivered";
+    log("heartbeat not delivered: the URL is not this monitor's address; correct it");
+    return "wrong address";
   } catch {
     log("heartbeat not delivered: no answer from the monitor");
+    return "no answer";
   }
-  return false;
 }
 
 export class Heartbeat {
@@ -44,18 +51,21 @@ export class Heartbeat {
     return this.url !== undefined;
   }
 
-  /** Ping now (after a run). False when the ping did not arrive; true when it did, or no URL is set. */
+  private async send(url: string, outcome: "ok" | "fail", now: number): Promise<Ping> {
+    const answer = await pingHeartbeat(url, outcome, this.fetchFn);
+    if (answer === "delivered" && outcome === "ok") this.lastOkAt = now;
+    return answer;
+  }
+
+  /** Ping now (after a run). False when the URL is a wrong address, which fails the run. */
   async ping(outcome: "ok" | "fail", now = Date.now()): Promise<boolean> {
-    if (!this.url) return true;
-    const sent = await pingHeartbeat(this.url, outcome, this.fetchFn);
-    if (sent && outcome === "ok") this.lastOkAt = now;
-    return sent;
+    return !this.url || (await this.send(this.url, outcome, now)) !== "wrong address";
   }
 
   /** Ping only if the last good ping is 5 minutes old: for a long-running loop between runs. */
   async pingIfDue(now = Date.now()): Promise<boolean> {
     if (!this.url || now - this.lastOkAt < HEARTBEAT_EVERY_MS) return false;
-    return this.ping("ok", now);
+    return (await this.send(this.url, "ok", now)) === "delivered";
   }
 }
 

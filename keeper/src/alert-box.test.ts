@@ -74,7 +74,7 @@ describe("the end of a run", () => {
     assert.deepEqual(await end(null, async () => 0), [["ok"], null]);
     assert.deepEqual(await end(null, async () => Promise.reject(new Error("EACCES"))), [["fail"], "EACCES"]);
     assert.deepEqual(await end(null, async () => 2), [["fail"], "2 alert(s) did not reach the app; posted again on the next run"]);
-    assert.deepEqual(await end(null, async () => 0, false), [["ok"], "the heartbeat did not reach its monitor"]);
+    assert.deepEqual(await end(null, async () => 0, false), [["ok"], "the heartbeat address is not a monitor's"]);
     assert.deepEqual(await end(new Error("the run"), async () => Promise.reject(new Error("EACCES"))), [["fail"], "the run"]);
   });
 });
