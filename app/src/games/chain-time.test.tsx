@@ -66,11 +66,12 @@ afterEach(async () => {
  * A page on a device whose clock is `deviceAheadMs` off, and a rollup with its own clock that decides as the programs do: a
  * check-in lands up to and including the deadline's second, the claim for a missing Player only after it.
  */
-async function openPage(g: GameUnderTest, o: { deviceAheadMs: number; leftS: number; checkedIn?: boolean; clockRead?: "ok" | "fails" | "hangs"; duel?: (rollupS: number) => object }) {
+async function openPage(g: GameUnderTest, o: { deviceAheadMs: number; leftS: number; checkedIn?: boolean; clockRead?: "ok" | "fails" | "hangs"; /** How old the Clock account is that the rollup serves. */ clockAgeS?: number; duel?: (rollupS: number) => object }) {
   vi.useFakeTimers({ now: T0 + o.deviceAheadMs });
   const opened = performance.now();
   let slept = 0;
   let clockRead = o.clockRead ?? "ok";
+  let clockAgeS = o.clockAgeS ?? 0;
   const rollupMs = () => T0 + (performance.now() - opened) + slept;
   const rollupS = () => Math.floor(rollupMs() / 1000);
   const deadline = Math.floor(T0 / 1000) + o.leftS;
@@ -117,7 +118,7 @@ async function openPage(g: GameUnderTest, o: { deviceAheadMs: number; leftS: num
         if (clockRead === "hangs") return new Promise(() => undefined);
         if (clockRead === "fails") throw new Error("503");
         const data = Buffer.alloc(40);
-        data.writeBigInt64LE(BigInt(rollupS()), 32);
+        data.writeBigInt64LE(BigInt(rollupS() - clockAgeS), 32);
         return { data };
       },
     }),
@@ -136,11 +137,15 @@ async function openPage(g: GameUnderTest, o: { deviceAheadMs: number; leftS: num
     screenError: () => Date.now() + (view.clockOffsetMs ?? 0) - rollupMs(),
     run: (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms))),
     clock: (state: typeof clockRead) => void (clockRead = state),
-    /** The page sleeps `ms` of real time: no timer runs and the monotonic clock stands still, as on a phone. The device's clock may be set meanwhile. */
-    sleep: async (ms: number, deviceSetByMs = 0) => {
+    clockAge: (secs: number) => void (clockAgeS = secs),
+    /**
+     * The page sleeps `ms` of real time: no timer runs and the monotonic clock stands still, as on a phone. The device's clock may be
+     * set meanwhile. `silent`: the page was visible all along (a laptop's lid), so no event tells it.
+     */
+    sleep: async (ms: number, deviceSetByMs = 0, silent = false) => {
       slept += ms;
       vi.setSystemTime(Date.now() + ms + deviceSetByMs);
-      await act(async () => void document.dispatchEvent(new Event("visibilitychange")));
+      if (!silent) await act(async () => void document.dispatchEvent(new Event("visibilitychange")));
     },
   };
 }
@@ -192,6 +197,22 @@ describe.each(GAMES)("$name decides the start window on the rollup's clock (tick
     expect(page.sent.claimsTaken).toBeGreaterThan(0);
   });
 
+  it("claims after a sleep though the clock can no longer be read", async () => {
+    const page = await openPage(g, { deviceAheadMs: 0, leftS: 40, checkedIn: true });
+    await page.run(3_000);
+    page.clock("fails");
+    await page.sleep(50_000);
+    await page.run(10_000);
+    expect(page.sent.claimsTaken).toBeGreaterThan(0);
+  });
+
+  it.each(["fails", "hangs"] as const)("asks less and less often while the clock read %s", async (clockRead) => {
+    const page = await openPage(g, { deviceAheadMs: 0, leftS: 200, checkedIn: true, clockRead });
+    await page.run(60_000);
+    expect(page.sent.clockReads).toBeGreaterThan(2);
+    expect(page.sent.clockReads).toBeLessThan(9);
+  });
+
   it("uses the rollup's clock as soon as a later read works", async () => {
     const page = await openPage(g, { deviceAheadMs: -60_000, leftS: 5, checkedIn: true, clockRead: "fails" });
     await page.run(4_000);
@@ -232,6 +253,26 @@ describe("Trading Duel's grid keeps the rollup's time (ticket 64)", () => {
   it("opened while the feed is stalled and the clock cannot be read: the device's clock, not the old stamp", async () => {
     const page = await openPage(g, { deviceAheadMs: 0, leftS: -90, checkedIn: true, clockRead: "fails", duel: stalled });
     await page.run(5_000);
+    near(page);
+  });
+
+  it("after a sleep that no event tells the page of", async () => {
+    const page = await openPage(g, { deviceAheadMs: 0, leftS: -90, checkedIn: true, duel: flowing });
+    await page.run(5_000);
+    await page.sleep(30_000, 0, true);
+    await page.run(4_000);
+    near(page);
+  });
+
+  it("when the clock account it read was 40 s old, and stays so", async () => {
+    const page = await openPage(g, { deviceAheadMs: 0, leftS: -90, checkedIn: true, clockAgeS: 40, duel: flowing });
+    await page.run(6_000);
+    near(page);
+    await page.run(30_000);
+    near(page);
+    expect(page.sent.clockReads).toBeLessThan(9);
+    page.clockAge(0);
+    await page.run(20_000);
     near(page);
   });
 

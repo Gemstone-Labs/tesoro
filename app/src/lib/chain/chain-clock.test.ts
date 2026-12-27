@@ -61,7 +61,8 @@ describe("ChainClock", () => {
     const clock = new ChainClock(read, holdemIdl.address);
     const page = Object.assign(new EventTarget(), { visibilityState: "visible" as DocumentVisibilityState });
     const stop = wakeOnReturn(clock, page as unknown as Document);
-    for (const known of [false, false, true, true]) {
+    for (const [wait, known] of [[0, false], [1_000, false], [2_000, true], [60_000, true]] as const) {
+      await vi.advanceTimersByTimeAsync(wait);
       clock.sync();
       clock.sync();
       await settle();
@@ -111,6 +112,63 @@ describe("ChainClock", () => {
     expect(read).toHaveBeenCalledTimes(2);
     if (!slept) expect(clock.now()).toBe(NOW + 90_500);
     else expect(clock.known).toBe(true);
+  });
+
+  it("waits longer after each failed read, up to half a minute, and not at all after a return", async () => {
+    const read = vi.fn(async () => Promise.reject(new Error("503")));
+    const clock = new ChainClock(read, holdemIdl.address);
+    const at: number[] = [];
+    for (let s = 0; s <= 100; s++) {
+      const before = read.mock.calls.length;
+      clock.sync();
+      if (read.mock.calls.length > before) at.push(s);
+      await vi.advanceTimersByTimeAsync(1_000);
+    }
+    expect(at).toEqual([0, 1, 3, 7, 15, 31, 61, 91]);
+    clock.wake();
+    clock.sync();
+    expect(read).toHaveBeenCalledTimes(9);
+  });
+
+  it("notices a sleep no event told it of, by the device's two clocks, and asks again once", async () => {
+    const read = vi.fn<() => Promise<number>>().mockResolvedValueOnce(S).mockRejectedValue(new Error("503"));
+    const clock = new ChainClock(read, holdemIdl.address);
+    clock.sync();
+    await settle();
+    vi.setSystemTime(NOW + 1_500);
+    clock.sync();
+    expect(read).toHaveBeenCalledTimes(1);
+    vi.setSystemTime(NOW + 40_000);
+    for (let i = 0; i < 3; i++) {
+      clock.sync();
+      await settle();
+    }
+    expect(read).toHaveBeenCalledTimes(2);
+    // What it knew before the sleep still bounds the time from below, never from above.
+    expect(clock.passed(S)).toBe(false);
+    expect(clock.hold(NOW + 40_000)).toBe(NOW + 40_000);
+  });
+
+  it("believes a stamp the chain made since over an old answer, asks again, and refuses the same old answer", async () => {
+    const read = vi.fn<() => Promise<number>>().mockResolvedValueOnce(S - 40).mockResolvedValueOnce(S - 40).mockResolvedValue(S + 3);
+    const clock = new ChainClock(read, holdemIdl.address);
+    clock.sync();
+    await settle();
+    clock.atLeast(S, NOW);
+    expect(clock.now()).toBe(NOW + 500);
+    clock.sync();
+    await settle();
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(clock.now()).toBe(NOW + 500);
+    await vi.advanceTimersByTimeAsync(3_000);
+    clock.sync();
+    await settle();
+    expect(read).toHaveBeenCalledTimes(3);
+    expect(clock.now()).toBe(NOW + 3_500);
+    // A stamp the answer allows changes nothing.
+    clock.atLeast(S + 3, NOW + 3_100);
+    clock.sync();
+    expect(read).toHaveBeenCalledTimes(3);
   });
 
   it("holds another estimate to what its read allows, until the page may have slept", async () => {
