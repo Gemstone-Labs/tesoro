@@ -3,9 +3,9 @@ import type { ChainSigner } from "@/games/block-puzzle/chain";
 import { SponsorError, SponsorSentError, sentOutcome, type SentCopy } from "@/lib/chain/sponsor-client";
 
 /**
- * Sponsored step-offs that got no clear answer, by car and wallet. The chain takes one step-off of a seat and pays one refund, but
- * a late copy would also take the Player off that seat again if they had boarded it anew. Kept by the page
- * only: a copy can land for about a minute, and all a Player who reloads and boards the same car within it can lose is that ride.
+ * Sponsored step-offs that got no clear answer, by car and wallet. The chain takes one step-off of a seat and pays one refund.
+ * Kept by the page
+ * only, as a copy can land for about a minute.
  */
 const unclear = new Map<string, { copy: SentCopy; at: number }[]>();
 const keyOf = (car: string, wallet: PublicKey) => `${car}:${wallet.toBase58()}`;

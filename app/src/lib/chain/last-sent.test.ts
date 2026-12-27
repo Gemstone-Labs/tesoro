@@ -25,6 +25,8 @@ async function serve(url: string, init?: { body: string }) {
   switch (url) {
     case "/api/sponsor":
       return reply(200, { relayer: relayer.publicKey.toBase58(), paused: false, low: false });
+    case "/api/sponsor/purchases":
+      return reply(200, { closed: false });
     case "/api/age":
       return reply(200, { confirmed: true });
     case "/api/sponsor/build": {

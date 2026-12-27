@@ -44,6 +44,7 @@ import { admissionFits, admit, checkOnboarding, checkQuota, exitFits, exitsBlock
 import { listingKeys } from "./listed";
 import { GAME_UPDATING } from "@/lib/chain/game-listing";
 import { ENTRIES_CLOSED } from "@/lib/chain/entries-closed";
+import { PURCHASES_CLOSED, PURCHASES_CLOSED_CODE } from "@/lib/chain/purchases-closed";
 import { AGE_REQUIRED, AGE_REQUIRED_TEXT, AGE_UNREAD, AGE_UNREAD_TEXT } from "@/lib/age";
 import { isAwayAt } from "@/lib/chain/away-plan";
 import { CORE_ID, PRIORITY_MICROLAMPORTS, RECEIPT_RENT, SETTLEMENT_RECEIPT_BYTES, TOKEN_ACCOUNT_RENT, RuleError, SIGNATURE_LAMPORTS, coreName, opensOrJoins, planCore, planTransaction, type Ix, type Plan } from "./rules";
@@ -176,6 +177,8 @@ export interface SponsorDeps {
    * sponsored or self-paid, and `status` says so, so the page sends none from the Player's own SOL either.
    */
   closed?(): boolean;
+  /** Buying Gemas is stopped: no purchase is built or sent. The page asks `/api/sponsor/purchases` before one the wallet pays for. */
+  purchasesClosed?(): boolean;
   /** Whether `authority`'s 18+ confirmation is stored; throws when that cannot be read. */
   ageConfirmed(authority: string): Promise<boolean>;
   now(): number;
@@ -254,6 +257,8 @@ interface Meta {
   quota?: Quota;
   /** The transaction opens or joins a Match or a car: refused at the send too while entries are closed. */
   entries?: boolean;
+  /** The transaction buys Gemas: refused at the send too while purchases are closed. */
+  buys?: boolean;
   ataGrant?: string | null;
   /** The table lease taken for the `assign_match` that rides with the join; the operator signs the transaction too. */
   assign?: LeaseRef;
@@ -454,6 +459,10 @@ export class Sponsor {
 
   private refuseWhileClosed() {
     if (this.d.closed?.()) throw new DemoHttpError(503, "entries-closed", ENTRIES_CLOSED);
+  }
+
+  private refuseWhilePurchasesClosed() {
+    if (this.d.purchasesClosed?.()) throw new DemoHttpError(503, PURCHASES_CLOSED_CODE, PURCHASES_CLOSED);
   }
 
   /**
@@ -822,6 +831,7 @@ export class Sponsor {
     const fee = SIGNATURE_LAMPORTS * BigInt(1 + plan.signers.length + (joining ? 1 : 0)) + (BigInt(plan.cu) * BigInt(PRIORITY_MICROLAMPORTS)) / 1_000_000n;
     const enters = opensOrJoins(plan);
     if (enters) this.refuseWhileClosed();
+    if (plan.buy) this.refuseWhilePurchasesClosed();
     const [balance] = await Promise.all([this.balance(), enters || plan.buy ? this.requireAge(player) : null]);
     await this.checkLow(balance.lamports);
     let reserve = 0n;
@@ -917,7 +927,7 @@ export class Sponsor {
       const a = await r.account(new PublicKey(match));
       return a && a.owner.equals(CORE_ID) ? matchSeedOf(a.data) : null;
     });
-    const meta: Meta = { completion: completionEffects(ixs), seeds, player: who, exp: now + BUILD_TTL_MS, lastValid: lastValidBlockHeight, reserve: reserve.toString(), fronted: fronted.toString(), cycle: plan.names.includes("refund_match"), fee: fee.toString(), onboard, invite: plan.invite, cost: (fee + plan.spend.sunk + plan.spend.refundable).toString(), admission: plan.class === "admission", quota: quota ?? undefined, entries: enters, ataGrant: facts.ataGrant, assign: held.assignment ? { leaseKey: held.assignment.leaseKey, holder: held.assignment.holder, lockKey: held.assignment.lockKey, claim: held.assignment.claim } : undefined };
+    const meta: Meta = { completion: completionEffects(ixs), seeds, player: who, exp: now + BUILD_TTL_MS, lastValid: lastValidBlockHeight, reserve: reserve.toString(), fronted: fronted.toString(), cycle: plan.names.includes("refund_match"), fee: fee.toString(), onboard, invite: plan.invite, cost: (fee + plan.spend.sunk + plan.spend.refundable).toString(), admission: plan.class === "admission", quota: quota ?? undefined, entries: enters, buys: !!plan.buy, ataGrant: facts.ataGrant, assign: held.assignment ? { leaseKey: held.assignment.leaseKey, holder: held.assignment.holder, lockKey: held.assignment.lockKey, claim: held.assignment.claim } : undefined };
     const metaText = JSON.stringify(meta);
     return { message: Buffer.from(bytes).toString("base64"), meta: metaText, mac: mac(this.d.macKey, bytes, metaText), expiresAt: meta.exp, class: plan.class, ...(joining && !held.assignment ? { table: true } : {}) };
   }
@@ -1132,8 +1142,8 @@ export class Sponsor {
 
   /**
    * What became of a transaction `submit` was given, for a page that got no clear answer. `expired`: it is not on chain and
-   * never will be (`lookUpTx`), so a page may send another in its place. The signature is told only once the chain has it: it is the relayer's, and with it
-   * anyone could send a transaction that never went through `submit`.
+   * never will be (`lookUpTx`), so a page may send another in its place. The signature is told only once the chain has it: it is the relayer's,
+   * and is kept back until then.
    */
   async outcome(txBase64: string, metaText: string, given: string): Promise<SentOutcome> {
     const { tx, meta } = this.ours(txBase64, metaText, given);
@@ -1170,6 +1180,8 @@ export class Sponsor {
       if (!sig || !nacl.sign.detached.verify(bytes, sig, keys[i].toBytes())) throw new DemoHttpError(400, "unsigned", "The transaction is not signed by the Player.");
     }
     tx.sign([this.d.relayer, ...(inviteKey ? [inviteKey] : []), ...(operatorKey ? [operatorKey] : [])]);
+    // A request that arrives twice may find its purchase already sent: refusing it would tell the page that nothing was bought.
+    if (meta.buys && !(await sentAlready(this.d.store, bs58.encode(tx.signatures[0]), now))) this.refuseWhilePurchasesClosed();
     let sending = false;
     try {
       return await this.broadcast(tx, meta, now, schedule, () => (sending = true));

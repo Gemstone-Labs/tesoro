@@ -28,7 +28,7 @@ const signer = () => ({ publicKey: Keypair.generate().publicKey, signSerialized:
 /** The app's routes. `calls` is every request made, the age route with its step. */
 function routes(answers: Record<string, Answer>) {
   const calls: string[] = [];
-  const all: Record<string, Answer> = { "/api/sponsor/entries": ok({ closed: false }), "/api/sponsor/submit": ok({ signature: "sponsored-sig" }), ...answers };
+  const all: Record<string, Answer> = { "/api/sponsor/entries": ok({ closed: false }), "/api/sponsor/purchases": ok({ closed: false }), "/api/sponsor/submit": ok({ signature: "sponsored-sig" }), ...answers };
   vi.stubGlobal("fetch", async (url: string, init?: { body?: string }) => {
     calls.push(url === "/api/age" ? `${url} ${JSON.parse(init!.body!).step}` : url);
     const answer = all[url];

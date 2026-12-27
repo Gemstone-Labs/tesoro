@@ -1,5 +1,6 @@
 import "server-only";
 import { entriesClosed } from "./entries-switch";
+import { purchasesClosed } from "./purchases-switch";
 import { createHash } from "node:crypto";
 import { BorshAccountsCoder, type Idl } from "@coral-xyz/anchor";
 import { AddressLookupTableAccount, Connection, Keypair, PublicKey } from "@solana/web3.js";
@@ -117,6 +118,7 @@ export function sponsor(): Sponsor {
     lookupTables,
     paused: async () => process.env.TESORO_SPONSOR_PAUSED === "1" || (await onChainPaused()),
     closed: () => entriesClosed(),
+    purchasesClosed: () => purchasesClosed(),
     lowBalance: BigInt(Math.round(Number(process.env.TESORO_SPONSOR_LOW_SOL ?? "2") * 1e9)),
     alertLowBalance: async (balance) => {
       const sender = senderFromEnv();

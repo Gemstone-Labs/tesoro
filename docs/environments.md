@@ -91,6 +91,18 @@ Each is the keypair file's JSON array (Solana) or a 0x hex key (EVM). Locally th
 
 Never reuse a test key on mainnet. The single-purpose mainnet keys are ticket 36.
 
+### Stopping things
+
+Three switches on the app's web project (server only, optional, off when unset). Each is on only at exactly `1`. Changing one takes a new deployment of the web project; pages that are already open then follow it, because they ask the server.
+
+| Var | What stops at `1` | What goes on | What it does not do |
+|---|---|---|---|
+| `TESORO_PURCHASES_CLOSED` | Buying Gemas in our app, whether the relayer or the Player pays the fee. The Wallet and the Buy Gemas sheet say "Buying Gemas is paused for now. You can still cash out." | Entries, open Matches, cash-outs, refunds, claims, new Accounts | `tesoro_core` has no such stop: a direct call to `buy_gemas` still buys. A purchase already handed to the network is not recalled: it lands or expires, and the page says which |
+| `TESORO_ENTRIES_CLOSED` | Opening and joining Matches, and boarding cars, in our app | Purchases, open Matches, cash-outs, refunds, claims | A direct call to the programs still enters. Players can still buy Gemas they cannot play with: set `TESORO_PURCHASES_CLOSED` too |
+| `TESORO_SPONSOR_PAUSED` | The relayer paying for entries, purchases and new Accounts | All of it, for a Player who pays the network fee and rent in SOL | It closes nothing. The server would still pay for exits and profiles, but our pages stop asking it for anything: cash-outs, cancelled Matches and saving a result then need SOL in the Player's wallet. `set_sponsor` with `paused` has the same effect on the pages, up to 15 seconds later |
+
+While a page cannot reach our server it buys nothing and enters nothing, also when the switches are off.
+
 ### ID check for big prizes (paid entry)
 
 The server runs the ID check and co-signs big-prize claims (`app/src/server/kyc/`, migration `0032_kyc.sql`). Didit is the provider (founders, 2026-12-13). Point a Didit webhook destination at `<site>/api/kyc/webhook` with the event `status.updated`. Unset `KYC_PROVIDER` turns every ID-check route off.
