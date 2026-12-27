@@ -26,6 +26,7 @@ import {
   type Table,
 } from "./chain";
 import { commitPhase, setCommitPending, type CommitState } from "@/lib/chain/commit-pending";
+import { LostReplyError } from "@/lib/chain/tee-sender";
 import { plainError } from "@/lib/errors";
 import { timeoutClaimDue } from "./timeout";
 import { closedStreetId, owesReveal, readOrder, revealPacer, sendReveal, sharedReveal } from "./reveal";
@@ -58,6 +59,8 @@ export interface HoldemView {
   error: string | null;
   sigs: { label: string; sig: string; layer: "base" | "tee" }[];
   busy: string | null;
+  /** The turn (`turnKey`) on which a move's reply was lost and nobody could say whether it counted. */
+  unsure: string | null;
   /** The tesoro_core refund deadline passed on an unfinished Match. */
   refundable: boolean;
   /** The result is in and waiting to be committed to the chain (the Match is over, the rollup has not handed it back). */
@@ -74,6 +77,16 @@ const now = () => Date.now();
 export function tableKey(t: Table): string {
   return [t.status, t.tablePhase, t.seatsOpen, t.checkedIn, t.dirty, t.reqPending, t.vrfReady, t.handNo, t.phase, t.toAct, t.deadline, t.stacks, t.bets, t.committed, t.board, t.lastHand.handNo, t.winner, t.missed, t.revealOwed, t.closedSlot].join("|");
 }
+
+/** Names one turn: it changes with every move, timeout, closed street and hand. */
+const turnKey = (t: Table) => [t.handNo, t.phase, t.toAct, t.deadline, t.revealOwed, t.closedSlot].join("|");
+
+/** Whether `seat`'s move ended the turn `before` shows. The clock running out ends it too, and counts as a missed turn. */
+const moveCounted = (before: Table | null, after: Table, seat: 0 | 1) => !!before && turnKey(after) !== turnKey(before) && after.missed[seat] <= before.missed[seat];
+
+const NOT_SURE = "We’re not sure your move went through. Check the table before you act again.";
+/** What the table says went wrong. An unsure move is said for as long as the turn it was made on is on screen. */
+export const tableError = (v: Pick<HoldemView, "unsure" | "table" | "error">) => (v.unsure !== null && v.table && turnKey(v.table) === v.unsure ? NOT_SURE : v.error);
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
@@ -106,6 +119,7 @@ export function useHoldemMatch(id: string | null, signer: ChainSigner | null, on
     error: null,
     sigs: [],
     busy: null,
+    unsure: null,
     refundable: false,
     commit: null,
   });
@@ -153,6 +167,15 @@ export function useHoldemMatch(id: string | null, signer: ChainSigner | null, on
   // Table reads reach the screen through the pacer: what a reveal brought waits for the pause before the cards turn.
   const pacer = useMemo(() => revealPacer<Table>((t) => setView((v) => ({ ...v, table: t })), tableKey), []);
   useEffect(() => pacer.stop, [pacer]);
+  const onScreen = useRef<Table | null>(null);
+  useEffect(() => {
+    onScreen.current = view.table;
+  }, [view.table]);
+  const left = useRef(false);
+  useEffect(() => {
+    left.current = false;
+    return () => void (left.current = true);
+  }, []);
   // The driver, the reader and a decision read the table on their own: an older answer that arrives late is dropped.
   const order = useMemo(() => readOrder(), []);
   const applyTable = useCallback(
@@ -414,7 +437,8 @@ export function useHoldemMatch(id: string | null, signer: ChainSigner | null, on
       await step();
       setView((v) => (v.error ? { ...v, error: null } : v));
     } catch (e) {
-      patch({ error: errText(e) });
+      // The driver looks at the table before every step, so one whose reply was lost needs nothing from the Player.
+      if (!(e instanceof LostReplyError)) patch({ error: errText(e) });
     } finally {
       working.current = false;
     }
@@ -482,8 +506,8 @@ export function useHoldemMatch(id: string | null, signer: ChainSigner | null, on
   // -- Player decisions -----------------------------------------------------------------------
 
   const run = useCallback(
-    async (label: string, fn: () => Promise<string | void>) => {
-      patch({ busy: label, error: null });
+    async (label: string, fn: () => Promise<string | void>, onLost?: () => Promise<void>) => {
+      patch({ busy: label, error: null, unsure: null });
       try {
         const sig = await fn();
         // Rollup steps were logged by the client; this catches base-layer ones (refund).
@@ -496,7 +520,8 @@ export function useHoldemMatch(id: string | null, signer: ChainSigner | null, on
           if (t) reveal(a, t);
         }
       } catch (e) {
-        patch({ error: errText(e) });
+        if (onLost && e instanceof LostReplyError) await onLost();
+        else patch({ error: errText(e) });
       } finally {
         patch({ busy: null });
       }
@@ -504,7 +529,36 @@ export function useHoldemMatch(id: string | null, signer: ChainSigner | null, on
     [p, id, patch, addSig, readShown, reveal],
   );
 
-  const act = useCallback((action: Action, label: string) => run(label, () => getHoldem().act(p!, assignRef.current!, action)), [p, run]);
+  /**
+   * After a move whose reply was lost: reads the table until it answers, and returns, which frees the buttons, only once that table is on
+   * screen. `act` is pressed only on a table the Player has seen.
+   */
+  const lookAfterLost = useCallback(
+    async (a: Assignment, before: Table | null) => {
+      const seat = seatRef.current;
+      while (!left.current && stage.current !== "settled") {
+        const t = await readShown(a).catch(() => null);
+        if (t) {
+          while (pacer.holding()) await sleep(50);
+          if (seat !== null && tableOf(a, t) && !moveCounted(before, t, seat)) patch({ unsure: turnKey(t) });
+          else patch({ unsure: null });
+          return;
+        }
+        if (before) patch({ unsure: turnKey(before) });
+        await sleep(1_000);
+      }
+    },
+    [readShown, pacer, patch],
+  );
+
+  const act = useCallback(
+    (action: Action, label: string) => {
+      const a = assignRef.current!;
+      const before = onScreen.current;
+      return run(label, () => getHoldem().act(p!, a, action), () => lookAfterLost(a, before));
+    },
+    [p, run, lookAfterLost],
+  );
   const claimTimeout = useCallback(
     () =>
       run("claim_timeout", async () => {
@@ -514,7 +568,8 @@ export function useHoldemMatch(id: string | null, signer: ChainSigner | null, on
         const seat = seatRef.current;
         const t = await getHoldem().readTable(p!, a);
         if (t && seat !== null && tableOf(a, t) && timeoutClaimDue(t, seat, now(), 0)) return getHoldem().claimTimeout(p!, a, t.deadline);
-      }),
+        // The page claims by itself too, and a claim names its deadline: one that was lost needs no word to the Player.
+      }, async () => {}),
     [p, run],
   );
 

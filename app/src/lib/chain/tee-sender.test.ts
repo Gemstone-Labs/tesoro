@@ -119,7 +119,7 @@ it("without a page a lost reply ends the send at once: the keeper reads the tabl
   const key = Keypair.generate();
   const signer = { publicKey: key.publicKey, signTransaction: async <T extends Transaction>(tx: T) => (tx.sign(key), tx) };
   const conn = { getLatestBlockhash: async () => ({ blockhash: hash() }), sendRawTransaction: async () => Promise.reject(lost), getSignatureStatuses: vi.fn() };
-  await expect(new TeeSender().send(conn as unknown as Connection, "reveal", [resolve], signer)).rejects.toBe(lost);
+  await expect(new TeeSender().send(conn as unknown as Connection, "reveal", [resolve], signer)).rejects.toMatchObject({ name: "Error", message: lost.message, cause: lost });
   expect(conn.getSignatureStatuses).not.toHaveBeenCalled();
 });
 
@@ -212,7 +212,7 @@ describe("TeeSender under failure and concurrency", () => {
       const lost = new DOMException("The request timed out", "TimeoutError");
       conn.sendRawTransaction.mockRejectedValueOnce(lost);
       const start = Date.now();
-      const ended = expect(new TeeSender().send(conn as unknown as Connection, "play", [resolve], signer)).rejects.toBe(lost);
+      const ended = expect(new TeeSender().send(conn as unknown as Connection, "play", [resolve], signer)).rejects.toMatchObject({ name: "Error", message: lost.message, cause: lost });
       await vi.runAllTimersAsync();
       await ended;
       expect(Date.now() - start).toBeLessThanOrEqual(LOST_LOOK_MS + 250);

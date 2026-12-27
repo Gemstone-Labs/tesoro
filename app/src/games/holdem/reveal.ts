@@ -81,6 +81,8 @@ export function revealPacer<T extends Pick<Table, "status" | "revealOwed">>(show
       const entry = { table: t, timer: setTimeout(() => put(entry.table), wait) };
       held = entry;
     },
+    /** Whether a newer table than the one on screen waits for the pause. */
+    holding: () => held !== null,
     stop() {
       if (held) clearTimeout(held.timer);
       held = null;

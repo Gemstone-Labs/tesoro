@@ -41,6 +41,13 @@ export const LOST_LOOK_MS = 10_000;
 let lookMs = 0;
 export const lookUpLostMoves = (): void => void (lookMs = LOST_LOOK_MS);
 
+/** Nobody could say whether the transaction ran: it may have. Its message is the lost reply's own, so `plainError` reads it as before. */
+export class LostReplyError extends Error {
+  constructor(cause: unknown) {
+    super(cause instanceof Error ? cause.message : String(cause), { cause });
+  }
+}
+
 /** A transaction handed to the rollup. `lost`: the reply was, so nobody knows yet whether it got there. */
 interface Handed {
   sig: string;
@@ -78,7 +85,7 @@ export async function rollupOutcome(conn: Connection, step: string, { sig, lost 
     if (st) return sig;
     await sleep(TEE_POLL_MS);
   }
-  throw lost ?? new Error(`${step} not confirmed ${sig}`);
+  throw new LostReplyError(lost ?? new Error(`${step} not confirmed ${sig}`));
 }
 
 export class TeeSender {
