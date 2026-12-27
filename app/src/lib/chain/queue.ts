@@ -61,7 +61,7 @@ export interface Entered {
   via: "joined" | "opened" | "existing";
 }
 
-/** A send whose fate could not be settled. Entering anything else could leave the Player in two Matches. */
+/** A send whose fate could not be settled. Nothing else is entered while it stands. */
 export class QueueUnconfirmedError extends Error {
   constructor(
     readonly matchId: string,

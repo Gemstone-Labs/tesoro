@@ -31,7 +31,7 @@ import { BN, BorshInstructionCoder, type Idl } from "@coral-xyz/anchor";
 import coreIdl from "@/lib/chain/idl/tesoro_core.json";
 import { accountPda, configPda, pairPda, poolPda, protectionsPda, shardOf, shardPda, tournamentPda, txpRecordPda } from "@/lib/chain/core/pdas";
 import { decodeAccount, decodeConfig, decodeMatch, type CoreConfig, type CoreMatch } from "@/lib/chain/core/state";
-import { ataOf } from "@/lib/chain/core/token";
+import { TOKEN_PROGRAM_ID, ataOf } from "@/lib/chain/core/token";
 import { gameRecordPda } from "@/lib/chain/game-record";
 import { GAME_IDS, gameOfProgram } from "@/lib/chain/games";
 import { HIDDEN_GAMES } from "@/lib/games";
@@ -46,7 +46,7 @@ import { GAME_UPDATING } from "@/lib/chain/game-listing";
 import { ENTRIES_CLOSED } from "@/lib/chain/entries-closed";
 import { AGE_REQUIRED, AGE_REQUIRED_TEXT, AGE_UNREAD, AGE_UNREAD_TEXT } from "@/lib/age";
 import { isAwayAt } from "@/lib/chain/away-plan";
-import { CORE_ID, PRIORITY_MICROLAMPORTS, RECEIPT_RENT, SETTLEMENT_RECEIPT_BYTES, TOKEN_ACCOUNT_RENT, RuleError, SIGNATURE_LAMPORTS, coreName, opensOrJoins, planCore, planTransaction, type Ix, type Plan } from "./rules";
+import { CORE_ID, PRIORITY_MICROLAMPORTS, RECEIPT_RENT, SETTLEMENT_RECEIPT_BYTES, RuleError, SIGNATURE_LAMPORTS, coreName, opensOrJoins, planCore, planTransaction, type Ix, type Plan } from "./rules";
 import { decodeSeatMark, joinPage, seatMarkPda } from "@/lib/chain/many-seat";
 import { loadCar } from "@/lib/chain/many-seat-plan";
 import type { Reader } from "@/lib/chain/tx-fit";
@@ -627,11 +627,12 @@ export class Sponsor {
 
   /**
    * What the Config and the chain must say about a purchase, a cash-out, the Tournaments a transaction opens and the accounts a close
-   * carries. Returns the token account grant a cash-out's USDC account takes (once per wallet, ever), and the rent it costs.
+   * carries. Returns the token account grant a cash-out's USDC account takes (once per wallet, ever) and the rent it costs (null when
+   * the plan names none), and whether that account exists already (`hasAccount`).
    */
-  private async requireChainFacts(r: Reads, plan: Plan, player: PublicKey): Promise<{ ataGrant: string | null; rent: bigint }> {
+  private async requireChainFacts(r: Reads, plan: Plan, player: PublicKey): Promise<{ ataGrant: string | null; rent: bigint | null; hasAccount: boolean }> {
     const needsConfig = plan.opens.length > 0 || !!plan.buy || !!plan.cashOut || !!plan.closes;
-    if (!needsConfig) return { ataGrant: null, rent: 0n };
+    if (!needsConfig) return { ataGrant: null, rent: null, hasAccount: false };
     const cfg = await r.account(configPda());
     let config: CoreConfig;
     try {
@@ -651,7 +652,8 @@ export class Sponsor {
       if (!b.reserve.equals(config.reserve) || !b.feeAccount.equals(config.feeAccount) || !b.usdoMint.equals(config.usdoMint)) throw bad("bad-account", "The purchase names the wrong Reserve, fee account or USDO.");
     }
     let ataGrant: string | null = null;
-    let rent = 0n;
+    let rent: bigint | null = null;
+    let hasAccount = false;
     if (plan.cashOut) {
       const c = plan.cashOut;
       if (!c.wallet.equals(player)) throw bad("bad-signer", "The Player must cash out their own Gemas.");
@@ -659,10 +661,11 @@ export class Sponsor {
       if (!c.reserve.equals(config.reserve) || !c.feeAccount.equals(config.feeAccount) || !c.usdoMint.equals(config.usdoMint)) throw bad("bad-account", "The cash-out names the wrong Reserve, fee account or USDO.");
       if (c.ata) {
         if (!c.ata.mint.equals(config.usdcMint)) throw bad("bad-setup", "The token account must be the USDC one.");
-        if (await r.account(c.ata.address)) throw bad("bad-setup", "The token account already exists; no setup is needed.");
-        if (!this.d.chain.rent) throw new DemoHttpError(503, "not-configured", "Token account funding is not configured.");
-        rent = await this.d.chain.rent(165);
-        ataGrant = ataGrantKey(player, c.ata.mint);
+        // Whether the Player already has the USDC token account.
+        hasAccount = !!(await r.account(c.ata.address))?.owner.equals(TOKEN_PROGRAM_ID);
+        if (!hasAccount && !this.d.chain.rent) throw new DemoHttpError(503, "not-configured", "Token account funding is not configured.");
+        rent = hasAccount ? 0n : await this.d.chain.rent!(165);
+        if (!hasAccount) ataGrant = ataGrantKey(player, c.ata.mint);
       }
     }
     if (plan.closes) {
@@ -675,7 +678,7 @@ export class Sponsor {
         if (writable === undefined || writable !== k.isWritable) throw bad("bad-account", "A remaining account does not belong to this Match's close.");
       }
     }
-    return { ataGrant, rent };
+    return { ataGrant, rent, hasAccount };
   }
 
   /**
@@ -795,13 +798,16 @@ export class Sponsor {
     const now = this.d.now();
     const who = player.toBase58();
     const r = this.reads();
-    const ixs = parseIntent(raw);
+    let ixs = parseIntent(raw);
     const plan = await this.plan(r, ixs, player);
     r.prefetch(this.accountsToCheck(plan, player, auth));
     await this.checkAuth(r, auth, plan, ixs, player);
     if (plan.kind === "game" && plan.spend.refundable > 0n) plan.spend.refundable += (await this.receiptRent()) - RECEIPT_RENT;
     const facts = await this.requireChainFacts(r, plan, player);
-    if (facts.rent > 0n) plan.spend.sunk += facts.rent - TOKEN_ACCOUNT_RENT;
+    if (facts.rent !== null) plan.spend.sunk = facts.rent;
+    // The page always asks for the USDC account in front of a cash-out. One that exists is not created again:
+    // the relayer signs no rent for it, and no grant is taken.
+    if (facts.hasAccount) ixs = ixs.slice(1);
     await this.requireJoinPage(r, ixs);
     await this.requireParty(r, plan, player);
     if (facts.ataGrant && (await this.d.store.used(facts.ataGrant, ATA_GRANT_WINDOW_MS, now)) >= 1) throw new DemoHttpError(409, "setup-already-funded", "This token account was already funded. Restore it using the SOL returned when it was closed.");
@@ -1132,8 +1138,8 @@ export class Sponsor {
 
   /**
    * What became of a transaction `submit` was given, for a page that got no clear answer. `expired`: it is not on chain and
-   * never will be (`lookUpTx`), so a page may send another in its place. The signature is told only once the chain has it: it is the relayer's, and with it
-   * anyone could send a transaction that never went through `submit`.
+   * never will be (`lookUpTx`), so a page may send another in its place. The signature is told only once the chain has it: it is the relayer's,
+   * and is kept back until then.
    */
   async outcome(txBase64: string, metaText: string, given: string): Promise<SentOutcome> {
     const { tx, meta } = this.ours(txBase64, metaText, given);
