@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { Connection } from "@solana/web3.js";
 import { Budget, log, type Ctx } from "./act.ts";
-import { fileAlertBox } from "./alert-box.ts";
+import { endRun, fileAlertBox } from "./alert-box.ts";
 import { postAlert } from "./alerts.ts";
 import { KEEPER_CLI_FLAGS, exitOnUnknownFlag } from "./cli-args.ts";
 import { meter } from "./credits.ts";
@@ -9,7 +9,8 @@ import { loadPayer, settings } from "./env.ts";
 import { heartbeatFrom, HEARTBEAT_ENV } from "./heartbeat.ts";
 import { historyRpc, stateDir } from "./history.ts";
 import { buildRuntime, clusterNow, newConnection, solanaFetch } from "./runtime.ts";
-import { drawLimits, fileAskMemo, realTournamentDeps, realTournamentHistory, tournamentRun } from "./tournament-run.ts";
+import { drawLimits, fileAskMemo, realTournamentDeps, realTournamentHistory, TOURNAMENT_UNIT, tournamentRun } from "./tournament-run.ts";
+import { requireUnit } from "./unit.ts";
 
 /**
  * The Tournament run, started by a systemd timer every minute: opens the next Tournament when the latest has ended, then
@@ -20,6 +21,7 @@ const USAGE = "Usage: tournament-run-cli [--dry-run] [--rpc <url>] [--gpa-rpc <u
 
 async function main() {
   exitOnUnknownFlag(process.argv.slice(2), KEEPER_CLI_FLAGS, USAGE);
+  if (!process.argv.includes("--dry-run")) requireUnit(TOURNAMENT_UNIT, "the Tournament run");
   const heartbeat = heartbeatFrom(HEARTBEAT_ENV.tournament);
   const s = settings();
   const [base, secret] = [process.env.NOTIFY_URL, process.env.NOTIFY_SECRET];
@@ -34,7 +36,12 @@ async function main() {
     ctx.budget.observe(await conn.getBalance(payer.publicKey));
     const alert = async (key: string, title: string, detail: string) => {
       const mailed = Boolean(base && secret);
-      if (s.dryRun || !mailed || box.put({ key, title, detail }, machineNow())) log("tournament", "-", `ALERT ${title}: ${detail}`);
+      let isNew = true;
+      try {
+        if (!s.dryRun && mailed) isNew = box.put({ key, title, detail }, machineNow());
+      } finally {
+        if (isNew) log("tournament", "-", `ALERT ${title}: ${detail}`);
+      }
       return mailed;
     };
     const db = historyRpc();
@@ -48,10 +55,9 @@ async function main() {
   }
   for (const line of meter.report()) log("credits", "-", line.replace(/^credits /, ""));
   if (!s.dryRun) {
-    // After the run, failed or not: what an earlier run could not post goes out too.
-    const left = base && secret ? await box.send((a, timeoutMs) => postAlert(base, secret, { kind: "alert", ...a, source: "tournament-run" }, fetch, timeoutMs), machineNow()) : 0;
-    if (left) error ??= new Error(`${left} alert(s) did not reach the app; posted again on the next run`);
-    await heartbeat.ping(error ? "fail" : "ok");
+    // What an earlier run could not post goes out too.
+    const send = async () => (base && secret ? box.send((a, timeoutMs) => postAlert(base, secret, { kind: "alert", ...a, source: "tournament-run" }, fetch, timeoutMs), machineNow()) : 0);
+    error = await endRun(error, send, heartbeat);
   }
   if (error) throw error;
 }

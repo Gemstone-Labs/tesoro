@@ -35,7 +35,7 @@ The meter (`src/credits.ts`) counts 10 Helius credits for `getProgramAccounts` a
 
 ## Alerts
 
-Alert emails go to both founders through the app (`POST <NOTIFY_URL>alert` with `NOTIFY_SECRET`). Off when either is unset. The Tournament run keeps each alert in `<KEEPER_STATE_DIR>/tournament-alerts.json` until the app took it and posts it again every run; a run that leaves one behind fails.
+Alert emails go to both founders through the app (`POST <NOTIFY_URL>alert` with `NOTIFY_SECRET`). Off when either is unset. The Tournament run keeps each alert in `<KEEPER_STATE_DIR>/tournament-alerts.json` until the app took it and posts it again every run; a run that leaves one behind fails. A file it cannot read is set aside as `tournament-alerts.json.unreadable-<ms>` and fails that run; while the file cannot be written nothing is posted and every run fails. So that one process writes it, a real run starts only inside its unit (`systemctl --user start tesoro-tournament-run.service`).
 
 | Alert | Sent by | When |
 |---|---|---|
@@ -54,7 +54,7 @@ Alert emails go to both founders through the app (`POST <NOTIFY_URL>alert` with 
 | Env var | Pinged by | Monitor period / grace |
 |---|---|---|
 | `SWEEP_HEARTBEAT_URL` | the safety sweep | 5 min / 15 min |
-| `TOURNAMENT_HEARTBEAT_URL` | the Tournament run (`fail` when a step or a draw ask failed, a small prize stayed unpaid or an alert did not reach the app; the one exception, once alerted, is a winner who gave their USDO account away) | 5 min / 15 min |
+| `TOURNAMENT_HEARTBEAT_URL` | the Tournament run (`fail` when a step or a draw ask failed, a small prize stayed unpaid, or an alert was not saved or did not reach the app; the one exception, once alerted, is a winner who gave their USDO account away) | 5 min / 15 min |
 | `JANITOR_HEARTBEAT_URL` | the daily janitor | 1 day / 6 h |
 | `POOL_HEARTBEAT_URL` | the Table pool repair | 15 min / 45 min |
 | `REVEAL_HEARTBEAT_URL` | the Hold'em reveal job (`fail` when a reveal, a timeout claim or a commit stayed due for three runs, a table's bytes did not decode, or the tables could not be read) | 1 min / 5 min |

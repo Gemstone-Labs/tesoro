@@ -56,6 +56,9 @@ import { fits, sendIxs } from "./send.ts";
  * a failing ask is not repeated inside its window; losing it costs at most one more failed simulation.
  */
 
+/** The only place a real run happens: its one instance is the only writer of the run's files. */
+export const TOURNAMENT_UNIT = "tesoro-tournament-run.service";
+
 // ---- Open ---------------------------------------------------------------------------------------------------------
 
 /** The Tournament numbers still to open now, oldest first: the one that sells is the one that must exist. */
@@ -171,14 +174,15 @@ export interface SmallPrize {
 }
 
 export type Step =
-  | { do: "wait"; why: string }
+  | { do: "wait"; why: string; failing?: true }
   | { do: "done" }
   | { do: "seal"; records: TxpRecordState[] }
   | { do: "finish_seal" }
   | { do: "request_draw" }
   | DrawStep
   | { do: "resolve_big"; prizes: { prize: number; record: PublicKey | null }[] }
-  | { do: "pay_small"; prizes: SmallPrize[] }
+  /** `uncovered`: how many more unpaid small prizes fall on a TXP record the list came back without. */
+  | { do: "pay_small"; prizes: SmallPrize[]; uncovered: number }
   | { do: "roll_over" }
   | { do: "close_tournament" }
   | { do: "close_records"; records: TxpRecordState[] }
@@ -232,10 +236,12 @@ export async function planTournament(v: TournamentView): Promise<Step> {
       if (t.bigResolved <= t.plan.bigCount) return { do: "resolve_big", prizes: bigsToResolve(t, drawn) };
       if (now >= claimUntil(t)) return { do: "roll_over" };
       const byAddress = new Map(records.map((r) => [r.address.toBase58(), r]));
-      const prizes = drawn
-        .filter((d) => d.kind === "small" && !smallIsDone(t, d.arg) && d.record)
-        .map((d) => ({ prize: d.arg, record: byAddress.get(d.record!.address)! }));
-      return prizes.length ? { do: "pay_small", prizes } : { do: "wait", why: `big prizes are claimed until ${iso(claimUntil(t))}` };
+      const unpaid = drawn.filter((d) => d.kind === "small" && !smallIsDone(t, d.arg));
+      const prizes = unpaid.filter((d) => d.record).map((d) => ({ prize: d.arg, record: byAddress.get(d.record!.address)! }));
+      const uncovered = unpaid.length - prizes.length;
+      if (prizes.length) return { do: "pay_small", prizes, uncovered };
+      if (uncovered) return { do: "wait", why: `${uncovered} small prize(s) unpaid: the ${records.length} TXP record(s) read do not include their winners'`, failing: true };
+      return { do: "wait", why: `big prizes are claimed until ${iso(claimUntil(t))}` };
     }
     case "rolledOver":
       return { do: "close_tournament" };
@@ -264,7 +270,7 @@ export interface TournamentDeps {
   send(ixs: TransactionInstruction[], units: number): Promise<string>;
   memo: AskMemo;
   limits: DrawLimits;
-  /** One alert per key and day (the founders' mail); never throws. True when it is sent, or kept until it is; false when no mail is set up. */
+  /** One alert per key and day (the founders' mail): true once it is saved to be posted, false when no mail is set up. Throws when it could not be saved. */
   alert(key: string, title: string, detail: string): Promise<boolean>;
   /** Whether `lamports` more would go over the keeper's hourly cap. */
   overBudget(lamports: bigint): boolean;
@@ -604,16 +610,16 @@ async function runStep(ctx: RunCtx, d: TournamentDeps, config: CoreConfig, t: To
         (c) => `resolve_big x${c}`,
       );
     case "pay_small":
-      return paySmall(ctx, d, config, t, step.prizes);
+      return paySmall(ctx, d, config, t, step.prizes, step.uncovered);
     case "roll_over": {
-      const r = await one("roll_over", [rollOverIx(n)], 60_000);
       const unpaid = Array.from({ length: t.plan.smallCount }, (_, prize) => prize).filter((prize) => !smallIsDone(t, prize));
-      if (r.sent && unpaid.length) {
-        const detail = `${prizesText(unpaid, t.plan.smallPrize)} were still unpaid when the claim window ended, and went to the Rollover.`;
+      if (unpaid.length) {
+        const detail = `${prizesText(unpaid, t.plan.smallPrize)} were still unpaid when the claim window ended, and go to the Rollover.`;
         log("tournament", subject, `UNPAID ${detail}`);
-        await d.alert(`unpaid-rolled-over:${n}`, `Tournament ${n}: unpaid small prizes went to the Rollover`, detail);
+        // Before the rollover: afterwards no run looks at these prizes again, so an alert not saved by then would be lost.
+        if (!ctx.settings.dryRun) await d.alert(`unpaid-rolled-over:${n}`, `Tournament ${n}: unpaid small prizes go to the Rollover`, detail);
       }
-      return r;
+      return one("roll_over", [rollOverIx(n)], 60_000);
     }
     case "close_tournament":
       return one("close_tournament", [closeTournamentIx(n, t.payer)], 60_000);
@@ -636,7 +642,7 @@ const WINNER_CAN_FIX: ReadonlySet<string> = new Set([ACCOUNT_GIVEN_AWAY]);
  * Every prize left unpaid fails the run, with one exception: a refusal only the winner can correct (`WINNER_CAN_FIX`), once
  * alerted. One winner must not hold the monitor on "failed", hiding other failures, for a claim window.
  */
-async function paySmall(ctx: RunCtx, d: TournamentDeps, config: CoreConfig, t: TournamentState, prizes: SmallPrize[]): Promise<StepResult> {
+async function paySmall(ctx: RunCtx, d: TournamentDeps, config: CoreConfig, t: TournamentState, prizes: SmallPrize[], uncovered: number): Promise<StepResult> {
   const n = t.n;
   const subject = `n=${n}`;
   const payer = ctx.payer.publicKey;
@@ -679,7 +685,8 @@ async function paySmall(ctx: RunCtx, d: TournamentDeps, config: CoreConfig, t: T
   for (const r of refused) log("tournament", subject, `UNPAID small prize ${r.prize.prize}: ${usdoText(each)} USDO to ${walletOf(r.prize).toBase58()}, refused: ${r.why}`);
   const waiting = prizes.length - paid - refused.length;
   if (waiting) log("tournament", subject, `UNPAID ${waiting} small prize(s), ${usdoText(each * BigInt(waiting))} USDO, wait for the next run: ${stopped}`);
-  let told = stopped === null && refused.every((r) => WINNER_CAN_FIX.has(r.why));
+  if (uncovered) log("tournament", subject, `UNPAID ${uncovered} small prize(s): the TXP records read do not include their winners'`);
+  let told = stopped === null && !uncovered && refused.every((r) => WINNER_CAN_FIX.has(r.why));
   if (refused.length) {
     const reasons = [...new Set(refused.map((r) => r.why))].join("; ");
     const alerted = await d.alert(`unpaid-small:${n}`, `Tournament ${n}: ${refused.length} small prize(s) refused`, `${prizesText(refused.map((r) => r.prize.prize), each)} cannot be paid: ${reasons}. The keeper tries again every run until ${iso(claimUntil(t))}; then they go to the Rollover. The wallets are in the keeper log.`);

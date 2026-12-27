@@ -166,6 +166,18 @@ describe("planning a Tournament", () => {
     assert.equal((await planTournament(view(resolved, { now: 8_600, records: async () => [ana] }))).do, "roll_over", "after the claim window, unpaid prizes roll over");
   });
 
+  it("fails while a small prize has no record in the list, and not once every small prize is paid", async () => {
+    const [ana, ben] = [record({ txp: 1n, sealed: true }), record({ txp: 999n, sealed: true, sealedStart: 1n })];
+    const resolved = tState({ stage: "drawn", totalTxp: 1_000n, drawnAt: 5_000, bigResolved: 3 });
+    const plan = (t: TournamentState, records: TxpRecordState[]) => planTournament(view(t, { now: 5_000, records: async () => records }));
+    const whole = await plan(resolved, [ana, ben]);
+    assert.deepEqual(whole.do === "pay_small" && [whole.prizes.length, whole.uncovered], [3, 0]);
+    const short = await plan(resolved, [ana]);
+    assert.deepEqual([short.do, "failing" in short], ["wait", true]);
+    const done = await plan(tState({ ...resolved, smallDone: new Uint8Array(512).fill(0b111, 0, 1) }), [ana]);
+    assert.deepEqual([done.do, "failing" in done], ["wait", false]);
+  });
+
   it("closes the Tournament, then its records, then its shards", async () => {
     assert.equal((await planTournament(view(tState({ stage: "rolledOver" })))).do, "close_tournament");
     const shard = { address: k(), n: 3n, index: 0, records: 1n, totalTxp: 1n, sealed: 1n, payer: k() };

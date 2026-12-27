@@ -43,7 +43,7 @@ const SOL = 1_000_000_000n;
 const LIMITS: DrawLimits = { magicblockMaxLamports: 1_000_000n, oraoMaxLamports: 10_000_000n };
 
 interface Harness {
-  run(o?: { crashAfter?: number; memo?: AskMemo; limits?: DrawLimits; overBudget?: boolean; missRecord?: boolean; changeAccount?: boolean; offline?: boolean; short?: boolean; noMail?: boolean }): Promise<{ sent: number; crashed: boolean; attempts: number; error: string | null }>;
+  run(o?: { crashAfter?: number; memo?: AskMemo; limits?: DrawLimits; overBudget?: boolean; missRecord?: boolean; missRecordsOf?: PublicKey; changeAccount?: boolean; offline?: boolean; short?: boolean; noMail?: boolean; alertsUnsaved?: boolean }): Promise<{ sent: number; crashed: boolean; attempts: number; error: string | null }>;
   alerts: string[];
   keeper: Keypair;
 }
@@ -72,7 +72,7 @@ function harness(w: CoreSvm, rpc?: Rpc): Harness {
         read: () => readCore(w.reader()),
         tournaments: (ns) => readTournaments(w.reader(), ns),
         records: async (n) => {
-          const rows = w.records(n).slice(o.missRecord ? 1 : 0).map((k) => decodeTxpRecord(k, w.info(k)!.data));
+          const rows = w.records(n).slice(o.missRecord ? 1 : 0).map((k) => decodeTxpRecord(k, w.info(k)!.data)).filter((r) => !o.missRecordsOf?.equals(r.account));
           if (o.changeAccount && rows.length) rows[0].account = keeper.publicKey;
           return rows;
         },
@@ -91,6 +91,7 @@ function harness(w: CoreSvm, rpc?: Rpc): Harness {
         // Once a day per key, as the CLI's alert box does.
         alert: async (key, title) => {
           if (o.noMail) return false;
+          if (o.alertsUnsaved) throw new Error("ENOSPC: no space left on device");
           if (w.now - (told.get(key) ?? -86_400) >= 86_400) alerts.push(title), told.set(key, w.now);
           return true;
         },
@@ -237,7 +238,7 @@ describe("the Tournament run in LiteSVM", { skip: coreBuilt() ? false : "needs t
       });
     assert.ok(wonBy(gone) < small.length, "somebody else won a small prize too");
     return {
-      w, k, plan, gone, unpaid: wonBy(gone), total: small.length,
+      w, k, plan, gone, small, unpaid: wonBy(gone), total: small.length,
       giveAway: () => w.send([createAtaIdempotentIx(gone.wallet.publicKey, gone.wallet.publicKey, usdoMintPda()), handOver(gone.wallet, other.publicKey)], gone.wallet),
       giveBack: () => w.send([handOver(other, gone.wallet.publicKey)], other),
       /** Small prizes marked paid on the chain, and what the winners hold: always the same money. */
@@ -280,7 +281,38 @@ describe("the Tournament run in LiteSVM", { skip: coreBuilt() ? false : "needs t
     await k.run();
     assert.equal((await tournament(w, 1n)).stage, "closed");
     assert.equal(w.rollover() - rollover, left);
-    assert.deepEqual(k.alerts.slice(1), ["Tournament 1: unpaid small prizes went to the Rollover"]);
+    assert.deepEqual(k.alerts.slice(1), ["Tournament 1: unpaid small prizes go to the Rollover"]);
+  });
+
+  it("fails the run while a small prize's record is missing from the list, and pays the other prizes", async () => {
+    const { k, gone, unpaid, total, paid } = await smallPrizesDue();
+    await k.run({ crashAfter: 1 });
+    for (let i = 0; i < 2; i++) {
+      assert.match((await k.run({ missRecordsOf: gone.account })).error ?? "", /Tournament\(s\) 1 failed/);
+      assert.equal(await paid(), total - unpaid);
+    }
+    assert.deepEqual([(await k.run()).error, await paid()], [null, total]);
+  });
+
+  it("does not let a refusal only the winner can fix hide a prize whose record is missing", async () => {
+    const { w, k, gone, small, giveAway } = await smallPrizesDue();
+    giveAway();
+    const missing = small.map((d) => d.record!.account).find((a) => a !== gone.account.toBase58())!;
+    await k.run({ crashAfter: 1 });
+    const account = w.records(1n).map((key) => decodeTxpRecord(key, w.info(key)!.data).account).find((a) => a.toBase58() === missing)!;
+    assert.match((await k.run({ missRecordsOf: account })).error ?? "", /Tournament\(s\) 1 failed/);
+    assert.equal((await k.run()).error, null);
+  });
+
+  it("rolls unpaid small prizes over only once their alert is saved", async () => {
+    const { w, k, giveAway, expire } = await smallPrizesDue();
+    giveAway();
+    await k.run();
+    await expire();
+    assert.match((await k.run({ alertsUnsaved: true })).error ?? "", /Tournament\(s\) 1 failed/);
+    assert.equal((await tournament(w, 1n)).stage, "drawn");
+    assert.equal((await k.run()).error, null);
+    assert.deepEqual([(await tournament(w, 1n)).stage, k.alerts.slice(1)], ["closed", ["Tournament 1: unpaid small prizes go to the Rollover"]]);
   });
 
   it("stops at a failure that says nothing about a prize, and pays them all on the next run", async () => {
