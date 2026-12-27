@@ -20,6 +20,7 @@ import {
   type TransactionInstruction,
 } from "@solana/web3.js";
 import { hasTeeConnection, openTeeConnection } from "../../lib/chain/tee-auth";
+import { handToRollup, rollupOutcome } from "../../lib/chain/tee-sender";
 import bs58 from "bs58";
 import nacl from "tweetnacl";
 import { MAGICBLOCK } from "../../lib/cluster-settings";
@@ -158,20 +159,7 @@ export class BlockPuzzleChain {
     const tx = new Transaction().add(...ixs);
     tx.feePayer = signer.publicKey;
     tx.recentBlockhash = blockhash ?? (await conn.getLatestBlockhash()).blockhash;
-    const signed = await signer.signTransaction(tx);
-    const sig = await conn.sendRawTransaction(signed.serialize(), { skipPreflight: true });
-    for (let i = 0; i < 60; i++) {
-      const st = (await conn.getSignatureStatuses([sig])).value[0];
-      if (st) {
-        if (st.err) {
-          const t = await conn.getTransaction(sig, { maxSupportedTransactionVersion: 0, commitment: "confirmed" }).catch(() => null);
-          throw new Error(`tee tx failed ${sig}: ${JSON.stringify(st.err)}\n${t?.meta?.logMessages?.join("\n") ?? ""}`);
-        }
-        return sig;
-      }
-      await sleep(500);
-    }
-    throw new Error(`tee tx not confirmed ${sig}`);
+    return rollupOutcome(conn, "tee tx", await handToRollup(conn, await signer.signTransaction(tx)));
   }
 
   private async waitOwner(account: PublicKey, owner: PublicKey, tries = 60) {

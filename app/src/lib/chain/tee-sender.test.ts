@@ -1,6 +1,7 @@
-import { type Connection, Keypair, Transaction, TransactionInstruction } from "@solana/web3.js";
+import { type Connection, Keypair, SendTransactionError, Transaction, TransactionInstruction } from "@solana/web3.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { TeeSender } from "./tee-sender";
+import bs58 from "bs58";
+import { LOST_LOOK_MS, TeeSender } from "./tee-sender";
 
 const hash = () => Keypair.generate().publicKey.toBase58();
 const programId = Keypair.generate().publicKey;
@@ -172,22 +173,49 @@ describe("TeeSender under failure and concurrency", () => {
   it("a refused send does not leave its blockhash cached for the next step", async () => {
     const [a, b] = [hash(), hash()];
     const conn = connection({}, [a, b]);
-    conn.sendRawTransaction.mockRejectedValueOnce(new Error("socket closed"));
+    const no = new SendTransactionError({ action: "send", signature: "", transactionMessage: "AccountNotFound" });
+    conn.sendRawTransaction.mockRejectedValueOnce(no);
     const sender = new TeeSender();
-    await expect(sender.send(conn as unknown as Connection, "resolve", [resolve], signer)).rejects.toThrow("socket closed");
+    await expect(sender.send(conn as unknown as Connection, "resolve", [resolve], signer)).rejects.toBe(no);
+    expect(conn.getSignatureStatuses).not.toHaveBeenCalled();
     expect(conn.sendRawTransaction).toHaveBeenCalledTimes(1);
     await sender.send(conn as unknown as Connection, "claim_timeout", [claim], signer);
     expect(conn.getLatestBlockhash).toHaveBeenCalledTimes(2);
   });
 
-  it("a rejected status poll does not leave its blockhash cached", async () => {
-    const [a, b] = [hash(), hash()];
-    const conn = connection({}, [a, b]);
-    conn.getSignatureStatuses.mockRejectedValueOnce(new Error("socket closed"));
+  it("a move that ran but whose reply was lost is looked up, not called a failure, and its blockhash is not used again", async () => {
+    const conn = connection({}, [hash(), hash()]);
+    conn.sendRawTransaction.mockRejectedValueOnce(new TypeError("Failed to fetch"));
     const sender = new TeeSender();
-    await expect(sender.send(conn as unknown as Connection, "resolve", [resolve], signer)).rejects.toThrow("socket closed");
+    const sig = await sender.send(conn as unknown as Connection, "play", [resolve], signer);
+    const [raw] = conn.sendRawTransaction.mock.calls[0];
+    expect(sig).toBe(bs58.encode(Transaction.from(raw).signature!));
+    expect(conn.getSignatureStatuses).toHaveBeenCalledWith([sig]);
     await sender.send(conn as unknown as Connection, "claim_timeout", [claim], signer);
     expect(conn.getLatestBlockhash).toHaveBeenCalledTimes(2);
+  });
+
+  it("a move whose reply was lost and that never ran ends in that error within ten seconds, also when no look is answered", async () => {
+    for (const looks of [async () => ({ value: [null] }), () => new Promise(() => undefined), async () => Promise.reject(new TypeError("Failed to fetch"))]) {
+      const conn = connection({ getSignatureStatuses: vi.fn(looks) }, [hash()]);
+      const lost = new DOMException("The request timed out", "TimeoutError");
+      conn.sendRawTransaction.mockRejectedValueOnce(lost);
+      const start = Date.now();
+      const ended = expect(new TeeSender().send(conn as unknown as Connection, "play", [resolve], signer)).rejects.toBe(lost);
+      await vi.runAllTimersAsync();
+      await ended;
+      expect(Date.now() - start).toBeLessThanOrEqual(LOST_LOOK_MS + 250);
+    }
+  });
+
+  it("a look that failed says nothing about the move: the next one does", async () => {
+    const conn = connection({}, [hash(), hash()]);
+    conn.getSignatureStatuses.mockRejectedValueOnce(new Error("socket closed"));
+    const sender = new TeeSender();
+    const sent = sender.send(conn as unknown as Connection, "resolve", [resolve], signer);
+    await vi.runAllTimersAsync();
+    await expect(sent).resolves.toMatch(/^sig-/);
+    await sender.send(conn as unknown as Connection, "claim_timeout", [claim], signer);
   });
 
   it("reads the step logger when a step confirms, so a cleared logger stays silent", async () => {

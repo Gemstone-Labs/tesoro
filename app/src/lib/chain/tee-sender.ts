@@ -1,4 +1,5 @@
-import { type Connection, type PublicKey, Transaction, type TransactionInstruction } from "@solana/web3.js";
+import { type Connection, type PublicKey, SendTransactionError, Transaction, type TransactionInstruction } from "@solana/web3.js";
+import bs58 from "bs58";
 
 export const TEE_POLL_MS = 250;
 export const TEE_POLL_TRIES = 120;
@@ -29,6 +30,52 @@ export const BLOCKHASH_TTL_MS = 20_000;
 function blockhashRefused(error: unknown): boolean {
   const rpc = error as { message?: string; data?: { err?: unknown } } | null;
   return rpc?.data?.err === "BlockhashNotFound" || /\bblockhash\s*(?:not\s*found|expired)\b/i.test(rpc?.message ?? String(error));
+}
+
+/** The rollup, or our way to it, said no: the transaction did not run. Any other error of a send says nothing about it. */
+const refused = (e: unknown): boolean => e instanceof SendTransactionError || blockhashRefused(e) || (e instanceof Error && (e.name === "TeeUnreachableError" || /^4\d\d\b/.test(e.message)));
+
+/** After a lost reply the rollup is asked for this long whether the transaction ran: it runs one within a second or so of getting it. */
+export const LOST_LOOK_MS = 10_000;
+
+/** A transaction handed to the rollup. `lost`: the reply was, so nobody knows yet whether it got there. */
+interface Handed {
+  sig: string;
+  lost?: unknown;
+}
+
+/** Hands a signed transaction to the rollup. Throws when it was refused. */
+export async function handToRollup(conn: Connection, signed: Transaction): Promise<Handed> {
+  try {
+    return { sig: await conn.sendRawTransaction(signed.serialize(), { skipPreflight: true }) };
+  } catch (e) {
+    if (refused(e)) throw e;
+    return { sig: bs58.encode(signed.signature!), lost: e };
+  }
+}
+
+/**
+ * Waits until the rollup says what became of a transaction it was handed. A reply that was lost, for the send or for a look, is not taken for a
+ * failure: the rollup is asked for `LOST_LOOK_MS` more, and only then does the page hear of that error ("try again").
+ */
+export async function rollupOutcome(conn: Connection, step: string, { sig, lost }: Handed): Promise<string> {
+  let until = lost === undefined ? Infinity : Date.now() + LOST_LOOK_MS;
+  for (let i = 0; i < TEE_POLL_TRIES && Date.now() < until; i++) {
+    const look = conn.getSignatureStatuses([sig]).then((r) => r.value[0], (e: unknown) => {
+      lost ??= e;
+      until = Math.min(until, Date.now() + LOST_LOOK_MS);
+      return null;
+    });
+    // Once a reply was lost, a look nobody answers does not hold the page past the limit.
+    const st = await (until === Infinity ? look : Promise.race([look, sleep(until - Date.now()).then(() => null)]));
+    if (st?.err) {
+      const t = await conn.getTransaction(sig, { maxSupportedTransactionVersion: 0, commitment: "confirmed" }).catch(() => null);
+      throw new Error(`${step} failed ${sig}: ${JSON.stringify(st.err)}\n${t?.meta?.logMessages?.join("\n") ?? ""}`);
+    }
+    if (st) return sig;
+    await sleep(TEE_POLL_MS);
+  }
+  throw lost ?? new Error(`${step} not confirmed ${sig}`);
 }
 
 export class TeeSender {
@@ -71,40 +118,28 @@ export class TeeSender {
   async send(conn: Connection, step: string, ixs: TransactionInstruction[], signer: TeeSigner): Promise<string> {
     const tx = new Transaction().add(...ixs);
     tx.feePayer = signer.publicKey;
-    let sig: string;
+    let handed: Handed;
     for (let attempt = 0; ; attempt++) {
       await this.setBlockhash(conn, tx);
-      const raw = (await signer.signTransaction(tx)).serialize();
+      const signed = await signer.signTransaction(tx);
       try {
-        sig = await conn.sendRawTransaction(raw, { skipPreflight: true });
+        handed = await handToRollup(conn, signed);
         break;
       } catch (e) {
         this.expireHash(conn);
         if (attempt > 0 || !blockhashRefused(e)) throw e;
       }
     }
-    for (let i = 0; i < TEE_POLL_TRIES; i++) {
-      let st;
-      try {
-        st = (await conn.getSignatureStatuses([sig])).value[0];
-      } catch (e) {
-        this.expireHash(conn);
-        throw e;
-      }
-      if (st) {
-        if (st.err) {
-          const t = await conn.getTransaction(sig, { maxSupportedTransactionVersion: 0, commitment: "confirmed" }).catch(() => null);
-          // an expired cached hash is the one failure worth a fresh hash next time
-          this.expireHash(conn);
-          throw new Error(`${step} failed ${sig}: ${JSON.stringify(st.err)}\n${t?.meta?.logMessages?.join("\n") ?? ""}`);
-        }
-        this.onTx()?.(step, "tee", sig);
-        return sig;
-      }
-      await sleep(TEE_POLL_MS);
+    if (handed.lost !== undefined) this.expireHash(conn);
+    try {
+      const sig = await rollupOutcome(conn, step, handed);
+      this.onTx()?.(step, "tee", sig);
+      return sig;
+    } catch (e) {
+      // An expired cached hash is the one failure worth a fresh hash next time.
+      this.expireHash(conn);
+      throw e;
     }
-    this.expireHash(conn);
-    throw new Error(`${step} not confirmed ${sig}`);
   }
 
   /** The next send fetches a new hash; what was sent under the old one is kept in case the rollup hands it out again. */
