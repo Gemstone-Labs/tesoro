@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import idl from "@/lib/chain/idl/block_puzzle.json";
 import type { ChainMatch } from "@/lib/chain/read";
 import { BurstDriver, type BurstDriverDeps } from "./burst-driver";
 import { ASSIGNED, SECS, blankTable, fixtureAssignment, fixtureKey } from "./live-fixtures";
@@ -14,12 +15,13 @@ const activeMatch = (seat: 0 | 1): ChainMatch => ({ id: matchKey, status: "activ
 
 const seatedTable = (over: Partial<Table> = {}) => blankTable({ phase: TABLE_PHASE.assigned, seatsOpen: false, ...over });
 
-/** A chain whose table the test moves by hand, and that records every step the driver sends. */
-function fakeChain(initial: Table) {
+/** A chain whose table the test moves by hand, and that records every step the driver sends. Its clock is `deviceAheadMs` behind the page's. */
+function fakeChain(initial: Table, deviceAheadMs = 0) {
   let table = initial;
   let push: ((t: Table) => void) | null = null;
   const sent: { step: string; at: number }[] = [];
   let watches = 0;
+  const rollupS = () => Math.floor((Date.now() - deviceAheadMs) / 1000);
   const record = (step: string) => async () => {
     sent.push({ step, at: Date.now() });
     return "sig";
@@ -28,6 +30,13 @@ function fakeChain(initial: Table) {
     onTx: undefined,
     readAssignment: async () => fixtureAssignment({ startDeadline: 4_000_000_000 }),
     readTable: async () => table,
+    teeConnection: async () => ({
+      getAccountInfo: async () => {
+        const data = Buffer.alloc(40);
+        data.writeBigInt64LE(BigInt(rollupS()), 32);
+        return { data };
+      },
+    }),
     readTableOnBase: async () => null,
     readOwnBoard: async () => null,
     currentSlot: async () => ASSIGNED + 5 * SECS,
@@ -36,7 +45,12 @@ function fakeChain(initial: Table) {
       push = cb;
       return () => undefined;
     },
-    beginMatch: record("beginMatch"),
+    // As the program does it: refused once the rollup's clock is past the start window.
+    beginMatch: async () => {
+      const { startDeadline } = await chain.readAssignment();
+      if (rollupS() > startDeadline) throw new Error(`begin_match failed\nProgram ${idl.address} failed: custom program error: ${idl.errors.find((e) => e.name === "StartWindowPassed")!.code}`);
+      return record("beginMatch")();
+    },
     seatPlayers: record("seatPlayers"),
     checkIn: record("checkIn"),
     requestSeed: record("requestSeed"),
@@ -323,6 +337,21 @@ describe("BurstDriver, an assigned Match that never began (ticket 59)", () => {
     await vi.advanceTimersByTimeAsync(3_000);
     expect(fake.sent.map((s) => s.step)).toContain("finalize");
     d.stop();
+  });
+
+  it.each([60_000, -60_000])("begins inside the start window, and not after it, on a device %i ms ahead (ticket 64)", async (deviceAheadMs) => {
+    for (const [leftS, begins] of [[10, true], [-10, false]] as const) {
+      const fake = fakeChain(blankTable({ phase: TABLE_PHASE.closed, epoch: 3, dirty: false }), deviceAheadMs);
+      const startDeadline = Math.floor((Date.now() - deviceAheadMs) / 1000) + leftS;
+      Object.assign(fake.chain, { readAssignment: async () => fixtureAssignment({ epoch: 4, startDeadline }) });
+      const d = driverFor(1, fake);
+      d.start();
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(fake.sent.some((s) => s.step === "beginMatch")).toBe(begins);
+      expect(d.view.error).toBeNull();
+      expect(d.view.note === UNBEGUN_NOTE).toBe(!begins);
+      d.stop();
+    }
   });
 
   it("says the Match never started while the table still holds the previous Match", async () => {

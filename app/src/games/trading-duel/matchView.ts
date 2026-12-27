@@ -30,7 +30,7 @@ export function settlePending(pending: PendingPicks, book: Book | null): Pending
   return out;
 }
 
-/** One look at the rollup's clock: the time it stamped on the Duel's last tick (unix seconds) and when this browser read it (ms). */
+/** One look at the rollup's clock: the time it stamped on the Duel's last tick (unix seconds) and when this browser read it (`deviceNow()`, ms). */
 export interface ClockSighting {
   rollupS: number;
   seenMs: number;
@@ -38,24 +38,34 @@ export interface ClockSighting {
 
 /** How many recent sightings count. */
 export const CLOCK_WINDOW = 12;
-const MAX_OFFSET_MS = 30_000;
 
 /**
  * How far the rollup's clock runs ahead of this browser's (ms; negative when behind): add it to
- * `Date.now()` to get rollup time. A stamp is whole seconds and reaches the browser a little after
+ * `deviceNow()` to get rollup time. A stamp is whole seconds and reaches the browser a little after
  * it was made, so every sighting reads low; the best of the recent ones has the least delay, and
  * half a second is added back for the stamp's lost fraction. Zero without any sighting.
  */
 export function clockOffsetMs(sightings: ClockSighting[]): number {
   if (!sightings.length) return 0;
   const best = Math.max(...sightings.map((s) => s.rollupS * 1000 - s.seenMs));
-  return Math.max(-MAX_OFFSET_MS, Math.min(MAX_OFFSET_MS, Math.round(best + 500)));
+  return Math.round(best + 500);
 }
 
-/** The recent sightings with a new one; a stamp already seen adds nothing. */
-export function addSighting(sightings: ClockSighting[], s: ClockSighting): ClockSighting[] {
-  if (sightings.some((x) => x.rollupS === s.rollupS)) return sightings;
-  return [...sightings, s].slice(-CLOCK_WINDOW);
+/** The stamps a page has seen on the Duel: the last one, and when it saw each recent one arrive. */
+export interface StampLog {
+  last: number | null;
+  sightings: ClockSighting[];
+}
+
+export const NO_STAMPS: StampLog = { last: null, sightings: [] };
+
+/**
+ * The log with the Duel's last tick as just read. Only a stamp the page saw change tells the time. The first one it reads may be
+ * of any age: 0 before the first tick, or long past on a page opened while the price feed is stalled, when no tick lands.
+ */
+export function seeStamp(log: StampLog, s: ClockSighting): StampLog {
+  if (log.last !== null && s.rollupS <= log.last) return log;
+  return { last: s.rollupS, sightings: log.last === null ? log.sightings : [...log.sightings, s].slice(-CLOCK_WINDOW) };
 }
 
 export interface GridInputs {

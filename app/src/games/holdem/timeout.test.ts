@@ -1,5 +1,7 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { CLAIM_MARGIN_MS, CLAIM_RETRY_MS, timeoutClaimDue } from "./timeout";
+import { CLAIM_MARGIN_MS, CLAIM_RETRY_MS, SHUFFLE_SECS, TURN_SECS, timeoutClaimDue } from "./timeout";
 import { PHASE, STATUS } from "./chain";
 
 const live = (over: Partial<{ status: number; phase: number; toAct: number; deadline: number; revealOwed: boolean }> = {}) => ({
@@ -39,4 +41,9 @@ describe("timeoutClaimDue", () => {
     expect(timeoutClaimDue(live({ status: STATUS.over }), 0, at(1_000, 60_000), 0)).toBe(false);
     expect(timeoutClaimDue(live({ phase: PHASE.none }), 0, at(1_000, 60_000), 0)).toBe(false);
   });
+});
+
+it("the page's copy of the turn and shuffle lengths is the program's: a longer one there would make good clock answers look old", () => {
+  const inProgram = (file: string, name: string) => Number(new RegExp(`pub const ${name}: i64 = (\\d+);`).exec(readFileSync(resolve(import.meta.dirname, `../../../../programs/holdem/src/${file}`), "utf8"))?.[1]);
+  expect([TURN_SECS, SHUFFLE_SECS]).toEqual([inProgram("engine.rs", "TURN_SECS"), inProgram("state.rs", "ENTROPY_SECS")]);
 });

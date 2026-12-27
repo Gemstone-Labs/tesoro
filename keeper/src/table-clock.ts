@@ -20,8 +20,8 @@ import { WrongCluster } from "./holdem-reveal.ts";
  *  - Each: `commit_table` for a finished table whose result was never committed (the Sponsor was dry).
  *
  * The program decides every outcome from its own clock, so a step sent twice or beside a page's is refused and harmless.
- * Hold'em has its own job (holdem-reveal.ts). Vanguard is left out: its `claim_timeout` names no phase, so one that lands
- * late could end a turn of the Match being played.
+ * Hold'em has its own job (holdem-reveal.ts). Vanguard is left out: its `claim_timeout` is left to the Players'
+ * pages.
  */
 
 /** A window is left to the Players' pages this long past its end, seconds. */

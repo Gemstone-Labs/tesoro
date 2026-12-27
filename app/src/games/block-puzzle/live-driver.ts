@@ -40,8 +40,10 @@ export interface DriveInput {
   baseTable: Table | null;
   /** The rollup slot now, from the page's clock. */
   slot: number;
-  /** Unix seconds (compared with the Assignment's wall-clock start deadline and the Match's deadline only). */
+  /** Unix seconds (compared with the Match's deadline, and with the start deadline once a table moved on without this Match). */
   nowS: number;
+  /** The rollup's clock is past the Assignment's start deadline (`ChainClock.passed`: false while that is not known, and the program decides). */
+  startClosed: boolean;
   /** tesoro_core's refund deadline of the Match (the join plus an hour until a table is assigned). */
   deadline: number;
   /** The Player's own Board; `null` before they were seated and when it cannot be read. */
@@ -73,7 +75,7 @@ export function nextStep(i: DriveInput): Step {
 
   // The previous Match settled and the table is not reset yet: begin_match resets it once it may (30 s after the result).
   // After the start window the Match can no longer begin there: it is refunded once the table moves past its epoch.
-  if (atNextEpoch(a, t)) return i.nowS > a.startDeadline ? { kind: "wait", why: "unbegun" } : late ? { kind: "beginMatch" } : { kind: "wait", why: "setup" };
+  if (atNextEpoch(a, t)) return i.startClosed ? { kind: "wait", why: "unbegun" } : late ? { kind: "beginMatch" } : { kind: "wait", why: "setup" };
 
   // The table moved on to another Match: this Match's result is in the committed ring.
   if (!tableOf(a, t) && !(t.phase === TABLE_PHASE.idle && atAssignedEpoch(a, t))) return i.baseTable && canFinalizeTable(i.baseTable, a, i.nowS) && late ? { kind: "finalize" } : { kind: "wait", why: "payout" };
@@ -82,7 +84,7 @@ export function nextStep(i: DriveInput): Step {
   switch (t.phase) {
     case TABLE_PHASE.idle:
       // Never begun: only inside the start window (after it, tesoro_core refunds at its deadline).
-      return late && i.nowS <= a.startDeadline ? { kind: "beginMatch" } : { kind: "wait", why: "setup" };
+      return late && !i.startClosed ? { kind: "beginMatch" } : { kind: "wait", why: "setup" };
     case TABLE_PHASE.closed: {
       if (t.dirty) return late ? { kind: "commitTable" } : { kind: "wait", why: "result" };
       return i.baseTable && canFinalizeTable(i.baseTable, a, i.nowS) && late ? { kind: "finalize" } : { kind: "wait", why: "payout" };

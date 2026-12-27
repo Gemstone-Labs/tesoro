@@ -30,27 +30,27 @@ const DEAL_GAP = paced(110);
 const CARD_GAP = paced(140);
 const TURN_AFTER = paced(440);
 
-const secondsLeft = (deadline: number) => Math.ceil(deadline - Date.now() / 1000);
+const secondsLeft = (deadline: number, offsetMs: number) => Math.ceil(deadline - (Date.now() + offsetMs) / 1000);
 
 /**
- * Whole seconds left until `deadline` (unix seconds), as the table shows them. The table re-renders when that number
+ * Whole seconds left until `deadline` (unix seconds, on a clock `offsetMs` ahead of the browser's), as the table shows them. The table re-renders when that number
  * changes, once a second, and not in between. `null` (Practice: no turn clock) runs no timer.
  */
-function useSecondsLeft(deadline: number | null): number {
-  const [shown, setShown] = useState(() => ({ deadline, secs: deadline === null ? 0 : secondsLeft(deadline) }));
-  if (shown.deadline !== deadline) setShown({ deadline, secs: deadline === null ? 0 : secondsLeft(deadline) });
+function useSecondsLeft(deadline: number | null, offsetMs: number): number {
+  const [shown, setShown] = useState(() => ({ deadline, secs: deadline === null ? 0 : secondsLeft(deadline, offsetMs) }));
+  if (shown.deadline !== deadline) setShown({ deadline, secs: deadline === null ? 0 : secondsLeft(deadline, offsetMs) });
   useEffect(() => {
     if (deadline === null) return;
     let timer: ReturnType<typeof setTimeout>;
     const tick = () => {
-      const secs = secondsLeft(deadline);
+      const secs = secondsLeft(deadline, offsetMs);
       setShown((cur) => (cur.deadline === deadline && cur.secs === secs ? cur : { deadline, secs }));
       // The number drops to `secs - 1` the moment `deadline - now` reaches it.
-      timer = setTimeout(tick, Math.max(1, (deadline - secs + 1) * 1000 - Date.now()));
+      timer = setTimeout(tick, Math.max(1, (deadline - secs + 1) * 1000 - Date.now() - offsetMs));
     };
     tick();
     return () => clearTimeout(timer);
-  }, [deadline]);
+  }, [deadline, offsetMs]);
   return shown.deadline === deadline ? shown.secs : 0;
 }
 
@@ -83,6 +83,8 @@ interface Props {
   ended: boolean;
   onAct: (a: Action, label: string) => void;
   onClaim: () => void;
+  /** How far the rollup's clock runs ahead of this browser's, ms: the turn clock counts on the rollup's. */
+  clockOffsetMs?: number;
   /** Local practice against the bot: no turn clock, no addresses. */
   practice?: boolean;
   /** Shown over the table a few seconds after the last hand (the practice Match result). */
@@ -103,7 +105,7 @@ function TableMenu({ onLog, leaveHref }: { onLog: () => void; leaveHref?: string
   return <GameMenu className="hdx-menu" items={[{ label: "Hand log", icon: <ScrollText aria-hidden="true" />, onSelect: onLog }]} leaveHref={leaveHref} />;
 }
 
-export function HoldemTable({ table: t, seat, hole, busy, ended, onAct, onClaim, practice, endPanel, error, pause }: Props) {
+export function HoldemTable({ table: t, seat, hole, busy, ended, onAct, onClaim, clockOffsetMs = 0, practice, endPanel, error, pause }: Props) {
   const opp = 1 - seat;
   const [walletA, walletB] = t.players.map((p) => p.toBase58());
   // The table holds wallets; every other screen shows a Player by their Account key.
@@ -120,7 +122,7 @@ export function HoldemTable({ table: t, seat, hole, busy, ended, onAct, onClaim,
   const between = !ended && t.status === STATUS.live && t.phase === PHASE.shuffle;
   const lh = t.lastHand;
   const showLast = (between || ended || t.phase === PHASE.none) && lh.handNo > 0;
-  const remaining = useSecondsLeft(clockOff ? null : t.deadline);
+  const remaining = useSecondsLeft(clockOff ? null : t.deadline, clockOffsetMs);
   const total = t.phase === PHASE.shuffle ? 60 : 30;
   const expired = !clockOff && !ended && t.status === STATUS.live && remaining < -1;
   const log = useHandLog(t, seat);

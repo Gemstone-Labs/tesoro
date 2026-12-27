@@ -13,9 +13,11 @@ import { matchProgress } from "@/lib/chain/match-progress";
 import { UNBEGUN_NOTE, setupNote } from "@/lib/chain/match-status";
 import { fetchMatch, type ChainMatch } from "@/lib/chain/read";
 import { closedWhileSeen } from "@/lib/chain/closed-while-seen";
-import { ASSETS, DRAW, PHASE, STATUS, assetOfIndex, canFinalizeTable, slotOf, decodeDuel, type Assignment, type Asset, type Book, type Duel, type PlayerSigner } from "./chain";
-import { addSighting, canFinalize, clockOffsetMs, dropPending, settlePending, type ClockSighting, type PendingPicks } from "./matchView";
+import { ASSETS, DRAW, PHASE, STATUS, TRADING_DUEL_PROGRAM_ID, assetOfIndex, canFinalizeTable, slotOf, decodeDuel, type Assignment, type Asset, type Book, type Duel, type PlayerSigner } from "./chain";
+import { NO_STAMPS, canFinalize, clockOffsetMs, dropPending, seeStamp, settlePending, type PendingPicks, type StampLog } from "./matchView";
 import { commitPhase, setCommitPending, type CommitState } from "@/lib/chain/commit-pending";
+import { deviceNow } from "@/lib/chain/chain-clock";
+import { useChainClock } from "@/lib/chain/useChainClock";
 import { plainError } from "@/lib/errors";
 import { absenceLine } from "@/lib/absence-copy";
 
@@ -51,7 +53,7 @@ const errText = plainError;
 function pickError(e: unknown): string {
   return /ColumnLocked|GridClosed/.test(String(e)) ? "That column just locked, so the pick didn’t count." : errText(e);
 }
-const now = () => Date.now();
+const now = deviceNow;
 
 
 /** A key that changes whenever anything a Player can see in the Duel changes. */
@@ -119,8 +121,8 @@ export function useDuelMatch(id: string | null, signer: ChainSigner | null, onSe
   const commitSince = useRef(0);
   const commitFailures = useRef(0);
   const duelRef = useRef<Duel | null>(null);
-  const offsetRef = useRef(0);
-  const sightings = useRef<ClockSighting[]>([]);
+  const shownOffset = useRef(0);
+  const stamps = useRef<StampLog>(NO_STAMPS);
   const pendingRef = useRef<PendingPicks>({});
   const pickQueue = useRef<Promise<unknown>>(Promise.resolve());
   const settledSeen = useRef(false);
@@ -131,6 +133,12 @@ export function useDuelMatch(id: string | null, signer: ChainSigner | null, onSe
   // Chunks and close_match for a Match whose result is committed; any Player's page may send them, the safety sweep covers the rest.
   const finisher = useRef<{ key: string; run: Finisher } | null>(null);
   const p = useMemo(() => (signer ? (signer as unknown as PlayerSigner) : null), [signer]);
+  const clock = useChainClock(p, getTradingDuel, TRADING_DUEL_PROGRAM_ID);
+  /** The rollup's time for the grid (unix ms): its ticks tell it more finely than one read of its clock, and never against that read. */
+  const gridNow = useCallback(() => {
+    const { sightings } = stamps.current;
+    return sightings.length ? clock.hold(deviceNow() + clockOffsetMs(sightings)) : clock.now();
+  }, [clock]);
 
   // Every stage goes through the tracker: a late or missing read never moves the screen back.
   const progress = useMemo(() => matchProgress<ChainMatch, Stage>(id), [id]);
@@ -148,17 +156,21 @@ export function useDuelMatch(id: string | null, signer: ChainSigner | null, onSe
   }, []);
 
   const applyDuel = useCallback((d: Duel) => {
+    // Each new stamp the rollup puts on a tick tells where its clock is; keep the offset steady unless it moves. Also when the
+    // Duel stands still: the clock's own read may have come in since.
+    stamps.current = seeStamp(stamps.current, { rollupS: d.lastTick, seenMs: deviceNow() });
+    clock.atLeast(d.lastTick);
+    const offset = gridNow() - Date.now();
+    if (Math.abs(offset - shownOffset.current) >= 250) {
+      shownOffset.current = offset;
+      setView((v) => ({ ...v, clockOffsetMs: offset }));
+    }
     const k = duelKey(d);
     if (k === shownDuel.current) return;
     shownDuel.current = k;
     duelRef.current = d;
-    // Each new stamp the rollup puts on a tick tells where its clock is; keep the offset steady unless it moves.
-    sightings.current = addSighting(sightings.current, { rollupS: d.lastTick, seenMs: Date.now() });
-    const offset = clockOffsetMs(sightings.current);
-    const moved = Math.abs(offset - offsetRef.current) >= 250;
-    if (moved) offsetRef.current = offset;
-    setView((v) => ({ ...v, duel: d, clockOffsetMs: moved ? offset : v.clockOffsetMs }));
-  }, []);
+    setView((v) => ({ ...v, duel: d }));
+  }, [clock, gridNow]);
 
   const applyBook = useCallback((b: Book) => {
     const k = bookKey(b);
@@ -192,7 +204,7 @@ export function useDuelMatch(id: string | null, signer: ChainSigner | null, onSe
       const mine = !d ? seat === 0 : d.status === STATUS.cancelled || d.winner === DRAW ? seat === 0 : d.winner === seat;
       if (!mine && now() - closingSince.current < GRACE_MS) return;
       const base = await td.readTableOnBase(a);
-      if (!base || !canFinalize(base, a, Date.now() / 1000)) return;
+      if (!base || !canFinalize(base, a, clock.now() / 1000)) return;
       setView((v) => (v.commit ? { ...v, commit: null } : v));
       try {
         await finalizeAndFinishFree(signer, () => tokenRef.current(), mk, () => finalizeFree(td, signer, () => tokenRef.current(), a));
@@ -202,7 +214,7 @@ export function useDuelMatch(id: string | null, signer: ChainSigner | null, onSe
         if (++failures.current >= 3) throw e;
       }
     },
-    [p, signer, id, mk],
+    [p, signer, id, mk, clock],
   );
 
   const step = useCallback(async () => {
@@ -215,9 +227,9 @@ export function useDuelMatch(id: string | null, signer: ChainSigner | null, onSe
     if (!fresh && m && assignRef.current) {
       const a = assignRef.current;
       const base = await td.readTableOnBase(a).catch(() => null);
-      m = closedWhileSeen(m, base ? { canFinalize: canFinalizeTable(base, a, Date.now() / 1000), outcome: slotOf(base, a.tesoroMatch, a.epoch)?.outcome ?? null } : null) ?? m;
+      m = closedWhileSeen(m, base ? { canFinalize: canFinalizeTable(base, a, clock.now() / 1000), outcome: slotOf(base, a.tesoroMatch, a.epoch)?.outcome ?? null } : null) ?? m;
     }
-    setView((v) => ({ ...v, match: m, asset: (m && assetOfIndex(m.asset)) || v.asset, refundable: !!m && m.status === "active" && Date.now() / 1000 > m.deadline }));
+    setView((v) => ({ ...v, match: m, asset: (m && assetOfIndex(m.asset)) || v.asset, refundable: !!m && m.status === "active" && clock.now() / 1000 > m.deadline }));
     if (!m) return setStage("notfound");
     if (m.seat === null) return setStage("spectator");
     const seat = m.seat;
@@ -253,10 +265,11 @@ export function useDuelMatch(id: string | null, signer: ChainSigner | null, onSe
     if (!a) {
       setStage("setup", setupNote(m));
       // Joined, and no table in five minutes: the Game refunds it, from either Player's page (ticket 58).
-      await refundWhenUntabled(m, Date.now() + offsetRef.current, untabledTry, () => finalizeAndFinishFree(signer, () => tokenRef.current(), mk, () => refundUntabledFree(td, signer, () => tokenRef.current(), mk)));
+      await refundWhenUntabled(m, clock.now(), untabledTry, () => finalizeAndFinishFree(signer, () => tokenRef.current(), mk, () => refundUntabledFree(td, signer, () => tokenRef.current(), mk)));
       return;
     }
     assignRef.current = a;
+    clock.sync();
     const t = await td.readTable(p, a);
     if (!t) return setStage("setup", "Setting up the Match");
     const d = decodeDuel(a, t);
@@ -264,16 +277,16 @@ export function useDuelMatch(id: string | null, signer: ChainSigner | null, onSe
       // The previous Match settled and the table is not reset yet: begin_match resets it once it may (30 s after the
       // result), so an early or failed try is quietly repeated on the next read.
       // After the start window it can no longer begin there: the refund comes once the table moves past its epoch (ticket 59).
-      if ((Date.now() + offsetRef.current) / 1000 > a.startDeadline) return setStage("setup", UNBEGUN_NOTE);
+      if (clock.passed(a.startDeadline)) return setStage("setup", UNBEGUN_NOTE);
       setStage("setup", startNote(t.phase === PHASE.over));
-      if (late) await td.beginMatch(p, a, t).catch(() => undefined);
+      if (late) await td.beginMatch(p, a, t).catch((e) => void clock.refused(e, a.startDeadline));
       return;
     }
     if (!d && t.phase === PHASE.idle && t.epoch === a.epoch) {
       // Assigned, not begun: the table is Idle at the Match's epoch. Begin only inside the start window (the program refuses later).
-      if ((Date.now() + offsetRef.current) / 1000 > a.startDeadline) return setStage("setup", "The Match was never started: the entries come back soon");
+      if (clock.passed(a.startDeadline)) return setStage("setup", "The Match was never started: the entries come back soon");
       setStage("setup", "Starting the Match");
-      if (late) await td.beginMatch(p, a, t).catch(() => undefined);
+      if (late) await td.beginMatch(p, a, t).catch((e) => void clock.refused(e, a.startDeadline));
       return;
     }
     if (!d) {
@@ -282,10 +295,9 @@ export function useDuelMatch(id: string | null, signer: ChainSigner | null, onSe
       return settle(a, seat, null);
     }
     applyDuel(d);
-    const nowS = (Date.now() + offsetRef.current) / 1000;
 
     if (d.status === STATUS.created) {
-      if (t.phase === 1 && nowS > d.startDeadline) {
+      if (t.phase === PHASE.waiting && (clock.passed(d.startDeadline) || (t.checkedIn[seat] && clock.claimable(d.startDeadline)))) {
         // Never both checked in: the Player who came wins, nobody coming is a no-show.
         setStage("setup", absenceLine(t.checkedIn, seat));
         if (seat === 1 || now() - activeSince.current > GRACE_MS) await td.expireStart(p, a, t).catch(() => undefined);
@@ -298,7 +310,9 @@ export function useDuelMatch(id: string | null, signer: ChainSigner | null, onSe
       }
       if (!t.checkedIn[seat]) {
         setStage("setup", "Joining the Match");
-        await td.checkIn(p, a, d.asset);
+        await td.checkIn(p, a, d.asset).catch((e) => {
+          if (!clock.refused(e, d.startDeadline)) throw e;
+        });
         return;
       }
       if (t.checkedIn[0] && t.checkedIn[1]) {
@@ -343,7 +357,7 @@ export function useDuelMatch(id: string | null, signer: ChainSigner | null, onSe
       setView((v) => (v.commit?.phase === phase && v.commit.won === mine ? v : { ...v, commit: { phase, won: mine }, error: null }));
     }
     await settle(a, seat, d);
-  }, [p, signer, id, mk, progress, setStage, applyDuel, onSettled, settle]);
+  }, [p, signer, id, mk, clock, progress, setStage, applyDuel, onSettled, settle]);
 
   const tick = useCallback(async () => {
     if (working.current) return;
@@ -422,7 +436,7 @@ export function useDuelMatch(id: string | null, signer: ChainSigner | null, onSe
       const seat = seatRef.current;
       const a = assignRef.current;
       if (sending || stop || !d || !a || seat === null || stage.current !== "live" || d.status !== STATUS.live || now() < waitUntil) return;
-      const nowS = (Date.now() + offsetRef.current) / 1000;
+      const nowS = gridNow() / 1000;
       if (nowS < d.startsAt) return;
       sending = true;
       try {
@@ -450,7 +464,7 @@ export function useDuelMatch(id: string | null, signer: ChainSigner | null, onSe
       stop = true;
       clearInterval(t);
     };
-  }, [p, id, mk]);
+  }, [p, id, mk, gridNow]);
 
   // -- Player decisions -----------------------------------------------------------------------
 

@@ -12,7 +12,7 @@ const seeding = (over: Partial<Table> = {}) => seated({ phase: TABLE_PHASE.seedi
 const running = (over: Partial<Table> = {}) => seeding({ phase: TABLE_PHASE.getReady, seedReady: true, startSlot: START, ...over });
 
 function input(over: Partial<DriveInput> = {}): DriveInput {
-  return { seat: 1, status: "active", assignment: fixtureAssignment({ startDeadline: 5_000 }), table: seated(), baseTable: null, slot: ASSIGNED + 5 * SECS, nowS: 1_000, deadline: 1_000 + 86_400, board: null, stalledMs: 0, ...over };
+  return { seat: 1, status: "active", assignment: fixtureAssignment({ startDeadline: 5_000 }), table: seated(), baseTable: null, slot: ASSIGNED + 5 * SECS, nowS: 1_000, startClosed: false, deadline: 1_000 + 86_400, board: null, stalledMs: 0, ...over };
 }
 const kind = (i: DriveInput) => nextStep(i).kind;
 
@@ -55,10 +55,10 @@ describe("nextStep", () => {
       const behind = { table: blankTable({ phase: TABLE_PHASE.closed, epoch: 3 }), assignment: fixtureAssignment({ startDeadline: 5_000, epoch: 4 }) };
       it("is begun, which resets it first", () => expect(kind(input(behind))).toBe("beginMatch"));
       it("the opener gives the joiner a moment first", () => expect(nextStep(input({ seat: 0, ...behind }))).toEqual({ kind: "wait", why: "setup" }));
-      it("not after the start window: the Match never started", () => expect(nextStep(input({ ...behind, nowS: 5_001 }))).toEqual({ kind: "wait", why: "unbegun" }));
+      it("not after the start window: the Match never started", () => expect(nextStep(input({ ...behind, startClosed: true }))).toEqual({ kind: "wait", why: "unbegun" }));
       it("two epochs behind is not this Match's table yet", () => expect(kind(input({ ...behind, table: blankTable({ phase: TABLE_PHASE.closed, epoch: 2 }) }))).not.toBe("beginMatch"));
     });
-    it("not after the start window: tesoro_core refunds at its deadline", () => expect(nextStep(input({ ...idle, stalledMs: LATE, nowS: 5_001 }))).toEqual({ kind: "wait", why: "setup" }));
+    it("not after the start window: tesoro_core refunds at its deadline", () => expect(nextStep(input({ ...idle, stalledMs: LATE, startClosed: true }))).toEqual({ kind: "wait", why: "setup" }));
   });
 
   describe("seat_players", () => {
