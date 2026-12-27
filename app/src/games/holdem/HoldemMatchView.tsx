@@ -16,7 +16,8 @@ import { useNowSecs } from "@/lib/chain/useNowSecs";
 import { MatchStage, MatchStageLoading, stageLoading, StageAction } from "@/components/match/MatchStage";
 import { STATUS } from "./chain";
 import { HoldemTable } from "./HoldemTable";
-import { tableError, useHoldemMatch } from "./useHoldemMatch";
+import { tableError } from "./lost-move";
+import { useHoldemMatch } from "./useHoldemMatch";
 
 
 /**
