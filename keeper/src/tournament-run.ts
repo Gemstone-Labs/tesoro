@@ -681,7 +681,7 @@ async function paySmall(ctx: RunCtx, d: TournamentDeps, config: CoreConfig, t: T
         why = refusalOf(e);
         throw e;
       }),
-      canWait ? { atMost: PRIZE_LAMPORTS * count, upTo: PAYOUT_SHARE } : undefined,
+      canWait ? { atMost: PRIZE_LAMPORTS * count, upTo: PAYOUT_SHARE } : { atMost: PRIZE_LAMPORTS * count, owed: true },
     );
     sent += +(r.ok && r.detail !== "dry-run");
     if (r.ok) paid += count;

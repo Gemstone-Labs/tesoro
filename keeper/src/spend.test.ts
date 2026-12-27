@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 import { Keypair, PublicKey, SystemProgram, Transaction, type Connection } from "@solana/web3.js";
 import anchor from "@coral-xyz/anchor";
-import { Budget, SETTLE_MS, act, type SpendLine, type Waits } from "./act.ts";
+import { Budget, OWED_LAMPORTS, SETTLE_MS, act, type SpendLine, type Waits } from "./act.ts";
 import { costOf, fileSpendLog, jobBudget } from "./spend.ts";
 
 const dir = () => mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "spend-"));
@@ -63,6 +63,27 @@ describe("the hourly spend cap", () => {
     assert.equal(budget.spentLastHour(), 62);
     await budget.settle();
     assert.equal(budget.spentLastHour(), 12);
+  });
+
+  it("reads the later costs when one cannot be read", async () => {
+    for (const broken of [() => Promise.reject(new Error("429")), () => new Promise<never>(() => {})]) {
+      const log = fileSpendLog(dir());
+      for (const sig of ["broken", "a", "b"]) log.append({ at: Date.now(), sig, atMost: 1_000 });
+      const budget = new Budget(5_000, { log, costOf: async (sig) => (sig === "broken" ? broken() : 7) });
+      await budget.settle();
+      assert.equal(budget.spentLastHour(), 1_014);
+    }
+  });
+
+  it("counts a payment owed to a Player at its most while its cost cannot be read, so openings wait", async () => {
+    const budget = new Budget(100 * OWED_LAMPORTS, { log: fileSpendLog(dir()), costOf: async () => Promise.reject(new Error("the RPC is down")) });
+    const send = (sig: string, cost?: Waits) => act({ settings: { dryRun: false } as never, budget }, "test", "-", sig, () => budget.sending(sig), cost);
+    for (let i = 0; i < 100; i++) assert.equal((await send(`refund ${i}`)).ok, true);
+    assert.equal(budget.spentLastHour(), 100 * OWED_LAMPORTS);
+    assert.equal((await send("open", { atMost: 1 })).detail, "budget");
+    // One that says what it may cost counts as that, and still never waits.
+    assert.equal((await send("prizes", { atMost: 3 * OWED_LAMPORTS, owed: true })).ok, true);
+    assert.equal(budget.spentLastHour(), 103 * OWED_LAMPORTS);
   });
 
   it("goes on after a few seconds when the RPC does not say what a transaction cost", async () => {

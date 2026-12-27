@@ -49,6 +49,8 @@ const NEVER_LANDS_MS = 180_000;
 
 /** Reading costs holds up the next action no longer than this; what is left is read after it. */
 export const SETTLE_MS = 5_000;
+/** Costs read side by side, so one the RPC never answers holds up no other. */
+const READS_AT_ONCE = 8;
 
 /** What the log holds of one transaction: written when it is signed, and again with its cost once the chain gave it. */
 export interface SpendLine {
@@ -79,7 +81,12 @@ export interface Waits {
   atMost: number;
   /** The part of the cap it may use up (1: all of it). */
   upTo?: number;
+  /** Owed to a Player now: it never waits, and only says what it may cost. */
+  owed?: true;
 }
+
+/** What a transaction that gives no `atMost` counts as until its cost is known: the rent of the accounts it may open, and the fee. */
+export const OWED_LAMPORTS = 5_000_000;
 
 /** Closing an account that has done its job: a transaction fee; the rent comes back to whoever paid it. */
 export const CLEAN_UP: Waits = { atMost: 10_000 };
@@ -99,7 +106,7 @@ export class Budget {
     return out;
   }
   spentLastHour(): number {
-    return [...this.spends().values()].reduce((sum, l) => sum + (l.lamports ?? l.atMost ?? 0), 0);
+    return [...this.spends().values()].reduce((sum, l) => sum + (l.lamports ?? l.atMost ?? OWED_LAMPORTS), 0);
   }
   full(w: Waits): boolean {
     return this.spentLastHour() + w.atMost > this.capLamports * (w.upTo ?? 1);
@@ -122,7 +129,7 @@ export class Budget {
     } catch (e) {
       const why = `the spend log cannot be written (${firstLine(e)})`;
       await this.alert("spend-log", "The keeper cannot write down what it spends", `${why}. Openings, clean-ups and small prizes stop until it can; refunds, cash-outs and settlement go on.`);
-      if (this.waits) throw new Error(why);
+      if (this.waits && !this.waits.owed) throw new Error(why);
     }
   }
   /** Reads the cost of every transaction that has none yet, another job's too. Never throws. */
@@ -130,22 +137,37 @@ export class Budget {
     const { log: file, costOf } = this.o;
     if (!file || !costOf) return;
     let timer: NodeJS.Timeout | undefined;
-    const late = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error(`no answer in ${SETTLE_MS / 1000}s`)), SETTLE_MS)));
+    let stopped = false;
+    const late = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        stopped = true;
+        reject(new Error(`no answer in ${SETTLE_MS / 1000}s`));
+      }, SETTLE_MS);
+    });
     late.catch(() => {});
+    const failed: unknown[] = [];
     try {
       const now = Date.now();
-      for (const l of this.spends(now).values()) {
-        if (l.lamports !== undefined) continue;
-        const read = await Promise.race([costOf(l.sig), late]);
-        // The clock alone frees nothing: it may have jumped. Only one the chain has no trace of cost nothing.
-        const cost = read === "never seen" ? (now - l.at > NEVER_LANDS_MS ? 0 : null) : read;
-        if (cost !== null) file.append({ at: l.at, sig: l.sig, lamports: cost });
-      }
+      const unknown = [...this.spends(now).values()].filter((l) => l.lamports === undefined);
+      const reader = async () => {
+        for (let l = unknown.shift(); l && !stopped; l = unknown.shift()) {
+          try {
+            const read = await Promise.race([costOf(l.sig), late]);
+            // The clock alone frees nothing: it may have jumped. Only one the chain has no trace of cost nothing.
+            const cost = read === "never seen" ? (now - l.at > NEVER_LANDS_MS ? 0 : null) : read;
+            if (cost !== null) file.append({ at: l.at, sig: l.sig, lamports: cost });
+          } catch (e) {
+            failed.push(e);
+          }
+        }
+      };
+      await Promise.all(Array.from({ length: READS_AT_ONCE }, reader));
     } catch (e) {
-      log("wallet", "-", `WARN what a transaction cost is not known yet, the most it may cost counts: ${firstLine(e)}`);
+      failed.push(e);
     } finally {
       clearTimeout(timer);
     }
+    if (failed.length) log("wallet", "-", `WARN what ${failed.length} transaction(s) cost is not known yet, the most each may cost counts: ${firstLine(failed[0])}`);
     try {
       const { damaged } = file.since(Date.now() - HOUR_MS, Date.now());
       if (damaged) await this.alert("spend-log-damaged", "The keeper's spend log has damaged lines", `${damaged} line(s) of the last hours cannot be read and are not counted.`);
@@ -183,7 +205,7 @@ export async function act(rt: ActCtx, job: string, subject: string, what: string
     return { ok: true, detail: "dry-run" };
   }
   try {
-    if (waits) {
+    if (waits && !waits.owed) {
       await rt.budget.settle();
       if (rt.budget.full(waits)) {
         log(job, subject, `SKIP ${what}: it waits for the hourly spend cap (${sol(rt.budget.spentLastHour())} SOL spent)`);
