@@ -56,6 +56,8 @@ vi.mock("./read", async (orig) => ({
 
 const relayer = Keypair.generate().publicKey;
 const built = { message: Buffer.from(new TransactionMessage({ payerKey: relayer, recentBlockhash: PublicKey.default.toBase58(), instructions: [] }).compileToV0Message().serialize()).toString("base64"), meta: "{}", mac: "mac" };
+/** As the server builds it for a Player: their wallet must sign too. */
+const builtForMe = { ...built, message: Buffer.from(new TransactionMessage({ payerKey: relayer, recentBlockhash: PublicKey.default.toBase58(), instructions: [{ programId: PublicKey.default, keys: [{ pubkey: me.publicKey, isSigner: true, isWritable: false }], data: Buffer.alloc(0) }] }).compileToV0Message().serialize()).toString("base64") };
 const wallet = () => ({ publicKey: me.publicKey, signSerialized: async (b: Uint8Array) => b, signTransaction: async (t: unknown) => t, signMessage: async () => new Uint8Array(64) }) as never;
 const noToken = async () => null;
 
@@ -369,5 +371,78 @@ describe("the table of a join the Player paid for", () => {
     const asked = confirms();
     await ends(join(async () => Promise.reject(new TxFailedError("sig", {}))));
     expect(asked()).toBe(0);
+  });
+});
+
+/**
+ * Two presses of everything that takes a Player's Gemas or money. A first one that never went out leaves nothing behind: the second
+ * is really sent. A first one that did go out is never sent again.
+ */
+describe("pressed twice", () => {
+  const THEIRS = `${Keypair.generate().publicKey.toBase58()}-3`;
+  const theirs = (challenge: boolean, taken = false) => w.matches.set(THEIRS, { entry: 5, game: "block-puzzle", seat: taken ? 1 : (null as never), status: taken ? "active" : "open", challenge });
+  const listed = () => (theirs(false), (w.listed = [THEIRS]));
+  const pay = async (signer: never, move: "purchase" | "cash-out") => (await import("./sponsored-or-own")).sendSponsoredOrOwn(signer, noToken, async () => [], { exit: move === "cash-out", paid: { move, amount: 5n } });
+  /** `lands`: what is on chain once the last transaction of this action is. */
+  const actions: { name: string; press: (signer: never) => Promise<unknown>; lands: () => void; before?: () => unknown }[] = [
+    { name: "open a Challenge", press: async (s) => (await flow()).createChallenge(s, 5, noToken), lands: land },
+    { name: "accept a Challenge", press: async (s) => (await flow()).joinChallenge(s, THEIRS, noToken), lands: () => theirs(true, true), before: () => theirs(true) },
+    { name: "Play now, opening a Match", press: async (s) => (await flow()).enterQueue(s, 5, noToken, "block-puzzle"), lands: land },
+    { name: "Play now, joining a Match", press: async (s) => (await flow()).enterQueue(s, 5, noToken, "block-puzzle"), lands: () => theirs(false, true), before: listed },
+    { name: "Quick play, opening a Match", press: async (s) => (await flow()).enterQuickPlay(s, 5, noToken, ["block-puzzle"]), lands: land },
+    { name: "Quick play, joining a Match", press: async (s) => (await flow()).enterQuickPlay(s, 5, noToken, ["block-puzzle"]), lands: () => theirs(false, true), before: listed },
+    { name: "board a Railcar", press: async (s) => (await import("./entry")).sendEntryTx(s, noToken, async () => []), lands: () => undefined },
+    { name: "buy Gemas", press: (s) => pay(s, "purchase"), lands: () => undefined },
+    { name: "cash out", press: (s) => pay(s, "cash-out"), lands: () => undefined },
+  ];
+  const closed = () => ({ ...(wallet() as object), signSerialized: async () => Promise.reject(new Error("User rejected the request.")) }) as never;
+  const refuses = (path: string, status: number, body: object) => {
+    const rest = fetch;
+    vi.stubGlobal("fetch", async (url: string) => (url === path ? Response.json(body, { status }) : rest(url)));
+  };
+  /** Each makes one press fail with nothing on chain; `signer` is the wallet that press is made with. */
+  const failures: { name: string; signer?: () => never; set: () => void }[] = [
+    { name: "the wallet was closed", signer: closed, set: () => (routes(lost), refuses("/api/sponsor/build", 200, builtForMe)) },
+    { name: "the 18+ question came first", set: () => (routes(lost), refuses("/api/sponsor/build", 403, { error: "Confirm you are 18 or older.", code: "age-required" })) },
+    { name: "the server refused", set: () => (routes(lost), refuses("/api/sponsor/build", 403, { error: "Not now.", code: "refused" })) },
+    { name: "too few Gemas", set: () => (routes(lost), refuses("/api/sponsor/submit", 502, { error: "Transaction failed: not enough Gemas.", code: "chain", sent: false })) },
+    { name: "offline before it was sent", set: () => vi.stubGlobal("fetch", lost) },
+    { name: "offline while it was sent", set: () => void routes(lost, () => ({ outcome: "expired" })) },
+  ];
+
+  describe.each(actions)("$name", ({ press, lands, before }) => {
+    let sent = 0;
+    const goesOut = () => (sent++, lands());
+    beforeEach(() => {
+      sent = 0;
+      before?.();
+      // The wallet that would pay instead is closed too.
+      w.sendBase = async () => Promise.reject(new Error("User rejected the request."));
+    });
+    const works = () => {
+      routes(() => (goesOut(), { signature: "second" }));
+      w.sendBase = async () => (goesOut(), "own-second");
+    };
+
+    it.each(failures)("$name: the second press is sent, once", async ({ signer = wallet, set }) => {
+      set();
+      expect((await ends(press(signer()))).error).toBeDefined();
+      expect(sent).toBe(0);
+      works();
+      expect((await ends(press(wallet()))).error).toBeUndefined();
+      expect(sent).toBe(1);
+    });
+
+    it("the first did go out and its reply was lost: the second press sends nothing", async () => {
+      routes(() => (goesOut(), (w.readable = false), lost()));
+      await ends(press(wallet()));
+      expect(sent).toBe(1);
+      w.readable = true;
+      works();
+      const answer = fetch;
+      vi.stubGlobal("fetch", async (url: string) => (url === "/api/sponsor/outcome" ? Response.json({ outcome: "landed", signature: "first" }) : answer(url)));
+      await ends(press(wallet()));
+      expect(sent).toBe(1);
+    });
   });
 });
