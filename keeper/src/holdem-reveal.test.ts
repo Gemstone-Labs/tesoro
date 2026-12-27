@@ -469,13 +469,9 @@ describe("the Hold'em reveal job: slow and hanging calls (review finding 5)", ()
         await new TeeSender().send(conn, "reveal", [SystemProgram.transfer({ fromPubkey: key.publicKey, toPubkey: key.publicKey, lamports: ref.index + 1 })], signer);
       },
     };
-    // A tenth of the real limits, so that signing twelve transactions is small beside them.
-    const tenth = { opLimitMs: 500, workMs: 1_500, hardMs: 3_000 };
-    const began = Date.now();
-    const r = await revealRun(deps, fresh, opts(tenth));
-    const took = Date.now() - began;
+    const { value: r, took } = await timedRun(deps, fresh, opts(fast));
     assert.deepEqual([r.revealed.length, r.failed], [12, []]);
-    assert.ok(took < tenth.opLimitMs, `took ${took} ms: no send may use up its time limit`);
+    assert.equal(took, 0, "no send may wait for a reply that is not coming");
   });
 
   it("with every call hanging, the run still returns by its hard limit with everything open and nothing forgotten", async () => {
