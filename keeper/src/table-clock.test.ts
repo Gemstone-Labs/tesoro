@@ -160,6 +160,23 @@ describe("a run of the table clock job", () => {
     assert.equal(tried.size, 24);
   });
 
+  it("gets to a table no run has tried yet while lower-numbered ones have new work every run", async () => {
+    const g = fakeGame("block-burst", Array.from({ length: CLOCK_SENDS_AT_ONCE + 2 }, () => close()));
+    const last = g.tables.length - 1;
+    const started: number[] = [];
+    g.send = async (_step, ref) => {
+      started.push(ref.index);
+      await new Promise((r) => setTimeout(r, 60));
+      g.tables[ref.index] = null;
+    };
+    let state = emptyClockState();
+    for (let n = 0; n < 2; n++) {
+      for (let i = 0; i < last; i++) g.tables[i] = close(`run ${n}`);
+      state = (await run([g], state, { now: T0 + n * 60, workMs: 50 })).state;
+    }
+    assert.ok(started.includes(last), started.join(","));
+  });
+
   it("loses only the part of the tables whose read got no answer", async () => {
     const tables: (Due | null)[] = Array.from({ length: 250 }, () => null);
     tables[0] = tables[150] = tables[249] = close();
@@ -203,7 +220,7 @@ describe("a run of the table clock job", () => {
   it("starts nothing past its work time, charges no run for it, and sends nothing in a dry run", async () => {
     const g = fakeGame("block-burst", [close()]);
     const late = await run([g], emptyClockState(), { workMs: 0 });
-    assert.deepEqual([g.sent, late.open.length, late.state.owed], [[], 1, {}]);
+    assert.deepEqual([g.sent, late.open.length, Object.values(late.state.owed)], [[], 1, [{ runs: 0, tried: T0 }]]);
     await run([g], emptyClockState(), { dryRun: true });
     assert.deepEqual(g.sent, []);
   });

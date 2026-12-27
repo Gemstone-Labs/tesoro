@@ -32,7 +32,7 @@ export const CLOCK_OP_SECS = 5;
 export const CLOCK_WORK_SECS = 15;
 /** Steps sent at the same time, per Game. */
 export const CLOCK_SENDS_AT_ONCE = 8;
-/** Of those, how many take steps an earlier run left open first: new work, however much arrives, never keeps them waiting. */
+/** Of those, how many take steps an earlier run tried and left open first: new work, however much arrives, never keeps them waiting. */
 export const CLOCK_RETRIES_AT_ONCE = 2;
 /** Tables one read asks for (the RPC's limit per call). */
 export const CLOCK_TABLES_PER_READ = 100;
@@ -86,7 +86,7 @@ export interface ClockGame {
 
 export interface ClockState {
   configs: Record<string, { generation: number; maxTables: number; at: number; source: string }>;
-  /** Steps still open after a run sent them: how many runs in a row, and the last try, unix seconds. */
+  /** Steps still open after a run: how many runs in a row tried them, and the last try (0 runs: when it was first seen due), unix seconds. */
   owed: Record<string, { runs: number; tried: number }>;
 }
 export const emptyClockState = (): ClockState => ({ configs: {}, owed: {} });
@@ -139,8 +139,7 @@ export async function clockRun(games: ClockGame[], prev: ClockState, o: ClockOpt
   const leaveOpen = (key: string, name: string, why: string, tried: boolean) => {
     const before = prev.owed[key];
     const runs = (before?.runs ?? 0) + (tried ? 1 : 0);
-    if (tried) report.state.owed[key] = { runs, tried: nowS() };
-    else if (before) report.state.owed[key] = before;
+    report.state.owed[key] = tried ? { runs, tried: nowS() } : (before ?? { runs: 0, tried: o.now });
     report.open.push(name);
     if (runs >= CLOCK_RUNS_BEFORE_STUCK) report.stuck.push(name);
     say(name, `${tried ? "ERROR" : "WARN"} still due after ${runs} run(s): ${why}`);
@@ -191,9 +190,11 @@ export async function clockRun(games: ClockGame[], prev: ClockState, o: ClockOpt
         say(at(index), `ERROR the table's bytes do not decode with this build: ${firstLine(r)}`);
       } else if (r?.due) work.push({ index, name: `${at(index)} ${r.due.step}`, key: `${at(index)}:${r.epoch}:${r.due.step}:${r.due.clock}`, due: r.due });
     });
-    const fresh = work.filter((w) => !prev.owed[w.key]);
-    // The one tried longest ago first: a step that keeps failing goes to the back, so every one gets its turn.
-    const retries = work.filter((w) => prev.owed[w.key]).sort((a, b) => prev.owed[a.key].tried - prev.owed[b.key].tried);
+    // The one tried, or first seen due, longest ago goes first: a step that fails, and new work, join at the back, so every table gets its turn.
+    const since = (w: (typeof work)[number]) => prev.owed[w.key]?.tried ?? o.now;
+    const queue = work.sort((a, b) => since(a) - since(b));
+    const fresh = queue.filter((w) => !prev.owed[w.key]?.runs);
+    const retries = queue.filter((w) => prev.owed[w.key]?.runs);
 
     /** Whether the same step is still due on the table, from a fresh read. */
     const stillDue = async (w: (typeof work)[number]) => {
