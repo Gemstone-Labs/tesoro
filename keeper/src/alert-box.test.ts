@@ -65,15 +65,16 @@ describe("the alert box", () => {
 });
 
 describe("the end of a run", () => {
-  const end = async (error: unknown, send: () => Promise<number>) => {
+  const end = async (error: unknown, send: () => Promise<number>, delivered = true) => {
     const pings: string[] = [];
-    const left = await endRun(error, send, { ping: async (outcome) => (pings.push(outcome), true) });
+    const left = await endRun(error, send, { ping: async (outcome) => (pings.push(outcome), delivered) });
     return [pings, left && (left as Error).message];
   };
   it("tells the monitor of an alert that was not saved or not taken, and of the run's own failure first", async () => {
     assert.deepEqual(await end(null, async () => 0), [["ok"], null]);
     assert.deepEqual(await end(null, async () => Promise.reject(new Error("EACCES"))), [["fail"], "EACCES"]);
     assert.deepEqual(await end(null, async () => 2), [["fail"], "2 alert(s) did not reach the app; posted again on the next run"]);
+    assert.deepEqual(await end(null, async () => 0, false), [["ok"], "the heartbeat did not reach its monitor"]);
     assert.deepEqual(await end(new Error("the run"), async () => Promise.reject(new Error("EACCES"))), [["fail"], "the run"]);
   });
 });

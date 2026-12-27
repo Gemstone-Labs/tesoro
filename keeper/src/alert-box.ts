@@ -92,7 +92,7 @@ export function fileAlertBox(path: string): AlertBox {
  * Ends a job's run, failed (`error`) or not: posts what waits, then tells the monitor. Returns what the run failed on; an alert
  * that was not saved or not taken fails it too.
  */
-export async function endRun(error: unknown, send: () => Promise<number>, heartbeat: { ping(outcome: "ok" | "fail"): Promise<unknown> }): Promise<unknown> {
+export async function endRun(error: unknown, send: () => Promise<number>, heartbeat: { ping(outcome: "ok" | "fail"): Promise<boolean> }): Promise<unknown> {
   try {
     const left = await send();
     if (left) error ??= new Error(`${left} alert(s) did not reach the app; posted again on the next run`);
@@ -100,7 +100,7 @@ export async function endRun(error: unknown, send: () => Promise<number>, heartb
     log("alerts", "-", `ERROR ${String((e as Error)?.message ?? e)}`);
     error ??= e;
   }
-  await heartbeat.ping(error ? "fail" : "ok");
+  if (!(await heartbeat.ping(error ? "fail" : "ok"))) error ??= new Error("the heartbeat did not reach its monitor");
   return error;
 }
 

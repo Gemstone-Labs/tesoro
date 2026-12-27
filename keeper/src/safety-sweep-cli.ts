@@ -54,8 +54,8 @@ async function run(heartbeat: Heartbeat) {
   log("sweep", "-", `${report.mode} run, read ${JSON.stringify(report.scanned)}: ${report.candidates.length} candidate(s), ${report.alerts.length} stuck`);
   for (const line of meter.report()) log("credits", "-", line.replace(/^credits /, ""));
   const outcome = sweepOutcome(report);
-  if (!s.dryRun) await heartbeat.ping((await flush()) ? "fail" : outcome.heartbeat);
-  process.exit(outcome.exitCode);
+  const told = s.dryRun || (await heartbeat.ping((await flush()) ? "fail" : outcome.heartbeat));
+  process.exit(told ? outcome.exitCode : outcome.exitCode || 1);
 }
 
 /** Hourly: keeper, oracle and relayer balances plus any ALERT_EXTRA_SOL accounts. A failure here never fails the sweep. */

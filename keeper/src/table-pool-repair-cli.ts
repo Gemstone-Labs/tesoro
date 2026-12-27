@@ -57,8 +57,8 @@ async function run(s: ReturnType<typeof settings>, heartbeat: ReturnType<typeof 
   }
   if (!s.dryRun) await sponsorBalances(ctx);
   for (const line of meter.report()) log("credits", "-", line.replace(/^credits /, ""));
-  if (!s.dryRun) await heartbeat.ping(failed ? "fail" : "ok");
-  process.exit(failed ? 1 : 0);
+  const told = s.dryRun || (await heartbeat.ping(failed ? "fail" : "ok"));
+  process.exit(failed || !told ? 1 : 0);
 }
 
 /** Every run: each Game's Sponsor, read on the rollup. A Sponsor that runs dry blocks Matches from ending. A failure here never fails the run. */

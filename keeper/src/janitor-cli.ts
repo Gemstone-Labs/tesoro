@@ -52,8 +52,8 @@ async function run(argv: string[], s: ReturnType<typeof settings>, heartbeat: Re
   }
   for (const line of meter.report()) log("credits", "-", line.replace(/^credits /, ""));
   const failed = report.parts.some((p) => p.error);
-  if (!s.dryRun) await heartbeat.ping((await flush()) || failed ? "fail" : "ok");
-  process.exit(failed ? 1 : 0);
+  const told = s.dryRun || (await heartbeat.ping((await flush()) || failed ? "fail" : "ok"));
+  process.exit(failed || !told ? 1 : 0);
 }
 
 main().catch((e) => {

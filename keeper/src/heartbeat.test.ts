@@ -20,6 +20,23 @@ describe("pingHeartbeat", () => {
     assert.deepEqual(r.calls, ["https://hc.example/ping/abc", "https://hc.example/ping/abc/fail"]);
   });
 
+  it("counts only the monitor's exact OK as delivered, and logs anything else without the address", async () => {
+    const answers = (body: string, status = 200) => (async () => new Response(body, { status })) as unknown as typeof fetch;
+    const url = "https://hc.example/ping/secret-id";
+    const lines: string[] = [];
+    const ping = (fetchFn: typeof fetch) => pingHeartbeat(url, "ok", fetchFn, 1_000, (m) => lines.push(m));
+    assert.equal(await ping(answers("OK\n")), true);
+    assert.equal(lines.length, 0);
+    // What healthchecks.io says, with status 200, to an address it does not know.
+    assert.equal(await ping(answers("OK (not found)")), false);
+    assert.equal(await ping(answers(`<p>no page at ${url}</p>`)), false);
+    assert.equal(await ping(answers("OK", 500)), false);
+    assert.equal(await ping((async () => Promise.reject(new Error(`connect failed: ${url}`))) as unknown as typeof fetch), false);
+    assert.equal(lines.length, 4);
+    assert.match(lines[0], /does not know the address/);
+    assert.ok(lines.every((l) => /heartbeat not delivered/.test(l) && !l.includes("secret-id")), lines.join("\n"));
+  });
+
   it("never throws: a dead network is false", async () => {
     assert.equal(await pingHeartbeat("https://hc.example/x", "ok", recorder(true).fetchFn), false);
   });
@@ -41,7 +58,7 @@ describe("Heartbeat", () => {
     const r = recorder();
     const hb = heartbeatFrom("KEEPER_HEARTBEAT_URL", {}, r.fetchFn, (m) => lines.push(m));
     assert.equal(hb.enabled, false);
-    assert.equal(await hb.ping("ok"), false);
+    assert.equal(await hb.ping("ok"), true, "nothing was to be delivered");
     assert.equal(await hb.pingIfDue(10 * HEARTBEAT_EVERY_MS), false);
     assert.deepEqual(r.calls, []);
     assert.equal(lines.length, 1);
