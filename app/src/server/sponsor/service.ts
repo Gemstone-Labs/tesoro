@@ -1180,8 +1180,9 @@ export class Sponsor {
       if (!sig || !nacl.sign.detached.verify(bytes, sig, keys[i].toBytes())) throw new DemoHttpError(400, "unsigned", "The transaction is not signed by the Player.");
     }
     tx.sign([this.d.relayer, ...(inviteKey ? [inviteKey] : []), ...(operatorKey ? [operatorKey] : [])]);
-    // A request that arrives twice may find its purchase already sent: refusing it would tell the page that nothing was bought.
-    if (meta.buys && !(await sentAlready(this.d.store, bs58.encode(tx.signatures[0]), now))) this.refuseWhilePurchasesClosed();
+    // A request that arrives twice may find its purchase already sent: refusing it would tell the page that nothing was bought. Asked
+    // only while closed: a store that fails here leaves it unknown whether the purchase went out.
+    if (meta.buys && this.d.purchasesClosed?.() && !(await sentAlready(this.d.store, bs58.encode(tx.signatures[0]), now))) this.refuseWhilePurchasesClosed();
     let sending = false;
     try {
       return await this.broadcast(tx, meta, now, schedule, () => (sending = true));

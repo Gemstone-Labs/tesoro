@@ -515,6 +515,22 @@ describe("purchases closed", () => {
     expect(new Set(s.sent.map((t) => bs58.encode(t.signatures[0]))).size).toBe(1);
   });
 
+  it("while the store is down: a purchase is known to be unsent with the switch off, so the wallet can pay at once, and unknown with it on", async () => {
+    const s = await setup();
+    const built = await build(s, buyIxs(s.r, s.p));
+    const down = async () => Promise.reject(new Error("database gone"));
+    Object.assign(s.deps.store, { used: down, take: down, admit: down });
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const submit = () => s.sponsor.submit(signed(built, s.player), built.meta, built.mac).catch((e: unknown) => e);
+    expect(await submit()).toMatchObject({ status: 500, code: "error" });
+    s.deps.purchasesClosed = () => true;
+    const e = await submit();
+    expect(e).toBeInstanceOf(Error);
+    expect(e).not.toBeInstanceOf(DemoHttpError);
+    expect(s.sent).toHaveLength(0);
+    log.mockRestore();
+  });
+
   it("a cash-out signed before the switch is still sent after it", async () => {
     const s = await setup();
     const built = await build(s, cashOutIx(s.r, s.p, { withAccount: false }));
