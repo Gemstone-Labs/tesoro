@@ -5,6 +5,7 @@ import { gameOfProgram } from "../../lib/chain/games";
 import { decodeMatchRecords, type InnerInstruction, type MatchRecord } from "./events";
 import { ingestMatchRecords, tableFreer } from "./ingest";
 import type { Rpc } from "./rpc";
+import { fetchInTime } from "../../lib/time-limit";
 
 /**
  * Match history from a Helius raw webhook on tesoro_core.
@@ -286,7 +287,7 @@ export const rpcWebhookStore = (rpc: Rpc): WebhookStore => ({
 });
 
 /** The chain reads over plain JSON-RPC. */
-export function jsonRpcCoreChain(url: string, eventAuthority: string, fetchFn: typeof fetch = fetch): CoreChain {
+export function jsonRpcCoreChain(url: string, eventAuthority: string, fetchFn: typeof fetch = fetchInTime): CoreChain {
   const call = async <T>(method: string, params: unknown[]): Promise<T> => {
     const res = await fetchFn(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
     if (!res.ok) throw new Error(`${method} failed: ${res.status}`);

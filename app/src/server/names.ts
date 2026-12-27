@@ -3,7 +3,8 @@
  * read from the mainnet registries. Read-only; answers are cached in memory so a page of Players costs a few lookups once.
  * Failures are never errors to the caller: a name that cannot be read is simply absent.
  */
-import { Connection, PublicKey } from "@solana/web3.js";
+import { PublicKey } from "@solana/web3.js";
+import { openConnection } from "@/lib/chain/connection";
 
 export interface NameRecord {
   /** Full name with its suffix, e.g. `ana.sol`. */
@@ -133,7 +134,7 @@ let real: NameSources | null = null;
 /** The mainnet registries: SNS primary domains. */
 export function mainnetSources(): NameSources {
   if (real) return real;
-  const sol = new Connection(SOL_RPC, "confirmed");
+  const sol = openConnection(SOL_RPC);
   real = {
     async solPrimary(wallets) {
       const { getMultiplePrimaryDomains } = await import("@bonfida/spl-name-service");

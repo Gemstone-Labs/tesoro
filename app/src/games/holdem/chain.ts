@@ -47,12 +47,13 @@ import { accountPda as coreAccountPda, configPda as coreConfigPda } from "../../
 import { MAGICBLOCK } from "../../lib/cluster-settings";
 import { baseRpc } from "../../lib/chain/rpc-config";
 import { BEGIN_UNITS, beginSettled, receiptMetas } from "../../lib/chain/table-clean";
+import { openConnection } from "../../lib/chain/connection";
 
 export const HOLDEM_PROGRAM_ID = new PublicKey("CjhY1WkwetHYx56uvqRGGA3XuyShXrALSZkB3GjVusbE");
 export const TESORO_CORE_PROGRAM_ID = TESORO_CORE;
 
 /** The browser base-layer connection, built only when a client is made without one (the keeper and server pass theirs; mainnet has no default RPC). */
-export const defaultBaseConnection = () => new Connection(baseRpc(process.env.NEXT_PUBLIC_SOLANA_RPC), "confirmed");
+export const defaultBaseConnection = () => openConnection(baseRpc(process.env.NEXT_PUBLIC_SOLANA_RPC));
 export const TEE_RPC = MAGICBLOCK.teeRpc;
 export const TEE_WS = MAGICBLOCK.teeWs;
 export const TEE_VALIDATOR = new PublicKey(MAGICBLOCK.teeValidator);

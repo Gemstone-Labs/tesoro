@@ -2,6 +2,7 @@ import type { ChainSigner } from "@/games/block-puzzle/chain";
 import { signAsWallet } from "@/lib/seat/wallet-only";
 import type { ReviewReply } from "@/lib/review/flags";
 import { newNonce, signedMessage } from "./signed-request";
+import { fetchInTime } from "@/lib/time-limit";
 
 const b64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
 
@@ -12,7 +13,7 @@ export async function fetchReview(signer: ChainSigner, getToken: () => Promise<s
   const nonce = newNonce();
   const signature = await signAsWallet(signer, signedMessage("tesoro-admin", "review", address, ts, nonce, {}));
   const token = await getToken().catch(() => null);
-  const res = await fetch("/api/admin/review", {
+  const res = await fetchInTime("/api/admin/review", {
     method: "POST",
     headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) },
     body: JSON.stringify({ step: "review", address, ts, nonce, signature: b64(signature) }),
@@ -34,7 +35,7 @@ export async function callListing(
   const nonce = newNonce();
   const signature = await signAsWallet(signer, signedMessage("tesoro-admin", step, address, ts, nonce, fields));
   const token = await getToken().catch(() => null);
-  const res = await fetch("/api/admin/listing", {
+  const res = await fetchInTime("/api/admin/listing", {
     method: "POST",
     headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) },
     body: JSON.stringify({ step, address, ts, nonce, signature: b64(signature), ...fields }),

@@ -1,5 +1,6 @@
 import { PublicKey } from "@solana/web3.js";
 import type { AccountSnapshot } from "./read";
+import { fetchInTime } from "../time-limit";
 
 /**
  * The Account state as JSON between `/api/account/<authority>` and the browser: bigints as decimal
@@ -24,6 +25,7 @@ export function decodeState<T>(value: unknown): T {
   return value as T;
 }
 
+/** Shorter than the app's usual limit: without an answer the page still has the chain to read. */
 export const ROUTE_TIMEOUT_MS = 15_000;
 
 /**
@@ -33,8 +35,7 @@ export const ROUTE_TIMEOUT_MS = 15_000;
  */
 export async function fetchRoutedState(authority: PublicKey, opts: { fresh?: boolean; fetch?: typeof fetch; timeoutMs?: number } = {}): Promise<AccountSnapshot | null> {
   try {
-    const doFetch = opts.fetch ?? ((...a: Parameters<typeof fetch>) => fetch(...a));
-    const res = await doFetch(`/api/account/${authority.toBase58()}${opts.fresh ? "?fresh=1" : ""}`, { signal: AbortSignal.timeout(opts.timeoutMs ?? ROUTE_TIMEOUT_MS) });
+    const res = await fetchInTime(`/api/account/${authority.toBase58()}${opts.fresh ? "?fresh=1" : ""}`, {}, opts.timeoutMs ?? ROUTE_TIMEOUT_MS, opts.fetch);
     if (!res.ok) return null;
     const snap = decodeState<AccountSnapshot>(await res.json());
     return { ...snap, fetchedAt: Date.now() };

@@ -5,6 +5,7 @@ import { accountPda, matchPdaFromHead } from "../lib/chain/core/pdas";
 import { CURRENT_SIZE } from "../lib/chain/account-sizes";
 import { gpaRpc } from "../lib/chain/rpc-config";
 import { WindowLimiter } from "./rate-limit";
+import { fetchInTime } from "@/lib/time-limit";
 
 /**
  * The only list queries the app makes, all Anchor `.all()` on tesoro_core (src/lib/chain/read.ts,
@@ -101,7 +102,7 @@ export interface ListCacheOptions {
  * rows are served however old; only a list never fetched answers with an error.
  */
 export function createListCache(opts: ListCacheOptions = {}) {
-  const doFetch = opts.fetch ?? ((...a: Parameters<typeof fetch>) => fetch(...a));
+  const doFetch = opts.fetch ?? fetchInTime;
   const url = opts.url ?? (() => gpaRpc(process.env.TESORO_GPA_RPC));
   const now = opts.now ?? Date.now;
   const cache = new Map<string, Entry>();

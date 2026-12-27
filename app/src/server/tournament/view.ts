@@ -9,13 +9,14 @@ import { pastTournament, planJson, stageTimes, type CurrentTournament, type Past
 import { configuredRpc } from "../history/configured-rpc";
 import type { Rpc } from "../history/rpc";
 import { keptRecords, prizesOf, tournamentEvents, type AccountPrize } from "./history";
+import { openConnection } from "@/lib/chain/connection";
 
 /** How many drawn Tournaments the page lists. */
 const PAST = 3;
 const FRESH_MS = 30_000;
 
 let conns: { base: Connection; gpa: Connection } | null = null;
-const connections = () => (conns ??= { base: new Connection(baseRpc(process.env.TESORO_BASE_RPC), { commitment: "confirmed" }), gpa: new Connection(gpaRpc(process.env.TESORO_GPA_RPC), { commitment: "confirmed" }) });
+const connections = () => (conns ??= { base: openConnection(baseRpc(process.env.TESORO_BASE_RPC)), gpa: openConnection(gpaRpc(process.env.TESORO_GPA_RPC)) });
 
 /** The sealed records of Tournament `n`: the history's copy once the keeper made it, else the chain's records. */
 export async function sealedRecords(n: bigint, rpc: Rpc | null = null, gpa: Pick<Connection, "getProgramAccounts"> = connections().gpa): Promise<{ records: SealedRecord[]; from: "copy" | "chain" }> {

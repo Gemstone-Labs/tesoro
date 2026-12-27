@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Button } from "@/components/ui";
 import { TurnstileField } from "@/components/waitlist/TurnstileField";
 import { checkApplication } from "@/lib/listing/apply";
+import { fetchInTime } from "@/lib/time-limit";
 
 const FIELDS = [
   { key: "studio", label: "Studio name", type: "text", autoComplete: "organization" },
@@ -24,7 +25,7 @@ export function ApplyForm() {
     if (!checked.ok) return setState({ kind: "error", text: checked.error });
     setState({ kind: "sending" });
     try {
-      const res = await fetch("/api/listing/apply", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...checked.value, turnstile: new FormData(e.currentTarget as HTMLFormElement).get("cf-turnstile-response") ?? "" }) });
+      const res = await fetchInTime("/api/listing/apply", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...checked.value, turnstile: new FormData(e.currentTarget as HTMLFormElement).get("cf-turnstile-response") ?? "" }) });
       const json = await res.json().catch(() => ({}));
       setState(res.ok ? { kind: "done", text: json.message } : { kind: "error", text: json.error ?? "That didn’t go through. Try again in a moment." });
     } catch {

@@ -15,6 +15,7 @@ import type { WalletState } from "./core/state";
 import { matchPda, receiptPda as settledPda } from "./core/pdas";
 import { GEMA } from "./core/money";
 import { matchResult } from "./core/result";
+import { fetchInTime } from "@/lib/time-limit";
 
 const pk = (bytes: number[] | Uint8Array) => new PublicKey(Uint8Array.from(bytes));
 const big = (n: { toString(): string }) => BigInt(n.toString());
@@ -213,7 +214,7 @@ export async function fetchClosedOutcome(id: string): Promise<ClosedOutcome | nu
 /** A closed Match from the history route (its account no longer exists): the result, sides and Fees it settled with. */
 export async function fetchClosedMatch(id: string, me: PublicKey | null): Promise<ChainMatch | null> {
   try {
-    const res = await fetch(`/api/match/${encodeURIComponent(id)}`);
+    const res = await fetchInTime(`/api/match/${encodeURIComponent(id)}`);
     if (!res.ok) return null;
     return chainMatchFromPage((await res.json()) as MatchPage, me);
   } catch {

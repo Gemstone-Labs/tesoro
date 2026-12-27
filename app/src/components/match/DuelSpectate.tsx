@@ -9,6 +9,7 @@ import { COLUMNS, NO_PICK, lockAt } from "@/games/trading-duel/grid";
 import { getTradingDuel } from "@/lib/chain/client";
 import type { ChainMatch } from "@/lib/chain/read";
 import { useEndState, type EndStateRead } from "@/lib/end-state";
+import { openConnection } from "@/lib/chain/connection";
 
 
 /**
@@ -54,7 +55,7 @@ export function DuelSpectate({ m }: { m: ChainMatch }) {
         } else {
           // The public table is readable on the rollup without a Player's token; if it is refused, say so.
           const address = tablePda(a.generation, a.index);
-          const info = await (tee ??= new Connection(TEE_RPC, "confirmed")).getAccountInfo(address).catch(() => null);
+          const info = await (tee ??= openConnection(TEE_RPC)).getAccountInfo(address).catch(() => null);
           if (!live) return;
           if (info && (info.owner.equals(DELEGATION_PROGRAM_ID) || info.owner.equals(TRADING_DUEL_PROGRAM_ID))) {
             setDuel(decodeDuel(a, decodeTable(address, chain.program.coder.accounts.decode("table", info.data))));

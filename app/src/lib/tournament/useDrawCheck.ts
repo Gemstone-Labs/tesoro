@@ -6,11 +6,12 @@ import { getChain } from "@/lib/chain/client";
 import { drawKey, runDrawCheck, type CheckLine, type RecordSource } from "./check";
 import type { DrawnPrize } from "./draw-check";
 import type { PastTournament } from "./view";
+import { fetchInTime } from "@/lib/time-limit";
 
 export type DrawCheck = { state: "idle" | "running" | "done" | "failed"; lines: CheckLine[]; ok?: boolean; error?: string; drawn?: DrawnPrize[] };
 
 async function fetchRecords(n: bigint): Promise<RecordSource> {
-  const res = await fetch(`/api/tournament/records?n=${n}`);
+  const res = await fetchInTime(`/api/tournament/records?n=${n}`);
   if (!res.ok) throw new Error("The records couldn’t be read.");
   const { from, records } = (await res.json()) as { from: RecordSource["from"]; records: { address: string; account: string; txp: string; sealedStart: string; excluded: boolean }[] };
   return { from, records: records.map((r) => ({ ...r, txp: BigInt(r.txp), sealedStart: BigInt(r.sealedStart) })) };

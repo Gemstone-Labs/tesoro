@@ -1,6 +1,8 @@
-import { Connection, type PublicKey } from "@solana/web3.js";
+import type { Connection, PublicKey } from "@solana/web3.js";
 import { browserStore } from "../storage";
 import { GAME_SERVER_DOWN } from "../errors";
+import { fetchInTime } from "../time-limit";
+import { openConnection } from "./connection";
 
 /**
  * The one door to the private rollup. Every Game logs in here, so a page signs in once per wallet per token
@@ -69,11 +71,11 @@ export async function teeLogin(rpc: string, publicKey: PublicKey, sign: (m: Uint
     }
   };
   const pubkey = publicKey.toString();
-  const c = await readJson(await fetch(`${rpc}/auth/challenge?${new URLSearchParams({ pubkey })}`), "challenge");
+  const c = await readJson(await fetchInTime(`${rpc}/auth/challenge?${new URLSearchParams({ pubkey })}`), "challenge");
   if (typeof c.challenge !== "string" || !c.challenge) throw new TeeLoginError("challenge", 200, JSON.stringify(c));
   const signature = bs58.encode(await sign(new TextEncoder().encode(c.challenge)));
   const a = await readJson(
-    await fetch(`${rpc}/auth/login`, {
+    await fetchInTime(`${rpc}/auth/login`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ pubkey, challenge: c.challenge, signature }),
@@ -261,7 +263,7 @@ export async function teeToken(
  * A fetch for rollup calls: while the server has said "banned" or "slow down" it fails at once without touching the network,
  * and a banned or rate-limited answer starts that pause.
  */
-export function guardedFetch(rpc: string, inner: typeof fetch = (...a) => fetch(...a), onUnauthorized?: () => void): typeof fetch {
+export function guardedFetch(rpc: string, inner: typeof fetch = fetchInTime, onUnauthorized?: () => void): typeof fetch {
   return async (input, init) => {
     assertOpen(rpc);
     const res = await inner(input, init);
@@ -289,9 +291,8 @@ export function openTeeConnection(
   if (cached) return cached;
   const p = teeToken(rpc, pk, sign).then(
     ({ token }) =>
-      new Connection(`${rpc}?token=${token}`, {
+      openConnection(`${rpc}?token=${token}`, {
         wsEndpoint: `${ws}?token=${token}`,
-        commitment: "confirmed",
         fetch: guardedFetch(rpc, undefined, () => invalidateTeeToken(rpc, pk, undefined, token)),
       }),
   );
