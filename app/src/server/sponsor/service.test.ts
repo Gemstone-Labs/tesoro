@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
 import { MemoryPresenceStore } from "../presence/lease";
-import { Assigner, MemoryLeaseStore, MemoryTablePool } from "./assign";
+import { Assigner, MemoryLeaseStore, MemoryTablePool, START_WINDOW_MS } from "./assign";
 import { GAME_IDS } from "@/lib/chain/games";
 import { CORE_WINDOW_SECS, TABLE_WAIT_SECS } from "@/lib/chain/match-status";
 import { coreIx, rawTx } from "../open-match/test-tx";
@@ -12,7 +12,7 @@ import { accountData, accountPda, buyIxs, cashOutIx, closeIx, config, configData
 import { DEFAULT_LIMITS, type Limits } from "./policy";
 import { CORE_ID, type Ix } from "./rules";
 import { DemoHttpError } from "../request-auth";
-import { BUILD_TTL_MS, SELF_CONFIRM_TTL_MS, SendFailed, Sponsor, type ChainReads, type SponsorDeps, type WireIx } from "./service";
+import { BUILD_TTL_MS, SELF_CONFIRM_TTL_MS, SendFailed, Sponsor, type ChainReads, type Schedule, type SponsorDeps, type WireIx } from "./service";
 import { MemoryUsageStore } from "./store";
 import { ChainTransactionFailed } from "./chain-send";
 import { matchPda, pairPda, protectionsPda, shardOf, shardPda, tournamentPda, txpRecordPda, configPda } from "@/lib/chain/core/pdas";
@@ -1038,6 +1038,22 @@ describe("confirmed join backstop", () => {
     expect(s.sent).toHaveLength(1);
   });
 
+  it("records the table of a join that landed with one, however often the database fails first: its page may be closed", async () => {
+    const s = await joined();
+    const [address] = PublicKey.findProgramAddressSync([Buffer.from("assign"), s.match.toBuffer()], s.game);
+    const data = Buffer.alloc(100);
+    data.writeUInt16LE(1, 41);
+    data.writeUInt16LE(1, 43);
+    data.writeBigUInt64LE(3n, 45);
+    s.accounts.set(address.toBase58(), { owner: s.game, data });
+    const claim = s.pool.claim.bind(s.pool);
+    let failures = 4;
+    s.pool.claim = async (...a) => (failures-- > 0 ? Promise.reject(new TypeError("fetch failed")) : claim(...a));
+    await s.run();
+    expect(s.sent).toHaveLength(0);
+    expect((await s.pool.tables("holdem")).map((t) => t.index)).toEqual([0]);
+  });
+
   it("stops at the refund window even if a table becomes free then", async () => {
     const s = await joined(TABLE_WAIT_SECS);
     await s.run();
@@ -1194,6 +1210,7 @@ describe("round trips of a sponsored join (runtime-perf 02)", () => {
             return ok;
           },
           extend: (...a) => store.extend(...a),
+          last: (key) => store.last(key),
           release: async (k, h) => (until.delete(k), store.release(k, h)),
         },
       });
@@ -1263,7 +1280,7 @@ describe("round trips of a sponsored join (runtime-perf 02)", () => {
     it("a self-paid join gives its place back once its Assignment is on chain, once however often the page says so", async () => {
       const s = await rig();
       await s.ways["self-paid, by the wallet"]();
-      s.pass(91_000);
+      s.pass(START_WINDOW_MS + 1_000);
       const { meta, mac } = await s.ways["self-paid, by the wallet"]();
       expect(await s.sponsor.confirmSelfPaid(meta, mac)).toBe(false);
       expect(await s.unsent()).toBe(2);
@@ -1334,6 +1351,84 @@ describe("round trips of a sponsored join (runtime-perf 02)", () => {
       s.deps.presence = { rows: async () => [] };
       await expect(s.ways["sponsored, by the wallet"]()).resolves.toMatchObject({ table: true });
       expect([await s.unsent(), s.held()]).toEqual([0, 0]);
+    });
+  });
+
+  describe("the table of a sponsored join whose confirmation the server did not see", () => {
+    async function sentJoin() {
+      const s = await joinRig();
+      let now = s.deps.now();
+      s.deps.now = () => now;
+      const claimed: string[] = [];
+      const db = { down: false };
+      const leases = new MemoryLeaseStore();
+      s.deps.assigner = new Assigner({
+        operator: Keypair.generate(), leases, now: s.deps.now,
+        tables: async () => [{ generation: 1, index: 0, epoch: 3n }],
+        claim: async (g, pick, match) => {
+          if (db.down) throw new TypeError("fetch failed");
+          return claimed.push(`${g}/${pick.generation}/${pick.index}/${pick.epoch} ${match}`), true;
+        },
+      });
+      const built = await build(s, [s.join]);
+      const tx = signed(built, s.player, s.seat);
+      const table = `holdem/1/0/3 ${s.opener.toBase58()}-2`;
+      return { ...s, claimed, db, leases, table, wait: (ms: number) => (now += ms), send: (schedule?: Schedule) => s.sponsor.submit(tx, built.meta, built.mac, schedule), ask: () => s.sponsor.outcome(tx, built.meta, built.mac) };
+    }
+    /** It reaches the chain, and the server gives up waiting for it. */
+    const gaveUp = async (s: Awaited<ReturnType<typeof sentJoin>>) => {
+      const { send } = s.deps.chain;
+      s.deps.chain.send = async (...a) => (await send(...a), Promise.reject(new Error("not confirmed in time")));
+      await refusedWith(s.send(), "chain");
+      expect(s.claimed).toEqual([]);
+    };
+
+    it("is held for the Match's whole start window before the join goes out", async () => {
+      const s = await sentJoin();
+      const { send } = s.deps.chain;
+      let heldFor = 0;
+      s.deps.chain.send = async (...a) => {
+        const left = (await s.leases.last("holdem/1/0/3"))!.until - s.deps.now();
+        heldFor = left;
+        return send(...a);
+      };
+      await s.send();
+      expect(heldFor).toBe(START_WINDOW_MS);
+    });
+    it("cannot be held: the join is not sent, and the page hears that", async () => {
+      const s = await sentJoin();
+      s.leases.extend = async () => Promise.reject(new TypeError("fetch failed"));
+      expect(await s.send().catch((e: unknown) => e)).toMatchObject({ status: 500, code: "error" });
+      expect(s.sent).toHaveLength(0);
+    });
+    it("is claimed when the page asks what became of the join and it landed", async () => {
+      const s = await sentJoin();
+      await gaveUp(s);
+      expect(await s.ask()).toMatchObject({ outcome: "landed" });
+      expect(s.claimed).toEqual([s.table]);
+    });
+    it("is not claimed for a join asked about long after: its Match may be over and the table back in the pool", async () => {
+      const s = await sentJoin();
+      await gaveUp(s);
+      s.wait(10 * 60_000);
+      expect(await s.ask()).toMatchObject({ outcome: "landed" });
+      expect(s.claimed).toEqual([]);
+    });
+    it("the answer does not depend on the claim", async () => {
+      const s = await sentJoin();
+      await gaveUp(s);
+      s.db.down = true;
+      expect(await s.ask()).toMatchObject({ outcome: "landed" });
+    });
+    it("is claimed after the answer when the claim failed before it", async () => {
+      const s = await sentJoin();
+      s.db.down = true;
+      let later!: () => Promise<void>;
+      await s.send(async (work) => void (later = work));
+      expect(s.claimed).toEqual([]);
+      s.db.down = false;
+      await later();
+      expect(s.claimed).toEqual([s.table]);
     });
   });
 
@@ -1453,6 +1548,7 @@ describe("round trips of a sponsored join (runtime-perf 02)", () => {
         "db": {
           "admit": 1,
           "held": 1,
+          "last": 1,
           "rows": 1,
           "tables": 1,
           "take": 4,
@@ -1473,6 +1569,7 @@ describe("round trips of a sponsored join (runtime-perf 02)", () => {
           "admit": 1,
           "extend": 1,
           "held": 1,
+          "last": 1,
           "prepareCompletion": 1,
           "release": 1,
         },

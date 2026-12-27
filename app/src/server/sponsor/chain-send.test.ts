@@ -1,5 +1,6 @@
 import { SendTransactionError } from "@solana/web3.js";
 import { expect, it, vi } from "vitest";
+import { CONFIRM_LIMIT_MS } from "@/lib/time-limit";
 import { ChainTransactionFailed, sendConfirmed } from "./chain-send";
 
 it.each(["InsufficientFundsForRent", "InsufficientFundsForFee", { InstructionError: [0, { Custom: 6000 }] }])("identifies a finalized atomic rejection: %j", async (err) => {
@@ -83,5 +84,19 @@ it("a status read that failed says nothing about the transaction: it goes on wai
     const settled = expect(pending).resolves.toBe("sig");
     await vi.runAllTimersAsync();
     await settled;
+  } finally { vi.useRealTimers(); }
+});
+
+it("reads nobody answers do not hold it for ever: it ends in half a minute or so, and says it is not confirmed", async () => {
+  vi.useFakeTimers();
+  try {
+    const started = Date.now();
+    const silent = () => new Promise((_, reject) => setTimeout(() => reject(new DOMException("The request timed out", "TimeoutError")), 20_000));
+    const pending = sendConfirmed({ sendRawTransaction: async () => "sig", getSignatureStatuses: silent } as never, new Uint8Array());
+    const settled = expect(pending).rejects.toThrow("not confirmed in time");
+    await vi.runAllTimersAsync();
+    await settled;
+    // `vi.runAllTimersAsync` also runs the abandoned read's own timer, 20 s at most.
+    expect(Date.now() - started).toBeLessThanOrEqual(CONFIRM_LIMIT_MS + 10_000);
   } finally { vi.useRealTimers(); }
 });

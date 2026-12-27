@@ -21,6 +21,11 @@ const fail = (what: string, error: { message: string } | null) => {
 
 /** Postgres through the service role (migration 0021_table_leases.sql). */
 export const supabaseLeaseStore: LeaseStore = {
+  async last(key) {
+    const { data, error } = await db().from("table_lease").select("holder, until").eq("key", key).maybeSingle();
+    fail("lease", error);
+    return data ? { holder: String(data.holder), until: Date.parse(data.until) } : null;
+  },
   async take(key, holder, ttlMs) {
     const { data, error } = await db().rpc("take_table_lease", { p_key: key, p_holder: holder, p_ttl_ms: ttlMs });
     fail("lease", error);

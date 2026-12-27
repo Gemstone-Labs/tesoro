@@ -23,7 +23,8 @@ import { supabaseUsageStore } from "./supabase-store";
 import { sendConfirmed } from "./chain-send";
 import { Assigner, MemoryLeaseStore } from "./assign";
 import type { GameId } from "@/lib/mock/types";
-import { tableConfigAddress, tableGenerationOf } from "./assign-ix";
+import { readAssignedTable, tableConfigAddress, tableGenerationOf } from "./assign-ix";
+import { matchAddressOf } from "@/lib/chain/match-id";
 import { supabaseClaimTable, supabaseLeaseStore, supabasePoolTables } from "./table-pool";
 import { openConnection } from "@/lib/chain/connection";
 
@@ -168,11 +169,16 @@ function tableGeneration(): (game: GameId) => Promise<number> {
 function assignerFromEnv(): Assigner | undefined {
   if (!process.env.TESORO_TABLE_OPERATOR_SECRET_KEY) return undefined;
   const hosted = !!process.env.SUPABASE_URL;
+  const conn = openConnection(BASE_RPC);
   return new Assigner({
     operator: inviteKeypair(process.env.TESORO_TABLE_OPERATOR_SECRET_KEY, "TESORO_TABLE_OPERATOR_SECRET_KEY"),
     leases: hosted ? supabaseLeaseStore : new MemoryLeaseStore(),
     tables: async (game) => (hosted ? supabasePoolTables(game) : []),
     generation: tableGeneration(),
+    assigned: async (game, matchKey) => {
+      const match = matchAddressOf(matchKey);
+      return match && readAssignedTable((k) => conn.getAccountInfo(k, "confirmed"), game, match);
+    },
     claim: hosted ? supabaseClaimTable : undefined,
     now: () => Date.now(),
   });

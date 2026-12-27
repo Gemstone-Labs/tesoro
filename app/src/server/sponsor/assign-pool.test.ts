@@ -1,7 +1,8 @@
 import { Keypair } from "@solana/web3.js";
 import { describe, expect, it } from "vitest";
 import type { GameId } from "@/lib/mock/types";
-import { Assigner, MemoryLeaseStore, MemoryTablePool } from "./assign";
+import { Assigner, MemoryLeaseStore, MemoryTablePool, START_WINDOW_MS, holderFor } from "./assign";
+import type { TablePick } from "./assign-ix";
 
 const k = () => Keypair.generate().publicKey;
 const GAMES: GameId[] = ["block-puzzle", "holdem", "trading-duel", "vanguard"];
@@ -91,6 +92,52 @@ describe("a pool the keeper could not repair for hours", () => {
     // Past the lease, with the Match still on its table.
     now += 30 * 60_000;
     expect((await assigner.assign("holdem", k(), k(), k(), "h2", "m2"))!.leaseKey).toBe("holdem/1/1/4");
+  });
+});
+
+describe("a join that landed and that nobody recorded", () => {
+  /** One join sent on table 0, its claim lost, its hold run out. `chain`: what the Match's Assignment says now. */
+  async function lost(chain: () => Promise<TablePick | null>, tables = 2) {
+    let now = 1_000_000;
+    const pool = new MemoryTablePool(() => now);
+    pool.publish("holdem", Array.from({ length: tables }, (_, index) => ({ generation: 1, index, epoch: 4n })));
+    const asked: string[] = [];
+    const assigner = new Assigner({
+      operator: Keypair.generate(), leases: new MemoryLeaseStore(), tables: (g) => pool.tables(g), claim: (...a) => pool.claim(...a), now: () => now,
+      assigned: async (_g, matchKey) => (asked.push(matchKey), chain()),
+    });
+    const next = (id: string) => assigner.assign("holdem", k(), k(), k(), holderFor(id, `match-${id}`), `match-${id}`);
+    expect(await assigner.hold((await next("1"))!)).toBe(true);
+    now += START_WINDOW_MS + 1;
+    return { pool, next, asked };
+  }
+
+  it("keeps its table: the next join gets another one, and the table is recorded then", async () => {
+    const { pool, next, asked } = await lost(async () => ({ generation: 1, index: 0, epoch: 4n }));
+    expect((await next("2"))!.leaseKey).toBe("holdem/1/1/4");
+    expect(asked).toEqual(["match-1"]);
+    expect((await pool.tables("holdem")).map((t) => t.index)).toEqual([1]);
+  });
+  it("keeps its table while the chain cannot be read", async () => {
+    const { next } = await lost(async () => Promise.reject(new TypeError("fetch failed")));
+    expect((await next("2"))!.leaseKey).toBe("holdem/1/1/4");
+  });
+  it.each([["the join never landed", null], ["its Match got another table", { generation: 1, index: 1, epoch: 4n }]])("%s: the table is given again", async (_what, table) => {
+    const { next } = await lost(async () => table);
+    expect((await next("2"))!.leaseKey).toBe("holdem/1/0/4");
+  });
+});
+
+describe("the hold taken just before a join is sent", () => {
+  it("is refused once the table is another join's, and takes nothing from that one", async () => {
+    const { assigner, advance } = rig(1);
+    const first = (await assigner.assign("holdem", k(), k(), k(), "h1", "m1"))!;
+    await assigner.release(first);
+    const second = (await assigner.assign("holdem", k(), k(), k(), "h2", "m2"))!;
+    expect(await assigner.hold(first)).toBe(false);
+    expect(await assigner.hold(second)).toBe(true);
+    advance(5 * 60_000);
+    expect(await assigner.assign("holdem", k(), k(), k(), "h3", "m3")).toBeNull();
   });
 });
 
