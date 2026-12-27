@@ -29,6 +29,9 @@ export function turnBegan(b: Battle, seenMs: number): number {
   return Math.min(latest, Math.max(latest - b.graceSecs * 1000, seenMs));
 }
 
+/** A time the rollup had reached when it made this Battle (unix seconds): the earliest its turn can have begun. 0 without one. */
+export const madeAfter = (b: Battle): number => Math.max(b.startedAt, b.status === STATUS.live && b.deadline ? turnBegan(b, 0) / 1000 : 0);
+
 /** The get-ready countdown before the first move: 10 real seconds (the chain's opening grace), ticking on the last 3. */
 export const START_COUNTDOWN = { from: OPENING_GRACE_MS / 1000, stepMs: 1000, tickAt: 3 } as const;
 /** Practice has no chain to load, so its get-ready countdown is shorter (founder pick: 6 seconds). */

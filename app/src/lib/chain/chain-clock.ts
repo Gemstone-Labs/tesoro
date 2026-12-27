@@ -3,7 +3,7 @@ import { programErrorName } from "./program-errors";
 
 /** A read with no answer by now has failed, and the next one may go out. */
 export const CLOCK_READ_MS = 3_000;
-/** The pause after a failed read. It doubles with each further one, up to `LONGEST_PAUSE_MS`. */
+/** The pause after a failed read. It doubles with each further one, up to `LONGEST_PAUSE_MS`, less up to a quarter at random: pages that lost the rollup together do not come back together. */
 const PAUSE_MS = 1_000;
 const LONGEST_PAUSE_MS = 30_000;
 /** The device's two clocks drifting apart by more than this is a sleep or a clock that was set; an answer older than this is an old one. */
@@ -32,6 +32,8 @@ export async function readClockAccount(conn: Pick<Connection, "getAccountInfo">)
 export class ChainClock {
   /** Chain time less `deviceNow()`, ms: the least and the most it can be, and the likeliest. */
   private offset: { least: number; likely: number; most: number } | null = null;
+  /** The least `offset` the chain's own stamps leave room for. A sleep only makes the true one larger. */
+  private proven = -Infinity;
   private due = true;
   private reading = false;
   /** Reads failed in a row since the last good one or the last wake. */
@@ -85,12 +87,12 @@ export class ChainClock {
       // The stamp is whole seconds and was made while the answer travelled: the time is from the stamp to a second and the trip past it.
       const least = secs * 1000 - got;
       const most = least + 1000 + got - asked;
-      if (this.offset && most < this.offset.least - SLACK_MS) throw new Error("The Clock account is an old one");
+      if (most < Math.max(this.proven, this.offset?.least ?? -Infinity) - SLACK_MS) throw new Error("The Clock account is an old one");
       this.failures = 0;
       this.offset = { least, likely: (least + most) / 2, most };
     } catch {
       this.due = true;
-      this.notBefore = deviceNow() + Math.min(LONGEST_PAUSE_MS, PAUSE_MS * 2 ** this.failures++);
+      this.notBefore = deviceNow() + Math.min(LONGEST_PAUSE_MS, PAUSE_MS * 2 ** this.failures++) * (0.75 + Math.random() / 4);
     } finally {
       this.reading = false;
       clearTimeout(timer);
@@ -128,10 +130,11 @@ export class ChainClock {
     return this.passed(deadline) || (this.failures > 0 && Date.now() / 1000 > deadline);
   }
 
-  /** The chain stamped `secs` (unix seconds) on something this page saw change at `seen` (`deviceNow()`): its time was no earlier. An answer that says otherwise was an old one. */
-  atLeast(secs: number, seen: number): void {
-    const least = secs * 1000 - seen;
-    if (!this.offset || least <= this.offset.most + SLACK_MS) return;
+  /** The page just received something the chain made at `secs` (unix seconds) or later: its time is no earlier. An answer that says otherwise was an old one. */
+  atLeast(secs: number): void {
+    const least = secs * 1000 - deviceNow();
+    if (least > this.proven) this.proven = least;
+    if (!this.offset || !(least > this.offset.most + SLACK_MS)) return;
     this.offset = { least, likely: least + 500, most: Infinity };
     this.due = true;
   }

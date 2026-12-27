@@ -1,5 +1,12 @@
 import { PHASE, STATUS, type Table } from "./chain";
 
+/** How long the program gives a turn and a shuffle (`TURN_SECS`, `ENTROPY_SECS` in programs/holdem). */
+const TURN_SECS = 30;
+const SHUFFLE_SECS = 60;
+
+/** A time the rollup had reached when it made this table (unix seconds): it sets a deadline at most this long ahead. 0 without one. */
+export const madeAfter = (t: Pick<Table, "phase" | "deadline">): number => (t.deadline > 0 ? t.deadline - (t.phase === PHASE.shuffle ? SHUFFLE_SECS : TURN_SECS) : 0);
+
 /** Past the on-chain deadline by this much before the page claims, so a last-moment move does not race it. */
 export const CLAIM_MARGIN_MS = 3_000;
 /** A claim that did not land is tried again no sooner than this. */

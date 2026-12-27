@@ -115,6 +115,7 @@ describe("ChainClock", () => {
   });
 
   it("waits longer after each failed read, up to half a minute, and not at all after a return", async () => {
+    const chance = vi.spyOn(Math, "random").mockReturnValue(1);
     const read = vi.fn(async () => Promise.reject(new Error("503")));
     const clock = new ChainClock(read, holdemIdl.address);
     const at: number[] = [];
@@ -128,6 +129,18 @@ describe("ChainClock", () => {
     clock.wake();
     clock.sync();
     expect(read).toHaveBeenCalledTimes(9);
+    await settle();
+    // Not every page waits as long: the shortest first pause is three quarters of a second.
+    chance.mockReturnValue(0);
+    clock.wake();
+    clock.sync();
+    await vi.advanceTimersByTimeAsync(740);
+    clock.sync();
+    expect(read).toHaveBeenCalledTimes(10);
+    await vi.advanceTimersByTimeAsync(20);
+    clock.sync();
+    expect(read).toHaveBeenCalledTimes(11);
+    chance.mockRestore();
   });
 
   it("notices a sleep no event told it of, by the device's two clocks, and asks again once", async () => {
@@ -154,7 +167,7 @@ describe("ChainClock", () => {
     const clock = new ChainClock(read, holdemIdl.address);
     clock.sync();
     await settle();
-    clock.atLeast(S, NOW);
+    clock.atLeast(S);
     expect(clock.now()).toBe(NOW + 500);
     clock.sync();
     await settle();
@@ -166,9 +179,22 @@ describe("ChainClock", () => {
     expect(read).toHaveBeenCalledTimes(3);
     expect(clock.now()).toBe(NOW + 3_500);
     // A stamp the answer allows changes nothing.
-    clock.atLeast(S + 3, NOW + 3_100);
+    clock.atLeast(S + 3);
     clock.sync();
     expect(read).toHaveBeenCalledTimes(3);
+  });
+
+  it("refuses an old answer that a stamp seen before it already ruled out", async () => {
+    const read = vi.fn<() => Promise<number>>().mockResolvedValueOnce(S - 40).mockResolvedValue(S + 1);
+    const clock = new ChainClock(read, holdemIdl.address);
+    clock.atLeast(S);
+    clock.sync();
+    await settle();
+    expect(clock.known).toBe(false);
+    await vi.advanceTimersByTimeAsync(1_000);
+    clock.sync();
+    await settle();
+    expect(clock.now()).toBe(NOW + 1_500);
   });
 
   it("holds another estimate to what its read allows, until the page may have slept", async () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { Battle } from "./decode";
-import { PRACTICE_COUNTDOWN, START_COUNTDOWN, claimDue, getReadyLeft, missedLabel, ringLeft, ringStart, turnBegan, turnKey } from "./clock";
+import { STATUS, type Battle } from "./decode";
+import { PRACTICE_COUNTDOWN, START_COUNTDOWN, claimDue, getReadyLeft, madeAfter, missedLabel, ringLeft, ringStart, turnBegan, turnKey } from "./clock";
 import { OPENING_GRACE_MS } from "./rules";
 
 const T0 = 1_760_000_000_000;
@@ -60,6 +60,16 @@ describe("the opening turn", () => {
     expect(claimDue(opening, T0, T0 + 12_000)).toBe(false);
     expect(claimDue(opening, T0, T0 + 21_000)).toBe(false);
     expect(claimDue(opening, T0, T0 + 22_000)).toBe(true);
+  });
+});
+
+describe("the time a Battle proves", () => {
+  it("is when its turn began at the earliest, the opening grace counted, or when the Match started", () => {
+    const at = 1_900_000_000;
+    const turn = { ...base, startedAt: at - 60, deadline: at + base.turnSecs + base.graceSecs } as Battle;
+    expect(madeAfter(turn)).toBe(at);
+    expect(madeAfter({ ...turn, turnNo: 0, moves: 0, startedAt: at, deadline: turn.deadline + base.openingGraceSecs } as Battle)).toBe(at);
+    expect(madeAfter({ ...turn, status: STATUS.created, startedAt: 0 } as Battle)).toBe(0);
   });
 });
 

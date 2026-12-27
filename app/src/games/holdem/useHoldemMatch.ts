@@ -30,7 +30,7 @@ import { commitPhase, setCommitPending, type CommitState } from "@/lib/chain/com
 import { deviceNow } from "@/lib/chain/chain-clock";
 import { useChainClock } from "@/lib/chain/useChainClock";
 import { plainError } from "@/lib/errors";
-import { timeoutClaimDue } from "./timeout";
+import { madeAfter, timeoutClaimDue } from "./timeout";
 import { closedStreetId, owesReveal, readOrder, revealPacer, sendReveal, sharedReveal } from "./reveal";
 import { absenceLine } from "@/lib/absence-copy";
 import { atAssignedEpoch } from "@/lib/chain/table-epoch";
@@ -300,6 +300,7 @@ export function useHoldemMatch(id: string | null, signer: ChainSigner | null, on
     const seq = order.begin();
     clock.sync();
     const t = await hd.readTable(p, a);
+    if (t) clock.atLeast(madeAfter(t));
     const ahead = clock.aheadMs();
     setView((v) => (Math.abs(v.clockOffsetMs - ahead) < 250 ? v : { ...v, clockOffsetMs: ahead }));
     if (!t) return setStage("setup", "Setting up the Match");

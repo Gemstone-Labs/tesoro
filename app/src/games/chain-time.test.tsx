@@ -66,7 +66,7 @@ afterEach(async () => {
  * A page on a device whose clock is `deviceAheadMs` off, and a rollup with its own clock that decides as the programs do: a
  * check-in lands up to and including the deadline's second, the claim for a missing Player only after it.
  */
-async function openPage(g: GameUnderTest, o: { deviceAheadMs: number; leftS: number; checkedIn?: boolean; clockRead?: "ok" | "fails" | "hangs"; /** How old the Clock account is that the rollup serves. */ clockAgeS?: number; duel?: (rollupS: number) => object }) {
+async function openPage(g: GameUnderTest, o: { deviceAheadMs: number; leftS: number; checkedIn?: boolean; clockRead?: "ok" | "fails" | "hangs"; /** How old the Clock account is that the rollup serves. */ clockAgeS?: number; /** What the table says beyond the start window (and the Duel or the Battle with it), by the rollup's time. */ live?: (rollupS: number) => object }) {
   vi.useFakeTimers({ now: T0 + o.deviceAheadMs });
   const opened = performance.now();
   let slept = 0;
@@ -83,7 +83,7 @@ async function openPage(g: GameUnderTest, o: { deviceAheadMs: number; leftS: num
   const sent = { checkIn: 0, claimsTaken: 0, claimsRefused: 0, clockReads: 0, ends: 0 };
   const checkedIn: [boolean, boolean] = [false, o.checkedIn ?? false];
   const assignment = { ...g.assignment, tesoroMatch: matchAddressOf(id), startDeadline: deadline } as unknown as { epoch: number; generation: number; index: number };
-  const table = () => ({ ...g.table, epoch: assignment.epoch, generation: assignment.generation, index: assignment.index, tesoroMatch: matchAddressOf(id), startDeadline: deadline, seatsOpen: true, checkedIn: [...checkedIn], ...o.duel?.(rollupS()) });
+  const table = () => ({ ...g.table, epoch: assignment.epoch, generation: assignment.generation, index: assignment.index, tesoroMatch: matchAddressOf(id), startDeadline: deadline, seatsOpen: true, checkedIn: [...checkedIn], ...o.live?.(rollupS()) });
   const checkIn = async () => {
     if (!inTime()) throw refusal("check_in", "StartWindowPassed");
     sent.checkIn++;
@@ -102,9 +102,9 @@ async function openPage(g: GameUnderTest, o: { deviceAheadMs: number; leftS: num
     readAssignment: async () => assignment,
     readTable: async () => table(),
     readTableOnBase: async () => null,
-    readBattle: async () => ({ tesoroMatch: matchAddressOf(id), status: 0, winner: 255, startDeadline: deadline, entropyDeadline: 0, sq: [], shown: [] }),
+    readBattle: async () => ({ tesoroMatch: matchAddressOf(id), status: 0, winner: 255, startDeadline: deadline, entropyDeadline: 0, sq: [], shown: [], ...o.live?.(rollupS()) }),
     watchBattle: async () => () => undefined,
-    readDuel: async () => (o.duel ? duel.decodeDuel(assignment as never, table() as never) : null),
+    readDuel: async () => (o.live ? duel.decodeDuel(assignment as never, table() as never) : null),
     tick: async () => "sig",
     end: async () => void sent.ends++,
     readOwnBook: async () => null,
@@ -124,7 +124,7 @@ async function openPage(g: GameUnderTest, o: { deviceAheadMs: number; leftS: num
     }),
   };
   mocks.fetchMatch.mockResolvedValue({ status: "active", seat: SEAT, sides: [{}, {}], deadline: deadline + 3_600 });
-  let view: { clockOffsetMs?: number } = {};
+  let view: { clockOffsetMs?: number; turnSeenAt?: number } = {};
   function Page() {
     view = (g.useMatch(id, signer) as { view: typeof view }).view;
     return null;
@@ -135,6 +135,8 @@ async function openPage(g: GameUnderTest, o: { deviceAheadMs: number; leftS: num
     sent,
     /** How far the time the screen counts on is ahead of the rollup's, ms. */
     screenError: () => Date.now() + (view.clockOffsetMs ?? 0) - rollupMs(),
+    /** How long ago the turn on the screen began, by the screen, ms. */
+    turnAge: () => Date.now() - view.turnSeenAt!,
     run: (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms))),
     clock: (state: typeof clockRead) => void (clockRead = state),
     clockAge: (secs: number) => void (clockAgeS = secs),
@@ -233,7 +235,7 @@ describe("Trading Duel's grid keeps the rollup's time (ticket 64)", () => {
 
   it.each([60_000, 0, -60_000])("with ticks flowing, on a device %i ms ahead, with or without the clock read", async (deviceAheadMs) => {
     for (const clockRead of ["ok", "fails"] as const) {
-      const page = await openPage(g, { deviceAheadMs, leftS: -90, checkedIn: true, clockRead, duel: flowing });
+      const page = await openPage(g, { deviceAheadMs, leftS: -90, checkedIn: true, clockRead, live: flowing });
       await page.run(5_000);
       near(page);
       await act(async () => root?.unmount());
@@ -242,7 +244,7 @@ describe("Trading Duel's grid keeps the rollup's time (ticket 64)", () => {
   });
 
   it.each([60_000, 0, -60_000])("opened while the feed is stalled for 40 s, on a device %i ms ahead", async (deviceAheadMs) => {
-    const page = await openPage(g, { deviceAheadMs, leftS: -90, checkedIn: true, duel: stalled });
+    const page = await openPage(g, { deviceAheadMs, leftS: -90, checkedIn: true, live: stalled });
     await page.run(5_000);
     near(page);
     // The grid is not stuck: the Match is ended when its window closes, not 40 s late.
@@ -251,13 +253,13 @@ describe("Trading Duel's grid keeps the rollup's time (ticket 64)", () => {
   });
 
   it("opened while the feed is stalled and the clock cannot be read: the device's clock, not the old stamp", async () => {
-    const page = await openPage(g, { deviceAheadMs: 0, leftS: -90, checkedIn: true, clockRead: "fails", duel: stalled });
+    const page = await openPage(g, { deviceAheadMs: 0, leftS: -90, checkedIn: true, clockRead: "fails", live: stalled });
     await page.run(5_000);
     near(page);
   });
 
   it("after a sleep that no event tells the page of", async () => {
-    const page = await openPage(g, { deviceAheadMs: 0, leftS: -90, checkedIn: true, duel: flowing });
+    const page = await openPage(g, { deviceAheadMs: 0, leftS: -90, checkedIn: true, live: flowing });
     await page.run(5_000);
     await page.sleep(30_000, 0, true);
     await page.run(4_000);
@@ -265,7 +267,7 @@ describe("Trading Duel's grid keeps the rollup's time (ticket 64)", () => {
   });
 
   it("when the clock account it read was 40 s old, and stays so", async () => {
-    const page = await openPage(g, { deviceAheadMs: 0, leftS: -90, checkedIn: true, clockAgeS: 40, duel: flowing });
+    const page = await openPage(g, { deviceAheadMs: 0, leftS: -90, checkedIn: true, clockAgeS: 40, live: flowing });
     await page.run(6_000);
     near(page);
     await page.run(30_000);
@@ -278,10 +280,37 @@ describe("Trading Duel's grid keeps the rollup's time (ticket 64)", () => {
 
   it.each(["ok", "fails"] as const)("when the feed stalls mid-Match, and when it comes back (clock read %s)", async (clockRead) => {
     const from = Math.floor(T0 / 1000) + 5;
-    const page = await openPage(g, { deviceAheadMs: 60_000, leftS: -90, checkedIn: true, clockRead, duel: live((s) => (s > from && s < from + 40 ? from : s)) });
+    const page = await openPage(g, { deviceAheadMs: 60_000, leftS: -90, checkedIn: true, clockRead, live: live((s) => (s > from && s < from + 40 ? from : s)) });
     for (let i = 0; i < 11; i++) {
       await page.run(5_000);
       near(page);
     }
+  });
+});
+
+describe("the other clocks a Player sees (ticket 64)", () => {
+  const T = Math.floor(T0 / 1000);
+  /** A hand whose turn goes to the opponent every 20 s, with 30 s on the clock. */
+  const hand = (rollupS: number) => ({ tablePhase: 2, status: 1, phase: 2, toAct: 1 - SEAT, deadline: rollupS - ((rollupS - T) % 20) + 30, revealOwed: false, checkedIn: [true, true] });
+  const wrongs = {
+    "a sleep that no event told of": { sleepMs: 40_000, clockAgeS: 0 },
+    "a clock account that was 40 s old": { sleepMs: 0, clockAgeS: 40 },
+  };
+
+  it.each(Object.entries(wrongs))("Hold'em's countdown is right after %s", async (_, { sleepMs, clockAgeS }) => {
+    const page = await openPage(GAMES[0], { deviceAheadMs: 0, leftS: -90, checkedIn: true, clockAgeS, live: hand });
+    await page.run(5_000);
+    if (sleepMs) await page.sleep(sleepMs, 0, true);
+    else page.clockAge(0);
+    await page.run(20_000);
+    expect(Math.abs(page.screenError())).toBeLessThan(1_500);
+  });
+
+  it("Vanguard's ring is right after a clock account that was 40 s old", async () => {
+    const battle = () => ({ status: 2, phase: 2, turnNo: 3, moves: 4, turn: SEAT, stepsLeft: 0, turnSecs: 10, graceSecs: 1, openingGraceSecs: 10, startedAt: T - 60, deadline: T + 11, checkedIn: [true, true] });
+    const page = await openPage(GAMES[1], { deviceAheadMs: 0, leftS: -90, checkedIn: true, clockAgeS: 40, live: battle });
+    // React applies the page's updates at the end of each run, and its one-second loop starts with them.
+    for (let i = 0; i < 6; i++) await page.run(1_000);
+    expect(Math.abs(page.turnAge() - 6_250)).toBeLessThan(1_500);
   });
 });

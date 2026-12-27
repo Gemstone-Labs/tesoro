@@ -23,7 +23,7 @@ import { isStale, refusalLine } from "./refusal";
 import { closedWhileSeen } from "@/lib/chain/closed-while-seen";
 import { TABLE_PHASE, VANGUARD_PROGRAM_ID, canFinalizeTable, slotOf, tableOf, type Assignment, type DeclareSeal, type PlayerSigner, type TableState } from "./chain";
 import { SealLedger, SealLocked, sealDeclare, sealPad, type SealedEntry } from "./seal";
-import { turnBegan, turnKey } from "./clock";
+import { madeAfter, turnBegan, turnKey } from "./clock";
 import { actionsDue, contributeBundled, readDue, tickDelayMs } from "./driver";
 import { STATUS, battleKey, type ArmyAccount, type Battle } from "./decode";
 
@@ -188,6 +188,7 @@ export function useVanguardMatch(id: string | null, signer: ChainSigner | null, 
     // The table's Battle is reused by later Matches: only this Match's is shown.
     if (mk !== null && !b.tesoroMatch.equals(mk)) return;
     battleRef.current = b;
+    clock.atLeast(madeAfter(b));
     const k = battleKey(b);
     if (k === shownKey.current) return;
     shownKey.current = k;

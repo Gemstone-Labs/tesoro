@@ -158,10 +158,8 @@ export function useDuelMatch(id: string | null, signer: ChainSigner | null, onSe
   const applyDuel = useCallback((d: Duel) => {
     // Each new stamp the rollup puts on a tick tells where its clock is; keep the offset steady unless it moves. Also when the
     // Duel stands still: the clock's own read may have come in since.
-    const seen = { rollupS: d.lastTick, seenMs: deviceNow() };
-    const log = seeStamp(stamps.current, seen);
-    if (log.sightings !== stamps.current.sightings) clock.atLeast(seen.rollupS, seen.seenMs);
-    stamps.current = log;
+    stamps.current = seeStamp(stamps.current, { rollupS: d.lastTick, seenMs: deviceNow() });
+    clock.atLeast(d.lastTick);
     const offset = gridNow() - Date.now();
     if (Math.abs(offset - shownOffset.current) >= 250) {
       shownOffset.current = offset;
