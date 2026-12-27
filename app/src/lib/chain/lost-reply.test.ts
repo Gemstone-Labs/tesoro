@@ -166,6 +166,18 @@ describe("opening a Challenge", () => {
     expect(plainError((await ends(challenge())).error)).toMatch(/nothing was taken/);
     routes(() => (land(), { signature: "second" }));
     expect((await ends(challenge())).value).toBe(keyOf(7n));
+    expect([...w.matches.keys()]).toEqual([keyOf(7n)]);
+  });
+
+  it("never sent (the server asks for the 18+ confirmation first): pressing again opens it", async () => {
+    routes(() => (land(), { signature: "sig" }));
+    const answer = fetch;
+    vi.stubGlobal("fetch", async (url: string) => (url === "/api/sponsor/build" ? Response.json({ error: "Confirm you are 18 or older.", code: "age-unconfirmed" }, { status: 403 }) : answer(url)));
+    expect((await ends(challenge())).error).toBeInstanceOf(Error);
+    expect(w.matches.size).toBe(0);
+    vi.stubGlobal("fetch", answer);
+    expect((await ends(challenge())).value).toBe(keyOf(7n));
+    expect([...w.matches.keys()]).toEqual([keyOf(7n)]);
   });
 
   it("one that is done does not stand in for the next: the same Challenge twice on purpose is two", async () => {

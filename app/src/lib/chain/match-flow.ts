@@ -256,8 +256,10 @@ export async function createChallenge(signer: ChainSigner, entry: number, getTok
     const landed = await settleLastEntry(signer.publicKey, snap.accountKey, onStep);
     const next = await nextMatchKey(signer.publicKey);
     const last = landed ?? recentQueueEntry(name);
-    const key = last && waits(await readMatch(last)) ? last : next;
-    if (key !== last) {
+    const open = last !== null && waits(await readMatch(last));
+    // A last one that never landed has the number this one gets: only the Match itself says whether there is one to go back to.
+    const key = open ? last : next;
+    if (!open) {
       rememberQueueEntry(name, key);
       try {
         await openEntry({ signer, getToken, game, entry, onStep, private: true, opponent: invited, key });
