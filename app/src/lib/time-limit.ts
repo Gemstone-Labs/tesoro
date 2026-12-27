@@ -1,6 +1,6 @@
 /** The longest a page or a server waits for an answer from the app's routes, an RPC or the rollup. Then it is an error like any other, never a wait without end. */
 export const ANSWER_LIMIT_MS = 20_000;
-/** For the app's routes that send a transaction and answer once it has confirmed (about half a minute at most). */
+/** For the app's routes that send a transaction and answer once it has confirmed (about half a minute at most), and for signing in to the rollup. */
 export const CONFIRM_LIMIT_MS = 45_000;
 
 /**

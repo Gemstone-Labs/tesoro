@@ -1,7 +1,7 @@
 import type { Connection, PublicKey } from "@solana/web3.js";
 import { browserStore } from "../storage";
 import { GAME_SERVER_DOWN } from "../errors";
-import { fetchInTime } from "../time-limit";
+import { CONFIRM_LIMIT_MS, fetchInTime } from "../time-limit";
 import { openConnection } from "./connection";
 
 /**
@@ -58,11 +58,21 @@ export class TeeLoginError extends Error {
   }
 }
 
+/**
+ * What a wallet signed for a sign-in nobody answered: the next try sends it again and asks the Player for nothing. It is kept in
+ * memory only, until the rollup answers: with a token, or with a refusal (used, or too old), after which a new one is signed. A
+ * server error or a rate limit is no answer to it.
+ */
+const unanswered = new Map<string, { at: number; challenge: string; signature: string }>();
+const RESEND_MS = 5 * 60_000;
+const noAnswer = (e: unknown): boolean => !(e instanceof TeeLoginError) || e.status >= 500 || e.status === 429;
+
 /** The SDK's login flow (challenge, sign, login) with the server's answer kept in the error. */
 export async function teeLogin(rpc: string, publicKey: PublicKey, sign: (m: Uint8Array) => Promise<Uint8Array>): Promise<TeeToken> {
   const bs58 = (await import("bs58")).default;
   const readJson = async (res: Response, step: "challenge" | "login") => {
-    const text = await res.text().catch(() => "");
+    // A 200 whose body was lost is no answer: the error passes through as it is.
+    const text = await res.text().catch((e: unknown) => (res.ok ? Promise.reject(e) : ""));
     if (res.status !== 200) throw new TeeLoginError(step, res.status, text);
     try {
       return JSON.parse(text) as { challenge?: unknown; token?: unknown; expiresAt?: unknown; error?: unknown };
@@ -71,17 +81,30 @@ export async function teeLogin(rpc: string, publicKey: PublicKey, sign: (m: Uint
     }
   };
   const pubkey = publicKey.toString();
-  const c = await readJson(await fetchInTime(`${rpc}/auth/challenge?${new URLSearchParams({ pubkey })}`), "challenge");
-  if (typeof c.challenge !== "string" || !c.challenge) throw new TeeLoginError("challenge", 200, JSON.stringify(c));
-  const signature = bs58.encode(await sign(new TextEncoder().encode(c.challenge)));
-  const a = await readJson(
-    await fetchInTime(`${rpc}/auth/login`, {
+  const key = tokenKey(rpc, publicKey);
+  let signed = unanswered.get(key);
+  if (!signed || Date.now() - signed.at > RESEND_MS) {
+    const c = await readJson(await fetchInTime(`${rpc}/auth/challenge?${new URLSearchParams({ pubkey })}`), "challenge");
+    if (typeof c.challenge !== "string" || !c.challenge) throw new TeeLoginError("challenge", 200, JSON.stringify(c));
+    signed = { at: Date.now(), challenge: c.challenge, signature: bs58.encode(await sign(new TextEncoder().encode(c.challenge))) };
+    unanswered.set(key, signed);
+  }
+  const { challenge, signature } = signed;
+  const a = await fetchInTime(
+    `${rpc}/auth/login`,
+    {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ pubkey, challenge: c.challenge, signature }),
-    }),
-    "login",
-  );
+      body: JSON.stringify({ pubkey, challenge, signature }),
+    },
+    CONFIRM_LIMIT_MS,
+  )
+    .then((res) => readJson(res, "login"))
+    .catch((e: unknown) => {
+      if (!noAnswer(e)) unanswered.delete(key);
+      throw e;
+    });
+  unanswered.delete(key);
   if (typeof a.token !== "string" || !a.token) throw new TeeLoginError("login", 200, "No token received");
   return { token: a.token, expiresAt: typeof a.expiresAt === "number" ? a.expiresAt : Date.now() + 30 * 24 * 3600_000 };
 }
@@ -149,6 +172,7 @@ export function resetTeeAuth(): void {
   tokens.clear();
   logins.clear();
   connections.clear();
+  unanswered.clear();
 }
 
 function assertOpen(rpc: string): void {
@@ -193,6 +217,7 @@ export function invalidateTeeToken(rpc: string, pk: PublicKey, store: TokenStore
 
 /** Sign-out: forget every login token held in memory or stored, so the next Player on this browser starts clean. */
 export function clearTeeTokens(store: (TokenStore & Partial<Pick<Storage, "key" | "length">>) | null = browserStore()): void {
+  unanswered.clear();
   tokens.clear();
   connections.clear();
   try {
