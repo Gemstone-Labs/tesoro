@@ -20,6 +20,9 @@ vi.mock("./test-usdc", () => ({
   },
 }));
 
+const sale = vi.hoisted(() => ({ asked: 0 }));
+vi.mock("@/lib/chain/purchases", () => ({ requirePurchasesOpen: async () => void sale.asked++ }));
+
 import { buyGemas, cashOut } from "./send";
 
 const coder = new BorshInstructionCoder(coreIdl as unknown as Idl);

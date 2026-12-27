@@ -66,5 +66,8 @@ export const WalletUnread: Story = { args: { ...view(), plan: buyPlan(null, { us
 export const OpensThreeTournaments: Story = { args: view({ buying: { kind: "opens-next", ended: 7n, opens: [8n, 9n, 10n] } }) };
 /** More Tournaments are due than one purchase opens: off until the keeper opens them. */
 export const BehindOnTournaments: Story = { args: view({ buying: { kind: "behind", missed: 4 } }) };
+/** Buying is stopped on the server (`TESORO_PURCHASES_CLOSED=1`): seen on opening, and after a press it stopped. */
+export const BuyingPaused: Story = { args: view({ buying: { kind: "paused" } }) };
+export const StoppedAfterPress: Story = { args: view({ buying: { kind: "paused" }, stopped: true }) };
 /** The answer moved between showing and pressing Buy: shown again, not sent. */
 export const ChangedWhileOpen: Story = { args: view({ buying: { kind: "opens-next", ended: 7n, opens: [8n] }, changed: true }) };

@@ -453,6 +453,92 @@ describe("entries closed between the build and the send", () => {
   });
 });
 
+describe("purchases closed", () => {
+  const refusal = async (promise: Promise<unknown>) => {
+    const e = await promise.then(() => null, (x) => x);
+    return e && [e.status, e.code, mayPayYourself(new SponsorError(e.message, e.code, e.status))];
+  };
+  const closedFor = [503, "purchases-closed", false];
+
+  it("no purchase is built, whatever comes with it, and the refusal is not one the Player may pay around", async () => {
+    const s = await setup();
+    s.deps.purchasesClosed = () => true;
+    expect(await refusal(build(s, buyIxs(s.r, s.p)))).toEqual(closedFor);
+    expect(await refusal(build(s, buyIxs(s.r, s.p, { now: T7_END + 5 })))).toEqual(closedFor);
+    const fresh = await setup({ noAccount: true });
+    fresh.deps.purchasesClosed = () => true;
+    expect(await refusal(build(fresh, [createAccountIx(fresh.r, fresh.p), ...buyIxs(fresh.r, fresh.p)]))).toEqual(closedFor);
+    s.deps.purchasesClosed = () => false;
+    await expect(build(s, buyIxs(s.r, s.p))).resolves.toMatchObject({ class: "admission" });
+  });
+
+  it("a paused sponsor does not hide it: the Player is not sent to their own SOL", async () => {
+    const s = await setup({ paused: true });
+    s.deps.purchasesClosed = () => true;
+    expect(await refusal(build(s, buyIxs(s.r, s.p)))).toEqual(closedFor);
+  });
+
+  it("everything else goes on: a new Account, an entry, a cash-out, a refund, a close and a finish are built and sent", async () => {
+    const fresh = await setup({ noAccount: true });
+    fresh.deps.purchasesClosed = () => true;
+    await expect(build(fresh, [createAccountIx(fresh.r, fresh.p)])).resolves.toMatchObject({ class: "admission" });
+    const s = await setup();
+    s.deps.purchasesClosed = () => true;
+    await expect(build(s, [openMatchIx(s.r, s.p, s.game)])).resolves.toMatchObject({ class: "admission" });
+    const me = accountPda(s.p);
+    const [open, joined] = [matchPda(me, 1n), matchPda(me, 2n)];
+    s.put(open, await matchData({ opener: me, game: s.game, a: { player: me, signer: key() } }));
+    s.put(joined, await matchData({ opener: me, n: 2n, game: s.game, a: { player: me, signer: key() }, b: { player: accountPda(key()), signer: key() } }));
+    for (const ixs of [cashOutIx(s.r, s.p, { withAccount: false }), [closeIx("refund_match", s.r, open)], [gameStepIx(s.game, "finalize", joined, s.r)], [closeIx("close_match", s.r, joined)]]) {
+      const built = await build(s, ixs);
+      await expect(s.sponsor.submit(signed(built, s.player), built.meta, built.mac)).resolves.toMatchObject({ signature: expect.any(String) });
+    }
+  });
+
+  it("a purchase signed before the switch and submitted after it is refused, and nothing reaches the chain", async () => {
+    const s = await setup();
+    const built = await build(s, buyIxs(s.r, s.p));
+    s.deps.purchasesClosed = () => true;
+    expect(await refusal(s.sponsor.submit(signed(built, s.player), built.meta, built.mac))).toEqual(closedFor);
+    expect(s.sent).toHaveLength(0);
+    s.deps.purchasesClosed = () => false;
+    await s.sponsor.submit(signed(built, s.player), built.meta, built.mac);
+    expect(s.sent).toHaveLength(1);
+  });
+
+  it("a purchase sent before the switch is never called refused when its request arrives twice", async () => {
+    const s = await setup();
+    const built = await build(s, buyIxs(s.r, s.p));
+    await s.sponsor.submit(signed(built, s.player), built.meta, built.mac);
+    s.deps.purchasesClosed = () => true;
+    await expect(s.sponsor.submit(signed(built, s.player), built.meta, built.mac)).resolves.toMatchObject({ signature: expect.any(String) });
+    expect(new Set(s.sent.map((t) => bs58.encode(t.signatures[0]))).size).toBe(1);
+  });
+
+  it("while the store is down: a purchase is known to be unsent with the switch off, so the wallet can pay at once, and unknown with it on", async () => {
+    const s = await setup();
+    const built = await build(s, buyIxs(s.r, s.p));
+    const down = async () => Promise.reject(new Error("database gone"));
+    Object.assign(s.deps.store, { used: down, take: down, admit: down });
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const submit = () => s.sponsor.submit(signed(built, s.player), built.meta, built.mac).catch((e: unknown) => e);
+    expect(await submit()).toMatchObject({ status: 500, code: "error" });
+    s.deps.purchasesClosed = () => true;
+    const e = await submit();
+    expect(e).toBeInstanceOf(Error);
+    expect(e).not.toBeInstanceOf(DemoHttpError);
+    expect(s.sent).toHaveLength(0);
+    log.mockRestore();
+  });
+
+  it("a cash-out signed before the switch is still sent after it", async () => {
+    const s = await setup();
+    const built = await build(s, cashOutIx(s.r, s.p, { withAccount: false }));
+    s.deps.purchasesClosed = () => true;
+    await expect(s.sponsor.submit(signed(built, s.player), built.meta, built.mac)).resolves.toMatchObject({ signature: expect.any(String) });
+  });
+});
+
 describe("pause and limits", () => {
   it("paused: admissions stop, exits still work", async () => {
     const s = await setup({ paused: true });

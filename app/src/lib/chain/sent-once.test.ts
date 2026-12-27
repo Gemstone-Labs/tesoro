@@ -47,6 +47,7 @@ function routes(submit: Answer, outcomes: Answer[] = [], build: Answer = built) 
       "/api/sponsor/submit": submit,
       "/api/sponsor/outcome": outcomes.length > 1 ? outcomes.shift()! : outcomes[0],
       "/api/age": ok({ confirmed: true }),
+      "/api/sponsor/purchases": ok({ closed: false }),
     }[url];
     const answer = typeof asked === "function" ? asked() : asked;
     if (!answer) return new Response("Not found", { status: 404 });
