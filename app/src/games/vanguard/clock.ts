@@ -19,6 +19,16 @@ export const turnMsOf = (b: Battle): number => b.turnSecs * 1000;
  */
 export const ringStart = (b: Battle, seenAt: number): number => seenAt + (isOpening(b) ? b.openingGraceSecs * 1000 : 0);
 
+/**
+ * When the turn began on the rollup's clock (ms): the moment this client saw it begin, held to what the Battle's own deadline
+ * allows, so a turn first seen late (a reload, a phone that slept) does not show time its Player no longer has.
+ */
+export function turnBegan(b: Battle, seenMs: number): number {
+  if (!b.deadline) return seenMs;
+  const latest = b.deadline * 1000 - turnMsOf(b) - (isOpening(b) ? b.openingGraceSecs * 1000 : 0);
+  return Math.min(latest, Math.max(latest - b.graceSecs * 1000, seenMs));
+}
+
 /** The get-ready countdown before the first move: 10 real seconds (the chain's opening grace), ticking on the last 3. */
 export const START_COUNTDOWN = { from: OPENING_GRACE_MS / 1000, stepMs: 1000, tickAt: 3 } as const;
 /** Practice has no chain to load, so its get-ready countdown is shorter (founder pick: 6 seconds). */
@@ -38,9 +48,8 @@ export const ringLeft = (b: Battle, seenAt: number, nowMs: number): number => Ma
 export const missedLabel = (missed: number): string | null => (missed > 0 ? `Missed ${Math.min(missed, TIMEOUTS_TO_LOSE)} of ${TIMEOUTS_TO_LOSE}` : null);
 
 /**
- * Whether this client should ask the program for a timeout now. The browser's clock is not the rollup's, so the
- * turn is timed from when this client first saw it (`seenAt`), which can only be later than the rollup's start:
- * an early ask is refused harmlessly, a late one is covered by the keeper.
+ * Whether this client should ask the program for a timeout now. Both times are the rollup's (`ChainClock.now`); the turn is
+ * timed from when it began (`turnBegan`). An early ask is refused harmlessly, a late one is covered by the keeper.
  */
 export function claimDue(b: Battle, seenAt: number, nowMs: number): boolean {
   if (b.status === STATUS.created || b.status === STATUS.setup) {

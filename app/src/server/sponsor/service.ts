@@ -1132,8 +1132,8 @@ export class Sponsor {
 
   /**
    * What became of a transaction `submit` was given, for a page that got no clear answer. `expired`: it is not on chain and
-   * never will be (`lookUpTx`), so a page may send another in its place. The signature is told only once the chain has it: it is the relayer's, and with it
-   * anyone could send a transaction that never went through `submit`.
+   * never will be (`lookUpTx`), so a page may send another in its place. The signature is told only once the chain has it: it is the relayer's,
+   * and is kept back until then.
    */
   async outcome(txBase64: string, metaText: string, given: string): Promise<SentOutcome> {
     const { tx, meta } = this.ours(txBase64, metaText, given);

@@ -5,7 +5,7 @@ import { Connection } from "@solana/web3.js";
 import idl from "../../lib/chain/idl/trading_duel.json";
 import { ASSETS, DRAW, NO_WINNER, OUTCOME, PHASE, SLOT, STATUS, decodeAssignment, decodeBook, decodeDuel, decodeTable, slotOf, type Book, type Duel } from "./chain";
 import { NO_PICK, newTrack, record } from "./grid";
-import { addSighting, canFinalize, clockOffsetMs, gridInputs, mergePicks, settlePending } from "./matchView";
+import { NO_STAMPS, canFinalize, clockOffsetMs, gridInputs, mergePicks, seeStamp, settlePending } from "./matchView";
 
 const key = (n: number) => new PublicKey(new Uint8Array(32).fill(n));
 const blank = () => Array.from({ length: 12 }, () => NO_PICK);
@@ -169,29 +169,35 @@ describe("the rollup clock", () => {
     expect(clockOffsetMs([])).toBe(0);
   });
 
+  /** A log that has read one stamp already, as a page has by the first tick it watches. */
+  const watching = seeStamp(NO_STAMPS, { rollupS: 999, seenMs: 0 });
+
   it("is read from the freshest sighting and tolerates slow ones", () => {
     // The browser runs 3 s behind: stamps of 1000..1004 are seen at about 997..1001 (+ delays of 0.3 to 1.2 s).
-    let s: ReturnType<typeof addSighting> = [];
-    for (const [stamp, delay] of [[1000, 1200], [1001, 300], [1002, 900], [1003, 700]]) s = addSighting(s, { rollupS: stamp, seenMs: (stamp - 3) * 1000 + delay });
-    expect(clockOffsetMs(s)).toBeGreaterThan(2500);
-    expect(clockOffsetMs(s)).toBeLessThan(3500);
+    let s = watching;
+    for (const [stamp, delay] of [[1000, 1200], [1001, 300], [1002, 900], [1003, 700]]) s = seeStamp(s, { rollupS: stamp, seenMs: (stamp - 3) * 1000 + delay });
+    expect(clockOffsetMs(s.sightings)).toBeGreaterThan(2500);
+    expect(clockOffsetMs(s.sightings)).toBeLessThan(3500);
   });
 
-  it("keeps a window and ignores a repeated stamp", () => {
-    let s: ReturnType<typeof addSighting> = [];
-    for (let i = 0; i < 30; i++) s = addSighting(s, { rollupS: 1000 + i, seenMs: (1000 + i) * 1000 + 400 });
-    expect(s).toHaveLength(12);
-    expect(addSighting(s, { rollupS: 1029, seenMs: 0 })).toBe(s);
+  it("keeps a window and ignores a stamp that is not newer", () => {
+    let s = watching;
+    for (let i = 0; i < 30; i++) s = seeStamp(s, { rollupS: 1000 + i, seenMs: (1000 + i) * 1000 + 400 });
+    expect(s.sightings).toHaveLength(12);
+    expect(seeStamp(s, { rollupS: 1029, seenMs: 0 })).toBe(s);
+    expect(seeStamp(s, { rollupS: 1010, seenMs: 0 })).toBe(s);
   });
 
-  it("follows a browser clock that jumps, once the old sightings leave the window", () => {
-    let s: ReturnType<typeof addSighting> = [];
-    for (let i = 0; i < 12; i++) s = addSighting(s, { rollupS: 1000 + i, seenMs: (1000 + i) * 1000 + 100 });
-    for (let i = 12; i < 24; i++) s = addSighting(s, { rollupS: 1000 + i, seenMs: (1000 + i) * 1000 + 8100 });
-    expect(clockOffsetMs(s)).toBeLessThan(-7000);
+  it("takes no time from the first stamp it reads: 0 before the first tick, or old while the feed is stalled (ticket 64)", () => {
+    for (const rollupS of [0, 1_000]) {
+      const first = seeStamp(NO_STAMPS, { rollupS, seenMs: 1_040_000 });
+      expect(first.sightings).toEqual([]);
+      expect(seeStamp(first, { rollupS: 1_041, seenMs: 1_041_200 }).sightings).toHaveLength(1);
+    }
   });
 
-  it("is clamped", () => {
-    expect(clockOffsetMs([{ rollupS: 5000, seenMs: 0 }])).toBe(30_000);
+  it("follows a device a minute off", () => {
+    expect(clockOffsetMs([{ rollupS: 1_000, seenMs: 1_060_000 }])).toBe(-59_500);
+    expect(clockOffsetMs([{ rollupS: 1_000, seenMs: 940_000 }])).toBe(60_500);
   });
 });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Battle } from "./decode";
-import { PRACTICE_COUNTDOWN, START_COUNTDOWN, claimDue, getReadyLeft, missedLabel, ringLeft, ringStart, turnKey } from "./clock";
+import { PRACTICE_COUNTDOWN, START_COUNTDOWN, claimDue, getReadyLeft, missedLabel, ringLeft, ringStart, turnBegan, turnKey } from "./clock";
 import { OPENING_GRACE_MS } from "./rules";
 
 const T0 = 1_760_000_000_000;
@@ -113,4 +113,17 @@ describe("the get-ready countdown before the first move", () => {
     expect(getReadyLeft(base, T0, T0)).toBeNull();
     expect(getReadyLeft({ ...opening, status: 1 } as Battle, T0, T0)).toBeNull();
   });
+});
+
+describe("when a turn began, on the rollup's clock (ticket 64)", () => {
+  // A 10 s turn and 1 s of grace that end at T0 + 11 s.
+  const b = { ...base, deadline: T0 / 1000 + 11 } as Battle;
+  it("is the moment the page saw it, when it saw it begin", () => expect(turnBegan(b, T0 + 400)).toBe(T0 + 400));
+  it("is no later than the deadline allows, for a page that saw it late", () => expect(turnBegan(b, T0 + 7_000)).toBe(T0 + 1_000));
+  it("is no earlier than the turn, for a page whose clock was a minute slow until now", () => expect(turnBegan(b, T0 - 60_000)).toBe(T0));
+  it("leaves room for the opening grace on the first turn", () => {
+    const first = { ...b, turnNo: 0, moves: 0, deadline: T0 / 1000 + 21 } as Battle;
+    expect(turnBegan(first, T0 + 15_000)).toBe(T0 + 1_000);
+  });
+  it("is what the page saw when the Battle names no deadline", () => expect(turnBegan(base, T0 + 7_000)).toBe(T0 + 7_000));
 });

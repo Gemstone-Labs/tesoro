@@ -15,13 +15,15 @@ import { matchProgress } from "@/lib/chain/match-progress";
 import { UNBEGUN_NOTE, setupNote } from "@/lib/chain/match-status";
 import { fetchMatch, type ChainMatch } from "@/lib/chain/read";
 import { commitPhase, isCommitPending, setCommitPending, type CommitState } from "@/lib/chain/commit-pending";
+import { deviceNow } from "@/lib/chain/chain-clock";
+import { useChainClock } from "@/lib/chain/useChainClock";
 import { plainError } from "@/lib/errors";
 import { absenceLine } from "@/lib/absence-copy";
 import { isStale, refusalLine } from "./refusal";
 import { closedWhileSeen } from "@/lib/chain/closed-while-seen";
-import { TABLE_PHASE, canFinalizeTable, slotOf, tableOf, type Assignment, type DeclareSeal, type PlayerSigner, type TableState } from "./chain";
+import { TABLE_PHASE, VANGUARD_PROGRAM_ID, canFinalizeTable, slotOf, tableOf, type Assignment, type DeclareSeal, type PlayerSigner, type TableState } from "./chain";
 import { SealLedger, SealLocked, sealDeclare, sealPad, type SealedEntry } from "./seal";
-import { turnKey } from "./clock";
+import { turnBegan, turnKey } from "./clock";
 import { actionsDue, contributeBundled, readDue, tickDelayMs } from "./driver";
 import { STATUS, battleKey, type ArmyAccount, type Battle } from "./decode";
 
@@ -82,7 +84,7 @@ const sameArmy = (a: ArmyAccount, b: ArmyAccount): boolean => a.moves === b.move
 const FINALIZE_GRACE_MS = 20_000;
 /** The opener steps in for the joiner's set-up steps after this long. */
 const OPENER_LATE_MS = 12_000;
-const now = () => Date.now();
+const now = deviceNow;
 
 /** The table the Match is assigned to; a Player's action before it exists is refused. */
 const must = (a: Assignment | null): Assignment => {
@@ -149,15 +151,14 @@ export function useVanguardMatch(id: string | null, signer: ChainSigner | null, 
   const settledSeen = useRef(false);
   const finalRead = useRef(false);
   const failures = useRef(0);
-  const turnSeenRef = useRef(0);
+  /** When the current turn began, on the rollup's clock (`turnBegan`). */
+  const turnBeganAt = useRef(0);
 
-  useEffect(() => {
-    turnSeenRef.current = view.turnSeenAt;
-  }, [view.turnSeenAt]);
   const mk = useMemo(() => (id === null ? null : matchAddressOf(id)), [id]);
   // Chunks and close_match for a Match whose result is committed; any Player's page may send them, the safety sweep covers the rest.
   const finisher = useRef<{ key: string; run: () => Promise<unknown> } | null>(null);
   const p = useMemo(() => (signer ? (signer as unknown as PlayerSigner) : null), [signer]);
+  const clock = useChainClock(p, getVanguard, VANGUARD_PROGRAM_ID);
 
   // Every stage goes through the tracker: a late or missing read never moves the screen back.
   const progress = useMemo(() => matchProgress<ChainMatch, Stage>(id), [id]);
@@ -174,6 +175,15 @@ export function useVanguardMatch(id: string | null, signer: ChainSigner | null, 
     if (sig) setView((v) => (v.sigs.some((x) => x.sig === sig) ? v : { ...v, sigs: [...v.sigs, { label, sig, layer }] }));
   }, []);
 
+  /** Holds the current turn's start to the rollup's clock as the page knows it now, and returns it on the browser's, which draws the ring. */
+  const timeTurn = useCallback(
+    (b: Battle): number => {
+      if (clock.known) turnBeganAt.current = turnBegan(b, turnBeganAt.current);
+      return turnBeganAt.current - clock.aheadMs();
+    },
+    [clock],
+  );
+
   const applyBattle = useCallback((b: Battle) => {
     // The table's Battle is reused by later Matches: only this Match's is shown.
     if (mk !== null && !b.tesoroMatch.equals(mk)) return;
@@ -184,8 +194,10 @@ export function useVanguardMatch(id: string | null, signer: ChainSigner | null, 
     const tk = turnKey(b);
     const fresh = tk !== turnId.current;
     turnId.current = tk;
-    setView((v) => ({ ...v, battle: b, turnSeenAt: fresh ? now() : v.turnSeenAt }));
-  }, [mk]);
+    if (fresh) turnBeganAt.current = clock.now();
+    const at = timeTurn(b);
+    setView((v) => ({ ...v, battle: b, turnSeenAt: fresh ? at : v.turnSeenAt }));
+  }, [mk, clock, timeTurn]);
 
   useEffect(() => {
     const vg = getVanguard();
@@ -210,7 +222,7 @@ export function useVanguardMatch(id: string | null, signer: ChainSigner | null, 
       const mine = refund ? seat === 0 : b!.winner === seat;
       if (!mine && now() - closingSince.current < FINALIZE_GRACE_MS) return;
       const base = await vg.readTableOnBase(a);
-      if (!base || !canFinalizeTable(base, a, Date.now() / 1000)) return;
+      if (!base || !canFinalizeTable(base, a, clock.now() / 1000)) return;
       setView((v) => (v.commit ? { ...v, commit: null } : v));
       try {
         await finalizeAndFinishFree(signer, () => tokenRef.current(), mk, () => finalizeFree(vg, signer, () => tokenRef.current(), a));
@@ -221,7 +233,7 @@ export function useVanguardMatch(id: string | null, signer: ChainSigner | null, 
         if (++failures.current >= 3) throw e;
       }
     },
-    [p, signer, id, mk],
+    [p, signer, id, mk, clock],
   );
 
   const step = useCallback(async () => {
@@ -234,9 +246,9 @@ export function useVanguardMatch(id: string | null, signer: ChainSigner | null, 
     if (!fresh && m && assignRef.current) {
       const a = assignRef.current;
       const base = await vg.readTableOnBase(a).catch(() => null);
-      m = closedWhileSeen(m, base ? { canFinalize: canFinalizeTable(base, a, Date.now() / 1000), outcome: slotOf(base, a.tesoroMatch, a.epoch)?.outcome ?? null } : null) ?? m;
+      m = closedWhileSeen(m, base ? { canFinalize: canFinalizeTable(base, a, clock.now() / 1000), outcome: slotOf(base, a.tesoroMatch, a.epoch)?.outcome ?? null } : null) ?? m;
     }
-    setView((v) => ({ ...v, match: m, refundable: !!m && m.status === "active" && Date.now() / 1000 > m.deadline }));
+    setView((v) => ({ ...v, match: m, refundable: !!m && m.status === "active" && clock.now() / 1000 > m.deadline }));
     if (!m) return setStage("notfound");
     if (m.seat === null) return setStage("spectator");
     const seat = m.seat;
@@ -273,27 +285,27 @@ export function useVanguardMatch(id: string | null, signer: ChainSigner | null, 
     if (!a) {
       setStage("setup", setupNote(m));
       // Joined, and no table in five minutes: the Game refunds it, from either Player's page (ticket 58).
-      await refundWhenUntabled(m, Date.now(), untabledTry, () => finalizeAndFinishFree(signer, () => tokenRef.current(), mk, () => refundUntabledFree(vg, signer, () => tokenRef.current(), mk)));
+      await refundWhenUntabled(m, clock.now(), untabledTry, () => finalizeAndFinishFree(signer, () => tokenRef.current(), mk, () => refundUntabledFree(vg, signer, () => tokenRef.current(), mk)));
       return;
     }
     if (assignRef.current?.address.toBase58() !== a.address.toBase58()) {
       assignRef.current = a;
       setAssignment(a);
     }
+    clock.sync();
     const t = await vg.readTable(p, a);
     if (!t) return setStage("setup", "Setting up the Match");
-    const nowS = Math.floor(Date.now() / 1000);
     if (t.phase === TABLE_PHASE.idle && atAssignedEpoch(a, t)) {
       setStage("setup", "Starting the Match");
-      if (late && nowS <= a.startDeadline) await vg.beginMatch(p, a, t).catch(() => undefined);
+      if (late && !clock.passed(a.startDeadline)) await vg.beginMatch(p, a, t).catch((e) => void clock.refused(e, a.startDeadline));
       return;
     }
     // The previous Match settled and the table is not reset yet: begin_match resets it once it may (30 s after the
     // result), so an early or failed try is quietly repeated on the next read.
     if (atNextEpoch(a, t)) {
       // After the start window it can no longer begin there: the refund comes once the table moves past its epoch (ticket 59).
-      setStage("setup", nowS > a.startDeadline ? UNBEGUN_NOTE : startNote(t.phase === TABLE_PHASE.over));
-      if (late && nowS <= a.startDeadline) await vg.beginMatch(p, a, t).catch(() => undefined);
+      setStage("setup", clock.passed(a.startDeadline) ? UNBEGUN_NOTE : startNote(t.phase === TABLE_PHASE.over));
+      if (late && !clock.passed(a.startDeadline)) await vg.beginMatch(p, a, t).catch((e) => void clock.refused(e, a.startDeadline));
       return;
     }
     if (!tableOf(a, t)) {
@@ -305,7 +317,7 @@ export function useVanguardMatch(id: string | null, signer: ChainSigner | null, 
     if (!b || !b.tesoroMatch.equals(mk!)) return setStage("setup", "Setting up the Match");
     applyBattle(b);
     if (t.phase === TABLE_PHASE.waiting) {
-      if (nowS > t.startDeadline) {
+      if (clock.passed(t.startDeadline) || (t.checkedIn[seat] && clock.claimable(t.startDeadline))) {
         // Never both checked in: the Player who came wins, nobody coming is a no-show.
         setStage("setup", absenceLine(t.checkedIn, seat));
         if (seat === 1 || now() - activeSince.current > OPENER_LATE_MS) await vg.claimTimeout(p, a).catch(() => undefined);
@@ -318,7 +330,9 @@ export function useVanguardMatch(id: string | null, signer: ChainSigner | null, 
       }
       if (!t.checkedIn[seat]) {
         setStage("setup", "Joining the Match");
-        await vg.checkIn(p, a);
+        await vg.checkIn(p, a).catch((e) => {
+          if (!clock.refused(e, t.startDeadline)) throw e;
+        });
         return;
       }
       setStage("setup", "Waiting for your opponent");
@@ -388,7 +402,7 @@ export function useVanguardMatch(id: string | null, signer: ChainSigner | null, 
         }
       }
     }
-  }, [p, signer, id, mk, progress, setStage, applyBattle, onSettled, settle]);
+  }, [p, signer, id, mk, clock, progress, setStage, applyBattle, onSettled, settle]);
 
   const tick = useCallback(async () => {
     if (working.current) return;
@@ -454,14 +468,14 @@ export function useVanguardMatch(id: string | null, signer: ChainSigner | null, 
     const send = async () => {
       const b = battleRef.current;
       if (!b || stop || live() === null) return;
-      const due = actionsDue(b, turnSeenRef.current || now(), now(), lastResolve.current, lastClaim.current);
+      const due = actionsDue(b, turnBeganAt.current || clock.now(), clock.now(), lastResolve.current, lastClaim.current);
       const vg = getVanguard();
       if (due.resolve) {
-        lastResolve.current = now();
+        lastResolve.current = clock.now();
         await vg.resolve(p, ref).catch(() => undefined);
       }
       if (due.claim) {
-        lastClaim.current = now();
+        lastClaim.current = clock.now();
         await vg.claimTimeout(p, ref).catch(() => undefined);
       }
     };
@@ -483,6 +497,12 @@ export function useVanguardMatch(id: string | null, signer: ChainSigner | null, 
     const poll = async () => {
       if (busy || stop || live() === null) return;
       busy = true;
+      clock.sync();
+      // The clock was read again, or the device's was set: the turn under way keeps its true start.
+      if (battleRef.current) {
+        const at = timeTurn(battleRef.current);
+        setView((v) => (Math.abs(v.turnSeenAt - at) < 250 ? v : { ...v, turnSeenAt: at }));
+      }
       try {
         if (readDue(now(), lastUpdate.current, lastRead.current)) {
           const b = await getVanguard().readBattle(p, ref);
@@ -506,7 +526,7 @@ export function useVanguardMatch(id: string | null, signer: ChainSigner | null, 
       unwatch?.();
       clearInterval(t);
     };
-  }, [p, id, mk, assignment, applyBattle]);
+  }, [p, id, mk, assignment, clock, applyBattle, timeTurn]);
 
   // -- Player decisions -----------------------------------------------------------------------
 
