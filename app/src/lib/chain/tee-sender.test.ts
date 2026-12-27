@@ -1,7 +1,7 @@
 import { type Connection, Keypair, SendTransactionError, Transaction, TransactionInstruction } from "@solana/web3.js";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import bs58 from "bs58";
-import { LOST_LOOK_MS, TeeSender } from "./tee-sender";
+import { LOST_LOOK_MS, TeeSender, lookUpLostMoves } from "./tee-sender";
 
 const hash = () => Keypair.generate().publicKey.toBase58();
 const programId = Keypair.generate().publicKey;
@@ -114,7 +114,18 @@ describe("TeeSender", () => {
   });
 });
 
+it("without a page a lost reply ends the send at once: the keeper reads the table itself", async () => {
+  const lost = new TypeError("Failed to fetch");
+  const key = Keypair.generate();
+  const signer = { publicKey: key.publicKey, signTransaction: async <T extends Transaction>(tx: T) => (tx.sign(key), tx) };
+  const conn = { getLatestBlockhash: async () => ({ blockhash: hash() }), sendRawTransaction: async () => Promise.reject(lost), getSignatureStatuses: vi.fn() };
+  await expect(new TeeSender().send(conn as unknown as Connection, "reveal", [resolve], signer)).rejects.toBe(lost);
+  expect(conn.getSignatureStatuses).not.toHaveBeenCalled();
+});
+
 describe("TeeSender under failure and concurrency", () => {
+  beforeAll(lookUpLostMoves);
+
   beforeEach(() => { vi.useFakeTimers(); });
   afterEach(() => { vi.useRealTimers(); });
 

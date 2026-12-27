@@ -37,6 +37,9 @@ const refused = (e: unknown): boolean => e instanceof SendTransactionError || bl
 
 /** After a lost reply the rollup is asked for this long whether the transaction ran: it runs one within a second or so of getting it. */
 export const LOST_LOOK_MS = 10_000;
+/** Off unless a page asks for it: the keeper's timed jobs read the table after every send, so for them a lost reply ends the send at once. */
+let lookMs = 0;
+export const lookUpLostMoves = (): void => void (lookMs = LOST_LOOK_MS);
 
 /** A transaction handed to the rollup. `lost`: the reply was, so nobody knows yet whether it got there. */
 interface Handed {
@@ -56,14 +59,14 @@ export async function handToRollup(conn: Connection, signed: Transaction): Promi
 
 /**
  * Waits until the rollup says what became of a transaction it was handed. A reply that was lost, for the send or for a look, is not taken for a
- * failure: the rollup is asked for `LOST_LOOK_MS` more, and only then does the page hear of that error ("try again").
+ * failure in a page (`lookUpLostMoves`): the rollup is asked for `LOST_LOOK_MS` more, and only then does the page hear of that error ("try again").
  */
 export async function rollupOutcome(conn: Connection, step: string, { sig, lost }: Handed): Promise<string> {
-  let until = lost === undefined ? Infinity : Date.now() + LOST_LOOK_MS;
+  let until = lost === undefined ? Infinity : Date.now() + lookMs;
   for (let i = 0; i < TEE_POLL_TRIES && Date.now() < until; i++) {
     const look = conn.getSignatureStatuses([sig]).then((r) => r.value[0], (e: unknown) => {
       lost ??= e;
-      until = Math.min(until, Date.now() + LOST_LOOK_MS);
+      until = Math.min(until, Date.now() + lookMs);
       return null;
     });
     // Once a reply was lost, a look nobody answers does not hold the page past the limit.

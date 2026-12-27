@@ -19,6 +19,7 @@ import { SOLANA_DEVNET_RPC } from "@/lib/solana-network";
 import { BASE_RPC_URL } from "./config";
 import { rpcFetch } from "./rpc-fetch";
 import { SplitConnection, routeGpa } from "./split-connection";
+import { lookUpLostMoves } from "./tee-sender";
 
 /**
  * No RPC call waits forever (20 s), and a brief outage of the browser RPC is retried. In test mode the last
@@ -34,6 +35,7 @@ let vanguard: VanguardChain | null = null;
 /** One client per tab: base-layer connection plus the two IDL programs. */
 export function getChain(): BlockPuzzleChain {
   if (!chain) {
+    lookUpLostMoves();
     chain = new BlockPuzzleChain({
       base: new SplitConnection(BASE_RPC_URL, routeGpa, { commitment: "confirmed", fetch: browserFetch }),
       coreIdl: coreIdl as Idl,
