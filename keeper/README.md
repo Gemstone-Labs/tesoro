@@ -52,7 +52,7 @@ Alert emails go to both founders through the app (`POST <NOTIFY_URL>alert` with 
 
 ## Dead-keeper monitor
 
-`src/heartbeat.ts`: after each run the keeper GETs a heartbeat URL (a failed ping never stops a run; `<url>/fail` for a failed run). An external monitor (healthchecks.io) mails both founders when pings stop.
+`src/heartbeat.ts`: after each run the keeper GETs a heartbeat URL (a failed ping never stops a run; `<url>/fail` for a failed run). Only the exact answer `OK` counts as delivered: healthchecks.io answers an unknown address with status 200 and `OK (not found)`. Anything else is logged without the address and the run's unit ends as failed. An external monitor (healthchecks.io) mails both founders when pings stop.
 
 | Env var | Pinged by | Monitor period / grace |
 |---|---|---|
@@ -61,7 +61,7 @@ Alert emails go to both founders through the app (`POST <NOTIFY_URL>alert` with 
 | `JANITOR_HEARTBEAT_URL` | the daily janitor | 1 day / 6 h |
 | `POOL_HEARTBEAT_URL` | the Table pool repair | 15 min / 45 min |
 | `REVEAL_HEARTBEAT_URL` | the Hold'em reveal job (`fail` when a reveal, a timeout claim or a commit stayed due for three runs, a table's bytes did not decode, or the tables could not be read) | 1 min / 5 min |
-| `CLOCK_HEARTBEAT_URL` | the table clock (`fail` when a step stayed open for three runs, or a Game or a table could not be read) | 1 min / 5 min |
+| `CLOCK_HEARTBEAT_URL` | the table clock (`fail` when a step stayed open for three runs, a Game or a table could not be read, or the rollup gave no table where a step was still open) | 1 min / 5 min |
 
 ## Safety sweep
 
@@ -87,7 +87,7 @@ The sponsor server assigns each joining Player's Match to a table in the join's 
 | Running, seal grace over | `seal` in batches of up to 18 records, then `finish_seal` |
 | Sealed, review over, previous Tournament drawing or later | `request_draw`, alone in its transaction |
 | Drawing | the draw step (below) |
-| Drawn | `resolve_big` in order; then `pay_small` for every small prize not paid (creating the winner's USDO account: ~0.00204 SOL rent for each new winner, so a big Tournament's payouts spread over several hours of the keeper's cap: at 0.5 SOL about 196 new winners an hour); a prize a program refuses (a winner who gave their USDO account away) is tried on its own every run, logged as `UNPAID` with its amount and reason and alerted once a day; an RPC failure ends the run's payments and fails the run; after the claim window, `roll_over` |
+| Drawn | `resolve_big` in order; then `pay_small` for every small prize not paid (creating the winner's USDO account: ~0.00204 SOL rent for each new winner, 0.00075 as read on devnet in December 2026, so a big Tournament's payouts spread over several hours of the keeper's cap: at 0.5 SOL about 196 new winners an hour); a prize a program refuses (a winner who gave their USDO account away) is tried on its own every run, logged as `UNPAID` with its amount and reason and alerted once a day; an RPC failure ends the run's payments and fails the run; after the claim window, `roll_over` |
 | Rolled over | `close_tournament` |
 | Closed | `close_record` for every TXP record, then `close_shard`; rent goes back to whoever paid it |
 
