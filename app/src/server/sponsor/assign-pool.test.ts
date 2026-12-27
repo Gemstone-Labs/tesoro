@@ -67,6 +67,33 @@ describe("the table pool kept by the server", () => {
   });
 });
 
+describe("a pool the keeper could not repair for hours", () => {
+  it("passes over a table that was taken since, and gives the next one", async () => {
+    const { join, assigner, advance } = rig(3);
+    advance(5 * 3_600_000);
+    expect((await join("holdem", 1))!.leaseKey).toBe("holdem/1/0/4");
+    // Built and not sent yet: held by its lease alone.
+    expect((await assigner.assign("holdem", k(), k(), k(), "h2", "m2"))!.leaseKey).toBe("holdem/1/1/4");
+    expect((await join("holdem", 3))!.leaseKey).toBe("holdem/1/2/4");
+  });
+
+  it("holds the table of a sent join when the first try to claim it got no answer", async () => {
+    const pool = new MemoryTablePool(() => now);
+    let now = 1_000_000;
+    let tries = 0;
+    pool.publish("holdem", [{ generation: 1, index: 0, epoch: 4n }, { generation: 1, index: 1, epoch: 4n }]);
+    const claim = async (...a: Parameters<MemoryTablePool["claim"]>) => {
+      if (++tries === 1) throw new TypeError("fetch failed");
+      return pool.claim(...a);
+    };
+    const assigner = new Assigner({ operator: Keypair.generate(), leases: new MemoryLeaseStore(), tables: (g) => pool.tables(g), claim, now: () => now });
+    await assigner.confirm((await assigner.assign("holdem", k(), k(), k(), "h1", "m1"))!);
+    // Past the lease, with the Match still on its table.
+    now += 30 * 60_000;
+    expect((await assigner.assign("holdem", k(), k(), k(), "h2", "m2"))!.leaseKey).toBe("holdem/1/1/4");
+  });
+});
+
 describe("a Game's retired table generation", () => {
   it("is never assigned: a stale row makes the join go without a table", async () => {
     const pool = new MemoryTablePool();

@@ -94,6 +94,18 @@ export class MemoryTablePool implements TablePool {
   }
 }
 
+/** Nothing on chain keeps a second Match off a table already given out: only what is written here does. Both writes are safe to repeat. */
+async function insist<T>(write: () => Promise<T>): Promise<T> {
+  for (let i = 1; ; i++) {
+    try {
+      return await write();
+    } catch (e) {
+      if (i === 3) throw e;
+      await new Promise((r) => setTimeout(r, 300));
+    }
+  }
+}
+
 export interface AssignerDeps {
   /** Signs `assign_match`: the Table operator of the Games. */
   operator: Keypair;
@@ -170,8 +182,9 @@ export class Assigner {
 
   /** The join was sent: the pool holds the table until the Match settles; the lease covers the start window meanwhile. */
   async confirm(a: LeaseRef): Promise<void> {
-    await this.d.leases.extend(a.leaseKey, a.holder, START_WINDOW_MS, this.d.now());
-    if (a.claim && this.d.claim) await this.d.claim(a.claim.game, { generation: a.claim.generation, index: a.claim.index, epoch: BigInt(a.claim.epoch) }, a.claim.matchKey);
+    await insist(() => this.d.leases.extend(a.leaseKey, a.holder, START_WINDOW_MS, this.d.now()));
+    const { claim } = a;
+    if (claim) await insist(async () => this.d.claim?.(claim.game, { generation: claim.generation, index: claim.index, epoch: BigInt(claim.epoch) }, claim.matchKey));
     if (a.lockKey) await this.d.leases.release(a.lockKey, a.holder);
   }
 
