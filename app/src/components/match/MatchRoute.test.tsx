@@ -119,7 +119,7 @@ it("says above the Game's page that Solana is not answering, and leaves the page
   const p = await open(`${KEY}-1`);
   s.merge = "unread";
   await p.show(`${KEY}-1`);
-  expect(p.text()).toBe("Solana isn’t answering right now. Your Match stays as it is, and we keep trying.holdem 1");
+  expect(p.text()).toBe("Solana isn’t answering right now. We keep trying.holdem 1");
   s.merge = "idle";
   await p.show(`${KEY}-1`);
   expect(p.text()).toBe("holdem 1");

@@ -70,7 +70,7 @@ export function MatchRoute({ matchId }: { matchId: string }) {
   // Beside the Game's page, never around it: the page stays mounted while the notice comes and goes.
   return (
     <>
-      {merge.phase === "unread" && <p className="status" role="status">Solana isn’t answering right now. Your Match stays as it is, and we keep trying.</p>}
+      {merge.phase === "unread" && <p className="status" role="status">Solana isn’t answering right now. We keep trying.</p>}
       {view()}
     </>
   );
