@@ -24,7 +24,7 @@ type RouteGame = GameId | "unknown";
 export function MatchRoute({ matchId }: { matchId: string }) {
   // Kept with its Match: a link to another one must not show this one's Game.
   const [told, setTold] = useState<{ matchId: string; game: RouteGame } | null>(null);
-  const [unreached, setUnreached] = useState<string | null>(null);
+  const [unknown, setUnknown] = useState<{ matchId: string; why: "find" | "reach" } | null>(null);
   // A Match this tab just opened is routed at once from what the entry knew. A key that names no Match: Block Burst's page says so.
   const game = matchAddressOf(matchId) ? (told?.matchId === matchId ? told.game : (enteredHint(matchId)?.game ?? null)) : "block-puzzle";
   const { snapshot } = useAccount();
@@ -36,19 +36,26 @@ export function MatchRoute({ matchId }: { matchId: string }) {
     let live = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let wait = 1_000;
+    let waited = 0;
+    const again = (why: "find" | "reach") => {
+      setUnknown({ matchId, why });
+      timer = setTimeout(read, wait);
+      waited += wait;
+      // A Match that half a minute of answers did not have is not about to appear: ask much less often. A failed read is not an answer.
+      wait = why === "find" && waited >= 30_000 ? 15_000 : Math.min(wait * 2, 5_000);
+    };
     const read = async () => {
       try {
         const state: any = await getChain().core.account.matchState.fetchNullable(address);
-        // A closed account: the history row names its Game. No Match at all: Block Burst's view says so.
-        // A program this app does not play is shown as such, never as Block Burst.
-        const g = state ? gameOf(new PublicKey(Uint8Array.from(state.inner.game))) : ((await readClosedMatch(matchId, null))?.game ?? "block-puzzle");
-        if (live) setTold({ matchId, game: g ?? "unknown" });
+        // A closed account: the history row names its Game. A program this app does not play is shown as such, never as Block Burst.
+        const g = state ? (gameOf(new PublicKey(Uint8Array.from(state.inner.game))) ?? "unknown") : ((await readClosedMatch(matchId, null))?.game ?? null);
+        if (!live) return;
+        if (g) setTold({ matchId, game: g });
+        // Neither has it: the node may be behind, or the history not saved yet. A Game this tab knows stays.
+        else if (!enteredHint(matchId)) again("find");
       } catch {
         // Nobody said which Game this is, so no Game's page is shown until somebody does.
-        if (!live) return;
-        setUnreached(matchId);
-        timer = setTimeout(read, wait);
-        wait = Math.min(wait * 2, 5_000);
+        if (live) again("reach");
       }
     };
     void read();
@@ -88,7 +95,7 @@ export function MatchRoute({ matchId }: { matchId: string }) {
       case "unknown":
         return <p className="status" role="status">This Match belongs to a Game this version of {BRAND.name} cannot show.</p>;
       case null:
-        return <MatchStageLoading me={snapshot?.accountKey.toBase58() ?? null} step={unreached === matchId ? "We can’t reach this Match yet. Trying again" : undefined} />;
+        return <MatchStageLoading me={snapshot?.accountKey.toBase58() ?? null} step={unknown?.matchId === matchId ? `We can’t ${unknown.why} this Match yet. Trying again` : undefined} />;
       default:
         return game satisfies never;
     }
