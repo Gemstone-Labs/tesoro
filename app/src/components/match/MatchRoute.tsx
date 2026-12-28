@@ -6,7 +6,7 @@ import { TradingDuelMatchView } from "@/games/trading-duel/TradingDuelMatchView"
 import { VanguardMatchView } from "@/games/vanguard/VanguardMatchView";
 import { getChain } from "@/lib/chain/client";
 import { matchAddressOf } from "@/lib/chain/match-id";
-import { fetchClosedMatch, gameOf } from "@/lib/chain/read";
+import { gameOf, readClosedMatch } from "@/lib/chain/read";
 import { enteredHint } from "@/lib/chain/entered-hint";
 import { PublicKey } from "@solana/web3.js";
 import { useAccount } from "@/lib/account";
@@ -22,27 +22,39 @@ type RouteGame = GameId | "unknown";
 
 /** Picks the Match view by the Game the tesoro_core Match belongs to. */
 export function MatchRoute({ matchId }: { matchId: string }) {
-  // A Match this tab just opened is routed at once from what the entry knew.
-  const [game, setGame] = useState<RouteGame | null>(() => enteredHint(matchId)?.game ?? null);
+  // Kept with its Match: a link to another one must not show this one's Game.
+  const [told, setTold] = useState<{ matchId: string; game: RouteGame } | null>(null);
+  const [unreached, setUnreached] = useState<string | null>(null);
+  // A Match this tab just opened is routed at once from what the entry knew. A key that names no Match: Block Burst's page says so.
+  const game = matchAddressOf(matchId) ? (told?.matchId === matchId ? told.game : (enteredHint(matchId)?.game ?? null)) : "block-puzzle";
   const { snapshot } = useAccount();
   const merge = useQueueMerge(matchId);
 
   useEffect(() => {
+    const address = matchAddressOf(matchId);
+    if (!address) return;
     let live = true;
-    void (async () => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let wait = 1_000;
+    const read = async () => {
       try {
-        const address = matchAddressOf(matchId);
-        const state: any = address ? await getChain().core.account.matchState.fetchNullable(address) : null;
-        // A closed account: the history row names its Game. No Match at all (or a key that names none): Block Burst's view says so.
+        const state: any = await getChain().core.account.matchState.fetchNullable(address);
+        // A closed account: the history row names its Game. No Match at all: Block Burst's view says so.
         // A program this app does not play is shown as such, never as Block Burst.
-        const g = state ? gameOf(new PublicKey(Uint8Array.from(state.inner.game))) : ((await fetchClosedMatch(matchId, null).catch(() => null))?.game ?? "block-puzzle");
-        if (live) setGame(g ?? "unknown");
+        const g = state ? gameOf(new PublicKey(Uint8Array.from(state.inner.game))) : ((await readClosedMatch(matchId, null))?.game ?? "block-puzzle");
+        if (live) setTold({ matchId, game: g ?? "unknown" });
       } catch {
-        if (live) setGame("block-puzzle");
+        // Nobody said which Game this is, so no Game's page is shown until somebody does.
+        if (!live) return;
+        setUnreached(matchId);
+        timer = setTimeout(read, wait);
+        wait = Math.min(wait * 2, 5_000);
       }
-    })();
+    };
+    void read();
     return () => {
       live = false;
+      clearTimeout(timer);
     };
   }, [matchId]);
 
@@ -76,7 +88,7 @@ export function MatchRoute({ matchId }: { matchId: string }) {
       case "unknown":
         return <p className="status" role="status">This Match belongs to a Game this version of {BRAND.name} cannot show.</p>;
       case null:
-        return <MatchStageLoading me={snapshot?.accountKey.toBase58() ?? null} />;
+        return <MatchStageLoading me={snapshot?.accountKey.toBase58() ?? null} step={unreached === matchId ? "We can’t reach this Match yet. Trying again" : undefined} />;
       default:
         return game satisfies never;
     }

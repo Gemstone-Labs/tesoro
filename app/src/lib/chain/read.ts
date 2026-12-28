@@ -211,16 +211,26 @@ export async function fetchClosedOutcome(id: string): Promise<ClosedOutcome | nu
   return r ? outcomeOfKind(r.receipt.kind) : null;
 }
 
-/** A closed Match from the history route (its account no longer exists): the result, sides and Fees it settled with. */
-export async function fetchClosedMatch(id: string, me: PublicKey | null): Promise<ChainMatch | null> {
+/** The history did not answer: nothing is known about the Match, so nobody may say it does not exist. */
+export class HistoryUnread extends Error {}
+
+/**
+ * A closed Match from the history route (its account no longer exists): the result, sides and Fees it settled with. Null when the
+ * history knows no such Match; throws `HistoryUnread` when it cannot be read.
+ */
+export async function readClosedMatch(id: string, me: PublicKey | null): Promise<ChainMatch | null> {
   try {
     const res = await fetchInTime(`/api/match/${encodeURIComponent(id)}`);
-    if (!res.ok) return null;
+    if (res.status === 404 || res.status === 400) return null;
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return chainMatchFromPage((await res.json()) as MatchPage, me);
-  } catch {
-    return null;
+  } catch (e) {
+    throw new HistoryUnread(String(e));
   }
 }
+
+/** `readClosedMatch` for a caller that goes on with what it has: null also when the history cannot be read. */
+export const fetchClosedMatch = (id: string, me: PublicKey | null): Promise<ChainMatch | null> => readClosedMatch(id, me).catch(() => null);
 
 const GAME_IDS_ALL: readonly string[] = ["block-puzzle", "holdem", "trading-duel", "vanguard"];
 const gameFromHistory = (id: string): GameId | null => (GAME_IDS_ALL.includes(id) ? (id as GameId) : null);
