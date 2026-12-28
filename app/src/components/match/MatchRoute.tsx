@@ -55,20 +55,30 @@ export function MatchRoute({ matchId }: { matchId: string }) {
       </p>
     );
 
-  switch (game) {
-    case "holdem":
-      return <Arena key={matchId} game="holdem"><HoldemMatchView matchId={matchId} /></Arena>;
-    case "trading-duel":
-      return <Arena key={matchId} game="trading-duel"><TradingDuelMatchView matchId={matchId} /></Arena>;
-    case "vanguard":
-      return <Arena key={matchId} game="vanguard"><VanguardMatchView matchId={matchId} /></Arena>;
-    case "block-puzzle":
-      return <Arena key={matchId} game="block-puzzle"><MatchView matchId={matchId} /></Arena>;
-    case "unknown":
-      return <p className="status" role="status">This Match belongs to a Game this version of {BRAND.name} cannot show.</p>;
-    case null:
-      return <MatchStageLoading me={snapshot?.accountKey.toBase58() ?? null} />;
-    default:
-      return game satisfies never;
+  // Beside the Game's page, never around it: the page stays mounted while the notice comes and goes.
+  return (
+    <>
+      {merge.phase === "unread" && <p className="status" role="status">Solana isn’t answering right now. Your Match stays as it is, and we keep trying.</p>}
+      {view()}
+    </>
+  );
+
+  function view() {
+    switch (game) {
+      case "holdem":
+        return <Arena key={matchId} game="holdem"><HoldemMatchView matchId={matchId} /></Arena>;
+      case "trading-duel":
+        return <Arena key={matchId} game="trading-duel"><TradingDuelMatchView matchId={matchId} /></Arena>;
+      case "vanguard":
+        return <Arena key={matchId} game="vanguard"><VanguardMatchView matchId={matchId} /></Arena>;
+      case "block-puzzle":
+        return <Arena key={matchId} game="block-puzzle"><MatchView matchId={matchId} /></Arena>;
+      case "unknown":
+        return <p className="status" role="status">This Match belongs to a Game this version of {BRAND.name} cannot show.</p>;
+      case null:
+        return <MatchStageLoading me={snapshot?.accountKey.toBase58() ?? null} />;
+      default:
+        return game satisfies never;
+    }
   }
 }
