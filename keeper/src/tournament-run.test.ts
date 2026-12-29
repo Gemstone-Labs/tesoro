@@ -1,14 +1,17 @@
 import anchor from "@coral-xyz/anchor";
-import { txpRecordPda } from "../../app/src/lib/chain/core/pdas.ts";
+import { tournamentPda, txpRecordPda } from "../../app/src/lib/chain/core/pdas.ts";
 import { loadIdl } from "./runtime.ts";
 import { readFileSync } from "node:fs";
 import { MAGICBLOCK_WINDOW_SECS } from "../../app/src/lib/tournament/rules.ts";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { Keypair, PublicKey } from "@solana/web3.js";
+import { Keypair, PublicKey, SendTransactionError, SystemProgram } from "@solana/web3.js";
+import { CORE_ID } from "../../app/src/lib/chain/core/pdas.ts";
+import { ASSOCIATED_TOKEN_PROGRAM_ID } from "../../app/src/lib/chain/core/token.ts";
 import { ORAO_PROGRAM_ID, oraoFulfilledData } from "../../app/src/lib/chain/core/orao.ts";
 import { recordFilters, type TournamentState, type TxpRecordState } from "../../app/src/lib/chain/core/tournament-state.ts";
-import { drawStep, memoryAskMemo, missedTournaments, planTournament, scanRecords, sealBatches, type DrawInputs, type TournamentView } from "./tournament-run.ts";
+import { Budget } from "./act.ts";
+import { PAYOUT_SHARE, PRIZE_LAMPORTS, drawStep, memoryAskMemo, missedTournaments, mayWaitForCap, planTournament, refusalOf, scanRecords, sealBatches, tournamentRun, type DrawInputs, type TournamentDeps, type TournamentHistory, type TournamentView } from "./tournament-run.ts";
 
 const NOW = 1_800_000_000;
 const DAY = 86_400;
@@ -57,14 +60,16 @@ describe("the draw step", () => {
 
   it("asks MagicBlock in window 0 and then waits for it", () => {
     assert.deepEqual(step({ t: t(), now: at(5) }), { do: "ask_magicblock", window: 0n, latestOrao: null });
-    assert.equal(step({ t: t({ asked: "magicblock", window: 0n, pending: true }), now: at(60) }).do, "wait");
+    const waits = step({ t: t({ asked: "magicblock", window: 0n, pending: true }), now: at(60) });
+    assert.deepEqual([waits.do, "failing" in waits], ["wait", false]);
   });
 
   it("asks again in the next MagicBlock window, but never with under 30 s left in it", () => {
     const asked0 = t({ asked: "magicblock", window: 0n, pending: true });
     assert.deepEqual(step({ t: asked0, now: at(150) }), { do: "ask_magicblock", window: 1n, latestOrao: null });
     assert.deepEqual(step({ t: asked0, now: at(270) }), { do: "ask_magicblock", window: 1n, latestOrao: null });
-    assert.equal(step({ t: asked0, now: at(271) }).do, "wait");
+    const late = step({ t: asked0, now: at(271) });
+    assert.deepEqual([late.do, "failing" in late], ["wait", true], "nobody asked in this window");
     assert.deepEqual(step({ t: t({ asked: "magicblock", window: 22n, pending: true }), now: at(3_570) }), { do: "ask_magicblock", window: 23n, latestOrao: null });
     assert.equal(step({ t: t({ asked: "magicblock", window: 22n, pending: true }), now: at(3_571) }).do, "wait");
   });
@@ -74,8 +79,10 @@ describe("the draw step", () => {
     assert.deepEqual(step({ t: mb23, now: at(3_600) }), { do: "commit_orao", window: 24n, latestOrao: null });
     const committed = t({ asked: "orao", window: 24n, pending: true });
     assert.deepEqual(step({ t: committed, now: at(3_610) }), { do: "ask_orao", window: 24n, request: CANDIDATE });
-    assert.equal(step({ t: committed, now: at(3_610), triedAsk: () => true }).do, "wait", "already tried in this window");
-    assert.equal(step({ t: committed, now: at(3_610), oraoRequest: { owner: ORAO_PROGRAM_ID, data: new Uint8Array(749) } }).do, "wait", "ORAO's request exists: wait for its answer");
+    const tried = step({ t: committed, now: at(3_610), triedAsk: () => true });
+    assert.deepEqual([tried.do, "failing" in tried], ["wait", true], "already tried in this window, and the ask failed");
+    const asked = step({ t: committed, now: at(3_610), oraoRequest: { owner: ORAO_PROGRAM_ID, data: new Uint8Array(749) } });
+    assert.deepEqual([asked.do, "failing" in asked], ["wait", false], "ORAO's request exists: wait for its answer");
   });
 
   it("without the backup, MagicBlock keeps its 150 s windows after the hour", () => {
@@ -159,6 +166,18 @@ describe("planning a Tournament", () => {
     assert.equal((await planTournament(view(resolved, { now: 8_600, records: async () => [ana] }))).do, "roll_over", "after the claim window, unpaid prizes roll over");
   });
 
+  it("fails while a small prize has no record in the list, and not once every small prize is paid", async () => {
+    const [ana, ben] = [record({ txp: 1n, sealed: true }), record({ txp: 999n, sealed: true, sealedStart: 1n })];
+    const resolved = tState({ stage: "drawn", totalTxp: 1_000n, drawnAt: 5_000, bigResolved: 3 });
+    const plan = (t: TournamentState, records: TxpRecordState[]) => planTournament(view(t, { now: 5_000, records: async () => records }));
+    const whole = await plan(resolved, [ana, ben]);
+    assert.deepEqual(whole.do === "pay_small" && [whole.prizes.length, whole.uncovered], [3, 0]);
+    const short = await plan(resolved, [ana]);
+    assert.deepEqual([short.do, "failing" in short], ["wait", true]);
+    const done = await plan(tState({ ...resolved, smallDone: new Uint8Array(512).fill(0b111, 0, 1) }), [ana]);
+    assert.deepEqual([done.do, "failing" in done], ["wait", false]);
+  });
+
   it("closes the Tournament, then its records, then its shards", async () => {
     assert.equal((await planTournament(view(tState({ stage: "rolledOver" })))).do, "close_tournament");
     const shard = { address: k(), n: 3n, index: 0, records: 1n, totalTxp: 1n, sealed: 1n, payer: k() };
@@ -168,6 +187,110 @@ describe("planning a Tournament", () => {
     assert.equal(notKept.do, "wait", "no record closes before the history keeps a copy");
     assert.equal((await planTournament(view(closed, { shards: async () => [shard] }))).do, "close_shards");
     assert.equal((await planTournament(view(closed, { shards: async () => Array(16).fill(null) }))).do, "done");
+  });
+});
+
+describe("a run over several Tournaments", () => {
+  /** Runs once over `states` (Tournaments 1, 2, ...); returns the Tournaments something was sent for and how the run ended. */
+  async function run(states: TournamentState[], o: Partial<TournamentDeps> = {}) {
+    const latest = { ...states.at(-1)!, end: NOW + DAY };
+    const landed: bigint[] = [];
+    const deps: TournamentDeps = {
+      read: async () => ({ config: { tournamentSecs: 7 * DAY, sealGraceSecs: DAY, usdoMint: k(), latestTournament: BigInt(states.length) }, tournament: latest }) as never,
+      // One step each is enough here: a Tournament that moved reads as gone.
+      tournaments: async (ns) => ns.map((n) => (landed.includes(n) ? null : (states[Number(n) - 1] ?? null))),
+      records: async (n) => [record({ n, address: txpRecordPda(n, k()) })],
+      shards: async () => [{ address: k(), n: 1n, index: 0, records: 1n, totalTxp: 1n, sealed: 1n, payer: k() }],
+      infos: async (keys) => keys.map(() => null),
+      send: async (ixs) => {
+        landed.push(states.find((t) => ixs[0].keys.some((m) => m.pubkey.equals(t.address)))!.n);
+        return "sig";
+      },
+      memo: memoryAskMemo(),
+      limits: { magicblockMaxLamports: 1n, oraoMaxLamports: 1n },
+      alert: async () => true,
+      ...o,
+    };
+    const ctx = { settings: { dryRun: false, hourlyCapLamports: 1e15 }, budget: new Budget(1e15), payer: Keypair.generate(), now: NOW } as never;
+    const error = await tournamentRun(ctx, deps).then(() => null, (e: Error) => e.message);
+    return { landed, error };
+  }
+  /** A Tournament whose records are due for sealing. */
+  const sealing = (n: bigint) => tState({ n, address: tournamentPda(n), end: NOW - 2 * DAY });
+
+  it("takes the others on when one Tournament's records cannot be read, and fails at the end", async () => {
+    const records = async (n: bigint) => {
+      if (n === 1n) throw new Error("the records did not come back");
+      return [record({ n, address: txpRecordPda(n, k()) })];
+    };
+    const r = await run([sealing(1n), sealing(2n), sealing(3n)], { records });
+    assert.deepEqual(r.landed, [2n, 3n]);
+    assert.match(r.error ?? "", /Tournament\(s\) 1 failed/);
+  });
+
+  it("takes every Tournament on while the history does not answer, and fails at the end", async () => {
+    const down = async () => {
+      throw new Error("the database is unreachable");
+    };
+    const history: TournamentHistory = { kept: down, keep: down, index: down, done: down };
+    const r = await run([tState({ n: 1n, address: tournamentPda(1n), stage: "closed" }), sealing(2n)], { history });
+    assert.deepEqual(r.landed, [2n], "no record closes without its copy, and Tournament 2 is sealed");
+    assert.match(r.error ?? "", /Tournament\(s\) 1, 2 failed/);
+  });
+
+  it("takes the others on when one Tournament's step is not sent, and fails at the end", async () => {
+    let first = true;
+    const send = async () => {
+      if (first) return ((first = false), Promise.reject(new Error("fetch failed")));
+      return "sig";
+    };
+    const r = await run([sealing(1n), sealing(2n)], { send, tournaments: async (ns) => ns.map((n) => (first ? sealing(n) : null)) });
+    assert.match(r.error ?? "", /Tournament\(s\) 1 failed/);
+  });
+
+  it("ends well when every Tournament went as far as it could", async () => {
+    const r = await run([sealing(1n), sealing(2n)]);
+    assert.deepEqual(r, { landed: [1n, 2n], error: null });
+  });
+});
+
+describe("how long small prizes may wait for the hourly cap", () => {
+  const H = 3_600;
+  it("until the hours the cap needs for them, plus three, are all that is left", () => {
+    // 0.5 SOL an hour, 80% of it for prizes: 195 new winners an hour, so 850 take 5 hours.
+    const cap = 500_000_000;
+    assert.equal(Math.ceil(850 / Math.floor((cap * PAYOUT_SHARE) / PRIZE_LAMPORTS)), 5);
+    assert.deepEqual([mayWaitForCap(850, 8 * H + 1, cap), mayWaitForCap(850, 8 * H, cap)], [true, false]);
+    assert.deepEqual([mayWaitForCap(1, 4 * H + 1, cap), mayWaitForCap(1, 4 * H, cap)], [true, false]);
+  });
+  it("with a cap under one prize, one prize an hour", () => {
+    assert.deepEqual([mayWaitForCap(10, 13 * H + 1, 0), mayWaitForCap(10, 13 * H, 0)], [true, false]);
+  });
+});
+
+describe("why a small prize was not paid", () => {
+  const preflight = (program: PublicKey, code: number, extra: string[] = []) =>
+    new SendTransactionError({
+      action: "simulate",
+      signature: "",
+      transactionMessage: `Transaction simulation failed: Error processing Instruction 1: custom program error: 0x${code.toString(16)}`,
+      logs: [`Program ${program.toBase58()} invoke [1]`, ...extra, `Program ${program.toBase58()} failed: custom program error: 0x${code.toString(16)}`],
+    });
+
+  it("names what a program refused", () => {
+    assert.equal(refusalOf(preflight(ASSOCIATED_TOKEN_PROGRAM_ID, 0)), "the winner's USDO account belongs to another wallet");
+    assert.equal(refusalOf(preflight(CORE_ID, 2015, ["Program log: AnchorError caused by account: recipient. Error Code: ConstraintTokenOwner. Error Number: 2015."])), "ConstraintTokenOwner");
+    assert.equal(refusalOf(new Error('transaction abc failed: {"InstructionError":[1,{"Custom":0}]}')), 'transaction abc failed: {"InstructionError":[1,{"Custom":0}]}');
+  });
+
+  it("blames no prize for the network, the blockhash or a keeper wallet short of SOL", () => {
+    for (const e of [
+      new Error("fetch failed"),
+      new Error("429 Too Many Requests"),
+      new SendTransactionError({ action: "simulate", signature: "", transactionMessage: "Transaction simulation failed: Blockhash not found" }),
+      preflight(SystemProgram.programId, 1),
+    ])
+      assert.equal(refusalOf(e), null, String(e));
   });
 });
 

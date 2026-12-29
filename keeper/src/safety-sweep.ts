@@ -449,7 +449,7 @@ export const ALERT_BUDGET_MS = 45_000;
  * post that failed, threw or timed out, and every alert the budget did not reach. An alert leaves the outbox only on a
  * delivery that succeeded.
  */
-async function deliver(outbox: BuildAlert[], notify: NonNullable<SweepOptions["notify"]>, budgetMs: number): Promise<BuildAlert[]> {
+export async function deliver(outbox: BuildAlert[], notify: NonNullable<SweepOptions["notify"]>, budgetMs: number): Promise<BuildAlert[]> {
   const left: BuildAlert[] = [];
   const until = Date.now() + budgetMs;
   for (const a of outbox) {

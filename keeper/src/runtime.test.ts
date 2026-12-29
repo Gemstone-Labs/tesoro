@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { onFakeTime } from "./fake-time.ts";
 import { SharedReads, pollConfirm } from "./runtime.ts";
 
 /** Statuses in order, one per poll (the last repeats); block height grows by one per poll. */
@@ -30,10 +31,15 @@ describe("pollConfirm (no websocket needed)", () => {
 
 describe("pollConfirm speed", () => {
   it("checks about every 0.4 s by default, so a transaction that landed is known within a second", async () => {
-    const t = Date.now();
+    const { took } = await onFakeTime(() => pollConfirm(fakeConn([null, null, { err: null, confirmationStatus: "confirmed" }]), { signature: "s", lastValidBlockHeight: 150 }));
+    assert.equal(took, 800, "three checks, two waits");
+  });
+
+  it("takes about that long on the real clock too: the mocked one does not see slow work between the waits", async () => {
+    const t = performance.now();
     await pollConfirm(fakeConn([null, null, { err: null, confirmationStatus: "confirmed" }]), { signature: "s", lastValidBlockHeight: 150 });
-    const took = Date.now() - t;
-    assert.ok(took >= 700 && took < 1100, `took ${took} ms`);
+    const took = performance.now() - t;
+    assert.ok(took >= 700 && took < 5000, `took ${Math.round(took)} ms`);
   });
 });
 

@@ -10,7 +10,8 @@ import { fileURLToPath } from "node:url";
 import { Keypair } from "@solana/web3.js";
 import { CLUSTERS } from "../../app/src/lib/cluster-settings.ts";
 import { configSource, type RevealState } from "./holdem-reveal.ts";
-import { REVEAL_UNIT, inRevealUnit } from "./holdem-reveal-main.ts";
+import { REVEAL_UNIT } from "./holdem-reveal-main.ts";
+import { inUnit } from "./unit.ts";
 
 const cli = fileURLToPath(new URL("./holdem-reveal-cli.ts", import.meta.url));
 /** The run the unit's process makes after the CLI's check. */
@@ -80,7 +81,9 @@ describe("the Hold'em reveal CLI as a process", () => {
     assert.equal(rollup.seen.logins, logins + 1, "it did log in, so the session had something to save");
     assert.deepEqual(readdirSync(dir), ["holdem-reveal.json"]);
     assert.equal(readFileSync(join(dir, "holdem-reveal.json"), "utf8"), before);
-    assert.match(r.out, /generation 3, TableConfig remembered, read 9\ds ago/);
+    // 90 s old when written, plus however long the process took to start.
+    const age = Number(/generation 3, TableConfig remembered, read (\d+)s ago/.exec(r.out)?.[1]);
+    assert.ok(age >= 90 && age < 90 + 120, r.out);
     assert.match(r.out, /read 4 address\(es\), 4 empty, 0 unreadable/);
     assert.doesNotMatch(r.out, /session-token-1/);
   });
@@ -99,12 +102,12 @@ describe("the Hold'em reveal CLI as a process", () => {
   });
 
   it("knows its unit by the process's control group, and the unit file carries that name", () => {
-    assert.equal(inRevealUnit("0::/user.slice/user-1000.slice/user@1000.service/app.slice/tesoro-holdem-reveal.service\n"), true);
+    assert.equal(inUnit("0::/user.slice/user-1000.slice/user@1000.service/app.slice/tesoro-holdem-reveal.service\n", REVEAL_UNIT), true);
     // a terminal, another keeper unit, and a unit whose name only ends the same
-    assert.equal(inRevealUnit("0::/user.slice/user-1000.slice/user@1000.service/app.slice/app-foot.scope\n"), false);
-    assert.equal(inRevealUnit("0::/user.slice/user-1000.slice/user@1000.service/app.slice/tesoro-safety-sweep.service\n"), false);
-    assert.equal(inRevealUnit("0::/user.slice/x-tesoro-holdem-reveal.service\n"), false);
-    assert.equal(inRevealUnit(""), false);
+    assert.equal(inUnit("0::/user.slice/user-1000.slice/user@1000.service/app.slice/app-foot.scope\n", REVEAL_UNIT), false);
+    assert.equal(inUnit("0::/user.slice/user-1000.slice/user@1000.service/app.slice/tesoro-safety-sweep.service\n", REVEAL_UNIT), false);
+    assert.equal(inUnit("0::/user.slice/x-tesoro-holdem-reveal.service\n", REVEAL_UNIT), false);
+    assert.equal(inUnit("", REVEAL_UNIT), false);
     assert.equal(REVEAL_UNIT, "tesoro-holdem-reveal.service");
     assert.match(readFileSync(new URL("../deploy/tesoro-holdem-reveal.timer", import.meta.url), "utf8"), new RegExp(`^Unit=${REVEAL_UNIT.replace(".", "\\.")}$`, "m"));
   });
