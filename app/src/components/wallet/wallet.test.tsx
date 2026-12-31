@@ -6,7 +6,8 @@ import { buyPlan, cashOutPlan, usdoField } from "@/lib/wallet/plan";
 import { BuyGemasView, type BuyViewProps } from "./BuyGemasSheet";
 import { CashOutView, type CashOutViewProps } from "./CashOutSheet";
 import { CASH_OUT_REASON, WalletScreen } from "./WalletScreen";
-import { buyingOf, NOT_SET_UP, UNREAD, walletRead } from "@/lib/wallet/buying";
+import { buyingOf, NOT_SENT, NOT_SET_UP, UNREAD, walletRead, whilePaused } from "@/lib/wallet/buying";
+import { PURCHASES_CLOSED } from "@/lib/chain/purchases-closed";
 
 const k = () => Keypair.generate().publicKey;
 const M = 1_000_000n;
@@ -289,5 +290,36 @@ describe("Wallet and Buy Gemas during a Break", () => {
     const html = renderToStaticMarkup(<BuyGemasView {...buyProps(10n, { buying: b })} />);
     expect(html).toMatch(/<button[^>]*disabled[^>]*>Buy Gemas/);
     expect(text(html)).toContain("On a Break until");
+  });
+});
+
+describe("Wallet and Buy Gemas while buying is stopped", () => {
+  const paused = whilePaused({ kind: "open", n: 7n, end: 1_800_000_000 }, true);
+
+  it("Wallet: Buy Gemas off with the reason, Cash out on, balances and the Tournament stay", () => {
+    const html = renderToStaticMarkup(<WalletScreen wallet={wallet()} buying={paused} onBuy={vi.fn()} onCashOut={vi.fn()} />);
+    expect(html).toMatch(/<button[^>]*disabled[^>]*>Buy Gemas/);
+    expect(html).not.toMatch(/<button[^>]*disabled[^>]*>Cash out/);
+    expect(text(html)).toContain(PURCHASES_CLOSED);
+    expect(text(html)).toContain("$12.50");
+    expect(text(html)).toContain("Tournament 7");
+  });
+
+  it("Buy Gemas sheet: says it calmly, not as an error, with the button off", () => {
+    const html = renderToStaticMarkup(<BuyGemasView {...buyProps(10n, { buying: paused })} />);
+    expect(html).toMatch(/<button[^>]*disabled[^>]*>Buy Gemas/);
+    expect(text(html)).toContain(PURCHASES_CLOSED);
+    expect(html).not.toContain('role="alert"');
+    expect(text(html)).not.toContain(NOT_SENT);
+  });
+
+  it("Buy Gemas sheet, after a press it stopped: also says that nothing was taken", () => {
+    const html = renderToStaticMarkup(<BuyGemasView {...buyProps(10n, { buying: paused, stopped: true })} />);
+    expect(text(html)).toContain(`${NOT_SENT} ${PURCHASES_CLOSED}`);
+  });
+
+  it("a purchase that went through, or is still going through, is shown as that", () => {
+    expect(text(renderToStaticMarkup(<BuyGemasView {...buyProps(10n, { buying: paused, step: "done", bought: 10n })} />))).toContain("+10 Gemas");
+    expect(text(renderToStaticMarkup(<BuyGemasView {...buyProps(10n, { buying: paused, step: "earlier" })} />))).toContain("still going through");
   });
 });

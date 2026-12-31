@@ -15,8 +15,8 @@ const WALLET_TAKES_OVER = new Set(["unknown-program", "not-your-match", "match-l
 /**
  * Sends one of a Game's permissionless base-layer steps (`finalize`, `refund_untabled`, `close_assignment`) with the relayer
  * as caller, so the Player's wallet pays nothing. `ixFor(caller)` builds the instruction (null when there is nothing to do:
- * resolves ""); `pay()` is the old path, used only when free transactions are paused or empty or the wallet cannot sign a
- * sponsored transaction. A refusal or a chain failure is thrown (the Match moved on), never retried from the wallet.
+ * resolves ""); `pay()` is the old path, used only when the server cannot pay or the wallet cannot sign a sponsored transaction.
+ * They get the Player's Gemas out of a Match, so the server pays for them while free transactions are paused, and is asked. A refusal or a chain failure is thrown (the Match moved on), never retried from the wallet.
  * A seat key asks the relayer (it holds no SOL); `pay` then uses `signer.fallbackPayer`, the wallet.
  */
 export async function stepFree(
@@ -27,11 +27,8 @@ export async function stepFree(
 ): Promise<string> {
   if (signer.signSerialized) {
     try {
-      const { relayer, paused } = await sponsorStatus();
-      if (!paused) {
-        const ix = await ixFor(new PublicKey(relayer));
-        return ix ? await sponsoredSend(signer, getToken, Array.isArray(ix) ? ix : [ix]) : "";
-      }
+      const ix = await ixFor(new PublicKey((await sponsorStatus()).relayer));
+      return ix ? await sponsoredSend(signer, getToken, Array.isArray(ix) ? ix : [ix], { leaveUnclear: true }) : "";
     } catch (e) {
       if (!(e instanceof SponsorError && (e.selfPay || WALLET_TAKES_OVER.has(e.code)))) throw e;
     }

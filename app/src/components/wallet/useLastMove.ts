@@ -1,6 +1,5 @@
 import { useEffect, useRef } from "react";
-import { NEVER_LANDED } from "@/lib/chain/sponsor-client";
-import { CannotTellError, isUnsettled, settleLast, type PaidMove } from "@/lib/chain/last-sent";
+import { CannotTellError, NEVER_LANDED, isUnsettled, settleLast, type PaidMove } from "@/lib/chain/last-sent";
 import { walletError } from "@/lib/wallet/errors";
 
 /** What a sheet shows of the wallet's last purchase or cash-out. `amount`: what it was for, base units. */

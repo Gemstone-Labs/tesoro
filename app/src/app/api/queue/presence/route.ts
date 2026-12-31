@@ -3,13 +3,14 @@ import { handleFresh, handleTouch } from "@/server/presence/routes";
 import { presenceStore } from "@/server/presence/supabase-store";
 import { BASE_RPC } from "@/server/demo-advance";
 import { Connection } from "@solana/web3.js";
+import { openConnection } from "@/lib/chain/connection";
 
 export const runtime = "nodejs";
 
 let conn: Connection | null = null;
 /** A Match account as the base layer holds it, for checking a Seat key's ping. */
 const readMatch = async (address: Parameters<NonNullable<Parameters<typeof handleTouch>[0]["readMatch"]>>[0]) => {
-  conn ??= new Connection(BASE_RPC, "confirmed");
+  conn ??= openConnection(BASE_RPC);
   const a = await conn.getAccountInfo(address, "confirmed");
   return a ? { owner: a.owner, data: a.data } : null;
 };

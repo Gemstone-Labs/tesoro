@@ -30,9 +30,10 @@ export function redeemDeps(): RedeemDeps {
       ix.keys.push({ pubkey: invite.publicKey, isSigner: true, isWritable: false });
       const tx = new Transaction().add(ix);
       tx.feePayer = player;
-      tx.recentBlockhash = (await conn.getLatestBlockhash()).blockhash;
+      const { blockhash, lastValidBlockHeight } = await conn.getLatestBlockhash();
+      tx.recentBlockhash = blockhash;
       tx.partialSign(invite);
-      return tx.serialize({ requireAllSignatures: false }).toString("base64");
+      return { tx: tx.serialize({ requireAllSignatures: false }).toString("base64"), lastValid: lastValidBlockHeight };
     },
   };
 }

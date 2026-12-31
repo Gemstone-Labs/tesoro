@@ -7,6 +7,7 @@ import { accountKeyOf } from "@/lib/chain/account-key";
 import { claimKey, openClaims } from "@/lib/tournament/claims";
 import { prizeNotices, type PrizeJson } from "@/lib/tournament/notices";
 import { readView } from "@/lib/tournament/useTournament";
+import { fetchInTime } from "@/lib/time-limit";
 
 const POLL_MS = 60_000;
 const storeKey = (account: string) => `tesoro-prizes-seen:${account}`;
@@ -21,7 +22,7 @@ export function PrizeNotices() {
     const ctl = new AbortController();
     const check = async () => {
       try {
-        const res = await fetch(`/api/tournament/prizes?account=${me}`, { signal: ctl.signal });
+        const res = await fetchInTime(`/api/tournament/prizes?account=${me}`, { signal: ctl.signal });
         if (!res.ok) return;
         const { prizes } = (await res.json()) as { prizes: PrizeJson[] };
         const seen = new Set<string>(JSON.parse(localStorage.getItem(storeKey(me)) ?? "[]") as string[]);

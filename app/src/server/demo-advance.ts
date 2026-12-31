@@ -13,6 +13,7 @@ import { requireDevnet, requireTestMode } from "./cluster";
 import { WindowLimiter, takeAll } from "./rate-limit";
 import { solanaKeypair } from "./keys";
 import { DemoHttpError, NonceStore, verifySignedRequest } from "./request-auth";
+import { openConnection } from "@/lib/chain/connection";
 
 export { DemoHttpError };
 
@@ -56,7 +57,7 @@ let conn: Connection | null = null;
 let core: AnyProgram | null = null;
 export function chain() {
   if (!conn || !core) {
-    conn = new Connection(BASE_RPC, "confirmed");
+    conn = openConnection(BASE_RPC);
     const provider = new AnchorProvider(
       conn,
       { publicKey: Keypair.generate().publicKey, signTransaction: async (t: never) => t, signAllTransactions: async (t: never) => t },

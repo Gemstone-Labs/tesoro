@@ -23,11 +23,11 @@ let host: HTMLElement;
 let commits = 0;
 
 const table = (over: Partial<Table> = {}): Table => ({ ...idle, status: STATUS.live, phase: PHASE.preflop, toAct: 0, deadline: DEADLINE, ...over });
-const mount = (t: Table) =>
+const mount = (t: Table, clockOffsetMs?: number) =>
   act(() =>
     root.render(
       <Profiler id="table" onRender={() => void commits++}>
-        <HoldemTable table={t} seat={0} hole={null} busy={null} ended={false} onAct={() => {}} onClaim={() => {}} />
+        <HoldemTable table={t} seat={0} hole={null} busy={null} ended={false} onAct={() => {}} onClaim={() => {}} clockOffsetMs={clockOffsetMs} />
       </Profiler>,
     ),
   );
@@ -75,6 +75,16 @@ describe("the Hold'em turn clock", () => {
     expect(ring()).toBeCloseTo(21 / 30);
     await advance(250);
     expect(ring()).toBeCloseTo(20 / 30);
+  });
+
+  it("counts on the rollup's clock when the device's is a minute off (ticket 64)", async () => {
+    vi.setSystemTime(START_MS - 60_000); // the device is 60 s slow: on its own clock the turn has 90 s left
+    await mount(table(), 60_000);
+    expect(ring()).toBeCloseTo(30 / 30);
+    await advance(DEADLINE * 1000 - 20_000 - START_MS);
+    expect(ring()).toBeCloseTo(20 / 30);
+    await mount(table(), 50_000); // the rollup's clock was read again
+    expect(ring()).toBeCloseTo(30 / 30);
   });
 
   it("follows a new deadline as soon as the table moves to the next turn", async () => {

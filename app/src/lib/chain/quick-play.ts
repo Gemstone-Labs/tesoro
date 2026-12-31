@@ -1,6 +1,6 @@
 import { QUICK_PLAY_GAMES } from "@/lib/games";
 import type { GameId } from "@/lib/mock/types";
-import { queueLockName, rememberQueueEntry, withEntryLocks, type Locks } from "./entry-lock";
+import { queueLockName, withEntryLocks, type Locks } from "./entry-lock";
 import { existingEntry, openQueueMatch, tryJoin, type Entered, type QueueDeps } from "./queue";
 
 /** A selected Game with the Queue entry that would run in it. */
@@ -69,11 +69,7 @@ async function rank(games: QuickPlayGame[], count: (g: QuickPlayGame) => Promise
 export function enterOnce(account: string, games: readonly GameId[], forGame: (game: GameId) => QuickPlayGame, locks?: Locks): Promise<QuickPlayEntered> {
   return withEntryLocks(
     QUICK_PLAY_GAMES.map((g) => queueLockName(account, g)),
-    async () => {
-      const r = await quickPlay(QUICK_PLAY_GAMES.filter((g) => games.includes(g)).map(forGame), QUICK_PLAY_GAMES.filter((g) => !games.includes(g)).map(forGame));
-      rememberQueueEntry(queueLockName(account, r.game), r.id);
-      return r;
-    },
+    () => quickPlay(QUICK_PLAY_GAMES.filter((g) => games.includes(g)).map(forGame), QUICK_PLAY_GAMES.filter((g) => !games.includes(g)).map(forGame)),
     locks,
   );
 }

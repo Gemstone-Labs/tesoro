@@ -1,6 +1,7 @@
-import { type Connection, Keypair, Transaction, TransactionInstruction } from "@solana/web3.js";
+import { type Connection, Keypair, SendTransactionError, Transaction, TransactionInstruction } from "@solana/web3.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { TeeSender } from "./tee-sender";
+import bs58 from "bs58";
+import { LOST_LOOK_MS, TeeSender } from "./tee-sender";
 
 const hash = () => Keypair.generate().publicKey.toBase58();
 const programId = Keypair.generate().publicKey;
@@ -113,6 +114,15 @@ describe("TeeSender", () => {
   });
 });
 
+it("unless it is asked to look, a lost reply ends the send at once", async () => {
+  const lost = new TypeError("Failed to fetch");
+  const key = Keypair.generate();
+  const signer = { publicKey: key.publicKey, signTransaction: async <T extends Transaction>(tx: T) => (tx.sign(key), tx) };
+  const conn = { getLatestBlockhash: async () => ({ blockhash: hash() }), sendRawTransaction: async () => Promise.reject(lost), getSignatureStatuses: vi.fn() };
+  await expect(new TeeSender().send(conn as unknown as Connection, "reveal", [resolve], signer)).rejects.toMatchObject({ name: "Error", message: lost.message, cause: lost });
+  expect(conn.getSignatureStatuses).not.toHaveBeenCalled();
+});
+
 describe("TeeSender under failure and concurrency", () => {
   beforeEach(() => { vi.useFakeTimers(); });
   afterEach(() => { vi.useRealTimers(); });
@@ -139,7 +149,7 @@ describe("TeeSender under failure and concurrency", () => {
   it("two concurrent identical steps on a cold cache still send distinct bytes", async () => {
     const [a, b] = [hash(), hash()];
     const conn = connection({}, [a, a, b]);
-    const sender = new TeeSender();
+    const sender = new TeeSender(undefined, () => true);
     const both = Promise.all([0, 1].map(() => sender.send(conn as unknown as Connection, "claim_timeout", [claim], signer)));
     await vi.runAllTimersAsync();
     const sigs = await both;
@@ -152,7 +162,7 @@ describe("TeeSender under failure and concurrency", () => {
     const [a, b] = [hash(), hash()];
     const conn = connection({}, [a, a, b]);
     conn.sendRawTransaction.mockRejectedValueOnce(new Error("Simulation failed: Blockhash not found"));
-    const sender = new TeeSender();
+    const sender = new TeeSender(undefined, () => true);
     await sender.send(conn as unknown as Connection, "resolve", [resolve], signer);
     const txs = conn.sendRawTransaction.mock.calls.map(([raw]) => Transaction.from(raw));
     expect(txs.map(tx => tx.recentBlockhash)).toEqual([a, b]);
@@ -164,7 +174,7 @@ describe("TeeSender under failure and concurrency", () => {
     const conn = connection({}, [hash(), hash(), hash()]);
     const error = Object.assign(new Error("Preflight failed"), { data: { err: "BlockhashNotFound" } });
     conn.sendRawTransaction.mockRejectedValue(error);
-    await expect(new TeeSender().send(conn as unknown as Connection, "resolve", [resolve], signer)).rejects.toBe(error);
+    await expect(new TeeSender(undefined, () => true).send(conn as unknown as Connection, "resolve", [resolve], signer)).rejects.toBe(error);
     expect(conn.sendRawTransaction).toHaveBeenCalledTimes(2);
     expect(conn.getSignatureStatuses).not.toHaveBeenCalled();
   });
@@ -172,22 +182,49 @@ describe("TeeSender under failure and concurrency", () => {
   it("a refused send does not leave its blockhash cached for the next step", async () => {
     const [a, b] = [hash(), hash()];
     const conn = connection({}, [a, b]);
-    conn.sendRawTransaction.mockRejectedValueOnce(new Error("socket closed"));
-    const sender = new TeeSender();
-    await expect(sender.send(conn as unknown as Connection, "resolve", [resolve], signer)).rejects.toThrow("socket closed");
+    const no = new SendTransactionError({ action: "send", signature: "", transactionMessage: "AccountNotFound" });
+    conn.sendRawTransaction.mockRejectedValueOnce(no);
+    const sender = new TeeSender(undefined, () => true);
+    await expect(sender.send(conn as unknown as Connection, "resolve", [resolve], signer)).rejects.toBe(no);
+    expect(conn.getSignatureStatuses).not.toHaveBeenCalled();
     expect(conn.sendRawTransaction).toHaveBeenCalledTimes(1);
     await sender.send(conn as unknown as Connection, "claim_timeout", [claim], signer);
     expect(conn.getLatestBlockhash).toHaveBeenCalledTimes(2);
   });
 
-  it("a rejected status poll does not leave its blockhash cached", async () => {
-    const [a, b] = [hash(), hash()];
-    const conn = connection({}, [a, b]);
-    conn.getSignatureStatuses.mockRejectedValueOnce(new Error("socket closed"));
-    const sender = new TeeSender();
-    await expect(sender.send(conn as unknown as Connection, "resolve", [resolve], signer)).rejects.toThrow("socket closed");
+  it("a move that ran but whose reply was lost is looked up, not called a failure, and its blockhash is not used again", async () => {
+    const conn = connection({}, [hash(), hash()]);
+    conn.sendRawTransaction.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    const sender = new TeeSender(undefined, () => true);
+    const sig = await sender.send(conn as unknown as Connection, "play", [resolve], signer);
+    const [raw] = conn.sendRawTransaction.mock.calls[0];
+    expect(sig).toBe(bs58.encode(Transaction.from(raw).signature!));
+    expect(conn.getSignatureStatuses).toHaveBeenCalledWith([sig]);
     await sender.send(conn as unknown as Connection, "claim_timeout", [claim], signer);
     expect(conn.getLatestBlockhash).toHaveBeenCalledTimes(2);
+  });
+
+  it("a move whose reply was lost and that never ran ends in that error within ten seconds, also when no look is answered", async () => {
+    for (const looks of [async () => ({ value: [null] }), () => new Promise(() => undefined), async () => Promise.reject(new TypeError("Failed to fetch"))]) {
+      const conn = connection({ getSignatureStatuses: vi.fn(looks) }, [hash()]);
+      const lost = new DOMException("The request timed out", "TimeoutError");
+      conn.sendRawTransaction.mockRejectedValueOnce(lost);
+      const start = Date.now();
+      const ended = expect(new TeeSender(undefined, () => true).send(conn as unknown as Connection, "play", [resolve], signer)).rejects.toMatchObject({ name: "Error", message: lost.message, cause: lost });
+      await vi.runAllTimersAsync();
+      await ended;
+      expect(Date.now() - start).toBeLessThanOrEqual(LOST_LOOK_MS + 250);
+    }
+  });
+
+  it("a look that failed says nothing about the move: the next one does", async () => {
+    const conn = connection({}, [hash(), hash()]);
+    conn.getSignatureStatuses.mockRejectedValueOnce(new Error("socket closed"));
+    const sender = new TeeSender(undefined, () => true);
+    const sent = sender.send(conn as unknown as Connection, "resolve", [resolve], signer);
+    await vi.runAllTimersAsync();
+    await expect(sent).resolves.toMatch(/^sig-/);
+    await sender.send(conn as unknown as Connection, "claim_timeout", [claim], signer);
   });
 
   it("reads the step logger when a step confirms, so a cleared logger stays silent", async () => {

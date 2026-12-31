@@ -68,7 +68,7 @@ describe("sendEntryTx", () => {
     sponsoredSend.mockResolvedValue("sig1");
     const offer = k();
     await sendEntryTx(signer, async () => null, async () => [], { hint: { offer } });
-    expect(sponsoredSend.mock.calls[0][3]).toEqual({ entry: true, hint: { offer } });
+    expect(sponsoredSend.mock.calls[0][3]).toMatchObject({ entry: true, hint: { offer } });
   });
 
   it("does not pay itself past a refusal that is not about the relayer", async () => {

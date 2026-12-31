@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { KycWebhookRefused, type KycProvider, type KycResult, type KycStatus } from "./provider";
+import { fetchInTime } from "@/lib/time-limit";
 
 /**
  * Didit (https://docs.didit.me), the founders' ID check (ticket 21, 2026-12-13). A session starts on Didit's hosted page
@@ -66,7 +67,7 @@ function documentPerson(secret: Uint8Array, decision: Decision): string {
 }
 
 export function diditKycProvider(o: DiditOptions): KycProvider {
-  const http = o.fetch ?? fetch;
+  const http = o.fetch ?? fetchInTime;
   const clock = o.clock ?? Date.now;
   return {
     name: o.environment === "live" ? "didit" : "didit-sandbox",

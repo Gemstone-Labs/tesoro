@@ -13,6 +13,8 @@ export type { QueueMerge };
 
 /** How often a waiting Player looks for an older Match. */
 export const MERGE_EVERY_MS = 6_000;
+/** Looks that failed in a row before the page says so: about half a minute. */
+const UNREAD_AFTER = 5;
 
 /**
  * While the Player sits alone in a Queue Match, looks for an older open Match at the same entry and moves into it (see
@@ -33,6 +35,7 @@ export function useQueueMerge(matchId: string): QueueMerge {
     if (!signer || !me || !parseMatchKey(matchId)) return;
     const meKey = new PublicKey(me);
     let over = false;
+    let unread = 0;
 
     const check = async () => {
       if (over || busy.current || document.visibilityState === "hidden") return;
@@ -40,7 +43,11 @@ export function useQueueMerge(matchId: string): QueueMerge {
       try {
         // One tab moves a Match: another tab of the same Player waits for the first to finish.
         const run = async () => {
-          if ((await look()) === "over") stop();
+          const found = await look();
+          unread = found === "unread" ? unread + 1 : 0;
+          if (unread >= UNREAD_AFTER) setStored({ matchId, phase: "unread", error: null });
+          else if (!unread) setStored((s) => (s.phase === "unread" ? { matchId, phase: "idle", error: null } : s));
+          if (found === "over") stop();
         };
         const look = () =>
           checkForOlder({

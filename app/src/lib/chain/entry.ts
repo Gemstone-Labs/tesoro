@@ -1,9 +1,11 @@
 import { PublicKey, type TransactionInstruction } from "@solana/web3.js";
-import type { ChainSigner } from "@/games/block-puzzle/chain";
+import { walletOf, type ChainSigner } from "@/games/block-puzzle/chain";
+import { signatureOf } from "@/games/block-puzzle/tx";
 import { type DemoError, ensureSol, type GetToken } from "./demo-client";
 import { ageIsStored, requireStoredAge, stopForAge } from "./age-client";
 import { getChain } from "./client";
 import { MIN_SOL_LAMPORTS } from "./config";
+import { sendAfterLast, type Sending } from "./last-sent";
 import { ENTRIES_CLOSED, ENTRIES_UNCONFIRMED } from "./entries-closed";
 import { SponsorError, assignedSend, entriesStatus, sponsorStatus, sponsoredSendBuilt, type SponsorHint } from "./sponsor-client";
 
@@ -72,23 +74,46 @@ export const mayPayYourself = (e: unknown) => e instanceof SponsorError && (e.se
  * even with their own SOL; a sponsor that is only paused, empty or failing does not close entries. Exits, refunds and claims
  * do not come through here.
  *
+ * It is sent only once this wallet's last entry has an outcome (`sendAfterLast`): that one took Gemas, and may still land after
+ * its page was reloaded.
+ *
  * An entry also needs the Account's stored 18+ confirmation: the sponsor checks it for what it builds, and the page asks the
  * server before a transaction the Player pays for. Without it this throws `AgeRequiredError`, and the page asks the Player.
  */
-export async function sendEntryTx(
-  signer: ChainSigner,
-  getToken: GetToken,
-  build: (payer: PublicKey, sponsored: boolean) => Promise<TransactionInstruction[]>,
-  opts: { sponsorable?: boolean; assign?: boolean; /** Outside entry: the wallet vouches, not the login alone. */ entry?: boolean; /** Who signs and pays when the relayer cannot: the wallet (with the seat key). Defaults to `signer`. */ selfPay?: ChainSigner; /** What the sponsor needs beside the instructions. */ hint?: SponsorHint } = {},
-): Promise<{ sig: string; sponsored: boolean; /** The join travelled without its table: ask for it once it confirms. */ table: boolean }> {
+export function sendEntryTx(signer: ChainSigner, getToken: GetToken, build: BuildEntry, opts: EntryOptions = {}): Promise<SentEntry> {
+  return sendAfterLast({ move: "entry", match: opts.match }, walletOf(signer).toBase58(), (last) => sendEntry(signer, getToken, build, opts, last));
+}
+
+type BuildEntry = (payer: PublicKey, sponsored: boolean) => Promise<TransactionInstruction[]>;
+interface EntryOptions {
+  sponsorable?: boolean;
+  assign?: boolean;
+  /** Outside entry: the wallet vouches, not the login alone. */
+  entry?: boolean;
+  /** Who signs and pays when the relayer cannot: the wallet (with the seat key). Defaults to `signer`. */
+  selfPay?: ChainSigner;
+  /** What the sponsor needs beside the instructions. */
+  hint?: SponsorHint;
+  /** The key of the Match it goes into. */
+  match?: string;
+}
+interface SentEntry {
+  sig: string;
+  sponsored: boolean;
+  /** The join travelled without its table: ask for it once it confirms. */
+  table: boolean;
+}
+
+async function sendEntry(signer: ChainSigner, getToken: GetToken, build: BuildEntry, opts: EntryOptions, last: Sending): Promise<SentEntry> {
   await admission();
   const relayer = opts.sponsorable === false ? null : await relayerKey();
   if (relayer && signer.signSerialized) {
     try {
-      const sent = await sponsoredSendBuilt(signer, getToken, await build(relayer, true), { entry: opts.entry !== false, hint: opts.hint });
+      const sent = await sponsoredSendBuilt(signer, getToken, await build(relayer, true), { entry: opts.entry !== false, hint: opts.hint, beforeSend: last.before });
       ageIsStored(signer);
       return { sig: sent.sig, sponsored: true, table: sent.table };
     } catch (e) {
+      if (e instanceof SponsorError) last.unsent();
       stopIfClosed(e);
       stopForAge(e);
       if (!mayPayYourself(e)) throw e;
@@ -108,7 +133,11 @@ export async function sendEntryTx(
   if (opts.assign) {
     try {
       // Inside the send: after the funding wait, the assignment route's answer and the wallet's signature.
-      const send = async (signed: Uint8Array) => (await stillOpen(), getChain().sendSignedRaw(signed));
+      const send = async (signed: Uint8Array, lastValid?: number) => {
+        await stillOpen();
+        await last.before({ sig: signatureOf(signed), lastValid });
+        return getChain().sendSignedRaw(signed, lastValid);
+      };
       return { sig: await assignedSend(payerSigner, getToken, own, send), sponsored: false, table: false };
     } catch (e) {
       stopIfClosed(e);
@@ -117,7 +146,7 @@ export async function sendEntryTx(
     }
   }
   await stillOpen();
-  return { sig: await getChain().sendBase(payerSigner, own), sponsored: false, table: !!opts.assign };
+  return { sig: await getChain().sendBase(payerSigner, own, (sig, lastValid) => last.before({ sig, lastValid })), sponsored: false, table: !!opts.assign };
 }
 
 // ---- Match refs ------------------------------------------------------------------------------

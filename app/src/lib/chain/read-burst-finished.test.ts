@@ -74,7 +74,7 @@ describe("a settled Block Burst Match whose Assignment finalize closed (ticket 1
     const fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => page(opener, joiner) });
     vi.stubGlobal("fetch", fetch);
     const m = await fetchMatch(`${opener.toBase58()}-9`, joiner);
-    expect(fetch).toHaveBeenCalledWith(`/api/match/${encodeURIComponent(`${opener.toBase58()}-9`)}`);
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([`/api/match/${encodeURIComponent(`${opener.toBase58()}-9`)}`]);
     expect(m).toMatchObject({ status: "settled", winner: "joiner", seat: 1 });
     expect(m?.session).toMatchObject({ result: "joiner", scores: [200, 410] });
   });

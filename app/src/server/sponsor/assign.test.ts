@@ -48,6 +48,7 @@ describe("Assigner", () => {
   it("keeps the table through the start window once the join was sent, and frees it when released", async () => {
     const { assigner, advance } = rig([T(0)]);
     const first = (await assigner.assign("holdem", k(), k(), k(), "p1"))!;
+    expect(await assigner.hold(first)).toBe(true);
     await assigner.confirm(first);
     advance(200_000);
     expect(await assigner.assign("holdem", k(), k(), k(), "p2")).toBeNull();

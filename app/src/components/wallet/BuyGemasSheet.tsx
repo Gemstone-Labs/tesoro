@@ -8,11 +8,13 @@ import { useAccount } from "@/lib/account";
 import { backLink } from "@/lib/deposit/back-link";
 import type { DepositIntent } from "@/lib/deposit/bus";
 import type { PayWith } from "@/lib/chain/core/ix";
+import { PurchasesClosedError } from "@/lib/chain/purchases-closed";
 import { walletError } from "@/lib/wallet/errors";
 import { buyPlan, fmtGemasBase, fmtPct, fmtUsd6, parseGemaCount, type BuyPlan } from "@/lib/wallet/plan";
 import { buyGemas } from "@/lib/wallet/send";
 import { FREE_TEST_USDC } from "@/lib/wallet/test-usdc";
-import { buyingFor, canBuy, NOT_SET_UP, purchaseLine, sameBuying, UNAVAILABLE, unreadLine, type Buying } from "@/lib/wallet/buying";
+import { usePurchasesPaused } from "@/lib/wallet/usePurchasesPaused";
+import { buyingFor, canBuy, NOT_SENT, NOT_SET_UP, purchaseLine, sameBuying, UNAVAILABLE, unreadLine, whilePaused, type Buying } from "@/lib/wallet/buying";
 import { nowSecs, useNowSecs } from "@/lib/chain/useNowSecs";
 import { useLastMove } from "./useLastMove";
 import "./wallet.css";
@@ -42,6 +44,8 @@ export interface BuyViewProps {
   buying: Buying;
   /** What a purchase would do changed between showing it and pressing Buy: `buying` is the new answer, not yet sent. */
   changed?: boolean;
+  /** Buying was stopped between the last press and its send: nothing was sent. */
+  stopped?: boolean;
   back: { href: string; label: string } | null;
   /** The 18+ question, in place of the form while the purchase waits for it. */
   age?: AgeConfirmProps | null;
@@ -94,6 +98,7 @@ export function BuyGemasView(p: BuyViewProps) {
         {p.buying.kind === "not-set-up" && <p className="pw-problem" role="status">{NOT_SET_UP}</p>}
         {p.buying.kind === "unavailable" && <p className="pw-problem" role="status">{UNAVAILABLE}</p>}
         {(p.buying.kind === "behind" || p.buying.kind === "away") && <p className="pw-problem" role="status">{purchaseLine(p.buying)}</p>}
+        {p.buying.kind === "paused" && <p className="pw-calm" role="status">{p.stopped && `${NOT_SENT} `}{purchaseLine(p.buying)}</p>}
         {p.buying.kind === "loading" && <Busy>Reading your Wallet…</Busy>}
         {p.buying.kind === "unread" && (
           <div className="pw-state" role="alert">
@@ -190,7 +195,9 @@ function BuyGemasForm({ onClose, intent }: { onClose: () => void; intent: Deposi
   const clock = useNowSecs();
   const [checkedAt, setCheckedAt] = useState(0);
   const [changed, setChanged] = useState(false);
-  const buying = buyingFor(account, Math.max(clock, checkedAt));
+  const [stopped, setStopped] = useState(false);
+  const paused = usePurchasesPaused();
+  const buying = whilePaused(buyingFor(account, Math.max(clock, checkedAt)), paused);
 
   const lastPurchase = useLastMove("purchase", auth.addresses.solana, (last) => {
     if (last.step === "done") setBought(last.amount / GEMA);
@@ -202,11 +209,12 @@ function BuyGemasForm({ onClose, intent }: { onClose: () => void; intent: Deposi
   const submit = async () => {
     if (!auth.signer || !wallet || !canBuy(buying) || plan.problem || !plan.quote) return;
     const at = nowSecs();
-    const fresh = buyingFor(account, at);
+    const fresh = whilePaused(buyingFor(account, at), paused);
     setCheckedAt(at);
     setChanged(!sameBuying(fresh, buying));
     if (!sameBuying(fresh, buying) || (await lastPurchase.check())) return;
     setEarlier(false);
+    setStopped(false);
     setStep("working");
     setError(null);
     try {
@@ -216,6 +224,10 @@ function BuyGemasForm({ onClose, intent }: { onClose: () => void; intent: Deposi
       await refresh();
     } catch (e) {
       if (age.asks(e)) setStep("form");
+      else if (e instanceof PurchasesClosedError) {
+        setStopped(true);
+        setStep("form");
+      }
       else {
         setError(walletError(e));
         setStep("error");
@@ -239,6 +251,7 @@ function BuyGemasForm({ onClose, intent }: { onClose: () => void; intent: Deposi
       canSign={Boolean(auth.signer && wallet)}
       buying={buying}
       changed={changed}
+      stopped={stopped}
       back={backLink(intent)}
       age={age.open ? { busy: age.busy, error: age.error, onConfirm: () => void age.confirm().then((ok) => (ok ? submit() : undefined)), onDecline: age.close } : null}
       onSubmit={() => void submit()}

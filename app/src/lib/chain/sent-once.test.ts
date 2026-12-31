@@ -47,6 +47,7 @@ function routes(submit: Answer, outcomes: Answer[] = [], build: Answer = built) 
       "/api/sponsor/submit": submit,
       "/api/sponsor/outcome": outcomes.length > 1 ? outcomes.shift()! : outcomes[0],
       "/api/age": ok({ confirmed: true }),
+      "/api/sponsor/purchases": ok({ closed: false }),
     }[url];
     const answer = typeof asked === "function" ? asked() : asked;
     if (!answer) return new Response("Not found", { status: 404 });
@@ -102,7 +103,7 @@ async function settle(p: Promise<unknown>) {
   return got as Promise<{ value?: unknown; error?: unknown }>;
 }
 /** What a waiting Player's move makes of a refund that ended so: "failed" leaves them in their Match, still looking for an older one. */
-const asRefund = async (e: unknown) => (await import("./queue")).classifySend({ readMatch: async () => null, settle: async () => "unknown" }, e, match, () => false);
+const asRefund = async (e: unknown) => (await import("./queue")).classifySend({ readMatch: async () => null }, e, match, () => false);
 const neverPaidTwice = () => expect([sendBase.mock.calls.length, ensureSol.mock.calls.length]).toEqual([0, 0]);
 
 for (const [name, send] of Object.entries(ways)) {

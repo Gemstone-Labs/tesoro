@@ -25,6 +25,8 @@ async function serve(url: string, init?: { body: string }) {
   switch (url) {
     case "/api/sponsor":
       return reply(200, { relayer: relayer.publicKey.toBase58(), paused: false, low: false });
+    case "/api/sponsor/purchases":
+      return reply(200, { closed: false });
     case "/api/age":
       return reply(200, { confirmed: true });
     case "/api/sponsor/build": {
@@ -203,8 +205,9 @@ for (const move of ["purchase", "cash-out"] as const) {
       expect(submits).toHaveLength(2);
     });
 
-    it("is still held back in the same page when the browser keeps nothing, and a first one works as ever", async () => {
+    it.each(["refuses every use of its storage", "refuses even to name it"])("is still held back in the same page when the browser %s, and a first one works as ever", async (how) => {
       storage(true);
+      if (how.endsWith("name it")) Object.defineProperty(globalThis, "localStorage", { configurable: true, get: () => { throw new DOMException("The operation is insecure.", "SecurityError"); } });
       const [ana, page] = [player(), await tab()];
       Object.assign(net, { answers: false, lands: 40_000 });
       void page[move](ana);

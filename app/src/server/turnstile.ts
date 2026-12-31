@@ -1,3 +1,5 @@
+import { fetchInTime } from "@/lib/time-limit";
+
 const SITEVERIFY = "https://challenges.cloudflare.com/turnstile/v0/siteverify";
 
 export type Verify = (token: string, ip: string | null) => Promise<boolean>;
@@ -15,7 +17,7 @@ export const verifyWithCloudflare: Verify = async (token, ip) => {
   try {
     const body = new URLSearchParams({ secret, response: token });
     if (ip) body.set("remoteip", ip);
-    const res = await fetch(SITEVERIFY, { method: "POST", body, signal: AbortSignal.timeout(5000) });
+    const res = await fetchInTime(SITEVERIFY, { method: "POST", body }, 5000);
     const json = (await res.json()) as { success?: boolean };
     return json.success === true;
   } catch {

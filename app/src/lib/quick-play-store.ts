@@ -1,5 +1,6 @@
 import { newNonce } from "@/lib/chain/signed-request";
 import { quickPlaySettingOf, type QuickPlaySetting } from "@/lib/quick-play-setting";
+import { fetchInTime } from "@/lib/time-limit";
 
 /** A Player's Quick play setting as read from the server. Only a read that succeeded is `ready`; a failed one never becomes the default. */
 export type QuickPlayRead = { status: "loading" } | { status: "ready"; setting: QuickPlaySetting } | { status: "failed"; error: string };
@@ -17,7 +18,7 @@ const messageOf = (e: unknown) => (e instanceof Error && e.message ? e.message :
 export function quickPlayRemote(auth: { getAccessToken: () => Promise<string | null>; getIdentityToken: () => Promise<string | null> }): QuickPlayRemote {
   const call = async (step: "get" | "set", address: string, setting?: QuickPlaySetting) => {
     const [token, identity] = await Promise.all([auth.getAccessToken().catch(() => null), auth.getIdentityToken().catch(() => null)]);
-    const res = await fetch("/api/quick-play", {
+    const res = await fetchInTime("/api/quick-play", {
       method: "POST",
       headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}), ...(identity ? { "privy-id-token": identity } : {}) },
       body: JSON.stringify({ auth: { step, address, ts: Date.now(), nonce: newNonce() }, ...setting }),

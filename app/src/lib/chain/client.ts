@@ -44,7 +44,7 @@ export function getChain(): BlockPuzzleChain {
 
 /** The Hold'em client (table on the private rollup), sharing the base-layer connection. */
 export function getHoldem(): HoldemChain {
-  if (!holdem) holdem = new HoldemChain(holdemIdl as unknown as Holdem, coreIdl, { base: getChain().base });
+  if (!holdem) holdem = new HoldemChain(holdemIdl as unknown as Holdem, coreIdl, { base: getChain().base, lookUpLostMoves: true });
   return holdem;
 }
 
@@ -56,7 +56,7 @@ export function getTradingDuel(): TradingDuelChain {
 
 /** The Vanguard client (Battle and Armies on the private rollup), sharing the base-layer connection. */
 export function getVanguard(): VanguardChain {
-  if (!vanguard) vanguard = new VanguardChain(vanguardIdl as unknown as Vanguard, coreIdl, { base: getChain().base });
+  if (!vanguard) vanguard = new VanguardChain(vanguardIdl as unknown as Vanguard, coreIdl, { base: getChain().base, lookUpLostMoves: true });
   return vanguard;
 }
 

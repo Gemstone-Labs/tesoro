@@ -61,6 +61,22 @@ describe("stepping off", () => {
   });
 });
 
+describe("a step-off whose sponsored copy landed without a reply", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const unclear = () => new SponsorSentError("not confirmed", { tx: "copy", meta: "{}", mac: "" });
+  const refused = new Error("base tx failed: the seat is empty");
+  const stepOff = (car: string) => sendStepOff({ car, wallet, seat: null, seatSigner: wallet.publicKey, ...page({ sponsorSays: unclear }).deps, selfPaid: async () => Promise.reject(refused) });
+
+  it("the wallet's own copy is refused, as the seat is empty: the Player stepped off, and is told no failure", async () => {
+    vi.stubGlobal("fetch", async () => Response.json({ outcome: "landed", signature: "first" }));
+    expect(await stepOff("landed")).toBe("first");
+  });
+  it("and one that did not land leaves the refusal as it is", async () => {
+    vi.stubGlobal("fetch", async () => Response.json({ outcome: "expired" }));
+    await expect(stepOff("expired")).rejects.toBe(refused);
+  });
+});
+
 describe("boarding again after a step-off whose first copy has no outcome", () => {
   const asked: string[] = [];
   let outcomes: Record<string, string> = {};

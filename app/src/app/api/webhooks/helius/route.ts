@@ -2,10 +2,10 @@ import { sponsor } from "@/server/sponsor/env";
 import { after } from "next/server";
 import { supabaseRpc } from "@/server/history/db";
 import { openMatchPasses } from "@/server/open-match/env";
-import { Connection } from "@solana/web3.js";
 import { baseRpc } from "@/lib/chain/rpc-config";
 import { endCaptureHooks } from "@/server/history/end-capture";
 import { decodePending, receiveWebhook, rpcWebhookStore, WebhookHttpError } from "@/server/history/webhook";
+import { openConnection } from "@/lib/chain/connection";
 
 export const maxDuration = 300;
 export const runtime = "nodejs";
@@ -18,7 +18,7 @@ export async function POST(request: Request) {
   try {
     const body = await request.json().catch(() => null);
     const store = rpcWebhookStore(supabaseRpc);
-    const ends = endCaptureHooks(supabaseRpc, new Connection(baseRpc(process.env.TESORO_BASE_RPC), "confirmed"), (m) => console.warn("helius-webhook", m));
+    const ends = endCaptureHooks(supabaseRpc, openConnection(baseRpc(process.env.TESORO_BASE_RPC)), (m) => console.warn("helius-webhook", m));
     const result = await receiveWebhook(
       {
         store,

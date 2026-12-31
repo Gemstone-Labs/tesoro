@@ -28,7 +28,7 @@ const signer = () => ({ publicKey: Keypair.generate().publicKey, signSerialized:
 /** The app's routes. `calls` is every request made, the age route with its step. */
 function routes(answers: Record<string, Answer>) {
   const calls: string[] = [];
-  const all: Record<string, Answer> = { "/api/sponsor/entries": ok({ closed: false }), "/api/sponsor/submit": ok({ signature: "sponsored-sig" }), ...answers };
+  const all: Record<string, Answer> = { "/api/sponsor/entries": ok({ closed: false }), "/api/sponsor/purchases": ok({ closed: false }), "/api/sponsor/submit": ok({ signature: "sponsored-sig" }), ...answers };
   vi.stubGlobal("fetch", async (url: string, init?: { body?: string }) => {
     calls.push(url === "/api/age" ? `${url} ${JSON.parse(init!.body!).step}` : url);
     const answer = all[url];
@@ -144,9 +144,9 @@ it("a join refused for it at the table assignment is not sent alone", async () =
 it("cashing out never asks: with the record unreachable it still goes out, sponsored or from the wallet", async () => {
   const { cashOut } = await import("../wallet/send");
   const out = { problem: null, quote: { fee: 0n, received: 1n }, amount: 1n, minReceived: 1n } as never;
-  let calls = routes({ "/api/sponsor": paying, "/api/sponsor/build": built, "/api/age": "unreachable" });
+  const calls = routes({ "/api/sponsor": paying, "/api/sponsor/build": built, "/api/age": "unreachable" });
   expect(await cashOut(signer(), noToken, {} as never, out)).toBe("sponsored-sig");
-  calls = routes({ "/api/sponsor": paused, "/api/age": "unreachable" });
+  const empty = routes({ "/api/sponsor": paused, "/api/sponsor/build": refusal("sponsor-empty", 503), "/api/age": "unreachable" });
   expect(await cashOut(signer(), noToken, {} as never, out)).toBe("self-sig");
-  expect(calls.some((c) => c.startsWith("/api/age"))).toBe(false);
+  expect([...calls, ...empty].some((c) => c.startsWith("/api/age"))).toBe(false);
 });

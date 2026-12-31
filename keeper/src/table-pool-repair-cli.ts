@@ -11,9 +11,8 @@ import { KEEPER_CLI_FLAGS, exitOnUnknownFlag } from "./cli-args.ts";
 import { loadPayer, settings } from "./env.ts";
 import { scanMatches } from "./matches.ts";
 import { buildRuntime, clusterNow, newConnection, solanaFetch } from "./runtime.ts";
-import { repairPool } from "./scheduler.ts";
 import { ADAPTERS } from "./scheduler-games.ts";
-import { poolPublisherFromEnv } from "./table-pool.ts";
+import { fileRepairedAt, poolPublisherFromEnv, repairPools } from "./table-pool.ts";
 
 /**
  * Reads every Game's tables from the rollup and republishes the pool the sponsor server assigns from (see table-pool.ts),
@@ -42,20 +41,19 @@ async function run(s: ReturnType<typeof settings>, heartbeat: ReturnType<typeof 
   const ctx: Ctx = { ...buildRuntime(s, conn, payer), budget: new Budget(s.hourlyCapLamports) };
   ctx.now = await clusterNow(conn);
   const matches = await scanMatches(ctx);
-  let failed = 0;
-  for (const a of ADAPTERS) {
-    try {
-      const n = await repairPool(ctx, a, matches, async (game, tables, readAt) => {
-        if (s.dryRun || !publish) return log("pool", a.label, `DRY-RUN would publish ${JSON.stringify(tables)}`);
-        await publish(game, tables, readAt);
-      });
-      log("pool", a.label, n === null ? "skipped (no tables, or an Assignment could not be read)" : `${n} table(s) free`);
-    } catch (e) {
-      failed++;
-      log("pool", a.label, `ERROR ${String((e as Error).message ?? e).split("\n")[0].slice(0, 200)}`);
-    }
-  }
-  if (!s.dryRun) await sponsorBalances(ctx);
+  const unrepaired = await repairPools(
+    ctx,
+    ADAPTERS,
+    matches,
+    async (game, tables, readAt) => {
+      if (s.dryRun || !publish) return log("pool", game.label, `DRY-RUN would publish ${JSON.stringify(tables)}`);
+      await publish(game, tables, readAt);
+    },
+    fileRepairedAt(join(stateDir(), "table-pool.json")),
+  );
+  const failed = unrepaired.length;
+  // The Sponsors are read on the rollup too: when it answered for no Game, asking again would only use up the unit's time.
+  if (!s.dryRun && failed < ADAPTERS.length) await sponsorBalances(ctx);
   for (const line of meter.report()) log("credits", "-", line.replace(/^credits /, ""));
   const told = s.dryRun || (await heartbeat.ping(failed ? "fail" : "ok"));
   process.exit(failed || !told ? 1 : 0);

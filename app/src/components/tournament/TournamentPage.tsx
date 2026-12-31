@@ -109,6 +109,7 @@ function NoTournament({ account, setUp }: { account: AccountView; setUp: boolean
       return <p className="meta">Tournament {buying.n.toString()} is open.</p>;
     case "away":
     case "behind":
+    case "paused":
       return <p className="meta">{purchaseLine(buying)}</p>;
     case "opens-next":
       return buying.ended === null ? first : <p className="meta">{purchaseLine(buying, "The next purchase")}</p>;

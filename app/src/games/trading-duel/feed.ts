@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { Connection, type PublicKey } from "@solana/web3.js";
 import { ASSETS, ER_RPC, ER_WS, RULES, type Asset } from "./chain";
+import { openConnection } from "@/lib/chain/connection";
 
 /** One oracle reading. `mid` is 1e-8 USD, exactly as the program reads it. */
 export interface Tick {
@@ -146,7 +147,7 @@ const shared = new Map<string, Connection>();
 function conn(): Connection {
   let c = shared.get("er");
   if (!c) {
-    c = new Connection(ER_RPC, { wsEndpoint: ER_WS, commitment: "confirmed" });
+    c = openConnection(ER_RPC, { wsEndpoint: ER_WS });
     shared.set("er", c);
   }
   return c;

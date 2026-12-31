@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { PublicKey } from "@solana/web3.js";
 import { EMPTY_IDENTITY, shownIdentity, type Identity, type NameRecord, type ProfileData } from "./display";
+import { fetchInTime } from "@/lib/time-limit";
 
 /**
  * Every Player on screen, by Account key: Profile and .sol names. Requests made in the same
@@ -64,12 +65,11 @@ export function setProfileLocal(key: string, profile: ProfileData) {
 }
 
 export async function fetchNames(wallets: string[]): Promise<{ solana: Record<string, NameRecord | null> }> {
-  const res = await fetch("/api/names", {
+  const res = await fetchInTime("/api/names", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ solana: wallets }),
-    signal: AbortSignal.timeout(NAMES_TIMEOUT_MS),
-  });
+  }, NAMES_TIMEOUT_MS);
   if (!res.ok) throw new Error(`names ${res.status}`);
   return res.json();
 }
