@@ -8,10 +8,16 @@ on:
 permissions:
   contents: read
 
+# A newer push to a pull request replaces the run it makes out of date. Every push to main keeps its own run.
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   solana-security-standard:
     name: Solana Security Standard
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
       security-events: write
@@ -27,13 +33,14 @@ jobs:
   rust:
     name: Rust fmt, clippy & unit tests
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@master
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
         with:
           toolchain: 1.97.1
           components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Check formatting (root workspace)
         run: cargo fmt --all -- --check
       - name: Clippy (root workspace, every member)
@@ -43,12 +50,13 @@ jobs:
       - name: Railcar engine & parity vector tests
         run: cargo test -p railcar --test engine
 
-  typescript:
-    name: ast-grep, App & Keeper lint/typecheck/tests, and hook tests
+  app:
+    name: ast-grep, App lint, typecheck & Railcar parity
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -65,6 +73,20 @@ jobs:
         run: pnpm --filter @tesoro/app typecheck
       - name: Railcar TypeScript parity tests
         run: pnpm --filter @tesoro/app exec vitest run src/games/railcar/engine.test.ts
+
+  keeper:
+    name: Keeper typecheck & tests, and hook tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
       - name: Keeper typecheck (matches lefthook pre-push)
         run: pnpm --filter @tesoro/keeper typecheck
       - name: Keeper unit tests
@@ -78,3 +100,12 @@ jobs:
           "$RUNNER_TEMP/lefthook" version
       - name: Git hook checks test suite
         run: python3 scripts/test-githooks.py
+
+  scripts:
+    name: Script tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Program build and deploy check tests
+        run: for t in scripts/test-check-sbf-*.py scripts/test-predeploy-size-check.py; do python3 "$t" || exit 1; done

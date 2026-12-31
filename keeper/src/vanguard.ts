@@ -110,7 +110,7 @@ export function vanguardStep(f: VanguardFacts, now: number, deadline: number, sl
   if (f.status === STATUS.setup) {
     const at = Math.min(f.entropyDeadline, f.setupDeadline) + GRACE_SECS;
     if (now > at) return { do: "claim_timeout", why: "setup past its entropy deadline" };
-    return { do: "assist_setup", why: `in setup, cancellable ${when(at + 1, now)}` };
+    return { do: "assist_setup", why: `in setup, keeper steps in ${when(at + 1, now)}` };
   }
   if (f.status === STATUS.live) {
     const turnAt = f.deadline + GRACE_SECS;

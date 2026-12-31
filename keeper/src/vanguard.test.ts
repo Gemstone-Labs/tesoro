@@ -79,7 +79,7 @@ describe("Vanguard Match step: the rollup", () => {
     assert.equal(step(f, 5000, 2n).do, "resolve");
   });
 
-  it("helps setup along inside its window and cancels it once past the entropy or setup deadline", () => {
+  it("helps setup along inside its window and asks for a timeout once past the entropy or setup deadline", () => {
     const f = facts({ status: STATUS.setup });
     assert.equal(step(f, 1400 + GRACE_SECS).do, "assist_setup");
     assert.equal(step(f, 1401 + GRACE_SECS).do, "claim_timeout");

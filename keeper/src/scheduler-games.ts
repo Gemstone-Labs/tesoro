@@ -1,5 +1,6 @@
 import anchor from "@coral-xyz/anchor";
-import { ComputeBudgetProgram, PublicKey, type TransactionInstruction } from "@solana/web3.js";
+import { DELEGATION_PROGRAM_ID } from "@magicblock-labs/ephemeral-rollups-sdk";
+import { ComputeBudgetProgram, PublicKey, type Connection, type TransactionInstruction } from "@solana/web3.js";
 import { BLOCK_PUZZLE_PROGRAM_ID } from "../../app/src/games/block-puzzle/chain.ts";
 import * as burstChain from "../../app/src/games/block-puzzle/live-chain.ts";
 import * as holdemChain from "../../app/src/games/holdem/chain.ts";
@@ -64,9 +65,19 @@ export async function sendSetup(ctx: Ctx, program: any, step: SetupStep, ref: { 
 }
 
 const tableConfigOf = async (program: any, address: PublicKey) => {
-  const c: any = await program.account.tableConfig.fetch(address).catch(() => null);
+  const c: any = await program.account.tableConfig.fetchNullable(address);
   return c ? { generation: c.generation as number, maxTables: c.maxTables as number, operator: c.operator as PublicKey } : null;
 };
+
+/**
+ * A table as the rollup shows it, or null when the rollup answered that none is there. A read without an answer throws: the Games'
+ * own `readTable` gives null for both, and the pool then lost every table nobody could look at.
+ */
+async function readView<T>(ctx: Ctx, game: { teeConnection(signer: Ctx["osigner"]): Promise<Connection>; program: any }, address: PublicKey, decode: (address: PublicKey, t: any) => T, viewOf: (t: T) => TableView): Promise<TableView | null> {
+  const info = await (await game.teeConnection(ctx.osigner)).getAccountInfo(address);
+  if (!info || (!info.owner.equals(DELEGATION_PROGRAM_ID) && !info.owner.equals(game.program.programId))) return null;
+  return viewOf(decode(address, game.program.coder.accounts.decode("table", info.data)));
+}
 
 // ---- Trading Duel --------------------------------------------------------------------------------------------
 
@@ -93,10 +104,7 @@ export const duelAdapter: GameAdapter = {
   tableAddress: duelChain.tablePda,
   sponsorAddress: duelChain.sponsorPda,
   fuelAddress: duelChain.fuelPda,
-  read: async (ctx, ref) => {
-    const t = await ctx.duel.readTable(ctx.osigner, ref);
-    return t ? duelView(t) : null;
-  },
+  read: (ctx, ref) => readView(ctx, ctx.duel, duelChain.tablePda(ref.generation, ref.index), duelChain.decodeTable, duelView),
   step: async (ctx, v, ref, lastRecommit): Promise<UpkeepStep> => {
     const t = v.raw as duelChain.Table;
     const ages = await receiptAges(ctx, [t.tesoroMatch, ...t.ring.filter((s) => s.state === duelChain.SLOT.done).map((s) => s.tesoroMatch)], settledPda);
@@ -154,10 +162,7 @@ export const holdemAdapter: GameAdapter = {
   tableAddress: holdemChain.tablePda,
   sponsorAddress: holdemChain.sponsorPda,
   fuelAddress: holdemChain.fuelPda,
-  read: async (ctx, ref) => {
-    const t = await ctx.holdem.readTable(ctx.osigner, ref);
-    return t ? holdemView(t) : null;
-  },
+  read: (ctx, ref) => readView(ctx, ctx.holdem, holdemChain.tablePda(ref.generation, ref.index), holdemChain.decodeTable, holdemView),
   step: async (ctx, v, ref, lastRecommit): Promise<UpkeepStep> => {
     const t = v.raw as holdemChain.Table;
     const ages = await receiptAges(ctx, [t.tesoroMatch, ...t.ring.filter((s) => s.state === holdemChain.SLOT.done).map((s) => s.tesoroMatch)], settledPda);
@@ -214,10 +219,7 @@ export const burstAdapter: GameAdapter = {
   tableAddress: burstChain.tablePda,
   sponsorAddress: burstChain.sponsorPda,
   fuelAddress: burstChain.fuelPda,
-  read: async (ctx, ref) => {
-    const t = await ctx.burst.readTable(ctx.osigner, ref);
-    return t ? burstView(t) : null;
-  },
+  read: (ctx, ref) => readView(ctx, ctx.burst, burstChain.tablePda(ref.generation, ref.index), burstChain.decodeTable, burstView),
   step: async (ctx, v, ref, lastRecommit): Promise<UpkeepStep> => {
     const t = v.raw as burstChain.Table;
     const ages = await receiptAges(ctx, [t.tesoroMatch, ...t.ring.filter((s) => s.state === burstChain.SLOT.done).map((s) => s.tesoroMatch)], settledPda);
@@ -275,10 +277,7 @@ export const vanguardAdapter: GameAdapter = {
   tableAddress: vanguardChain.tablePda,
   sponsorAddress: vanguardChain.sponsorPda,
   fuelAddress: vanguardChain.fuelPda,
-  read: async (ctx, ref) => {
-    const t = await ctx.vanguard.readTable(ctx.osigner, ref);
-    return t ? vanguardView(t) : null;
-  },
+  read: (ctx, ref) => readView(ctx, ctx.vanguard, vanguardChain.tablePda(ref.generation, ref.index), vanguardChain.decodeTable, vanguardView),
   step: async (ctx, v, ref, lastRecommit): Promise<UpkeepStep> => {
     const t = v.raw as vanguardChain.TableState;
     const ages = await receiptAges(ctx, [t.tesoroMatch, ...t.ring.filter((s) => s.state === vanguardChain.SLOT.done).map((s) => s.tesoroMatch)], settledPda);

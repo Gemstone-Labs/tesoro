@@ -1,4 +1,5 @@
 import { BRAND } from "../../lib/brand";
+import { fetchInTime } from "@/lib/time-limit";
 
 /** One plain-text email. */
 export interface Email {
@@ -17,7 +18,7 @@ export class ResendSender implements EmailSender {
   constructor(
     private readonly apiKey: string,
     private readonly from: string,
-    private readonly fetchFn: typeof fetch = fetch,
+    private readonly fetchFn: typeof fetch = fetchInTime,
   ) {}
 
   async send(email: Email) {

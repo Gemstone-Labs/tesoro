@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import type { EndState } from "@/server/history/end-state";
+import { fetchInTime } from "@/lib/time-limit";
 
 /** `loading` until the answer is in; `none` when no end state was kept (or the history cannot be reached). It never stays `loading`. */
 export type EndStateRead = { status: "loading" } | { status: "none" } | { status: "found"; state: EndState };
@@ -17,7 +18,7 @@ export function useEndState(matchAddress: string, enabled: boolean, game: EndSta
     let live = true;
     const ctl = new AbortController();
     const stop = setTimeout(() => ctl.abort(), WAIT_MS);
-    fetch(`/api/end-state/${matchAddress}`, { signal: ctl.signal })
+    fetchInTime(`/api/end-state/${matchAddress}`, { signal: ctl.signal })
       .then(async (res) => {
         if (!res.ok) return { status: "none" } as const;
         const body = (await res.json()) as { state?: EndState };

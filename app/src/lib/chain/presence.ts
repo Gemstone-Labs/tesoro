@@ -2,6 +2,7 @@ import { walletOf, type ChainSigner } from "@/games/block-puzzle/chain";
 import { PRESENCE_EVERY_MS } from "../../server/presence/lease";
 import type { GetToken } from "./demo-client";
 import { newNonce, signedMessage } from "./signed-request";
+import { fetchInTime } from "@/lib/time-limit";
 
 export { PRESENCE_EVERY_MS };
 
@@ -18,7 +19,7 @@ export async function touchPresence(signer: ChainSigner, getToken: GetToken, mat
   const nonce = newNonce();
   const signature = await signer.signMessage(new TextEncoder().encode(signedMessage("tesoro-presence", "touch", address, ts, nonce, { match: matchKey }, seatKey)));
   const token = await getToken().catch(() => null);
-  const res = await fetch("/api/queue/presence", {
+  const res = await fetchInTime("/api/queue/presence", {
     method: "POST",
     headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) },
     body: JSON.stringify({ step: "touch", address, ...(seatKey ? { signer: seatKey } : {}), ts, nonce, match: matchKey, signature: b64(signature) }),
@@ -27,7 +28,7 @@ export async function touchPresence(signer: ChainSigner, getToken: GetToken, mat
 }
 
 /** The Matches among `ids` with a fresh lease, or null when the call fails (callers then do not filter). */
-export async function freshLeases(ids: string[], fetcher: typeof fetch = fetch): Promise<Set<string> | null> {
+export async function freshLeases(ids: string[], fetcher: typeof fetch = fetchInTime): Promise<Set<string> | null> {
   if (ids.length === 0) return new Set();
   try {
     const out = new Set<string>();

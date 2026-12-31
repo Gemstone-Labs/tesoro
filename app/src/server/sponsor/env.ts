@@ -1,5 +1,6 @@
 import "server-only";
 import { entriesClosed } from "./entries-switch";
+import { purchasesClosed } from "./purchases-switch";
 import { createHash } from "node:crypto";
 import { BorshAccountsCoder, type Idl } from "@coral-xyz/anchor";
 import { AddressLookupTableAccount, Connection, Keypair, PublicKey } from "@solana/web3.js";
@@ -23,8 +24,10 @@ import { supabaseUsageStore } from "./supabase-store";
 import { sendConfirmed } from "./chain-send";
 import { Assigner, MemoryLeaseStore } from "./assign";
 import type { GameId } from "@/lib/mock/types";
-import { tableConfigAddress, tableGenerationOf } from "./assign-ix";
+import { readAssignedTable, tableConfigAddress, tableGenerationOf } from "./assign-ix";
+import { matchAddressOf } from "@/lib/chain/match-id";
 import { supabaseClaimTable, supabaseLeaseStore, supabasePoolTables } from "./table-pool";
+import { openConnection } from "@/lib/chain/connection";
 
 const LAMPORTS = 1_000_000_000n;
 const coder = new BorshAccountsCoder(coreIdl as unknown as Idl);
@@ -89,7 +92,7 @@ let instance: Sponsor | null = null;
 export function sponsor(): Sponsor {
   if (instance) return instance;
   const relayer = relayerKey();
-  const conn = new Connection(BASE_RPC, "confirmed");
+  const conn = openConnection(BASE_RPC);
   const chain = chainReads(conn);
   const store: UsageStore = process.env.SUPABASE_URL ? supabaseUsageStore : process.env.NODE_ENV === "production" ? failClosed() : new MemoryUsageStore();
   const macKey = process.env.TESORO_SPONSOR_MAC_SECRET
@@ -117,6 +120,7 @@ export function sponsor(): Sponsor {
     lookupTables,
     paused: async () => process.env.TESORO_SPONSOR_PAUSED === "1" || (await onChainPaused()),
     closed: () => entriesClosed(),
+    purchasesClosed: () => purchasesClosed(),
     lowBalance: BigInt(Math.round(Number(process.env.TESORO_SPONSOR_LOW_SOL ?? "2") * 1e9)),
     alertLowBalance: async (balance) => {
       const sender = senderFromEnv();
@@ -148,7 +152,7 @@ export function sponsor(): Sponsor {
  */
 /** Each Game's current table generation, read from its `TableConfig` and kept for 30 s (it changes only with a program upgrade). */
 function tableGeneration(): (game: GameId) => Promise<number> {
-  const conn = new Connection(BASE_RPC, "confirmed");
+  const conn = openConnection(BASE_RPC);
   const reads = new Map<GameId, () => Promise<number>>();
   return (game) => {
     let read = reads.get(game);
@@ -167,11 +171,16 @@ function tableGeneration(): (game: GameId) => Promise<number> {
 function assignerFromEnv(): Assigner | undefined {
   if (!process.env.TESORO_TABLE_OPERATOR_SECRET_KEY) return undefined;
   const hosted = !!process.env.SUPABASE_URL;
+  const conn = openConnection(BASE_RPC);
   return new Assigner({
     operator: inviteKeypair(process.env.TESORO_TABLE_OPERATOR_SECRET_KEY, "TESORO_TABLE_OPERATOR_SECRET_KEY"),
     leases: hosted ? supabaseLeaseStore : new MemoryLeaseStore(),
     tables: async (game) => (hosted ? supabasePoolTables(game) : []),
     generation: tableGeneration(),
+    assigned: async (game, matchKey) => {
+      const match = matchAddressOf(matchKey);
+      return match && readAssignedTable((k) => conn.getAccountInfo(k, "confirmed"), game, match);
+    },
     claim: hosted ? supabaseClaimTable : undefined,
     now: () => Date.now(),
   });

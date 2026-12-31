@@ -4,10 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import anchor from "@coral-xyz/anchor";
-import { Connection, Keypair, PublicKey } from "@solana/web3.js";
+import { Connection, Keypair, PublicKey, SystemProgram, type Transaction } from "@solana/web3.js";
 import { PHASE, SLOT, STATUS, TABLE_PHASE, canFinalizeTable, decodeTable, type Assignment, type Table } from "../../app/src/games/holdem/chain.ts";
+import { TeeSender } from "../../app/src/lib/chain/tee-sender.ts";
 import { CLUSTERS } from "../../app/src/lib/cluster-settings.ts";
 import { settings } from "./env.ts";
+import { onFakeTime } from "./fake-time.ts";
 import { memorySweepStore, safetySweep, type Head, type SweepDeps } from "./safety-sweep.ts";
 import { fileSessionStore, readOnly } from "./tee-session.ts";
 import { loadIdl } from "./runtime.ts";
@@ -103,6 +105,8 @@ function world(tables: (Table | null)[], over: Partial<RevealDeps> = {}) {
 }
 const opts = (over: Partial<RevealOptions> = {}): RevealOptions => ({ now: T0, dryRun: false, claimTimeouts: true, ...over });
 const fresh: RevealState = { owed: {} };
+/** A run whose time limits are what the test is about: on a mocked clock, so a busy machine cannot change what it reaches. */
+const timedRun = (...run: Parameters<typeof revealRun>) => onFakeTime(() => revealRun(...run));
 
 describe("the Hold'em reveal job: what it picks", () => {
   it("picks a Live table whose live Match owes a reveal, and nothing else", () => {
@@ -443,23 +447,39 @@ describe("the Hold'em reveal job: slow and hanging calls (review finding 5)", ()
   it("a reveal that never answers costs its own table one time limit and holds up nobody else", async () => {
     const w = world([closed(0), closed(1), table(2, { deadline: T0 - 100 }), closed(3)]);
     const deps: RevealDeps = { ...w.deps, reveal: (ref) => (ref.index === 0 ? never() : w.deps.reveal(ref)) };
-    const began = Date.now();
-    const r = await revealRun(deps, fresh, opts(fast));
-    const took = Date.now() - began;
-    assert.ok(took < 2 * fast.opLimitMs + 40, `took ${took} ms`);
+    const { value: r, took } = await timedRun(deps, fresh, opts(fast));
+    assert.equal(took, fast.opLimitMs);
     assert.deepEqual([r.revealed.sort(), r.claimed], [["g2/t1", "g2/t3"], ["g2/t2"]]);
     assert.equal(r.failed.length, 1);
     assert.match(r.failed[0].error, /the reveal on g2\/t0 got no answer/);
+  });
+
+  it("a rollup that loses every reply costs the run no time: the send ends at once, and the table read again shows what landed", async () => {
+    const w = world(Array.from({ length: 12 }, (_, i) => closed(i)));
+    const none = Promise.reject(new TypeError("fetch failed"));
+    none.catch(() => {});
+    const conn = { getLatestBlockhash: async () => ({ blockhash: PublicKey.default.toBase58() }), sendRawTransaction: () => none, getSignatureStatuses: () => none } as unknown as Connection;
+    const key = Keypair.generate();
+    const signer = { publicKey: key.publicKey, signTransaction: async <T>(tx: T) => ((tx as Transaction).sign(key), tx) };
+    const deps: RevealDeps = {
+      ...w.deps,
+      // It lands every time; only the replies are lost.
+      reveal: async (ref) => {
+        await w.deps.reveal(ref);
+        await new TeeSender().send(conn, "reveal", [SystemProgram.transfer({ fromPubkey: key.publicKey, toPubkey: key.publicKey, lamports: ref.index + 1 })], signer);
+      },
+    };
+    const { value: r, took } = await timedRun(deps, fresh, opts(fast));
+    assert.deepEqual([r.revealed.length, r.failed], [12, []]);
+    assert.equal(took, 0, "no send may wait for a reply that is not coming");
   });
 
   it("with every call hanging, the run still returns by its hard limit with everything open and nothing forgotten", async () => {
     const tables = Array.from({ length: 30 }, (_, i) => closed(i));
     const w = world(tables);
     const deps: RevealDeps = { ...w.deps, reveal: never, read: never };
-    const began = Date.now();
-    const r = await revealRun(deps, fresh, opts(fast));
-    const took = Date.now() - began;
-    assert.ok(took <= fast.hardMs + 40, `took ${took} ms`);
+    const { value: r, took } = await timedRun(deps, fresh, opts(fast));
+    assert.ok(took <= fast.hardMs, `took ${took} ms`);
     assert.equal(r.failed.length + r.deferred.length, 30);
     assert.equal(Object.keys(r.state.seen!).length, 30, "every closed street is remembered with when it was first seen");
     assert.ok(r.deferred.length > 0 && r.failed.length >= SENDS_AT_ONCE);
@@ -467,10 +487,9 @@ describe("the Hold'em reveal job: slow and hanging calls (review finding 5)", ()
 
   it("a hanging table read or TableConfig read fails the run in one time limit, not at systemd's", async () => {
     const w = world([closed(0)]);
-    const began = Date.now();
-    await assert.rejects(revealRun({ ...w.deps, tables: never }, fresh, opts(fast)), /the table read got no answer/);
-    await assert.rejects(revealRun({ ...w.deps, config: never }, fresh, opts(fast)), /TableConfig could not be read/);
-    assert.ok(Date.now() - began < 4 * fast.opLimitMs);
+    const read = await onFakeTime(() => assert.rejects(revealRun({ ...w.deps, tables: never }, fresh, opts(fast)), /the table read got no answer/));
+    const config = await onFakeTime(() => assert.rejects(revealRun({ ...w.deps, config: never }, fresh, opts(fast)), /TableConfig could not be read/));
+    assert.deepEqual([read.took, config.took], [fast.opLimitMs, fast.opLimitMs]);
   });
 
   it("fair across runs: what a run did not reach goes first in the next, ahead of streets that closed later", async () => {
@@ -479,9 +498,8 @@ describe("the Hold'em reveal job: slow and hanging calls (review finding 5)", ()
     const w = world(tables);
     const slow: RevealDeps = { ...w.deps, reveal: async (ref) => (await wait(40), w.deps.reveal(ref)) };
     const limits = { opLimitMs: 200, workMs: 60, hardMs: 400 };
-    const first = await revealRun(slow, fresh, opts(limits));
-    assert.equal(first.revealed.length + first.deferred.length, 40);
-    assert.ok(first.revealed.length >= SENDS_AT_ONCE && first.deferred.length > 0, `${first.revealed.length} revealed`);
+    const { value: first } = await timedRun(slow, fresh, opts(limits));
+    assert.deepEqual([first.revealed.length, first.deferred.length], [2 * SENDS_AT_ONCE, 40 - 2 * SENDS_AT_ONCE]);
     assert.deepEqual(first.state.owed, {}, "a step the run never started is not charged a failed run");
     const left = first.deferred.map((d) => d.replace("reveal ", ""));
     // a minute later new streets have closed on the tables that were served, at lower indexes
@@ -489,12 +507,12 @@ describe("the Hold'em reveal job: slow and hanging calls (review finding 5)", ()
       const i = Number(name.split("/t")[1]);
       tables[i] = closed(i, { phase: PHASE.turn, closedSlot: 900 + i });
     }
-    const second = await revealRun(slow, first.state, opts({ ...limits, now: T0 + REVEAL_PERIOD_SECS }));
+    const { value: second } = await timedRun(slow, first.state, opts({ ...limits, now: T0 + REVEAL_PERIOD_SECS }));
     const served = second.revealed.slice(0, Math.min(left.length, second.revealed.length));
     assert.ok(served.every((name) => left.includes(name)), `the older ones first: ${served.join(" ")}`);
     // run after run, everything is served
     let state = second.state;
-    for (let run = 2; run < 12; run++) state = (await revealRun(slow, state, opts({ ...limits, now: T0 + run * REVEAL_PERIOD_SECS }))).state;
+    for (let run = 2; run < 12; run++) state = (await timedRun(slow, state, opts({ ...limits, now: T0 + run * REVEAL_PERIOD_SECS }))).value.state;
     assert.ok(tables.every((t) => !t.revealOwed));
     assert.deepEqual(state.seen, {});
   });
@@ -790,12 +808,12 @@ describe("the Hold'em reveal job: second review", () => {
     const never = () => new Promise<never>(() => {});
     const deps: RevealDeps = { ...w.deps, reveal: (ref) => (ref.index < 8 ? never() : w.deps.reveal(ref)) };
     const limits = { opLimitMs: 40, workMs: 30, hardMs: 200 };
-    const first = await revealRun(deps, fresh, opts(limits));
+    const { value: first } = await timedRun(deps, fresh, opts(limits));
     assert.deepEqual([first.revealed, first.deferred.length, first.failed.length], [[], 8, 8]);
-    const second = await revealRun(deps, first.state, opts({ ...limits, now: T0 + REVEAL_PERIOD_SECS }));
+    const { value: second } = await timedRun(deps, first.state, opts({ ...limits, now: T0 + REVEAL_PERIOD_SECS }));
     assert.deepEqual(second.revealed.sort(), ["g2/t10", "g2/t11", "g2/t12", "g2/t13", "g2/t14", "g2/t15", "g2/t8", "g2/t9"], "the untried eight go before the eight that failed");
     // and the failing eight are still tried, run after run
-    const third = await revealRun(deps, second.state, opts({ ...limits, now: T0 + 2 * REVEAL_PERIOD_SECS }));
+    const { value: third } = await timedRun(deps, second.state, opts({ ...limits, now: T0 + 2 * REVEAL_PERIOD_SECS }));
     assert.equal(third.failed.length, 8);
   });
 
@@ -809,7 +827,7 @@ describe("the Hold'em reveal job: second review", () => {
     let state = fresh;
     for (let run = 0; run < 4; run++) {
       now = [];
-      state = (await revealRun(deps, state, opts({ opLimitMs: 40, workMs: 30, hardMs: 200, now: T0 + run * REVEAL_PERIOD_SECS }))).state;
+      state = (await timedRun(deps, state, opts({ opLimitMs: 40, workMs: 30, hardMs: 200, now: T0 + run * REVEAL_PERIOD_SECS }))).value.state;
       tried.push(now);
     }
     const times = Array.from({ length: 24 }, (_, i) => tried.flat().filter((x) => x === i).length);
@@ -854,11 +872,11 @@ describe("the Hold'em reveal job: third review", () => {
       for (let i = from; i < from + 24; i++) tables[i] = closed(i, { phase: PHASE.preflop, closedSlot: 700 + i });
     };
     arrive(1);
-    const first = await revealRun(deps, fresh, opts(limits));
+    const { value: first } = await timedRun(deps, fresh, opts(limits));
     assert.ok(first.failed.some((f) => f.table === "g2/t0"));
     hiccup = false;
     arrive(25);
-    const second = await revealRun(deps, first.state, opts({ ...limits, now: T0 + REVEAL_PERIOD_SECS }));
+    const { value: second } = await timedRun(deps, first.state, opts({ ...limits, now: T0 + REVEAL_PERIOD_SECS }));
     assert.ok(second.deferred.length > 0, "there was more fresh work than the run could start");
     assert.ok(second.revealed.includes("g2/t0"), `Ana's reveal went out: ${second.revealed.join(" ")}`);
     assert.ok(second.revealed.length > RETRY_WORKERS, "and fresh work was served beside it");

@@ -50,12 +50,22 @@ describe("checkForOlder", () => {
 
   it("a move that stops half way shows the error instead of a blank page", async () => {
     const t = io({
-      merge: vi.fn(async () => {
+      merge: vi.fn(async (_m: ChainMatch, on: { onMove(): void }) => {
+        on.onMove();
         throw new Error("Your entry was sent but Solana has not confirmed it yet.");
       }),
     });
     await checkForOlder(t.base);
     expect(t.phases.at(-1)).toEqual({ phase: "failed", error: "Your entry was sent but Solana has not confirmed it yet." });
+  });
+
+  it.each([
+    ["the Player's own Match", { fetchMine: async () => Promise.reject(new Error("503")) }],
+    ["the list of older ones", { merge: vi.fn(async () => Promise.reject(new Error("503"))) }],
+  ])("a failed read of %s, before anything was sent, is no error: look again", async (_, over) => {
+    const t = io(over);
+    expect(await checkForOlder(t.base)).toBe("unread");
+    expect(t.phases).toEqual([]);
   });
 
   it("does not navigate when the Player already left the page", async () => {

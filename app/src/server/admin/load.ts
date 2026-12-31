@@ -10,6 +10,7 @@ import { TOURNAMENT_DISCRIMINATOR, decodeTournamentState } from "@/lib/chain/cor
 import { gpaRpc } from "@/lib/chain/rpc-config";
 import { runsFromEndState } from "@/server/admin/runs";
 import type { RunBatches, TournamentInput } from "@/lib/review/flags";
+import { openConnection } from "@/lib/chain/connection";
 
 /** Matches per Tournament whose run logs are read: the most recent. Keeps one review to a few database calls. */
 const MAX_MATCHES_PER_TOURNAMENT = 400;
@@ -38,7 +39,7 @@ async function loadRuns(matchIds: string[]): Promise<RunBatches[]> {
 }
 
 let conn: Connection | null = null;
-const connection = () => (conn ??= new Connection(gpaRpc(process.env.TESORO_GPA_RPC), { commitment: "confirmed" }));
+const connection = () => (conn ??= openConnection(gpaRpc(process.env.TESORO_GPA_RPC)));
 
 /** Public chain reads for the given Tournaments: their wins and the Block Burst runs of those Matches. */
 export async function loadTournaments(tournaments: number[]): Promise<TournamentInput[]> {

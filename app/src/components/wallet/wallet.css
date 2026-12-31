@@ -51,6 +51,7 @@
 .pw-lines dd { font-weight: 700; color: var(--fg); font-variant-numeric: tabular-nums; }
 .pw-lines .get dd { color: var(--em-hi); font-size: var(--fs-16); }
 .pw-problem { margin: 0; font-size: var(--fs-14); color: var(--warn); }
+.pw-calm { margin: 0; font-size: var(--fs-14); color: var(--fg); }
 .pw-done { display: grid; justify-items: center; text-align: center; gap: 10px; padding-top: 6px; }
 .pw-done b { font-family: var(--f-display); font-size: 40px; font-weight: 800; color: var(--em-hi); line-height: 1; }
 .pw-done p { margin: 0; }

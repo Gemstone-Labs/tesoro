@@ -3,6 +3,7 @@ import type { AccountView } from "@/lib/account";
 import type { WalletState } from "@/lib/chain/core/state";
 import { tournamentsToOpen, type TournamentSettings, type TournamentWindow } from "@/lib/chain/core/tournament";
 import { awayNotice, awayView, type AwayData } from "@/lib/chain/protections";
+import { PURCHASES_CLOSED } from "@/lib/chain/purchases-closed";
 
 /**
  * Whether a Player can buy Gemas now, and what a purchase does to the Tournament: the one answer the Wallet, the Buy Gemas
@@ -19,6 +20,8 @@ export type Buying =
   | { kind: "not-set-up" }
   /** On a Break or Self-Exclusion until `until`: `buy_gemas` refuses (tesoro_core `require_can_play`); Cash out still works. */
   | { kind: "away"; away: "break" | "self-exclusion"; until: number }
+  /** Buying is stopped on the app's server (`TESORO_PURCHASES_CLOSED=1`); Cash out still works. */
+  | { kind: "paused" }
   /** No Tournament sells now: the purchase opens `opens` in order and buys into the last. `ended` is the latest opened, if any. */
   | { kind: "opens-next"; ended: bigint | null; opens: bigint[] }
   /** More Tournaments are due than one purchase opens: buying waits until they are opened (the keeper does). */
@@ -61,11 +64,14 @@ export function buyingFor(account: Pick<AccountView, "auth" | "wallet" | "readFa
   return buyingOf(walletRead(account.wallet), { failed: account.readFailed, now });
 }
 
+/** The answer while the app's server says buying is `paused`. What keeps this Player from buying anyway (no Wallet yet, a Break) stays the answer. */
+export const whilePaused = (b: Buying, paused: boolean): Buying => (paused && (canBuy(b) || b.kind === "behind") ? { kind: "paused" } : b);
+
 /** True when the Buy Gemas button can be pressed. */
 export const canBuy = (b: Buying) => b.kind === "open" || b.kind === "opens-next";
 
 /** True when the read went through and its balances can be shown and cashed out (buying itself may still be off). */
-export const readOk = (b: Buying) => canBuy(b) || b.kind === "behind" || b.kind === "away";
+export const readOk = (b: Buying) => canBuy(b) || b.kind === "behind" || b.kind === "away" || b.kind === "paused";
 
 /** Same answer: what the Player saw still holds (the end of an open Tournament does not count, only what a purchase does). */
 export const sameBuying = (a: Buying, b: Buying) => JSON.stringify(a, (_, v) => (typeof v === "bigint" ? v.toString() : v)) === JSON.stringify(b, (_, v) => (typeof v === "bigint" ? v.toString() : v));
@@ -73,6 +79,7 @@ export const sameBuying = (a: Buying, b: Buying) => JSON.stringify(a, (_, v) => 
 /** What a purchase does to the Tournaments, when it does more than buy into the running one; null when it doesn't. */
 export function purchaseLine(b: Buying, purchase = "This purchase"): string | null {
   if (b.kind === "behind") return "Gema purchases are paused while we catch up on Tournaments. Try again in a moment.";
+  if (b.kind === "paused") return PURCHASES_CLOSED;
   if (b.kind === "away") return `${awayNotice({ kind: b.away, until: b.until, breakUntil: null, selfExclusionUntil: null })}. You can buy Gemas again then. You can still cash out.`;
   if (b.kind !== "opens-next") return null;
   const last = b.opens.at(-1)!;
@@ -92,6 +99,9 @@ export const WALLET_NOT_CREATED = "Your Account’s wallet couldn’t be set up.
 
 /** The failed-read line: the wallet that couldn't be created, or the read that failed. */
 export const unreadLine = (b: Buying) => (b.kind === "unread" && b.noWallet ? WALLET_NOT_CREATED : UNREAD);
+
+/** What the Buy Gemas sheet says first when buying was stopped between the press and the send. */
+export const NOT_SENT = "This purchase wasn’t sent, so nothing was taken.";
 
 /** What the Wallet, Buy Gemas and Cash out say when this build has no sign-in. */
 export const UNAVAILABLE = "Sign-in isn’t set up on this site, so your Wallet can’t be shown.";

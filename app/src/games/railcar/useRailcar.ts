@@ -667,7 +667,7 @@ export function useRailcar(): RailcarPage {
           }
           return ixs;
         };
-        await sendEntryTx(boardingSigner(wallet, seatKey), getToken, build, { selfPay: cosigned(wallet, seatKey) });
+        await sendEntryTx(boardingSigner(wallet, seatKey), getToken, build, { selfPay: cosigned(wallet, seatKey), match: key });
         const carNo = choice.carNo;
         remember(meKey, { carNo: carNo.toString(), table: Number(carNo % BigInt(s.config.tables)), match: match.toBase58(), matchKey: key });
         setSeat(seatKey);
@@ -691,7 +691,7 @@ export function useRailcar(): RailcarPage {
           seat,
           seatSigner: s.signer,
           build: (caller) => stepOffFor(read.current!, { caller, car: loaded.car, seat: s }),
-          sponsored: (signer, ixs) => sponsoredSend(signer, getToken, ixs),
+          sponsored: (signer, ixs) => sponsoredSend(signer, getToken, ixs, { leaveUnclear: true }),
           selfPaid: (signer, ixs) => getChain().sendBase(signer, [ComputeBudgetProgram.setComputeUnitLimit({ units: SELF_PAID_UNITS }), ...ixs]),
         });
         remember(meKey, null);

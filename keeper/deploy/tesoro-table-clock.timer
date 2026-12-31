@@ -1,0 +1,11 @@
+[Unit]
+Description=Tesoro table clock, every minute, half a minute after the Hold'em reveal
+
+[Timer]
+OnCalendar=*:*:30
+AccuracySec=1s
+Persistent=false
+Unit=tesoro-table-clock.service
+
+[Install]
+WantedBy=timers.target

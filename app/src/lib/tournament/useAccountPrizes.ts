@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import type { PrizeJson } from "./notices";
+import { fetchInTime } from "@/lib/time-limit";
 
 /** Every prize an Account won, over all Tournaments. `prizes` is null until read; `error` when the read failed. */
 export function useAccountPrizes(account: string): { prizes: PrizeJson[] | null; error: boolean; retry: () => void } {
@@ -12,7 +13,7 @@ export function useAccountPrizes(account: string): { prizes: PrizeJson[] | null;
     const ctl = new AbortController();
     const read = async () => {
       try {
-        const res = await fetch(`/api/tournament/prizes?account=${account}`, { signal: AbortSignal.any([ctl.signal, AbortSignal.timeout(20_000)]) });
+        const res = await fetchInTime(`/api/tournament/prizes?account=${account}`, { signal: ctl.signal });
         if (!res.ok) throw new Error(String(res.status));
         const { prizes } = (await res.json()) as { prizes: PrizeJson[] };
         if (!ctl.signal.aborted) setState({ of: account, prizes, error: false });

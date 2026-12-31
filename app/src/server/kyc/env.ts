@@ -8,6 +8,7 @@ import { DemoHttpError, NonceStore } from "../request-auth";
 import { kycProviderFromEnv } from "./provider-env";
 import type { KycDeps } from "./routes";
 import { MemoryKycStore, rpcKycStore, type KycStore } from "./store";
+import { openConnection } from "@/lib/chain/connection";
 
 /**
  * The ID check from the server's env. On the test network there is none (`skipIdCheck`): a winner claims straight away.
@@ -47,7 +48,7 @@ function hexSecret(name: string): Uint8Array {
 }
 
 let conn: Connection | null = null;
-const connection = () => (conn ??= new Connection(baseRpc(process.env.TESORO_BASE_RPC), { commitment: "confirmed" }));
+const connection = () => (conn ??= openConnection(baseRpc(process.env.TESORO_BASE_RPC)));
 
 /** The routes' deps; the keys load on first use, so the status and webhook routes work without them. */
 export function kycDeps(origin: string): KycDeps {

@@ -1,4 +1,5 @@
 import type { PublicKey } from "@solana/web3.js";
+import { ChainClock, deviceNow, readClockAccount, wakeOnReturn } from "@/lib/chain/chain-clock";
 import { atNextEpoch, startNote } from "../../lib/chain/table-clean";
 import { accountOfSigner, BlockPuzzleChain, type ChainSigner } from "./chain";
 import { atAssignedEpoch } from "../../lib/chain/table-epoch";
@@ -15,6 +16,7 @@ import { finalizeAndFinishFree, finishMatchFree } from "@/lib/chain/finish-match
 import { finalizeFree, refundUntabledFree } from "@/lib/chain/game-finalize";
 import { plainError } from "@/lib/errors";
 import {
+  BLOCK_BURST_PROGRAM_ID,
   TABLE_PHASE,
   FREEZE_OFFSET_SLOTS,
   paceLimit,
@@ -116,7 +118,7 @@ export function tableStage(i: { hasTable: boolean; running: boolean; phase: stri
 }
 
 const errText = plainError;
-const now = () => Date.now();
+const now = deviceNow;
 
 /** The facts about a table that decide the driver's next step; unchanged for a while means the keeper is not moving it. */
 const stateKey = (t: Table | null, a: Assignment | null) =>
@@ -155,6 +157,10 @@ export class BurstDriver {
   /** Chunks and close_match once the result is fixed; repeating it on every poll is safe. */
   private readonly finisher: (() => Promise<unknown>) | null;
   private readonly progress;
+
+  /** The rollup's time for the start window, which is a time and not a slot. */
+  private readonly time = new ChainClock(async () => readClockAccount(await this.d.chain.teeConnection(this.p)), BLOCK_BURST_PROGRAM_ID.toBase58());
+  private stopWaking: (() => void) | null = null;
 
   private working = false;
   /** A push or a deadline arrived while a tick was running: run one more as soon as it ends. */
@@ -244,6 +250,7 @@ export class BurstDriver {
       this.d.onTx?.(label, layer, sig);
       if (label !== "play" && label !== "play_hidden") this.addSig(label === "close" ? "close_table" : label, sig, layer);
     };
+    this.stopWaking = wakeOnReturn(this.time);
     this.timers.push(setInterval(() => void this.readClock(), SLOT_EVERY_MS));
     void this.readClock();
     setTimeout(() => void this.tick(), 0);
@@ -252,6 +259,8 @@ export class BurstDriver {
 
   stop() {
     this.stopped = true;
+    this.stopWaking?.();
+    this.stopWaking = null;
     for (const t of this.timers) clearInterval(t);
     this.timers = [];
     for (const w of this.wakes) clearTimeout(w);
@@ -417,7 +426,7 @@ export class BurstDriver {
       this.matchAt = now();
     }
     const m = this.matchRef;
-    this.patch({ match: m, refundable: !!m && m.status === "active" && !resultOf(m) && now() / 1000 > m.deadline });
+    this.patch({ match: m, refundable: !!m && m.status === "active" && !resultOf(m) && this.time.now() / 1000 > m.deadline });
     if (!m) return this.patchStage("notfound");
     if (m.seat === null) return this.patchStage("spectator");
     const seat = m.seat;
@@ -462,7 +471,7 @@ export class BurstDriver {
         return;
       }
       // Joined, and no table in TABLE_WAIT_SECS: the Game refunds it, and any participant's page sends that (ticket 58).
-      const s = nextStep({ seat, status: m.status, assignment: null, table: null, baseTable: null, slot: 0, nowS: now() / 1000, deadline: m.deadline, board: null, stalledMs: 0 });
+      const s = nextStep({ seat, status: m.status, assignment: null, table: null, baseTable: null, slot: 0, nowS: this.time.now() / 1000, startClosed: false, deadline: m.deadline, board: null, stalledMs: 0 });
       if (s.kind === "refundUntabled" && now() - (this.lastTry.refundUntabled ?? 0) >= (MIN_GAP_MS.refundUntabled ?? 0)) {
         this.lastTry.refundUntabled = now();
         let sig: string | undefined;
@@ -477,6 +486,7 @@ export class BurstDriver {
       return;
     }
 
+    this.time.sync();
     // The table: the websocket's copy when it is fresh, else a read.
     let t = this.tableRef && now() - this.tableAt < 1_500 ? this.tableRef : null;
     if (!t) {
@@ -527,7 +537,7 @@ export class BurstDriver {
     }
     const stalledMs = now() - this.keyRef.since;
 
-    const s = nextStep({ seat, status: resultOf(m) ?? m.status, assignment: a, table: t, baseTable: baseTable ?? null, slot: slotNowV, nowS: now() / 1000, deadline: m.deadline, board: this.boardRef, stalledMs });
+    const s = nextStep({ seat, status: resultOf(m) ?? m.status, assignment: a, table: t, baseTable: baseTable ?? null, slot: slotNowV, nowS: this.time.now() / 1000, startClosed: this.time.passed(a.startDeadline), deadline: m.deadline, board: this.boardRef, stalledMs });
 
     // The stage the Player sees.
     const phase = t ? phaseAt(t, slotNowV) : null;
@@ -591,6 +601,7 @@ export class BurstDriver {
       }
       this.failures = 0;
     } catch (e) {
+      if (s.kind === "beginMatch" && this.time.refused(e, a.startDeadline)) return;
       // Another page (or the keeper) did this step first: the table has moved on. Anything else counts.
       if (/WrongPhase|ResetTooEarly|NotCommitted|RingFull|AlreadyCheckedIn|AlreadyBegan|SeatsOpen|SeedRequestNotDue|NotDirty|AlreadyFinalized|already in use|insufficient|Attempt to debit/i.test(String(e))) return;
       if (++this.failures >= 3) throw e;

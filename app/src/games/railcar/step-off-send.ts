@@ -3,9 +3,9 @@ import type { ChainSigner } from "@/games/block-puzzle/chain";
 import { SponsorError, SponsorSentError, sentOutcome, type SentCopy } from "@/lib/chain/sponsor-client";
 
 /**
- * Sponsored step-offs that got no clear answer, by car and wallet. The chain takes one step-off of a seat and pays one refund, but
- * a late copy would also take the Player off that seat again if they had boarded it anew. Kept by the page
- * only: a copy can land for about a minute, and all a Player who reloads and boards the same car within it can lose is that ride.
+ * Sponsored step-offs that got no clear answer, by car and wallet. The chain takes one step-off of a seat and pays one refund.
+ * Kept by the page
+ * only, as a copy can land for about a minute.
  */
 const unclear = new Map<string, { copy: SentCopy; at: number }[]>();
 const keyOf = (car: string, wallet: PublicKey) => `${car}:${wallet.toBase58()}`;
@@ -42,9 +42,12 @@ export async function sendStepOff(d: {
   sponsored(signer: ChainSigner, ixs: TransactionInstruction[]): Promise<string>;
   selfPaid(signer: ChainSigner, ixs: TransactionInstruction[]): Promise<string>;
 }): Promise<string> {
+  const copies: SentCopy[] = [];
   const note = (e: unknown) => {
     const key = keyOf(d.car, d.wallet.publicKey);
-    if (e instanceof SponsorSentError) unclear.set(key, [...(unclear.get(key) ?? []), { copy: e.sent, at: Date.now() }]);
+    if (!(e instanceof SponsorSentError)) return;
+    copies.push(e.sent);
+    unclear.set(key, [...(unclear.get(key) ?? []), { copy: e.sent, at: Date.now() }]);
   };
   if (d.seat && d.seatSigner.equals(d.seat.publicKey)) {
     try {
@@ -57,6 +60,11 @@ export async function sendStepOff(d: {
   const ix = await d.build(d.wallet.publicKey);
   return d.sponsored(d.wallet, [ix]).catch((e: unknown) => {
     note(e);
-    return d.selfPaid(d.wallet, [ix]);
+    return d.selfPaid(d.wallet, [ix]).catch(async (refused: unknown) => {
+      // The chain takes one step-off of a seat: refused because one of the copies before it landed, the Player is off.
+      const landed = (await Promise.all(copies.map((c) => sentOutcome(c, ASK_MS)))).find((o) => o.outcome === "landed");
+      if (!landed?.signature) throw refused;
+      return landed.signature;
+    });
   });
 }

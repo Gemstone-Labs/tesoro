@@ -43,6 +43,15 @@ export function assignedTable(data: Uint8Array): TablePick | null {
   return { generation: b.readUInt16LE(at), index: b.readUInt16LE(at + 2), epoch: b.readBigUInt64LE(at + 4) };
 }
 
+/** The table the Match's Assignment on the base layer names, or null when there is no Assignment. Throws when that cannot be read. */
+export async function readAssignedTable(read: (key: PublicKey) => Promise<{ owner: PublicKey; data: Uint8Array } | null>, game: GameId, match: PublicKey): Promise<TablePick | null> {
+  const program = GAME_IDS[game];
+  const a = await read(PublicKey.findProgramAddressSync([Buffer.from("assign"), match.toBuffer()], program)[0]);
+  return a && a.owner.equals(program) ? assignedTable(a.data) : null;
+}
+
+export const sameTable = (a: TablePick, b: TablePick): boolean => a.generation === b.generation && a.index === b.index && a.epoch === b.epoch;
+
 /**
  * The Game's `assign_match`: the operator binds `match` to one table at its current epoch, once. The two Accounts are the
  * Match's Players' tesoro_core Accounts. All four Games lay the instruction out the same; Vanguard's table settings live

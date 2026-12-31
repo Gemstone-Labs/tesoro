@@ -83,10 +83,11 @@ export function InviteGate({ children }: { children: ReactNode }) {
     setBusy("Creating your Account…");
     try {
       await claimInvite(signer, auth.getAccessToken, code.trim());
-      await refresh();
     } catch (e) {
       setError(plainError(e));
     } finally {
+      // Whatever became of it: with an Account on chain this screen gives way to the page.
+      await refresh();
       setBusy(null);
     }
   }
